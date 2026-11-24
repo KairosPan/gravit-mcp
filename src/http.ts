@@ -97,6 +97,35 @@ export function fencedGet(
   };
 }
 
+/**
+ * The fenced GET shell for bytes: {@link fencedGet}'s sibling for an answer that is no JSON, a picture.
+ *
+ * In order: the fence (`403`, {@link FORBIDDEN}); GET only (`405`); the read, where an {@link HttpError}
+ * answers its status and message as JSON and anything else a `500`, `request failed`; else a `200` with
+ * `content-type`, `content-length`, then `headers`, then the bytes.
+ * @param isTrusted - the fence: true when the request may be served.
+ * @param read - the bytes and their media type.
+ * @param headers - fixed headers added to a good answer.
+ */
+export function fencedBytes(
+  isTrusted: (req: IncomingMessage) => boolean,
+  read: (req: IncomingMessage) => Promise<{ body: Uint8Array; type: string }>,
+  headers: Readonly<Record<string, string>> = {},
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  return async (req, res) => {
+    if (!isTrusted(req)) return send(res, 403, FORBIDDEN);
+    if (req.method !== "GET") return send(res, 405, { ok: false, error: "GET only" });
+    try {
+      const { body, type } = await read(req);
+      res.writeHead(200, { "content-type": type, "content-length": String(body.byteLength), ...headers });
+      res.end(body);
+    } catch (err) {
+      if (err instanceof HttpError) return send(res, err.status, { ok: false, error: err.message });
+      return send(res, 500, { ok: false, error: "request failed" });
+    }
+  };
+}
+
 /** What a POST body that is no JSON object is answered with. */
 const NOT_AN_OBJECT = "body must be a JSON object";
 

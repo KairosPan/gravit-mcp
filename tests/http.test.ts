@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { WebRoute } from "@deepseek-ai/dsh-host-webserver";
-import { FORBIDDEN, HttpError, fencedGet, fencedPost, isJsonBody, isLoopbackHost, isTrustedDataRequest, isTrustedNavigation, readBody, send } from "../src/http.ts";
+import { FORBIDDEN, HttpError, fencedBytes, fencedGet, fencedPost, isJsonBody, isLoopbackHost, isTrustedDataRequest, isTrustedNavigation, readBody, send } from "../src/http.ts";
 import { registerLunhuiViewRoute } from "../src/lunhui-view.ts";
 import { recorder } from "./route-recorder.ts";
 
@@ -215,4 +215,37 @@ test("the producer routes, bars and the face's own quote wire are gone", async (
   const trusted = await send("127.0.0.1:3090");
   assert.equal(trusted.status, 200, trusted.body);
   assert.equal((await send("evil.example.com")).status, 403);
+});
+
+test("fencedBytes: the fence, GET only, the bytes with their type, length and headers; an HttpError its status, else a 500", async () => {
+  const rec = recorder();
+  const bytes = new Uint8Array([1, 2, 3, 250]);
+  const reads: Record<string, () => Promise<{ body: Uint8Array; type: string }>> = {
+    "/refused": async () => { throw new Error("read before the fence"); },
+    "/ok": async () => ({ body: bytes, type: "image/png" }),
+    "/missing": async () => { throw new HttpError(404, "gone"); },
+    "/broken": async () => { throw new Error("EIO: /a/private/path"); },
+  };
+  for (const [path, read] of Object.entries(reads)) {
+    rec.register({ kind: "exact", path, handler: fencedBytes(() => path !== "/refused", read, { "x-extra": "1" }) });
+  }
+  const json = (r: { bytes: Buffer }): unknown => JSON.parse(r.bytes.toString("utf8"));
+  const refused = await rec.raw("/refused");
+  assert.equal(refused.status, 403);
+  assert.deepEqual(json(refused), { ok: false, error: "forbidden" });
+  const post = await rec.raw("/ok", { method: "POST" });
+  assert.equal(post.status, 405);
+  assert.deepEqual(json(post), { ok: false, error: "GET only" });
+  const ok = await rec.raw("/ok");
+  assert.equal(ok.status, 200);
+  assert.deepEqual([...ok.bytes], [1, 2, 3, 250]);
+  assert.equal(ok.headers["content-type"], "image/png");
+  assert.equal(ok.headers["content-length"], "4");
+  assert.equal(ok.headers["x-extra"], "1");
+  const missing = await rec.raw("/missing");
+  assert.equal(missing.status, 404);
+  assert.deepEqual(json(missing), { ok: false, error: "gone" });
+  const broken = await rec.raw("/broken");
+  assert.equal(broken.status, 500);
+  assert.deepEqual(json(broken), { ok: false, error: "request failed" }, "no error text reaches the body");
 });

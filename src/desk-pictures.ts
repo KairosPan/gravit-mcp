@@ -13,10 +13,13 @@
  * serves what is stored. */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
-import { unlink } from "node:fs/promises";
+import { readFile, unlink } from "node:fs/promises";
+import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
 import { appendRecord, deskDir } from "./desk.ts";
+import { HttpError, fencedBytes, isTrustedDataRequest } from "./http.ts";
+import type { RouteRegistrar } from "./static.ts";
 import type { PictureType, PreviewResult } from "./link-preview.ts";
 
 export const PICTURES_FILE = "pictures.jsonl";
@@ -249,4 +252,39 @@ export function createPictureStore(home: string, deps: PictureStoreDeps = {}): P
       return new Promise((resolve) => waiters.push(resolve));
     },
   };
+}
+
+/** Headers on every served picture: no sniffing, no scripts if it is opened as a page, a day's private cache. */
+export const MEDIA_HEADERS: Readonly<Record<string, string>> = {
+  "x-content-type-options": "nosniff",
+  "content-security-policy": "default-src 'none'; sandbox",
+  "cache-control": "private, max-age=86400",
+};
+
+const MEDIA_PREFIX = "/data/desk/media";
+
+/** `GET /data/desk/media/<id>`: a stored picture's bytes with their stored type, behind the browser fence.
+ * The id is the rest of the path, the query ignored, matched whole as 32 lower-case hex characters: anything
+ * else is a `400`, an id the store does not know or whose file is gone a `404`; never another file. */
+export function registerDeskMediaRoute(
+  webServer: RouteRegistrar,
+  deps: { store: PictureStore; isTrusted?: (req: IncomingMessage) => boolean },
+): void {
+  webServer.register({
+    kind: "prefix",
+    path: MEDIA_PREFIX,
+    handler: fencedBytes(deps.isTrusted ?? isTrustedDataRequest, async (req) => {
+      const path = (req.url ?? "").split("?")[0];
+      const id = path.startsWith(`${MEDIA_PREFIX}/`) ? path.slice(MEDIA_PREFIX.length + 1) : "";
+      if (!/^[0-9a-f]{32}$/.test(id)) throw new HttpError(400, "bad picture id");
+      const file = deps.store.file(id);
+      if (file === undefined) throw new HttpError(404, "no such picture");
+      try {
+        return { body: await readFile(file.path), type: file.type };
+      } catch (err) {
+        if ((err as { code?: unknown }).code === "ENOENT") throw new HttpError(404, "no such picture");
+        throw err;
+      }
+    }, MEDIA_HEADERS),
+  });
 }

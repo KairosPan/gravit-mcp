@@ -5,7 +5,8 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deskDir } from "../src/desk.ts";
-import { PICTURES_FILE, createPictureStore, pictureId } from "../src/desk-pictures.ts";
+import { MEDIA_HEADERS, PICTURES_DIR, PICTURES_FILE, createPictureStore, pictureId, registerDeskMediaRoute } from "../src/desk-pictures.ts";
+import { recorder } from "./route-recorder.ts";
 import type { PreviewResult } from "../src/link-preview.ts";
 
 const homes: string[] = [];
@@ -208,4 +209,52 @@ test("idle resolves at once with nothing queued", async () => {
   const h = await home();
   const store = createPictureStore(h, { read: reader().read });
   await store.idle();
+});
+
+/** A real store holding one picture, mounted on a recorder. */
+async function mounted(): Promise<{ h: string; id: string; rec: ReturnType<typeof recorder> }> {
+  const h = await home();
+  const r = reader();
+  const store = createPictureStore(h, { read: r.read, now: () => NOW });
+  store.enqueue([A]);
+  await store.idle();
+  const rec = recorder();
+  registerDeskMediaRoute(rec, { store });
+  return { h, id: pictureId(A), rec };
+}
+
+test("GET /data/desk/media/<id> answers the stored bytes with their type and the media headers", async () => {
+  const { id, rec } = await mounted();
+  const got = await rec.raw(`/data/desk/media/${id}`);
+  assert.equal(got.status, 200);
+  assert.deepEqual([...got.bytes], [7, 7, 7, 7]);
+  assert.equal(got.headers["content-type"], "image/png");
+  for (const [k, v] of Object.entries(MEDIA_HEADERS)) assert.equal(got.headers[k], v);
+  assert.deepEqual(Object.keys(MEDIA_HEADERS).sort(), ["cache-control", "content-security-policy", "x-content-type-options"]);
+  assert.equal((await rec.raw(`/data/desk/media/${id}?v=1`)).status, 200, "the query is ignored");
+});
+
+test("what is not an id is a 400, an id with no picture a 404, never another file", async () => {
+  const { h, id, rec } = await mounted();
+  const status = async (path: string, o?: { method?: string; host?: string }): Promise<number> => (await rec.raw(path, o)).status;
+  for (const bad of [
+    "/data/desk/media", "/data/desk/media/", "/data/desk/media/..%2F..%2Falerts.jsonl",
+    `/data/desk/media/${id.toUpperCase()}`, `/data/desk/media/${id.slice(1)}`, `/data/desk/media/${id}0`,
+    `/data/desk/media/${id}/x`, "/data/desk/media/../alerts.jsonl",
+  ]) {
+    const got = await rec.raw(bad);
+    assert.equal(got.status, 400, bad);
+    assert.deepEqual(JSON.parse(got.bytes.toString("utf8")), { ok: false, error: "bad picture id" }, bad);
+  }
+  const unknown = await rec.raw(`/data/desk/media/${"0".repeat(32)}`);
+  assert.equal(unknown.status, 404);
+  assert.deepEqual(JSON.parse(unknown.bytes.toString("utf8")), { ok: false, error: "no such picture" });
+  const store = createPictureStore(h, { now: () => NOW });
+  const file = store.file(id);
+  assert.ok(file !== undefined);
+  assert.ok(file.path.includes(PICTURES_DIR));
+  await rm(file.path);
+  assert.equal(await status(`/data/desk/media/${id}`), 404, "a stored id whose file is gone");
+  assert.equal(await status(`/data/desk/media/${id}`, { host: "evil.example" }), 403);
+  assert.equal(await status(`/data/desk/media/${id}`, { method: "POST" }), 405);
 });
