@@ -130,7 +130,10 @@ export const RUN_DISPOSE_MS = 10_000;
 export const ROUTINE_RULES = "Read and report; do nothing else. Your first line is a headline of at most 80 characters with its number "
   + "(\"1 idea: long AMD\", \"No ideas\"). With nothing to report, that line is your whole answer. Otherwise leave a blank line "
   + "and write the report: every figure with its source and time. A source you cannot read: say so, and let no older figure "
-  + "stand in. Your answer goes to the operator's Desk page, not their phone.";
+  + "stand in. End the report with its sources, one a line, each with the link of the page, "
+  + "headline or filing you read (a source with no link, such as desk_quotes or a desk file, is written without one):\n"
+  + "来源：\n- <outlet or filing> <MM-DD HH:MM ET> · <the title as published> · <its link>\n"
+  + "Your answer goes to the operator's Desk page, not their phone.";
 
 /**
  * The message that wakes a routine's turn: its provenance line, `[routine · <name> · <date> <HH:MM> ET]` at the slot's

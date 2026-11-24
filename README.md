@@ -3674,7 +3674,8 @@ route, behind the instruction-chain fence, under the turn's 10-minute deadline. 
 `[routine · <name> · <date> <HH:MM> ET]`, the time the face cancels the turn, the instruction as
 confirmed, the face's rules — the first line a headline of at most 80 characters with its number
 (`1 idea: long AMD`, `No ideas`), then a blank line and the report, every figure with its source
-and time — and the desk's state while the watch runs. Its message's source is `routine`, so its
+and time, ending with its sources under `来源：`, one a line, each with its link (none for
+`desk_quotes` or a desk file) — and the desk's state while the watch runs. Its message's source is `routine`, so its
 `desk-turn` in `events.jsonl` carries `source: "routine"`, which the cap counts. A one-line answer
 is the headline alone; a longer one is a report too — a `report` line in `routines.jsonl` (its
 body cut at 8,000 characters), under News, and a line noted in the one conversation
@@ -4182,10 +4183,13 @@ INTC 盘后 -8.2% · <the cause in a few words>
 · <a fact, with its numbers>
 · <a fact, with its numbers>
 · <它自己|整个板块|大盘>：QQQ <±x.x%>，<its sector ETF> <±x.x%>，<two or three peers> <±x.x%>
-来源：<outlet or filing> <HH:MM ET> · <outlet or filing> <HH:MM ET>
+来源：
+- <outlet or filing> <MM-DD HH:MM ET> · <the title as published> · <its link>
 ```
 
-(`盘前`, `盘中` or `盘后` for the session) — a `· 计划：…` line too when the alert quotes a plan. The
+(`盘前`, `盘中` or `盘后` for the session) — a `· 计划：…` line too when the alert quotes a plan. Under
+`来源：` each source is a line with its link (none for `desk_quotes` or a desk file), so the phone
+gets the links. The
 label is exactly one of
 `公司公布 · 确定` (the company's own filing, release or statement), `媒体报道` (a named outlet
 reports an event the company has not confirmed), `媒体解读 · 公司没发公告` (outlets put it down to
@@ -8005,8 +8009,8 @@ D29). The Desk screen (`#/desk`) open, the phone at hand.
    from the alert's stamp, the reply's time from the phone, and record both.
 2. **The label and the sources.** PASS: the reply's second line is one of the four labels and fits
    what the sources say (a company release or 8-K is `公司公布 · 确定`; an outlet's unconfirmed
-   report `媒体报道`; a sector or market story `媒体解读 · 公司没发公告`); every source on its
-   `来源` line opens, and says what the reply says it says; no cause stands without a source, and no
+   report `媒体报道`; a sector or market story `媒体解读 · 公司没发公告`); every source under
+   `来源：` opens from its link — on the phone too — and says what the reply says it says; no cause stands without a source, and no
    older story is told as today's.
 3. **The group line.** PASS: its QQQ, sector ETF and peer moves match Markets' rows for the same
    names within the minutes between them (each number names its source and time).
