@@ -24,10 +24,21 @@ function sources(dir: string): [string, string][] {
   return out;
 }
 
+/* The one exception is cut out before matching: the spec puts the Market's hosts, Tencent's among them, in the
+ * picture reader's deny-list (src/link-preview.ts NEVER_READ_HOSTS), which names them so the face never reads them.
+ * The rest of that file, comments included, is matched like any other. */
+function withoutDenyList(file: string, text: string): string {
+  if (file !== join("src", "link-preview.ts")) return text;
+  const cut = /export const NEVER_READ_HOSTS[\s\S]*?\];/g;
+  assert.equal(text.match(cut)?.length, 1, "NEVER_READ_HOSTS's literal, cut once");
+  return text.replace(cut, "");
+}
+
 test("the face's own source names no market host", async () => {
   const files = [...sources(join(FACE, "src")), ...sources(join(FACE, "client"))];
   assert.ok(files.length > 100, `walked ${files.length} files`);
-  for (const [file, text] of files) assert.doesNotMatch(text, MARKET_HOST, file);
+  assert.ok(files.some(([file]) => file === join("src", "link-preview.ts")), "the picture reader is walked");
+  for (const [file, text] of files) assert.doesNotMatch(withoutDenyList(file, text), MARKET_HOST, file);
 });
 
 test("main.ts mounts no quote, search or China route", async () => {
