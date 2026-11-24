@@ -20,6 +20,7 @@ import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { ALERTS_FILE, deskDir, EVENTS_FILE, readEvents, readRecords } from "./desk.ts";
 import { ROUTINES_LEDGER } from "./routines.ts";
+import { startsWithSymbol } from "./desk-reply.ts";
 import { etDate } from "./et.ts";
 import { fencedGet, isTrustedDataRequest } from "./http.ts";
 import type { RouteRegistrar } from "./static.ts";
@@ -138,10 +139,6 @@ function deliveryOf(a: AlertLine, d: DeliveredLine | undefined): Pick<NewsAlert,
   if (isText(undelivered)) return { delivery: "undelivered" };
   return { delivery: "pending" };
 }
-
-/** Whether `line` starts with the ticker `symbol`, a whole one: `AMD` is not the start of `AMDL`. */
-const startsWithSymbol = (line: string, symbol: string): boolean =>
-  line.startsWith(symbol) && !/^[A-Za-z0-9]/.test(line.slice(symbol.length));
 
 /** The reason a row of `symbol` carries from its pass's reply `r`: see {@link NewsReason}. A label is taken only under a
  * headline that starts with `symbol` itself, and never from a line that starts with another of `passSymbols`, the
