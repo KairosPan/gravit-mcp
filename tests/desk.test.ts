@@ -26,6 +26,7 @@ import { fakeCalendar, WallClock } from "./desk-fakes.ts";
 import { unwiredMarketQuotes, type MarketQuoteSource } from "../src/market-quotes.ts";
 import { bjDate } from "../src/et.ts";
 import { recorder } from "./route-recorder.ts";
+import type { PictureStore } from "../src/desk-pictures.ts";
 import type { MarketWatchStatus, WatchStatus } from "../src/watch.ts";
 
 /** Every harness home made with {@link home}, removed once the file's tests are done. */
@@ -294,11 +295,12 @@ test("installDesk: enabled writes boot and shutdown; disabled writes nothing and
   await quiet.ready; await quiet.dispose(0);
   assert.deepEqual(await readEvents(off), { events: [], skipped: 0 });
   assert.deepEqual(rec.paths(), [
-    "/data/desk/status", "/data/desk/pause", "/data/desk/news",
+    "/data/desk/status", "/data/desk/pause", "/data/desk/news", "/data/desk/media",
     "/data/desk/routines", "/data/desk/routines/switch", "/data/desk/routines/test", "/data/desk/routines/delete",
     "/data/desk/routines/confirm", "/data/desk/routines/dismiss",
   ], "every route whatever enabled says: the switch is the home's, not this face's");
   assert.equal((JSON.parse(await rec.call("/data/desk/news")) as { status: number }).status, 200, "a desk that is off still reads its News");
+  assert.equal((await rec.raw("/data/desk/media/" + "0".repeat(32))).status, 404, "a desk that is off has its picture store: an unknown id is a 404");
   assert.equal(quiet.routines, undefined, "a desk that is off starts no routines' clock");
   const read = JSON.parse(await rec.call("/data/desk/routines")) as { status: number; body: { ok: boolean; load: { ok: boolean }; routines: unknown[]; queued: unknown[] } };
   assert.equal(read.status, 200, "and still reads its routines, from the store alone");
@@ -1941,6 +1943,68 @@ test("installDesk starts the watch with a source, shares the US calendar with th
   await desk.dispose(0);
   assert.deepEqual(atLetGo.at(-1), { schedule: 0, watch: 0, state: "stopped", lease: false }, "the clock row and the watch stopped, and the lease released, before the conversation let go");
   assert.equal(fake.listeners.size, 0, "the annotation's supervision and the conversation's both let go");
+});
+
+test("an annotation's sources reach alerts.jsonl, and their links the picture store", async () => {
+  const h = join(TMP, "sources-home");
+  const root = join(TMP, "repo-sources");
+  await mkdir(join(root, "desk", "journal"), { recursive: true });
+  await writeFile(join(root, "desk", "levels.yml"), "- symbol: \"600519\"\n  kind: watch\n  price: 1400\n  when: cross_down\n  plan: reread the thesis\n  expires: 2027-12-31\n");
+  const timer = fakeTimer();
+  const watchClock = new WallClock("2026-12-01T02:00:00Z");
+  let price: number | undefined;
+  const quotes: MarketQuoteSource = {
+    snapshot: async (assets) => {
+      const at = new Date(watchClock.now()).toISOString();
+      const priced = price === undefined ? [] : assets.filter((a) => a.symbol === "600519").map((a) => ({
+        ...a, change: null, volume: null, volume_as_of: null, source: "market", feed: "tencent", basis: "previous_close" as const,
+        cn: { phase: "trading", lastSession: null }, price: price!, prev_close: 1410, change_pct: null, as_of: at, received_at: at,
+        quote_status: "live", market_status: "open", message: "",
+      }));
+      return { ok: true, generated_at: at, quotes: priced, providers: [] } as Awaited<ReturnType<MarketQuoteSource["snapshot"]>>;
+    },
+  };
+  const queued: string[][] = [];
+  const pictures = {
+    enqueue: (links: readonly string[]) => { queued.push([...links]); },
+    lookup: async () => undefined, file: () => undefined, idle: async () => {},
+  } as unknown as PictureStore;
+  const fake = conversationRoot(() => "");
+  const cn = fakeCalendar({ "2026-12-01": { date: "2026-12-01", open: "2026-12-01T01:30:00Z", close: "2026-12-01T07:00:00Z", early: false } }, "fake XSHG", (n) => bjDate(new Date(n)));
+  const desk = installDesk(recorder(), {
+    enabled: true, watch: { setInterval: timer.setInterval, clearInterval: timer.clearInterval },
+    root, route: { provider: "stub", model: "echo" }, installModelSelection: () => () => {}, log: () => {},
+    home: h, sessionCtx: fake.ctx, quotes, alertDeadlineMs: 5_000, pictures,
+    schedule: { clock: new WallClock("2026-12-01T02:00:00Z"), calendar: fakeCalendar({ "2026-11-30": "closed" }), tickMs: 86_400_000 },
+    watchRow: { clock: watchClock, tickMs: 5_000, edgar: null, alive: () => false, calendars: { cn } },
+  });
+  const handle = await desk.watchRow;
+  assert.ok(handle !== undefined);
+  await watchClock.advance(0);
+  await until("the conversation's start", () => fake.listeners.size === 1);
+  desk.conversation?.setOutlet({ send: async () => ({ sent: ["telegram:1"] }) });
+  price = 1390;
+  await watchClock.advance(10_000);
+  await until("the annotation's own agent", () => fake.agents.length === 2);
+  const annotation = fake.agents[1];
+  const emit = (type: string, data: Record<string, unknown>): void => {
+    for (const listener of fake.listeners) (listener as (session: { id: string }, event: EventLike) => void)({ id: annotation.id }, { type, seq: 0, data });
+  };
+  const reply = "600519 盘中 -1.4% · 跌破观察位\n媒体报道\n· 一个事实\n来源：\n- 证券时报 11-30 21:05 ET · 茅台公告 · https://www.example.com/maotai";
+  emit("turn/start", { turn: 1 });
+  emit("user/message", { turn: 1, source: { kind: "alert", alert: "a-000000000001", symbol: "600519" } });
+  emit("assistant/message", {
+    turn: 1, step: 1, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 2 },
+    message: { id: "a-sources", role: "assistant", content: [{ type: "text", text: reply }], source: { kind: "model", provider: "stub", model: "echo" } },
+  });
+  emit("step/end", { turn: 1, step: 1 });
+  emit("turn/end", { turn: 1, reason: { kind: "completed" } });
+  await until("the annotated line in alerts.jsonl", () => readFileSync(join(deskDir(h), "alerts.jsonl"), "utf8").includes('"kind":"annotated"'));
+  const lines = readFileSync(join(deskDir(h), "alerts.jsonl"), "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as { kind: string; sources?: unknown });
+  const annotated = lines.find((l) => l.kind === "annotated");
+  assert.deepEqual(annotated?.sources, [{ outlet: "证券时报", time: "11-30 21:05 ET", title: "茅台公告", url: "https://www.example.com/maotai" }]);
+  assert.deepEqual(queued, [["https://www.example.com/maotai"]], "the picture store saw the link");
+  await desk.dispose(0);
 });
 
 test("a delivered alert reaches the bound conversation's note with its source; unbound, nothing is noted", async () => {

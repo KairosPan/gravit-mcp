@@ -49,7 +49,7 @@ import type { GenerateOptions, StreamChunk } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { bootFace, type BootedFace } from "../src/boot.ts";
 import { noteMessage, type DeskLine } from "../src/conversation.ts";
-import { installDesk, readEvents, readRecords, type DeskEvent, type DeskHandle } from "../src/desk.ts";
+import { deskDir, installDesk, readEvents, readRecords, type DeskEvent, type DeskHandle } from "../src/desk.ts";
 import type { DeskConversationCtxLike } from "../src/desk-conversation.ts";
 import type { DeskNews } from "../src/desk-news.ts";
 import { DESK_ALLOW } from "../src/desk-preset.ts";
@@ -95,7 +95,7 @@ const NAME = "Morning movers";
 const INSTRUCTION = "Read the pre-market movers among the book's names and report any idea worth a look.";
 /** The stub's answer: a headline, a blank line, the report. */
 const HEADLINE = "1 idea: long AMD";
-const BODY = "AMD +3.1% pre-market on the MI400 order (Reuters, 09:12 ET).\nNVDA flat (market row, 09:29 ET).";
+const BODY = "AMD +3.1% pre-market on the MI400 order (Reuters, 09:12 ET).\nNVDA flat (market row, 09:29 ET).\n来源：\n- Reuters 11-16 09:12 ET · AMD wins an MI400 order · https://www.example.com/amd-mi400";
 const ANSWER = `${HEADLINE}\n\n${BODY}`;
 
 /** The market row's two reads in the desk's mask: present in the tree only when this boot mounts that row. */
@@ -269,6 +269,16 @@ test("routines smoke: a routine confirmed in the store runs at its slot on a rea
     assert.deepEqual([finished.outcome, finished.headline, finished.reported, finished.error], ["ended", HEADLINE, true, undefined],
       `finished: ended, the headline, reported; saw ${JSON.stringify(finished)}`);
     assert.deepEqual([report.routine, report.name, report.headline, report.body], [routine.id, NAME, HEADLINE, BODY], "report: the headline and the body");
+    assert.deepEqual(report.sources, [{ outlet: "Reuters", time: "11-16 09:12 ET", title: "AMD wins an MI400 order", url: "https://www.example.com/amd-mi400" }],
+      "report: the sources, parsed from the body's 来源 block");
+    /* the wiring end to end, and the guard: the link was queued, and a test process reads no page */
+    const picturesFile = join(deskDir(HOME), "pictures.jsonl");
+    await waitFor("the link's line in pictures.jsonl", () => {
+      try { return readFileSync(picturesFile, "utf8").includes("amd-mi400"); } catch { return false; }
+    });
+    const picture = JSON.parse(readFileSync(picturesFile, "utf8").split("\n").filter((l) => l !== "")[0]) as Record<string, unknown>;
+    assert.deepEqual([picture.url, picture.ok, picture.reason], ["https://www.example.com/amd-mi400", false, "no page is read in a test process"],
+      `pictures.jsonl: the link, refused by the guard; saw ${JSON.stringify(picture)}`);
 
     /* the session: one fresh desk agent in the journal, its first request the routine's wake */
     const runId = finished.sessionId;

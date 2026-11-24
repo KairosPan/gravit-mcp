@@ -3627,9 +3627,23 @@ plan 1). What the desk sent the phone is still a line in the conversation, and a
 draws its own orders' scheduled lines. Markets has no Desk tab since that plan; a Markets row with a
 level still shows its nearest level and distance, and its page the plan. The desk's sessions are in
 History.
-The desk routes, `GET /data/desk/status`, `GET /data/desk/news` and `POST /data/desk/pause`, keep
+**The links' pictures.** Each link of an `annotated` or routine `report` record (their `sources`, "The ledgers")
+is read once, in the background, one at a time: `src/link-preview.ts` fetches the page (https only, to a public
+address checked before connecting and again at each redirect, at most three; no cookies; 1 MB of page in 10 s) and
+takes its `og:image`, else `twitter:image`, with `og:title` and `og:site_name`; `src/desk-pictures.ts` keeps the
+picture (at most 5 MB, JPEG, PNG, WebP or GIF bytes, never SVG). The reader never reads a host the Market or the
+watch reads, and it refuses every read in a test process. `$DSH_HOME/face/desk/pictures.jsonl` holds a line per
+link read, its outcome included (`ok: false` with the reason when no picture was kept), and a link the ledger holds
+is never read again; the pictures are `pictures/<id>.<ext>`, the id the first 32 hex characters of the link's sha256,
+and over 200 MB the oldest go first, their ledger lines kept. `GET /data/desk/media/<id>` serves one: the id is
+32 lowercase hex characters (else `400`), an unknown one or one the cap removed `404`; the headers are
+`x-content-type-options: nosniff`, `content-security-policy: default-src 'none'; sandbox` and
+`cache-control: private, max-age=86400`. The store and its route are made whether the desk is on or off, right
+after the News route.
+
+The desk routes, `GET /data/desk/status`, `GET /data/desk/news`, `GET /data/desk/media/<id>` and `POST /data/desk/pause`, keep
 only the `/data` loopback fence and no cookie ("Data routes and caches"), so anything on this
-machine — a shell turn included — can read the status and the news and pause the desk: the safe
+machine — a shell turn included — can read the status, the news and the pictures and pause the desk: the safe
 direction (charter D19). The routines' six routes keep the same fence, so anything on this
 machine — a shell turn included (charter D10) — can also switch a routine, test it or delete it,
 and confirm or dismiss a card still pending. What bounds that: a routine has no shell, no Account
@@ -4295,7 +4309,8 @@ second face on another home reading the same account would watch too — start i
 delivery and latency, each batch and each annotation, with the lane's `annotated` record of each
 check (its reply cut at 2,000 characters, `cut: true` when it was longer, and the `sources` of gravit's own
 `来源` blocks parsed whole before the cut: outlet, time, title and link, at most twelve); `filings.jsonl` the filings' baseline and
-every filing seen; `events.jsonl` each mute, each file load and each page a desk turn opened. A
+every filing seen; `pictures.jsonl` and `pictures/` the links' pictures ("The links' pictures", under the desk's
+routes); `events.jsonl` each mute, each file load and each page a desk turn opened. A
 restart rebuilds the watch from the last five days of `alerts.jsonl`, so no gap fires twice, a
 long weekend does not forget Friday's after-hours alert, and the cooldowns and the hour's count
 hold (R75 has the edges); an alert a restart caught before it was sent goes late, `late: the face restarted …`, when

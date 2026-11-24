@@ -82,6 +82,8 @@ import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
 import { createAnnotator, type Annotator } from "./annotator.ts";
 import { createDeskConversation, type ClaimsOn, type DeskConversation, type DeskConversationCtxLike } from "./desk-conversation.ts";
 import { registerDeskNewsRoute } from "./desk-news.ts";
+import { createPictureStore, registerDeskMediaRoute, type PictureStore } from "./desk-pictures.ts";
+import { linksOf } from "./desk-sources.ts";
 import type { DeskClock, DeskSessionCtxLike, DeskSessionDeps, DeskSessionPersistenceLike, SessionEventsOn } from "./desk-session.ts";
 import { deskToolDefinitions, installDeskGuard, installDeskTools, type DeskFetch, type DeskGuardCtxLike } from "./desk-tools.ts";
 import { etDate, etDayStart, etTime } from "./et.ts";
@@ -1909,7 +1911,9 @@ async function readAlertsCached(home: string): Promise<{ records: (RailAlert | R
  *   reads the Market's whatever this says); the watch's posts wait on the annotation
  *   lane's `idle`, so passes that come while a turn runs fold into one post; `lessons`, the owner's lessons on a
  *   price alert the phone got (src/memory-alert.ts `createAlertLessons`), handed to the watch as it is - none, the
- *   watch asks nothing; `log`,
+ *   watch asks nothing; `pictures`, the links' picture store (src/desk-pictures.ts) - made over `home` when absent,
+ *   the desk on or off, and fed the links of every `annotated` and routine `report` record (a test passes a stand-in);
+ *   its media route is mounted right after the News route; `log`,
  *   where every line of the desk's goes - the guard's, its line at install naming what the secret
  *   check covers included, the tools', the ledger's, the conversation's, the bridge's and the clock's -
  *   stderr when absent, as main.ts leaves it; tests pass their own, or one that drops the line.
@@ -1945,6 +1949,7 @@ export function installDesk(
       alive?: (pid: number) => boolean;
     };
     lessons?: (hit: AlertHit) => Promise<AlertLessonsAnswer | undefined>;
+    pictures?: PictureStore;
     log?: (line: string) => void;
   },
 ): DeskHandle {
@@ -1952,6 +1957,8 @@ export function installDesk(
   const now = deps.now ?? Date.now;
   const version = deps.version ?? DSH_PIN;
   const log = deps.log ?? ((line: string): void => { console.error(line); });
+  /* the links' pictures (src/desk-pictures.ts), the desk on or off: making the store reads nothing, and its reader loads on its first read */
+  const pictures = deps.pictures ?? createPictureStore(home, { log });
   const bootedAt = now();
   /* The bridge once it runs; until then, and in a face that runs none, the status says only whether its
    * two names are set. */
@@ -1971,6 +1978,8 @@ export function installDesk(
   registerDeskRoutes(webServer, status);
   /* the Desk screen's News (src/desk-news.ts), the desk on or off: with it off there is no watch, and the ledgers still read */
   registerDeskNewsRoute(webServer, { home, now, watch: status.watch });
+  /* a stored picture by id, behind the browser fence, the desk on or off */
+  registerDeskMediaRoute(webServer, { store: pictures });
   /* The routines' clock row once it runs; until then, and in a face that runs none (the desk off), the page's read is
    * the store's alone and a test is `paused` (src/routine-routes.ts). The acts are the store's, the desk on or off. */
   let routineClock: RoutineClock | undefined;
@@ -2044,7 +2053,7 @@ export function installDesk(
       note,
       budget: () => readBudget(home, now(), schedule?.dailyTokens()),
       deadlineMs: deps.alertDeadlineMs ?? ALERT_DEADLINE_MS,
-      onAnnotated: (r) => { watch?.noteAnnotated(r); },
+      onAnnotated: (r) => { watch?.noteAnnotated(r); pictures.enqueue(linksOf(r.sources)); },
       readThrough,
       clock,
       log,
@@ -2206,6 +2215,7 @@ export function installDesk(
         on: wiring.on,
         note,
         ...(watching === undefined ? {} : { state: async () => watch?.stateText() }),
+        onReport: (r) => { pictures.enqueue(linksOf(r.sources)); },
         log,
       });
       return routineClock;
