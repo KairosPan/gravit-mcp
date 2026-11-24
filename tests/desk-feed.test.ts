@@ -224,6 +224,37 @@ test("a pass with several alerts: a row each, its ticker's line as cause, the sh
   assert.ok(!("cause" in byId(one, "pa").alerts[0]!));
 });
 
+test("an alert its pass's annotation does not name stays its own card, before and after the reply; an older record with no annotation line joins its pass", () => {
+  const t = "2026-11-13T15:00:00.000Z";
+  const tick = [
+    alert("NVDA", t, { id: "u-1", pass: "p" }),
+    alert("AMD", t, { id: "u-2", pass: "p", decision: "suppressed", suppressed: "cap" }),
+    delivered("u-1", { sent: ["imessage:u"] }),
+    annotation("p", ["u-1"], "2026-11-13T15:00:10.000Z"),
+  ];
+  const now = Date.parse("2026-11-13T15:05:00.000Z");
+  const shape = (items: FeedItem[]) => alerts(items).map((i) => [i.id, i.pending, i.alerts.map((r) => r.id)]);
+  assert.deepEqual(shape(buildFeed({ records: tick, fetches: [], now })), [["p", true, ["u-1"]], ["u-2", false, ["u-2"]]]);
+  const answered = buildFeed({ records: [...tick, annotated("p", "2026-11-13T15:02:00.000Z", NVDA_REPLY)], fetches: [], now });
+  assert.deepEqual(shape(answered), [["p", false, ["u-1"]], ["u-2", false, ["u-2"]]]);
+  assert.ok(!("cause" in byId(answered, "p").alerts[0]!));
+
+  /* with an earlier AMD card that day, the held AMD folds into it, before and after the reply */
+  const earlierAmd = alert("AMD", "2026-11-13T14:00:00.000Z", { id: "u-0", decision: "suppressed", suppressed: "cooldown" });
+  for (const more of [[], [annotated("p", "2026-11-13T15:02:00.000Z", NVDA_REPLY)]]) {
+    const items = buildFeed({ records: [earlierAmd, ...tick, ...more], fetches: [], now });
+    assert.deepEqual(alerts(items).map((i) => [i.id, i.alerts.map((r) => r.id), i.folded?.count]), [["p", ["u-1"], undefined], ["u-0", ["u-0"], 1]]);
+  }
+
+  /* an older record: an annotated line and an alert of its pass, no annotation line at all */
+  const older = buildFeed({
+    records: [alert("NVDA", t, { id: "o-1", pass: "po" }), delivered("o-1", { sent: [7] }), annotated("po", "2026-11-13T15:02:00.000Z", NVDA_REPLY)],
+    fetches: [], now: FRIDAY,
+  });
+  assert.deepEqual(shape(older), [["po", false, ["o-1"]]]);
+  assert.ok(byId(older, "po").reason !== undefined);
+});
+
 test("a row follows its alert: session, price, move, threshold, delivery, held word and network", () => {
   const t = "2026-11-13T15:00:00.000Z";
   const records = [

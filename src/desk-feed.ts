@@ -271,8 +271,9 @@ type Card = {
  *
  * Joins: the last `delivered` line per id and the last `annotated` line per pass win; an alert's annotation is the last
  * `annotation` line whose `alerts` names it (a folded post names several), and its pass that annotation's `pass`, else
- * its own when an `annotated` line has it (older records), else none - an empty pass is never a key. A pass with an
- * `annotated` line is answered; one with none is pending while its last annotation was not refused and its first
+ * its own when an `annotated` line has it and no `annotation` line has that pass (older records), else none - an
+ * empty pass is never a key, and an alert of a tick its pass's annotation does not name is no part of that pass. A
+ * pass with an `annotated` line is answered; one with none is pending while its last annotation was not refused and its first
  * alert is younger than {@link PENDING_MAX_MS}, else unanswered. An alert with no pass is pending under its own pass
  * while it waits for its post (sent, to be annotated, a US move or gap or a plan to check, not undelivered nor
  * replayed, its pass young), else lone.
@@ -317,7 +318,8 @@ export function buildFeed(input: {
   for (const a of alerts) {
     const ann = annotationOfAlert.get(a.id);
     if (ann !== undefined && ann.pass !== "") passOf.set(a, ann.pass);
-    else if (a.pass !== "" && annotated.has(a.pass)) passOf.set(a, a.pass);
+    /* an older record's pass has no annotation line at all; once a pass has one, only the alerts it names are its */
+    else if (a.pass !== "" && annotated.has(a.pass) && !annotationOfPass.has(a.pass)) passOf.set(a, a.pass);
   }
   const firstOf = (key: (a: AlertLine) => string | undefined): Map<string, number> => {
     const first = new Map<string, number>();
