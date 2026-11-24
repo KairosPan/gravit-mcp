@@ -79,7 +79,7 @@ test("isPublicAddress", () => {
   }
   for (const ip of ["127.0.0.1", "10.1.2.3", "100.64.0.1", "169.254.169.254", "172.16.0.0", "192.168.1.1", "0.0.0.0",
     "255.255.255.255", "224.0.0.1", "192.0.2.1", "::", "::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "64:ff9b::a00:1",
-    "2002:c0a8:101::1", "fd12::1", "fe80::1%en0", "ff02::1", "2001:db8::1", "not an ip"]) {
+    "2002:c0a8:101::1", "fd12::1", "fe80::1%en0", "ff02::1", "2001:db8::1", "not an ip", "::ffff:0:7f00:1", "64:ff9b:1::a00:1"]) {
     assert.equal(isPublicAddress(ip), false, ip);
   }
 });
@@ -335,6 +335,21 @@ test("meta tags as sites write them", () => {
   assert.deepEqual(metaOf('<meta property="og:image" content="a>b.png">'), { image: "a>b.png" });
 });
 
+test("a hostile page costs its length: metaOf is linear", () => {
+  const size = PAGE_MAX_BYTES;
+  const shapes: Record<string, string> = { "unclosed quotes": '<meta "', "no closing >": "<meta a=b ", "an unclosed value": "<meta a='x " };
+  for (const [name, unit] of Object.entries(shapes)) {
+    const hostile = unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
+    const started = performance.now();
+    metaOf(hostile);
+    const ms = performance.now() - started;
+    assert.ok(ms < 1_000, `${name}: ${ms.toFixed(0)} ms for 1 MB`);
+  }
+  // after many unclosed tags that do close, a real one is still found
+  const many = '<meta a=b c="d>"'.repeat(20_000) + ">" + og("late.png");
+  assert.deepEqual(metaOf(many), { image: "late.png" });
+});
+
 test("the picture's link, resolved against the page's final URL", async () => {
   const cases: [string, string][] = [
     ["/img/a.png", "https://b.example.com/img/a.png"],
@@ -436,4 +451,16 @@ test("no page is read in a test process", async () => {
   assert.deepEqual(await readPreview("https://www.example.com/a", { request: async () => { asked++; throw new Error("unasked"); } }), { ok: false, reason });
   assert.equal(asked, 0);
   assert.deepEqual(await readPreview("https://www.example.com/a", { lookup: async () => [{ address: PUBLIC, family: 4 }] }), { ok: false, reason });
+});
+
+test("readPreview never rejects", async () => {
+  const bare = Object.create(null);
+  const n = net(dnsAll, {});
+  const deps: PreviewDeps = { ...n.deps, request: () => Promise.reject(bare) };
+  assert.deepEqual(await readPreview("https://www.example.com/a", deps), { ok: false, reason: "the read failed: an unknown error" });
+  const throwing = { get code(): string { throw new Error("getter"); } };
+  assert.deepEqual(await readPreview("https://www.example.com/a", { ...n.deps, request: () => Promise.reject(throwing) }), { ok: false, reason: "the read failed: an unknown error" });
+  assert.deepEqual(await readPreview("https://www.example.com/a", { ...n.deps, lookup: () => Promise.reject(bare) }), { ok: false, reason: "no address for www.example.com" });
+  assert.deepEqual(await readPreview("https://www.example.com/a", null as unknown as PreviewDeps), { ok: false, reason: "no page is read in a test process" });
+  assert.deepEqual(await readPreview(undefined as unknown as string, n.deps), { ok: false, reason: "not a link" });
 });

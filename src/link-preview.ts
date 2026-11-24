@@ -62,7 +62,7 @@ const V4_RANGES: [string, number][] = [
   ["224.0.0.0", 4], ["240.0.0.0", 4],
 ];
 const V6_RANGES: [string, number][] = [
-  ["::", 128], ["::1", 128], ["100::", 64], ["2001::", 32], ["2001:db8::", 32], ["fc00::", 7], ["fe80::", 10], ["fec0::", 10],
+  ["::", 128], ["::1", 128], ["::ffff:0:0:0", 96], ["64:ff9b:1::", 48], ["100::", 64], ["2001::", 32], ["2001:db8::", 32], ["fc00::", 7], ["fe80::", 10], ["fec0::", 10],
   ["ff00::", 8],
 ];
 const NON_PUBLIC = new BlockList();
@@ -263,11 +263,18 @@ async function readBody(body: AsyncIterable<Uint8Array>, max: number, b: Bound, 
   return out;
 }
 
+/** A failure's reason; it never throws, whatever was thrown (a prototype-less object, a throwing getter). */
 function failure(err: unknown): string {
-  if (err instanceof Refusal || err instanceof TimedOut) return err.message;
-  const e = err as { code?: unknown; message?: unknown } | undefined;
-  const why = typeof e?.code === "string" && e.code ? e.code : typeof e?.message === "string" && e.message ? e.message : String(err);
-  return `the read failed: ${why}`;
+  try {
+    if (err instanceof Refusal || err instanceof TimedOut) return err.message;
+    const e = (typeof err === "object" && err !== null ? err : {}) as { code?: unknown; message?: unknown };
+    const code = e.code, message = e.message;
+    if (typeof code === "string" && code) return `the read failed: ${code}`;
+    if (typeof message === "string" && message) return `the read failed: ${message}`;
+    return `the read failed: ${typeof err === "object" ? "an unknown error" : String(err)}`;
+  } catch {
+    return "the read failed: an unknown error";
+  }
 }
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: String.fromCharCode(160) };
@@ -281,17 +288,50 @@ function decodeEntities(text: string): string {
   });
 }
 
-const META_TAG = /<meta\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
-const ATTRIBUTE = /([^\s"'=<>\/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+const META_OPEN = /<meta(?=[\s\/>])/gi;
+const isSpace = (c: string) => c === " " || c === "\t" || c === "\n" || c === "\r" || c === "\f";
 
-/** A tag's attributes, names lower-cased, the first of a name kept. */
-function attributesOf(inner: string): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const m of inner.matchAll(ATTRIBUTE)) {
-    const name = m[1].toLowerCase();
-    if (!out.has(name)) out.set(name, m[2] ?? m[3] ?? m[4] ?? "");
+/** Every complete meta tag's attributes (names lower-cased, the first of a name kept), in one forward pass: no
+ * character is scanned twice, so a hostile page costs its length and no more. A quoted value runs to its closing
+ * quote, `>` included; one never closed swallows the rest of the page, as a browser reads it; a tag never closed is
+ * dropped. */
+function* metaTags(html: string): Generator<Map<string, string>> {
+  const open = new RegExp(META_OPEN.source, META_OPEN.flags);
+  const end = html.length;
+  for (;;) {
+    const m = open.exec(html);
+    if (!m) return;
+    let p = m.index + 5;
+    const attributes = new Map<string, string>();
+    for (;;) {
+      while (p < end && (isSpace(html[p]) || html[p] === "/")) p++;
+      if (p >= end) return;
+      if (html[p] === ">") { p++; break; }
+      const nameAt = p;
+      while (p < end && !isSpace(html[p]) && html[p] !== "/" && html[p] !== ">" && (html[p] !== "=" || p === nameAt)) p++;
+      const name = html.slice(nameAt, p).toLowerCase();
+      let q = p;
+      while (q < end && isSpace(html[q])) q++;
+      let value = "";
+      if (html[q] === "=") {
+        p = q + 1;
+        while (p < end && isSpace(html[p])) p++;
+        if (html[p] === '"' || html[p] === "'") {
+          const close = html.indexOf(html[p], p + 1);
+          if (close < 0) return;
+          value = html.slice(p + 1, close);
+          p = close + 1;
+        } else {
+          const valueAt = p;
+          while (p < end && !isSpace(html[p]) && html[p] !== ">") p++;
+          value = html.slice(valueAt, p);
+        }
+      }
+      if (!attributes.has(name)) attributes.set(name, value);
+    }
+    open.lastIndex = p;
+    yield attributes;
   }
-  return out;
 }
 
 function oneLine(text: string | undefined): string | undefined {
@@ -305,8 +345,7 @@ function oneLine(text: string | undefined): string | undefined {
 /** A page's picture, title and site name, as its meta tags give them. */
 export function metaOf(html: string): { image?: string; title?: string; site?: string } {
   const values = new Map<string, string>();
-  for (const m of html.matchAll(META_TAG)) {
-    const attributes = attributesOf(m[1]);
+  for (const attributes of metaTags(html)) {
     const key = (attributes.get("property") || attributes.get("name"))?.toLowerCase();
     const content = attributes.get("content");
     if (!key || content === undefined || values.has(key)) continue;
@@ -340,8 +379,7 @@ function decodePage(bytes: Uint8Array, contentType: string | undefined): string 
   let label = charsetIn(contentType);
   if (!label) {
     const head = new TextDecoder("latin1").decode(bytes.subarray(0, 4096));
-    for (const m of head.matchAll(META_TAG)) {
-      const attributes = attributesOf(m[1]);
+    for (const attributes of metaTags(head)) {
       const named = attributes.get("charset")
         ?? (attributes.get("http-equiv")?.toLowerCase() === "content-type" ? charsetIn(attributes.get("content")) : undefined);
       if (named) { label = named.trim(); break; }
@@ -373,8 +411,16 @@ async function readPicture(link: URL, deps: Required<Pick<PreviewDeps, "lookup" 
   }
 }
 
-/** One link's page and its picture, behind the guard; never rejects. */
-export async function readPreview(url: string, deps: PreviewDeps = {}): Promise<PreviewResult> {
+/** One link's page and its picture, behind the guard; never rejects (null deps are none). */
+export async function readPreview(url: string, deps?: PreviewDeps): Promise<PreviewResult> {
+  try {
+    return await readGuarded(url, deps ?? {});
+  } catch (err) {
+    return { ok: false, reason: failure(err) };
+  }
+}
+
+async function readGuarded(url: string, deps: PreviewDeps): Promise<PreviewResult> {
   const net = { lookup: deps.lookup ?? defaultLookup, request: deps.request ?? defaultRequest };
   const timeoutMs = deps.timeoutMs ?? READ_TIMEOUT_MS;
   let start: URL;
