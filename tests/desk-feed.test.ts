@@ -2,7 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ANNOTATED_TEXT_MAX, NO_CHECK } from "../src/annotator.ts";
-import { buildFeed, type FeedAlertItem, type FeedAlertRow, type FeedItem, type PictureLookup } from "../src/desk-feed.ts";
+import { splitSources } from "../src/desk-sources.ts";
+import { buildFeed, type DirectionLine, type FeedAlertItem, type FeedReportItem, type FeedAlertRow, type FeedItem, type PictureLookup } from "../src/desk-feed.ts";
 
 /** 15:00 New York on Friday 2026-11-13. */
 const FRIDAY = Date.parse("2026-11-13T20:00:00.000Z");
@@ -380,4 +381,119 @@ test("lines the guards refuse are skipped", () => {
   const items = buildFeed({ records: [null, "null", { ...alert("NVDA", "2026-11-13T15:01:00.000Z"), symbol: 7 }, '{"t":"2026-11', good], fetches: [], now: FRIDAY });
   assert.equal(items.length, 1);
   assert.equal(byId(items, "g-1").alerts.length, 1);
+});
+
+/* ---------- plan 2, task 3: report cards and the read-through ---------- */
+
+const report = (routine: string, t: string, headline: string, more: Record<string, unknown> = {}): Record<string, unknown> =>
+  ({ t, kind: "report", key: `${routine}:${t}`, routine, name: routine === "r-a" ? "Movers" : "Other", headline, body: `body of ${headline}`, ...more });
+const reports = (items: FeedItem[]): FeedReportItem[] => items.filter((i): i is FeedReportItem => i.kind === "report");
+
+test("a report card per routine per New York day: t the first run, updatedAt the last, the latest's headline and name, earlier runs newest first", () => {
+  const items = buildFeed({
+    records: [], fetches: [], now: FRIDAY,
+    reports: [
+      report("r-a", "2026-11-12T14:00:00.000Z", "thu"),
+      report("r-a", "2026-11-13T14:00:00.000Z", "fri-1"),
+      report("r-a", "2026-11-13T17:00:00.000Z", "fri-2"),
+      report("r-a", "2026-11-13T20:30:00.000Z", "fri-3"),
+      report("r-a", "2026-11-14T02:00:00.000Z", "fri-4", { name: "Movers (renamed)" }),
+      report("r-b", "2026-11-13T15:00:00.000Z", "b-fri"),
+      report("r-a", "not a time", "skipped"),
+    ],
+  });
+  assert.deepEqual(items.map((i) => i.id), ["report:r-b:2026-11-13", "report:r-a:2026-11-13", "report:r-a:2026-11-12"]);
+  const fri = reports(items).find((i) => i.id === "report:r-a:2026-11-13")!;
+  assert.equal(fri.t, "2026-11-13T14:00:00.000Z");
+  assert.equal(fri.updatedAt, "2026-11-14T02:00:00.000Z");
+  assert.deepEqual(fri.routine, { id: "r-a", name: "Movers (renamed)" });
+  assert.equal(fri.headline, "fri-4");
+  assert.deepEqual(fri.earlier.map((e) => e.t), ["2026-11-13T20:30:00.000Z", "2026-11-13T17:00:00.000Z", "2026-11-13T14:00:00.000Z"]);
+  assert.deepEqual(fri.earlier.map((e) => e.headline), ["fri-3", "fri-2", "fri-1"]);
+});
+
+test("a report's sources: the record's, else its body's 来源 block, which leaves the body", () => {
+  const body = "**bold** text\n来源：Reuters 10:22 ET · CNBC 10:20 ET";
+  const items = buildFeed({
+    records: [], fetches: [], now: FRIDAY,
+    reports: [
+      report("r-a", "2026-11-13T14:00:00.000Z", "new", { body, sources: [{ outlet: "Reuters", time: "10:22 ET", title: "T", url: "https://www.reuters.com/x" }] }),
+      report("r-b", "2026-11-13T14:00:00.000Z", "old", { body }),
+    ],
+  });
+  const a = reports(items).find((i) => i.routine.id === "r-a")!;
+  assert.deepEqual(a.sources, [{ outlet: "Reuters", time: "10:22 ET", title: "T", url: "https://www.reuters.com/x", host: "reuters.com" }]);
+  assert.ok(!a.body.includes("来源"));
+  assert.ok(a.body.includes("**bold**"));
+  const b = reports(items).find((i) => i.routine.id === "r-b")!;
+  assert.deepEqual(b.sources, splitSources(body).sources.map((s) => ({ outlet: s.outlet, ...(s.time === undefined ? {} : { time: s.time }) })));
+  assert.ok(b.sources.length > 0);
+  assert.ok(!b.body.includes("来源"));
+  assert.ok(b.body.includes("**bold**"));
+});
+
+test("alerts and reports in one stream, newest first by t, ties by id", () => {
+  const items = buildFeed({
+    records: [alert("NVDA", "2026-11-13T15:00:00.000Z", { id: "n1", pass: "" })], fetches: [], now: FRIDAY,
+    reports: [report("r-a", "2026-11-13T15:00:00.000Z", "x"), report("r-b", "2026-11-13T16:00:00.000Z", "y")],
+  });
+  assert.deepEqual(items.map((i) => i.id), ["report:r-b:2026-11-13", "n1", "report:r-a:2026-11-13"]);
+});
+
+const INTC_TEXT = [
+  "INTC 盘中 -5.0% · 英伟达13F减持25%英特尔持股＋新一轮股东集体诉讼",
+  "媒体报道",
+  "· 英伟达13F：英特尔持股由2.148亿股降到1.611亿股，减约25% — Barron's 2026-11-17",
+  "来源：Barron's 2026-11-17 · 格隆汇 2026-11-17 10:04 ET",
+  "",
+  "读数：INTC 报 52.695 美元，较前收 55.47 跌 5.00%。",
+  "",
+  "推演：没有方向 —— PC需求下滑与元件紧缺属行业共同叙事，是板块传染而非份额转移，故不指认对手",
+].join("\n");
+const NO_DIR = "PC需求下滑与元件紧缺属行业共同叙事，是板块传染而非份额转移，故不指认对手";
+const LOGIC = "PC需求与渠道库存的披露争议直指英特尔自身经营，但基板与内存紧缺是行业共同约束";
+const dirLine = (id: string, more: Partial<DirectionLine> = {}): DirectionLine =>
+  ({ kind: "direction", id, logic: LOGIC, peers: [], noDirection: NO_DIR, ...more });
+const intcRecords = (text: string, directions: unknown): Record<string, unknown>[] => [
+  alert("INTC", "2026-11-17T15:00:00.000Z", { id: "i-1", pass: "pi" }),
+  delivered("i-1", { sent: ["imessage:m"] }),
+  annotation("pi", ["i-1"], "2026-11-17T15:00:10.000Z"),
+  annotated("pi", "2026-11-17T15:03:00.000Z", text, { directions }),
+];
+
+test("the read-through comes from directions.jsonl: no direction, or the peers with their reasons", () => {
+  const none = buildFeed({ records: intcRecords(INTC_TEXT, ["rt-20261117-b94b8474"]), fetches: [], now: FRIDAY, directions: new Map([["rt-20261117-b94b8474", dirLine("rt-20261117-b94b8474")]]) });
+  const item = byId(none, "pi");
+  assert.deepEqual(item.direction, { peers: [], verdict: NO_DIR, logic: LOGIC });
+  assert.ok(!item.reason!.text.includes("推演："));
+
+  const peers = dirLine("rt-20261117-aaaaaaaa", { noDirection: null, peers: [
+    { symbol: "AMD", reason: "数据中心 GPU 的直接替代" }, { symbol: "AVGO", reason: "云厂商自研芯片的设计伙伴" },
+  ] });
+  const some = buildFeed({ records: intcRecords(INTC_TEXT, ["rt-20261117-aaaaaaaa"]), fetches: [], now: FRIDAY, directions: new Map([[peers.id, peers]]) });
+  assert.deepEqual(byId(some, "pi").direction!.peers, ["AMD", "AVGO"]);
+  assert.equal(byId(some, "pi").direction!.verdict, "AMD（数据中心 GPU 的直接替代）；AVGO（云厂商自研芯片的设计伙伴）");
+});
+
+test("a reply cut before its read-through still carries its direction", () => {
+  const long = "INTC 盘中 -5.0% · 标题\n" + "字".repeat(2000);
+  const d = dirLine("rt-20261117-b94b8474");
+  const items = buildFeed({ records: intcRecords(long, ["rt-20261117-b94b8474"]), fetches: [], now: FRIDAY, directions: new Map([[d.id, d]]) });
+  const item = byId(items, "pi");
+  assert.ok(item.direction !== undefined);
+  assert.equal(item.reason!.cut, true);
+});
+
+test("a direction the record lacks: no chip, and the block stays in the text", () => {
+  const items = buildFeed({ records: intcRecords(INTC_TEXT, ["rt-20990101-00000000"]), fetches: [], now: FRIDAY, directions: new Map() });
+  const item = byId(items, "pi");
+  assert.ok(!("direction" in item));
+  assert.ok(item.reason!.text.includes("推演：没有方向"));
+});
+
+test("several directions: the first the record holds", () => {
+  const a = dirLine("rt-a", { logic: "A" });
+  const b = dirLine("rt-b", { logic: "B" });
+  const items = buildFeed({ records: intcRecords(INTC_TEXT, ["rt-missing", "rt-b", "rt-a"]), fetches: [], now: FRIDAY, directions: new Map([["rt-a", a], ["rt-b", b]]) });
+  assert.equal(byId(items, "pi").direction!.logic, "B");
 });

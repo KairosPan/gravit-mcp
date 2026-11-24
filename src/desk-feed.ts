@@ -18,7 +18,7 @@ import { ANNOTATED_TEXT_MAX, NO_CHECK } from "./annotator.ts";
 import { ALERTS_FILE, deskDir, EVENTS_FILE, readEvents, readRecords } from "./desk.ts";
 import type { PictureStore } from "./desk-pictures.ts";
 import { causeOf, readReply } from "./desk-reply.ts";
-import { SOURCES_MAX, type SourceRef } from "./desk-sources.ts";
+import { SOURCES_MAX, splitSources, type SourceRef } from "./desk-sources.ts";
 import { etDate } from "./et.ts";
 import { ROUTINES_LEDGER } from "./routines.ts";
 
@@ -112,6 +112,17 @@ export type ReportLine = { t: string; kind: "report"; key: string; routine: stri
 export function isReportLine(x: unknown): x is ReportLine {
   return isObject(x) && x.kind === "report" && isText(x.t) && isText(x.key) && isText(x.routine) && isText(x.name)
     && isText(x.headline) && isText(x.body);
+}
+
+/** A `direction` line of `directions.jsonl` (the read-through's record, plugins/readthrough/lib/record.mjs
+ * `DirectionEntry`), by the fields read of it; `noDirection` absent is read as null. */
+export type DirectionLine = { kind: "direction"; id: string; logic: string; peers: { symbol: string; reason: string }[]; noDirection: string | null };
+
+/** Whether `x` is a {@link DirectionLine}; a `sent` line and any other are not. */
+export function isDirectionLine(x: unknown): x is DirectionLine {
+  return isObject(x) && x.kind === "direction" && isText(x.id) && isText(x.logic) && Array.isArray(x.peers)
+    && x.peers.every((p) => isObject(p) && isText(p.symbol) && isText(p.reason))
+    && (x.noDirection === undefined || x.noDirection === null || isText(x.noDirection));
 }
 
 /* ---------- the cached reads ---------- */
@@ -287,6 +298,7 @@ type Card = {
  */
 export function buildFeed(input: {
   records: readonly unknown[]; fetches: readonly { sessionId: string; pages?: number }[]; pictures?: PictureLookup; now: number;
+  reports?: readonly unknown[]; directions?: ReadonlyMap<string, DirectionLine>;
 }): FeedItem[] {
   const { now, pictures } = input;
   const alerts: AlertLine[] = [];
@@ -422,8 +434,22 @@ export function buildFeed(input: {
     if (!list.includes(a.symbol)) list.push(a.symbol);
     symbolsOfPass.set(pass, list);
   }
-  const reasonOf = (pass: string, r: AnnotatedLine): FeedReason => {
-    const reply = readReply(r.text, symbolsOfPass.get(pass) ?? []);
+  /* the first of the annotated line's directions the record holds */
+  const directionOf = (r: AnnotatedLine): FeedDirection | undefined => {
+    if (!Array.isArray(r.directions)) return undefined;
+    for (const id of r.directions) {
+      const d = isText(id) ? input.directions?.get(id) : undefined;
+      if (d === undefined) continue;
+      return {
+        peers: d.peers.map((p) => p.symbol),
+        verdict: d.peers.length === 0 ? d.noDirection ?? "" : d.peers.map((p) => `${p.symbol}（${p.reason}）`).join("；"),
+        logic: d.logic,
+      };
+    }
+    return undefined;
+  };
+  const reasonOf = (pass: string, r: AnnotatedLine, dropReadThrough: boolean): FeedReason => {
+    const reply = readReply(r.text, symbolsOfPass.get(pass) ?? [], { dropReadThrough });
     const refs = recordSources(r.sources) ?? reply.sources;
     return {
       headline: reply.headline, basis: reply.basis, text: reply.text,
@@ -435,7 +461,7 @@ export function buildFeed(input: {
     };
   };
 
-  const items: FeedAlertItem[] = [];
+  const items: FeedItem[] = [];
   for (const card of cards.values()) {
     const answer = card.pass === undefined ? undefined : annotated.get(card.pass);
     const rows = answer !== undefined && card.rows.length >= 2
@@ -447,11 +473,40 @@ export function buildFeed(input: {
     const times = rows.map((r) => r.t);
     if (answer !== undefined) times.push(answer.t);
     if (card.folded !== undefined) times.push(card.folded.lastT);
+    const direction = answer === undefined ? undefined : directionOf(answer);
     items.push({
       kind: "alert", id: card.id, t: rows[0]!.t, updatedAt: latestOf(times), alerts: rows,
       pending: card.pending,
-      ...(answer === undefined ? {} : { reason: reasonOf(card.pass!, answer) }),
+      ...(answer === undefined ? {} : { reason: reasonOf(card.pass!, answer, direction !== undefined) }),
+      ...(direction === undefined ? {} : { direction }),
       ...(card.folded !== undefined && card.folded.count >= 1 ? { folded: card.folded } : {}),
+    });
+  }
+
+  /* report cards: a routine's runs of one New York day */
+  const days = new Map<string, { routine: string; day: string; runs: { r: ReportLine; ms: number }[] }>();
+  for (const r of input.reports ?? []) {
+    if (!isReportLine(r)) continue;
+    const ms = Date.parse(r.t);
+    if (!Number.isFinite(ms)) continue;
+    const day = etDate(new Date(ms));
+    const key = `${r.routine}\n${day}`;
+    const g = days.get(key) ?? { routine: r.routine, day, runs: [] };
+    g.runs.push({ r, ms });
+    days.set(key, g);
+  }
+  for (const g of days.values()) {
+    const runs = g.runs.map((x, i) => ({ ...x, i })).sort((x, y) => x.ms - y.ms || x.i - y.i);
+    const first = runs[0]!;
+    const last = runs[runs.length - 1]!;
+    const split = splitSources(last.r.body);
+    const refs = recordSources(last.r.sources) ?? split.sources;
+    items.push({
+      kind: "report", id: `report:${g.routine}:${g.day}`, t: first.r.t, updatedAt: last.r.t,
+      routine: { id: g.routine, name: last.r.name },
+      headline: last.r.headline, body: split.body,
+      sources: refs.slice(0, SOURCES_MAX).map((ref) => feedSourceOf(ref, pictures)),
+      earlier: runs.slice(0, -1).reverse().map((x) => ({ t: x.r.t, headline: x.r.headline })),
     });
   }
   const tMs = (t: string): number => {
