@@ -8,18 +8,18 @@
  *
  * Read-only, and cheap: `alerts.jsonl` and `routines.jsonl` are each parsed again, and the pages of `events.jsonl`
  * counted again, only when its size or mtime moved. Texts are passed through as
- * written - the server never escapes; the client draws them as text. A line this module's guards refuse - torn, half
+ * written - the server never escapes; the client draws them as text. A line the ledgers' guards refuse - torn, half
  * written, of another shape - is skipped, so a bad line never fails the route.
  *
- * src/desk.ts loads this module (its `installDesk` registers the route) and this module reads the ledgers through
- * src/desk.ts: neither uses the other at module top level, so the cycle is safe. The watch's modules are named for
- * their types alone (tests/desk-weight.test.ts), and a report line is read by this module's own guard, never
- * src/routine-run.ts's, which is heavy. */
-import { stat } from "node:fs/promises";
+ * src/desk.ts loads this module (its `installDesk` registers the route). The ledgers' guards and cached reads are
+ * src/desk-feed.ts's, which reads them through src/desk.ts at call time only, so News and the Feed share one parse and
+ * the cycle is safe. The watch's modules are named for their types alone (tests/desk-weight.test.ts), and a report
+ * line is read by src/desk-feed.ts's own guard, never src/routine-run.ts's, which is heavy. */
 import type { IncomingMessage } from "node:http";
-import { join } from "node:path";
-import { ALERTS_FILE, deskDir, EVENTS_FILE, readEvents, readRecords } from "./desk.ts";
-import { ROUTINES_LEDGER } from "./routines.ts";
+import {
+  deliveryOf, isAlertsLine, isReportLine, readAlertsLines, readPages, readReportLines,
+  type AlertLine, type AnnotatedLine, type DeliveredLine, type FeedHeld, type ReportLine,
+} from "./desk-feed.ts";
 import { startsWithSymbol } from "./desk-reply.ts";
 import { etDate } from "./et.ts";
 import { fencedGet, isTrustedDataRequest } from "./http.ts";
@@ -27,7 +27,7 @@ import type { RouteRegistrar } from "./static.ts";
 import type { RuleStatus, WatchStatus } from "./watch.ts";
 
 /** Why the gate held an alert back, as its `suppressed` says. */
-export type NewsHeld = "cooldown" | "cap" | "muted" | "off" | "window";
+export type NewsHeld = FeedHeld;
 
 /** The reason gravit wrote for an alert's pass: `headline` the reply's line for this row's symbol (else its first
  * line), `label` the short line under it or `null`, `text` the whole reply as written, `pages` the pages its session
@@ -81,64 +81,7 @@ export interface DeskNews {
   levels: number;
 }
 
-/* ---------- the records, as this module reads them ---------- */
-
-type Trigger = { type: NewsAlert["kind"]; rule?: string };
-type AlertLine = {
-  t: string; kind: "alert"; id: string; pass: string; market: string; symbol: string; label: string;
-  trigger: Trigger; quote?: { chgPct?: unknown } | null; decision: "send" | "suppressed"; suppressed?: string;
-};
-type DeliveredLine = { t: string; kind: "delivered"; id: string; delivery: { sent?: unknown; queued?: unknown; undelivered?: unknown } };
-type AnnotationLine = { t: string; kind: "annotation"; pass: string };
-type AnnotatedLine = { t: string; kind: "annotated"; pass: string; sessionId: string; outcome: string; text: string };
-type NewsRecord = AlertLine | DeliveredLine | AnnotationLine | AnnotatedLine;
-
-const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
-const isText = (x: unknown): x is string => typeof x === "string";
-const TRIGGERS: ReadonlySet<unknown> = new Set(["move", "gap", "level", "filing"]);
-const HELD: ReadonlySet<unknown> = new Set(["cooldown", "cap", "muted", "off", "window"]);
-
-/** Whether `x` is one of the four lines News reads, by the fields it reads of each; a `batch` line, and any other, is not. */
-function isNewsRecord(x: unknown): x is NewsRecord {
-  if (!isObject(x) || !isText(x.t)) return false;
-  switch (x.kind) {
-    case "alert":
-      return isText(x.id) && isText(x.pass) && isText(x.market) && isText(x.symbol) && x.symbol !== "" && isText(x.label)
-        && isObject(x.trigger) && TRIGGERS.has(x.trigger.type) && (x.trigger.rule === undefined || isText(x.trigger.rule))
-        && (x.quote === undefined || x.quote === null || isObject(x.quote))
-        && (x.decision === "send" || x.decision === "suppressed");
-    case "delivered":
-      return isText(x.id) && isObject(x.delivery);
-    case "annotation":
-      return isText(x.pass);
-    case "annotated":
-      return isText(x.pass) && isText(x.sessionId) && isText(x.outcome) && isText(x.text);
-    default:
-      return false;
-  }
-}
-
-/** A `report` line of `routines.jsonl`, by the fields News reads of it. */
-type ReportLine = { t: string; kind: "report"; key: string; routine: string; name: string; headline: string; body: string };
-
-/** Whether `x` is a {@link ReportLine}; a run's other lines and an act's are not. */
-function isReportLine(x: unknown): x is ReportLine {
-  return isObject(x) && x.kind === "report" && isText(x.t) && isText(x.key) && isText(x.routine) && isText(x.name)
-    && isText(x.headline) && isText(x.body);
-}
-
 /* ---------- the view ---------- */
-
-/** An alert's word for its delivery: held back by the gate, else what its `delivered` line says, else pending. */
-function deliveryOf(a: AlertLine, d: DeliveredLine | undefined): Pick<NewsAlert, "delivery" | "held"> {
-  if (a.decision === "suppressed") return { delivery: "held", ...(HELD.has(a.suppressed) ? { held: a.suppressed as NewsHeld } : {}) };
-  if (d === undefined) return { delivery: "pending" };
-  const { sent, queued, undelivered } = d.delivery;
-  if (Array.isArray(sent) && sent.length > 0) return { delivery: "sent" };
-  if (queued === true) return { delivery: "queued" };
-  if (isText(undelivered)) return { delivery: "undelivered" };
-  return { delivery: "pending" };
-}
 
 /** The reason a row of `symbol` carries from its pass's reply `r`: see {@link NewsReason}. A label is taken only under a
  * headline that starts with `symbol` itself, and never from a line that starts with another of `passSymbols`, the
@@ -210,7 +153,7 @@ export function buildNews(input: { records: unknown[]; fetches: { sessionId: str
   const delivered = new Map<string, DeliveredLine>();
   const annotated = new Map<string, AnnotatedLine>();
   for (const r of input.records) {
-    if (!isNewsRecord(r)) continue;
+    if (!isAlertsLine(r)) continue;
     if (r.kind === "alert") alerts.push(r);
     else if (r.kind === "delivered") delivered.set(r.id, r);
     else if (r.kind === "annotated") annotated.set(r.pass, r);
@@ -272,41 +215,6 @@ export function buildNews(input: { records: unknown[]; fetches: { sessionId: str
   };
 }
 
-/** The last parse of a desk ledger `file` per home, valid while its size and mtime hold. */
-type ParseCache<T> = Map<string, { key: string; records: T[] }>;
-async function readCached<T>(cache: ParseCache<T>, home: string, file: string, guard: (x: unknown) => x is T): Promise<T[]> {
-  let key = "absent";
-  try {
-    const st = await stat(join(deskDir(home), file));
-    key = `${st.size}:${st.mtimeMs}`;
-  } catch { /* absent or unreadable: readRecords decides */ }
-  const hit = cache.get(home);
-  if (hit !== undefined && hit.key === key) return hit.records;
-  const { records } = await readRecords(home, file, guard);
-  cache.set(home, { key, records });
-  return records;
-}
-const newsCache: ParseCache<NewsRecord> = new Map();
-const reportCache: ParseCache<ReportLine> = new Map();
-
-/** The pages each session opened - one entry a session, its `desk-fetch` events counted - per home, valid while the
- * size and mtime of `events.jsonl` hold: the events themselves are never kept. */
-const pagesCache = new Map<string, { key: string; pages: { sessionId: string; pages: number }[] }>();
-async function pagesCached(home: string): Promise<{ sessionId: string; pages: number }[]> {
-  let key = "absent";
-  try {
-    const st = await stat(join(deskDir(home), EVENTS_FILE));
-    key = `${st.size}:${st.mtimeMs}`;
-  } catch { /* absent or unreadable: readEvents decides */ }
-  const hit = pagesCache.get(home);
-  if (hit !== undefined && hit.key === key) return hit.pages;
-  const counts = new Map<string, number>();
-  for (const e of (await readEvents(home)).events) if (e.kind === "desk-fetch") counts.set(e.sessionId, (counts.get(e.sessionId) ?? 0) + 1);
-  const pages = [...counts].map(([sessionId, n]) => ({ sessionId, pages: n }));
-  pagesCache.set(home, { key, pages });
-  return pages;
-}
-
 /**
  * The day's News for `home`: {@link buildNews} over `alerts.jsonl` and the `report` lines of `routines.jsonl` (each
  * parsed again only when its size or mtime moved) and the pages each session opened, counted from the `desk-fetch`
@@ -315,9 +223,9 @@ async function pagesCached(home: string): Promise<{ sessionId: string; pages: nu
  * @returns rejects when a ledger exists but cannot be read; an absent one is empty.
  */
 export async function deskNews(deps: { home: string; watch?: () => WatchStatus | undefined; now?: () => number }): Promise<DeskNews> {
-  const records = await readCached(newsCache, deps.home, ALERTS_FILE, isNewsRecord);
-  const reports = await readCached(reportCache, deps.home, ROUTINES_LEDGER, isReportLine);
-  const fetches = await pagesCached(deps.home);
+  const records = await readAlertsLines(deps.home);
+  const reports = await readReportLines(deps.home);
+  const fetches = await readPages(deps.home);
   const watch = deps.watch?.();
   return buildNews({ records, fetches, ...(watch === undefined ? {} : { watch }), reports, now: (deps.now ?? Date.now)() });
 }
