@@ -20,6 +20,7 @@ import type { PictureStore } from "./desk-pictures.ts";
 import { causeOf, readReply } from "./desk-reply.ts";
 import { SOURCES_MAX, splitSources, type SourceRef } from "./desk-sources.ts";
 import { etDate } from "./et.ts";
+import { HttpError } from "./http.ts";
 import { ROUTINES_LEDGER } from "./routines.ts";
 
 /* ---------- the wire ---------- */
@@ -515,4 +516,56 @@ export function buildFeed(input: {
   };
   items.sort((x, y) => tMs(y.t) - tMs(x.t) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
   return items;
+}
+
+/* ---------- the query and the paging ---------- */
+
+export const FEED_LIMIT_DEFAULT = 40;
+export const FEED_LIMIT_MAX = 100;
+export const FEED_BAD_QUERY = "the request's parameters do not fit";
+/** `before` in ms since the epoch: the page holds items strictly older. */
+export interface FeedQuery { before?: number; limit?: number }
+
+const URL_MAX = 1024;
+
+/** The feed route's query: `before` (exactly the form `toISOString` writes) and `limit` (1 to 100), each at most once.
+ * Anything else - another parameter, a repeat, a bad escape, an over-long URL - is a 400 with a fixed message. */
+export function parseFeedQuery(rawUrl: string): FeedQuery {
+  const bad = (): never => { throw new HttpError(400, FEED_BAD_QUERY); };
+  if (rawUrl.length > URL_MAX || /%(?![0-9a-fA-F]{2})/.test(rawUrl)) bad();
+  const at = rawUrl.indexOf("?");
+  const params = new URLSearchParams(at < 0 ? "" : rawUrl.slice(at + 1));
+  const seen = new Set<string>();
+  const out: FeedQuery = {};
+  for (const [key, value] of params) {
+    if ((key !== "before" && key !== "limit") || seen.has(key)) bad();
+    seen.add(key);
+    if (key === "before") {
+      const ms = Date.parse(value);
+      if (!Number.isFinite(ms) || new Date(ms).toISOString() !== value) bad();
+      out.before = ms;
+    } else {
+      if (!/^[1-9]\d{0,2}$/.test(value) || Number(value) > FEED_LIMIT_MAX) bad();
+      out.limit = Number(value);
+    }
+  }
+  return out;
+}
+
+/** One page of a newest-first feed: the items with `t` before `before`, the first `limit` of them - except that a page
+ * never splits items sharing one instant (the cursor is a time, so a split would lose the rest). If the next item
+ * shares the page's last `t`, the page ends before that `t`'s first item; if that `t`'s items start the page, all of
+ * them come, past `limit`. `hasMore` is true while kept items remain after the page. */
+export function pageOf(items: readonly FeedItem[], before: number, limit: number): FeedAnswer {
+  const ms = (t: string): number => Date.parse(t);
+  const kept = items.filter((i) => ms(i.t) < before);
+  let end = Math.min(limit, kept.length);
+  if (end > 0 && end < kept.length && kept[end].t === kept[end - 1].t) {
+    const t = kept[end].t;
+    let first = end - 1;
+    while (first > 0 && kept[first - 1].t === t) first--;
+    if (first > 0) end = first;
+    else { end = kept.length; for (let i = 0; i < kept.length; i++) if (kept[i].t !== t) { end = i; break; } }
+  }
+  return { items: kept.slice(0, end), hasMore: end < kept.length };
 }

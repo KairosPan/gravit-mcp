@@ -3,7 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ANNOTATED_TEXT_MAX, NO_CHECK } from "../src/annotator.ts";
 import { splitSources } from "../src/desk-sources.ts";
-import { buildFeed, type DirectionLine, type FeedAlertItem, type FeedReportItem, type FeedAlertRow, type FeedItem, type PictureLookup } from "../src/desk-feed.ts";
+import { HttpError } from "../src/http.ts";
+import { buildFeed, FEED_BAD_QUERY, FEED_LIMIT_DEFAULT, FEED_LIMIT_MAX, pageOf, parseFeedQuery, type DirectionLine, type FeedAlertItem, type FeedReportItem, type FeedAlertRow, type FeedItem, type PictureLookup } from "../src/desk-feed.ts";
 
 /** 15:00 New York on Friday 2026-11-13. */
 const FRIDAY = Date.parse("2026-11-13T20:00:00.000Z");
@@ -496,4 +497,61 @@ test("several directions: the first the record holds", () => {
   const b = dirLine("rt-b", { logic: "B" });
   const items = buildFeed({ records: intcRecords(INTC_TEXT, ["rt-missing", "rt-b", "rt-a"]), fetches: [], now: FRIDAY, directions: new Map([["rt-a", a], ["rt-b", b]]) });
   assert.equal(byId(items, "pi").direction!.logic, "B");
+});
+
+/* ---------- the query and the paging ---------- */
+
+test("parseFeedQuery takes before and limit once each, in their shapes; anything else is a 400", () => {
+  const T = "2026-11-13T20:00:00.000Z";
+  assert.deepEqual(parseFeedQuery("/data/desk/feed"), {});
+  assert.deepEqual(parseFeedQuery("/data/desk/feed?limit=1"), { limit: 1 });
+  assert.deepEqual(parseFeedQuery("/data/desk/feed?limit=100"), { limit: 100 });
+  assert.deepEqual(parseFeedQuery(`/data/desk/feed?before=${T}&limit=5`), { before: Date.parse(T), limit: 5 });
+  assert.deepEqual(parseFeedQuery(`/data/desk/feed?before=${encodeURIComponent(T)}`), { before: Date.parse(T) });
+  const bad = [
+    "?limit=0", "?limit=101", "?limit=040", "?limit=1.5", "?limit=", "?limit=1&limit=2",
+    "?before=2026-11-13T20:00:00Z", "?before=2026-02-30T00:00:00.000Z", "?before=2026-11-13T24:00:00.000Z", "?before=yesterday",
+    "?after=x", "?before=%zz", `?limit=${"1".repeat(1100)}`,
+  ];
+  for (const q of bad) {
+    assert.throws(() => parseFeedQuery(`/data/desk/feed${q}`), (e: unknown) => e instanceof HttpError && e.status === 400 && e.message === FEED_BAD_QUERY, q.slice(0, 40));
+  }
+  assert.equal(FEED_LIMIT_DEFAULT, 40);
+  assert.equal(FEED_LIMIT_MAX, 100);
+});
+
+const stub = (id: string, t: string): FeedItem => ({ id, t } as unknown as FeedItem);
+
+test("pageOf: newest first, before excludes, at most limit, hasMore while older items remain", () => {
+  const items = [1, 2, 3, 4, 5].map((n) => stub(`i${n}`, `2026-11-13T10:0${6 - n}:00.000Z`));
+  const ids = (a: { items: FeedItem[] }) => a.items.map((i) => i.id);
+  const far = Date.parse("2030-01-01T00:00:00.000Z");
+  const p1 = pageOf(items, far, 2);
+  assert.deepEqual(ids(p1), ["i1", "i2"]);
+  assert.equal(p1.hasMore, true);
+  const p2 = pageOf(items, Date.parse(items[1].t), 2);
+  assert.deepEqual(ids(p2), ["i3", "i4"]);
+  assert.equal(p2.hasMore, true);
+  const p3 = pageOf(items, Date.parse(items[3].t), 2);
+  assert.deepEqual(ids(p3), ["i5"]);
+  assert.equal(p3.hasMore, false);
+  assert.deepEqual(pageOf(items, Date.parse(items[4].t), 2), { items: [], hasMore: false });
+});
+
+test("a page never splits items that share a t", () => {
+  const at = (m: string) => `2026-11-13T10:${m}:00.000Z`;
+  const items = [stub("x3", at("03")), stub("x2", at("02")), stub("a", at("01")), stub("b", at("01")), stub("c", at("01")), stub("x0", at("00"))];
+  const ids = (a: { items: FeedItem[] }) => a.items.map((i) => i.id);
+  const far = Date.parse("2030-01-01T00:00:00.000Z");
+  const p1 = pageOf(items, far, 3);
+  assert.deepEqual(ids(p1), ["x3", "x2"]);
+  assert.equal(p1.hasMore, true);
+  const p2 = pageOf(items, Date.parse(at("02")), 3);
+  assert.deepEqual(ids(p2), ["a", "b", "c"]);
+  assert.equal(p2.hasMore, true);
+  const p3 = pageOf(items, Date.parse(at("01")), 3);
+  assert.deepEqual(ids(p3), ["x0"]);
+  assert.equal(p3.hasMore, false);
+  assert.deepEqual(ids(pageOf(items, Date.parse(at("02")), 2)), ["a", "b", "c"]);
+  assert.deepEqual([...ids(p1), ...ids(p2), ...ids(p3)].sort(), items.map((i) => i.id).sort());
 });
