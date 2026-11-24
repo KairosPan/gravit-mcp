@@ -243,6 +243,7 @@ test("every other end answers as a reply with its own line", async () => {
   await waitFor("four notes", () => h.noted.length === 4);
   assert.deepEqual(h.noted.map((r) => r.outcome), ["failed", "ended", "cancelled", "refused"]);
   assert.deepEqual((await events(h)).map((e) => e.kind), ["desk-turn", "desk-turn", "desk-turn", "desk-refused"]);
+  for (const r of h.noted) assert.equal("sources" in r || "cut" in r, false, "no sources and no cut at an end with no reply of gravit's");
 });
 
 test("a batch post renders the alerts form, and an alert's 0 is a message id", async () => {
@@ -515,6 +516,39 @@ function fakeLane(blocks = [BLOCK], later: string[] = [], broken = false) {
 }
 const postWith = (h: Harness, readThrough: { asks: typeof NVDA_ASK[]; later: typeof NVDA_EVENT[] }) =>
   h.annotator.post({ text: "NVDA fell", source: { kind: "alert", symbol: "NVDA", rule: "watch-nvda" }, message: alertOf("a-000000000001"), replyTo: "telegram:41", readThrough });
+
+test("the note keeps the reply's sources whole, parsed before the cut, and says it was cut", async () => {
+  const CNBC = "https://www.cnbc.com/2026/11/18/intel-first-18a-foundry-customer.html";
+  const h = await harness();
+  const long = `${"y".repeat(2_100)}\n来源：\n- CNBC 11-18 20:05 ET · Intel lands a foundry customer · ${CNBC}\n- desk_quotes NASDAQ 10:23–10:24 ET`;
+  const first = sessionOf(await annotate(h, "a-000000000001", 11));
+  startTurn(h, first, 1, alertOf("a-000000000001")); answer(h, first, 1, long); endTurn(h, first, 1);
+  await waitFor("the note", () => h.noted.length === 1);
+  assert.equal(h.noted[0].text.length, 2_000);
+  assert.equal(h.noted[0].text.includes("来源"), false);
+  assert.equal(h.noted[0].cut, true);
+  assert.deepEqual(h.noted[0].sources, [
+    { outlet: "CNBC", time: "11-18 20:05 ET", title: "Intel lands a foundry customer", url: CNBC },
+    { outlet: "desk_quotes NASDAQ", time: "10:23–10:24 ET" },
+  ]);
+  const second = sessionOf(await annotate(h, "a-000000000002", 12));
+  startTurn(h, second, 1, alertOf("a-000000000002")); answer(h, second, 1, "Stop met."); endTurn(h, second, 1);
+  await waitFor("the second note", () => h.noted.length === 2);
+  assert.equal("sources" in h.noted[1], false);
+  assert.equal("cut" in h.noted[1], false);
+  await h.annotator.dispose();
+});
+
+test("a read-through block's lines are never read as the reply's sources", async () => {
+  const { lane } = fakeLane([{ ...BLOCK, text: `${BLOCK.text}\n来源：NVIDIA newsroom 11-08 18:00 ET` }]);
+  const h = await harness({ readThrough: lane });
+  const sessionId = sessionOf(await postWith(h, { asks: [NVDA_ASK], later: [] }));
+  startTurn(h, sessionId, 1, alertOf("a-000000000001")); answer(h, sessionId, 1, "NVDA 盘前 -7.3%"); endTurn(h, sessionId, 1);
+  await waitFor("the note", () => h.noted.length === 1);
+  assert.ok(h.sent[0][0].includes("来源：NVIDIA newsroom 11-08 18:00 ET"));
+  assert.equal("sources" in h.noted[0], false);
+  await h.annotator.dispose();
+});
 
 test("an accepted block goes under the reason after a blank line, its record is marked sent, and the note names it", async () => {
   const { lane, calls } = fakeLane();

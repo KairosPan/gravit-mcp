@@ -37,7 +37,9 @@
  *   `desk: read-through` line and the run going on as if the lane had answered nothing;
  * - the note: `onAnnotated` with the pass, the session, the outcome, the ids `deliver` sent, the reply, cut at
  *   {@link ANNOTATED_TEXT_MAX}, and the ids of the blocks appended to it, when any - the watch's `annotated` record in
- *   `alerts.jsonl`;
+ *   `alerts.jsonl`; also `sources`, the refs of gravit's own 来源 blocks (src/desk-sources.ts), parsed from its reply
+ *   before the blocks and the lane's lines join it and before the cut - none from a watchdog end - and `cut: true`
+ *   when the reply was longer than the cut;
  * - letting go: the agent's dispose, then the supervision's end, so a turn the dispose drains is still recorded; the
  *   dispose is awaited at most src/firing.ts `FIRING_DISPOSE_MS`, past which one line and it goes on alone.
  *
@@ -146,6 +148,7 @@ interface Machinery {
   session: typeof import("./desk-session.ts");
   conversation: typeof import("./desk-conversation.ts");
   firing: typeof import("./firing.ts");
+  sources: typeof import("./desk-sources.ts");
   createUserMessage: (typeof import("@deepseek-ai/dsh-llm"))["createUserMessage"];
 }
 
@@ -154,8 +157,8 @@ let machinery: Promise<Machinery> | undefined;
 /** The machinery, imported on the first call and shared after it (see the module header's MODULE WEIGHT). */
 function loadMachinery(): Promise<Machinery> {
   machinery ??= Promise.all([
-    import("./desk.ts"), import("./desk-session.ts"), import("./desk-conversation.ts"), import("./firing.ts"), import("@deepseek-ai/dsh-llm"),
-  ]).then(([desk, session, conversation, firing, llm]) => ({ desk, session, conversation, firing, createUserMessage: llm.createUserMessage }));
+    import("./desk.ts"), import("./desk-session.ts"), import("./desk-conversation.ts"), import("./firing.ts"), import("./desk-sources.ts"), import("@deepseek-ai/dsh-llm"),
+  ]).then(([desk, session, conversation, firing, sources, llm]) => ({ desk, session, conversation, firing, sources, createUserMessage: llm.createUserMessage }));
   return machinery;
 }
 
@@ -462,6 +465,8 @@ export function createAnnotator(deps: AnnotatorDeps): Annotator {
       }
       let outcome: DeskTurnRecord["outcome"];
       let reply: string;
+      /* gravit's own words: the reply as `replyOf` answers it, before the blocks and the lane's lines join it */
+      let own = "";
       /* a normal end: the turn ended uncut with a final text - the only reply a block or a later line goes under */
       let normal = false;
       if (ending.kind === "turn") {
@@ -469,6 +474,7 @@ export function createAnnotator(deps: AnnotatorDeps): Annotator {
         const r = ending.record;
         outcome = r.outcome;
         reply = replyOf(r, m);
+        own = reply;
         normal = r.outcome === "ended" && r.interrupted !== true && r.finalText !== "";
         if (normal) reply = [reply, ...blocks.map((b) => b.text), ...(await laterLines())].join("\n\n");
       } else {
@@ -501,7 +507,11 @@ export function createAnnotator(deps: AnnotatorDeps): Annotator {
       }
       try {
         const directions = normal && blocks.length > 0 ? { directions: blocks.map((b) => b.id) } : {};
-        deps.onAnnotated?.({ t: stamp(), kind: "annotated", pass, sessionId, outcome, sent, text: reply.slice(0, ANNOTATED_TEXT_MAX), ...directions });
+        const { sources } = m.sources.splitSources(own);
+        deps.onAnnotated?.({
+          t: stamp(), kind: "annotated", pass, sessionId, outcome, sent, text: reply.slice(0, ANNOTATED_TEXT_MAX), ...directions,
+          ...(sources.length > 0 ? { sources } : {}), ...(reply.length > ANNOTATED_TEXT_MAX ? { cut: true as const } : {}),
+        });
       } catch (err) {
         log(`${BIN}: desk: the annotation of ${where} could not be noted: ${errText(err)}`);
       }

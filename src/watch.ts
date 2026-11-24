@@ -76,6 +76,7 @@ import type { DeliverOpts, DeliverResult, DeskConversation, PostResult } from ".
 import type { Annotator } from "./annotator.ts";
 import type { DeskClock, DeskTurnRecord } from "./desk-session.ts";
 import type { DeskLine } from "./conversation.ts";
+import type { SourceRef } from "./desk-sources.ts";
 import { createEdgar, type Edgar, type EdgarFetch, type EdgarResult, type Filing } from "./edgar.ts";
 import { bjDate, etDate } from "./et.ts";
 import {
@@ -271,7 +272,8 @@ export interface WatchStatus {
  * H1): the pass it checked, its session, its turn's outcome, the ids of the messages its reply went out as
  * (`<network>:<id>`; an older record's numbers read as `telegram:<n>`) - none when the reply was held back or queued -
  * the reply, at most 2,000 characters, and `directions`, the ids of the read-through blocks appended to it - absent when
- * none. */
+ * none. `sources` are the refs of gravit's own 来源 blocks, parsed whole before the cut - absent when none - and `cut` is
+ * `true` when the reply was longer than 2,000 characters, absent otherwise. */
 export type AnnotatedRecord = {
   t: string;
   kind: "annotated";
@@ -281,6 +283,8 @@ export type AnnotatedRecord = {
   sent: string[];
   text: string;
   directions?: string[];
+  sources?: SourceRef[];
+  cut?: true;
 };
 
 /** A message id as the watch keeps it, `<network>:<the network's own id>`. */

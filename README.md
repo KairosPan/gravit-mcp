@@ -3678,7 +3678,8 @@ and time, ending with its sources under `来源：`, one a line, each with its l
 `desk_quotes` or a desk file) — and the desk's state while the watch runs. Its message's source is `routine`, so its
 `desk-turn` in `events.jsonl` carries `source: "routine"`, which the cap counts. A one-line answer
 is the headline alone; a longer one is a report too — a `report` line in `routines.jsonl` (its
-body cut at 8,000 characters), under News, and a line noted in the one conversation
+body cut at 8,000 characters, and its `sources` parsed from the whole body before the cut: outlet, time,
+title and link, at most twelve), under News, and a line noted in the one conversation
 (`note-routine:<key>`, quoted as data, starting no turn). Nothing is sent to the phone.
 
 **The clock row** (`src/routine-clock.ts`), beside the standing orders' and on the same US
@@ -4292,7 +4293,8 @@ second face on another home reading the same account would watch too — start i
 
 **The ledgers.** `$DSH_HOME/face/desk/alerts.jsonl` holds every alert with its gate's decision, its
 delivery and latency, each batch and each annotation, with the lane's `annotated` record of each
-check; `filings.jsonl` the filings' baseline and
+check (its reply cut at 2,000 characters, `cut: true` when it was longer, and the `sources` of gravit's own
+`来源` blocks parsed whole before the cut: outlet, time, title and link, at most twelve); `filings.jsonl` the filings' baseline and
 every filing seen; `events.jsonl` each mute, each file load and each page a desk turn opened. A
 restart rebuilds the watch from the last five days of `alerts.jsonl`, so no gap fires twice, a
 long weekend does not forget Friday's after-hours alert, and the cooldowns and the hour's count

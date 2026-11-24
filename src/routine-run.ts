@@ -14,7 +14,8 @@
  *    `finished`: `ended` for an answer, `no-answer` for an empty one, the supervisor's outcome otherwise - a turn the
  *    fence refused is `error` with the fence's line; its `headline` is {@link splitAnswer}'s, cut to
  *    {@link HEADLINE_MAX};
- * 5. an answer longer than its headline is a report: a `report` record, its body cut to {@link REPORT_BODY_MAX}, and a
+ * 5. an answer longer than its headline is a report: a `report` record, its body cut to {@link REPORT_BODY_MAX} and
+ *    its `sources` (src/desk-sources.ts) parsed from the whole body before the cut, handed to `deps.onReport`, and a
  *    line noted into gravit's one conversation (`deps.note`, src/conversation.ts `noteMessage`, fenced as data there).
  *    A one-line answer posts nothing. Nothing ever goes to the phone;
  * 6. the session's dispose, awaited at most {@link RUN_DISPOSE_MS}, and only then the supervision's end.
@@ -32,6 +33,7 @@ import { relative, resolve, sep } from "node:path";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { appendEvent, appendRecord, type TurnUsage } from "./desk.ts";
 import type { DeskLine } from "./conversation.ts";
+import { splitSources, type SourceRef } from "./desk-sources.ts";
 import {
   deskJournalDir, deskTurnEvent, fenceRefusalLine, findChainViolation, formatDuration, provenanceLine, superviseDeskTurns,
   type DeskClock, type DeskTurnRecord, type SessionEventsOn,
@@ -77,13 +79,16 @@ export type RoutineRunRecord =
     t: string; kind: "finished"; key: string; routine: string; outcome: RunOutcome; headline: string; reported: boolean; sessionId?: string;
     wallMs: number; usage?: TurnUsage; error?: string; test?: true;
   }
-  | { t: string; kind: "report"; key: string; routine: string; name: string; headline: string; body: string }
+  | { t: string; kind: "report"; key: string; routine: string; name: string; headline: string; body: string; sources?: SourceRef[] }
   | {
     t: string; kind: "missed"; key: string; routine: string; date: string; slot: string; why: "asleep" | "down" | "late" | "busy";
     asleep?: { from: string; to: string }; foundAt: string;
   }
   | { t: string; kind: "skipped"; routine: string; why: "paused" | "cap" }
   | { t: string; kind: "interrupted"; key: string; routine: string; startedAt: string };
+
+/** A `report` line, as `deps.onReport` gets it. */
+export type ReportRecord = Extract<RoutineRunRecord, { kind: "report" }>;
 
 const OUTCOMES: ReadonlySet<string> = new Set<RunOutcome>(["ended", "timed-out", "failed", "cancelled", "no-answer", "error"]);
 const MISSED_WHY: ReadonlySet<string> = new Set(["asleep", "down", "late", "busy"]);
@@ -184,7 +189,7 @@ function cut(text: string, max: number): string {
  * desk agent (src/desk-session.ts `createDeskAgent`); `resolveRoute` the desk's route (`undefined`: its own); `on` the
  * root bus; `supervise` src/desk-session.ts `superviseDeskTurns`, the default; `state` the desk's state for the wake
  * (none when absent, when it fails or when it has not answered by the open's deadline, with one line); `note` a report's line into gravit's one conversation (src/desk.ts
- * binds it); `log` where a line goes (stderr). */
+ * binds it); `onReport` the report's record as appended, before its note; `log` where a line goes (stderr). */
 export interface RunDeps {
   home: string;
   root: string;
@@ -196,6 +201,7 @@ export interface RunDeps {
   supervise?: typeof superviseDeskTurns;
   state?: () => Promise<string | undefined>;
   note?: (line: DeskLine) => void;
+  onReport?: (r: ReportRecord) => void;
   log?: (line: string) => void;
 }
 
@@ -482,10 +488,18 @@ async function run(deps: RunDeps, item: RunItem, signal: AbortSignal, log: (line
     /* 5. the report, and its line in the conversation */
     const headline = e.headline ?? "";
     const kept = cut(body, REPORT_BODY_MAX);
-    await appendRecord(home, ROUTINES_LEDGER, {
+    const { sources } = splitSources(body);
+    const report: ReportRecord = {
       t: stamp(), kind: "report", key, routine: routine.id, name: routine.name, headline, body: kept,
-    } satisfies RoutineRunRecord, { log });
+      ...(sources.length > 0 ? { sources } : {}),
+    };
+    await appendRecord(home, ROUTINES_LEDGER, report, { log });
     if (signal.aborted) return;
+    try {
+      deps.onReport?.(report);
+    } catch (err) {
+      log(`${BIN}: desk: routine run ${key} could not hand its report on: ${errText(err)}`);
+    }
     try {
       deps.note?.({ kind: "routine", routine: routine.id, name: routine.name, key, date: item.date, text: `${headline}\n\n${kept}` });
     } catch (err) {

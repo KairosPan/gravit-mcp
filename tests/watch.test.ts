@@ -742,6 +742,7 @@ test("noteAnnotated appends the lane's annotated record to alerts.jsonl, and a l
   assert.equal(isAnnotatedRecord(note), true);
   assert.equal(isAnnotatedRecord({ ...note, sent: [101] }), true, "an older record's number");
   assert.equal(isAnnotatedRecord({ ...note, sent: ["101"] }), false, "a message id names its network");
+  assert.equal(isAnnotatedRecord({ ...note, sources: [{ outlet: "CNBC", url: "https://www.cnbc.com/x" }], cut: true }), true, "with sources and cut");
 
   /* the next face reads the ledger with the annotated line in it: no ledger error, and nothing replayed again */
   const again = await harness({ start: "2026-11-30T15:21:00Z", files: { "desk/levels.yml": level("NVDA", "stop", 170, "cross_down") }, home: h.home });

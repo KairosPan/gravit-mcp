@@ -343,3 +343,17 @@ test("deskNews reads the reports from routines.jsonl, skipping a broken line, an
   assert.equal(second.reports.total, 2);
   assert.deepEqual(second.reports.groups.map((g) => g.routine.id), ["r-bbbbbbbb", "r-aaaaaaaa"]);
 });
+
+test("News reads annotated and report lines that carry sources and cut as before", () => {
+  const text = "共同原因\nCRWV 盘中 -8.1% · 再融资";
+  const sources = [{ outlet: "CNBC", time: "11-18 20:05 ET", title: "t", url: "https://www.cnbc.com/x" }];
+  const records = [
+    alert("CRWV", "2026-11-13T15:00:00.000Z", { pass: "pass-1" }),
+    { t: "2026-11-13T15:03:00.000Z", kind: "annotated", pass: "pass-1", sessionId: "s-1", outcome: "ended", sent: [], text, sources, cut: true },
+  ];
+  const withSources: Record<string, unknown> & { body: string } = { ...report("r-aaaaaaaa", "Movers", new Date(FRIDAY - 3_600_000).toISOString()), body: "b", sources };
+  const news = buildNews({ records, fetches: [], reports: [withSources], now: FRIDAY });
+  assert.equal(news.alerts.groups[0]!.latest.reason!.text, text);
+  assert.equal(news.reports.total, 1);
+  assert.equal(news.reports.groups[0]!.latest.body, withSources.body);
+});
