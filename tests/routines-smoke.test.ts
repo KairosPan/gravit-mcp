@@ -51,6 +51,7 @@ import { bootFace, type BootedFace } from "../src/boot.ts";
 import { noteMessage, type DeskLine } from "../src/conversation.ts";
 import { deskDir, installDesk, readEvents, readRecords, type DeskEvent, type DeskHandle } from "../src/desk.ts";
 import type { DeskConversationCtxLike } from "../src/desk-conversation.ts";
+import type { FeedAnswer } from "../src/desk-feed.ts";
 import type { DeskNews } from "../src/desk-news.ts";
 import { DESK_ALLOW } from "../src/desk-preset.ts";
 import type { DeskSessionDeps } from "../src/desk-session.ts";
@@ -328,6 +329,9 @@ test("routines smoke: a routine confirmed in the store runs at its slot on a rea
     assert.equal(news.reports.total, 1, "GET /data/desk/news: one report");
     assert.deepEqual(news.reports.groups.map((g) => [g.routine, g.latest.key, g.latest.headline, g.latest.body, g.earlier.length]),
       [[{ id: routine.id, name: NAME }, KEY, HEADLINE, BODY, 0]], "under the routine, the report");
+    const feed = await get<{ ok: true } & FeedAnswer>(`/data/desk/feed?before=${encodeURIComponent(new Date(Math.max(Date.parse(report.t), clock.now()) + 1000).toISOString())}`);
+    assert.deepEqual(feed.items.map((i) => i.kind === "report" ? [i.routine, i.headline, i.earlier.length] : i.kind),
+      [[{ id: routine.id, name: NAME }, HEADLINE, 0]], "GET /data/desk/feed: the same report, one card");
 
     /* ---------- 5. THE CONVERSATION: the report's one line ---------- */
     assert.equal(notes.length, 1, `one line noted into the conversation; saw ${JSON.stringify(notes)}`);

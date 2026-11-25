@@ -1,10 +1,17 @@
 // face/tests/desk-feed.test.ts
-import test from "node:test";
+import test, { after as afterAll } from "node:test";
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ANNOTATED_TEXT_MAX, NO_CHECK } from "../src/annotator.ts";
+import { ALERTS_FILE, deskDir, EVENTS_FILE } from "../src/desk.ts";
+import { readThroughPatches } from "../src/readthrough.ts";
+import { RECORD_FILE } from "../plugins/readthrough/lib/record.mjs";
 import { splitSources } from "../src/desk-sources.ts";
 import { HttpError } from "../src/http.ts";
-import { buildFeed, FEED_BAD_QUERY, FEED_LIMIT_DEFAULT, FEED_LIMIT_MAX, pageOf, parseFeedQuery, type DirectionLine, type FeedAlertItem, type FeedReportItem, type FeedAlertRow, type FeedItem, type PictureLookup } from "../src/desk-feed.ts";
+import { recorder } from "./route-recorder.ts";
+import { buildFeed, deskFeed, DIRECTIONS_FILE, FEED_BAD_QUERY, FEED_LIMIT_DEFAULT, FEED_LIMIT_MAX, pageOf, parseFeedQuery, READ_THROUGH_DIR, registerDeskFeedRoute, type DirectionLine, type FeedAlertItem, type FeedReportItem, type FeedAlertRow, type FeedItem, type PictureLookup } from "../src/desk-feed.ts";
 
 /** 15:00 New York on Friday 2026-11-13. */
 const FRIDAY = Date.parse("2026-11-13T20:00:00.000Z");
@@ -554,4 +561,98 @@ test("a page never splits items that share a t", () => {
   assert.equal(p3.hasMore, false);
   assert.deepEqual(ids(pageOf(items, Date.parse(at("02")), 2)), ["a", "b", "c"]);
   assert.deepEqual([...ids(p1), ...ids(p2), ...ids(p3)].sort(), items.map((i) => i.id).sort());
+});
+
+/* ---------- the route ---------- */
+
+const homes: string[] = [];
+afterAll(() => Promise.all(homes.splice(0).map((dir) => rm(dir, { recursive: true, force: true }))));
+const home = async (): Promise<string> => {
+  const made = await mkdtemp(join(tmpdir(), "face-desk-feed-"));
+  homes.push(made);
+  return made;
+};
+const jsonl = (lines: object[]): string => lines.map((l) => JSON.stringify(l) + "\n").join("");
+const DIRECTIONS_PATH = (h: string): string => join(h, ...READ_THROUGH_DIR, DIRECTIONS_FILE);
+
+/** A home with one answered pass naming `rt-1`, one routine report and one desk-fetch; no direction yet. */
+async function feedHome(): Promise<string> {
+  const h = await home();
+  await mkdir(deskDir(h), { recursive: true });
+  const a = alert("INTC", "2026-11-13T14:00:00.000Z", { id: "n1", pass: "pn" });
+  await writeFile(join(deskDir(h), ALERTS_FILE), jsonl([
+    a, delivered("n1", { sent: ["imessage:m-0"] }), annotation("pn", ["n1"], "2026-11-13T14:00:10.000Z"),
+    annotated("pn", "2026-11-13T14:02:00.000Z", INTC_TEXT, { directions: ["rt-1"] }),
+  ]));
+  await writeFile(join(deskDir(h), "routines.jsonl"), jsonl([
+    { t: "2026-11-13T15:00:00.000Z", kind: "report", key: "k1", routine: "r-aaaaaaaa", name: "Morning", headline: "H", body: "B" },
+  ]));
+  await writeFile(join(deskDir(h), EVENTS_FILE), jsonl([{ t: "2026-11-13T14:01:00.000Z", kind: "desk-fetch", sessionId: "s-pn", url: "https://a.example" }]));
+  await mkdir(join(h, ...READ_THROUGH_DIR), { recursive: true });
+  await writeFile(DIRECTIONS_PATH(h), jsonl([dirLine("rt-1")]));
+  return h;
+}
+
+test("deskFeed reads the four ledgers; directions.jsonl is read again only when its size or mtime moved", async () => {
+  const h = await feedHome();
+  const feed = (): Promise<FeedItem[]> => deskFeed({ home: h, now: () => FRIDAY }).then((a) => a.items);
+  const first = await feed();
+  assert.deepEqual(first.map((i) => i.kind), ["report", "alert"]);
+  const card = alerts(first)[0]!;
+  assert.deepEqual(card.direction, { peers: [], verdict: NO_DIR, logic: LOGIC });
+  assert.equal(card.reason!.pages, 1);
+
+  /* the same length, peers in place of the verdict, the mtime put back: the cached direction stands */
+  const mtime = 1_763_000_000;
+  await utimes(DIRECTIONS_PATH(h), mtime, mtime);
+  await feed();
+  const swapped = dirLine("rt-1", { logic: "x".repeat(LOGIC.length), noDirection: null, peers: [{ symbol: "AMD", reason: "r".repeat(NO_DIR.length - 8) }] });
+  const sameLength = JSON.stringify(swapped) + "\n";
+  const before = jsonl([dirLine("rt-1")]);
+  await writeFile(DIRECTIONS_PATH(h), sameLength.length === before.length ? sameLength : before);
+  await utimes(DIRECTIONS_PATH(h), mtime, mtime);
+  if (sameLength.length === before.length) assert.deepEqual(alerts(await feed())[0]!.direction!.peers, [], "directions.jsonl is not read again while its size and mtime hold");
+
+  await writeFile(DIRECTIONS_PATH(h), jsonl([dirLine("rt-1", { noDirection: null, peers: [{ symbol: "AMD", reason: "r" }] })]), { flag: "a" });
+  assert.deepEqual(alerts(await feed())[0]!.direction!.peers, ["AMD"], "an append is read; the last line of an id wins");
+
+  await writeFile(join(deskDir(h), ALERTS_FILE), jsonl([alert("QQQ", "2026-11-13T16:00:00.000Z", { id: "q1", pass: "pq" })]), { flag: "a" });
+  assert.equal(alerts(await feed()).length, 2, "an alert appended to alerts.jsonl is read too");
+});
+
+test("an absent or unreadable directions.jsonl is no direction, never a failed feed", async () => {
+  const h = await feedHome();
+  await rm(DIRECTIONS_PATH(h));
+  await mkdir(DIRECTIONS_PATH(h));
+  const items = (await deskFeed({ home: h, now: () => FRIDAY })).items;
+  const card = alerts(items)[0]!;
+  assert.ok(!("direction" in card));
+  assert.ok(card.reason!.text.includes("推演：没有方向"));
+  const none = await home();
+  await mkdir(deskDir(none), { recursive: true });
+  assert.deepEqual(await deskFeed({ home: none, now: () => FRIDAY }), { items: [], hasMore: false });
+});
+
+test("the read-through record's path is the row's", () => {
+  const row = readThroughPatches("/h")[0]!.insert!.find((r) => r.id === "read-through-service")!;
+  assert.equal(join("/h", ...READ_THROUGH_DIR, DIRECTIONS_FILE), join((row.config as { recordDir: string }).recordDir, RECORD_FILE));
+});
+
+test("GET /data/desk/feed is fenced, pages by its query, and answers a bad query 400", async () => {
+  const h = await feedHome();
+  const rec = recorder();
+  registerDeskFeedRoute(rec, { home: h, now: () => FRIDAY });
+  assert.deepEqual(rec.paths(), ["/data/desk/feed"]);
+  const call = async (path: string, host?: string): Promise<{ status: number; body: { ok: boolean; items?: unknown[]; hasMore?: boolean; error?: string } }> =>
+    JSON.parse(await rec.call(path, host === undefined ? {} : { host }));
+  const all = await call("/data/desk/feed");
+  assert.equal(all.status, 200);
+  assert.equal(all.body.ok, true);
+  assert.equal(all.body.items!.length, 2);
+  assert.equal(all.body.hasMore, false);
+  const one = await call("/data/desk/feed?limit=1");
+  assert.equal(one.body.items!.length, 1);
+  assert.equal(one.body.hasMore, true);
+  assert.deepEqual(await call("/data/desk/feed?limit=0"), { status: 400, body: { ok: false, error: FEED_BAD_QUERY } });
+  assert.deepEqual(await call("/data/desk/feed?limit=0", "evil.example.com"), { status: 403, body: { ok: false, error: "forbidden" } });
 });

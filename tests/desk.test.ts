@@ -295,11 +295,12 @@ test("installDesk: enabled writes boot and shutdown; disabled writes nothing and
   await quiet.ready; await quiet.dispose(0);
   assert.deepEqual(await readEvents(off), { events: [], skipped: 0 });
   assert.deepEqual(rec.paths(), [
-    "/data/desk/status", "/data/desk/pause", "/data/desk/news", "/data/desk/media",
+    "/data/desk/status", "/data/desk/pause", "/data/desk/news", "/data/desk/feed", "/data/desk/media",
     "/data/desk/routines", "/data/desk/routines/switch", "/data/desk/routines/test", "/data/desk/routines/delete",
     "/data/desk/routines/confirm", "/data/desk/routines/dismiss",
   ], "every route whatever enabled says: the switch is the home's, not this face's");
   assert.equal((JSON.parse(await rec.call("/data/desk/news")) as { status: number }).status, 200, "a desk that is off still reads its News");
+  assert.equal((JSON.parse(await rec.call("/data/desk/feed")) as { status: number }).status, 200, "a desk that is off still reads its Feed");
   assert.equal((await rec.raw("/data/desk/media/" + "0".repeat(32))).status, 404, "a desk that is off has its picture store: an unknown id is a 404");
   assert.equal(quiet.routines, undefined, "a desk that is off starts no routines' clock");
   const read = JSON.parse(await rec.call("/data/desk/routines")) as { status: number; body: { ok: boolean; load: { ok: boolean }; routines: unknown[]; queued: unknown[] } };

@@ -79,17 +79,17 @@ export function send(res: ServerResponse, status: number, body: unknown): void {
  * panels.ts's `get` with the fence as a parameter: the face's fence is
  * {@link isTrustedDataRequest} in this module, a parameter so a test can pass its own.
  * @param isTrusted - the fence: true when the request may be served.
- * @param read - the answer's fields, sync or async.
+ * @param read - the answer's fields, sync or async; it is handed the request (most reads ignore it).
  * @returns the `(req, res)` handler a route registers.
  */
 export function fencedGet(
   isTrusted: (req: IncomingMessage) => boolean,
-  read: () => Promise<object> | object,
+  read: (req: IncomingMessage) => Promise<object> | object,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   return async (req, res) => {
     if (!isTrusted(req)) return send(res, 403, FORBIDDEN);
     try {
-      return send(res, 200, { ok: true, ...(await read()) });
+      return send(res, 200, { ok: true, ...(await read(req)) });
     } catch (err) {
       if (err instanceof HttpError) return send(res, err.status, { ok: false, error: err.message });
       return send(res, 500, { ok: false, error: "request failed" });

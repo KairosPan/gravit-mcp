@@ -155,6 +155,10 @@ test("gravit client smoke: the page at /, its modules under /client, and the liv
       assert.equal(news.ok, true);
       assert.equal(typeof news.alerts, "object");
       assert.equal(news.alerts.total, 0, "a fresh home has no alert");
+      const feedRes = await realFetch(`${base}/data/desk/feed`, { headers: { cookie } });
+      assert.equal(feedRes.status, 200);
+      assert.deepEqual(await feedRes.json(), { ok: true, items: [], hasMore: false }, "a fresh home has an empty Feed");
+      assert.equal((await realFetch(`${base}/data/desk/feed?limit=0`, { headers: { cookie } })).status, 400, "the query reaches the route through the real server");
       const status = await (await realFetch(`${base}/data/desk/status`, { headers: { cookie } })).json();
       assert.equal(status.ok, true);
       const deskStore = createStore({ initial: emptyState(), reducers });

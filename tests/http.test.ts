@@ -68,6 +68,12 @@ test("fencedGet: the fence first, then the read under ok:true; an HttpError answ
   assert.deepEqual(await call("/broken"), { status: 500, body: { ok: false, error: "request failed" } }, "no error text reaches the body");
 });
 
+test("fencedGet hands the request to its read", async () => {
+  const rec = recorder();
+  rec.register({ kind: "exact", path: "/x", handler: fencedGet(() => true, (req) => ({ url: req.url })) });
+  assert.deepEqual(JSON.parse(await rec.call("/x?a=1")), { status: 200, body: { ok: true, url: "/x?a=1" } });
+});
+
 test("fencedPost: the fence, the method and the media type, in that order, each refused before the body is read", async () => {
   const rec = recorder();
   const acted: unknown[] = [];

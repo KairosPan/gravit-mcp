@@ -12,7 +12,8 @@
  * src/desk.ts loads this module (through src/desk-news.ts) and this module reads the ledgers through src/desk.ts:
  * neither uses the other at module top level, so the cycle is safe. The watch's modules and the picture store are
  * named for their types alone (tests/desk-weight.test.ts). */
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
+import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { ANNOTATED_TEXT_MAX, NO_CHECK } from "./annotator.ts";
 import { ALERTS_FILE, deskDir, EVENTS_FILE, readEvents, readRecords } from "./desk.ts";
@@ -20,8 +21,9 @@ import type { PictureStore } from "./desk-pictures.ts";
 import { causeOf, readReply } from "./desk-reply.ts";
 import { SOURCES_MAX, splitSources, type SourceRef } from "./desk-sources.ts";
 import { etDate } from "./et.ts";
-import { HttpError } from "./http.ts";
+import { fencedGet, HttpError, isTrustedDataRequest } from "./http.ts";
 import { ROUTINES_LEDGER } from "./routines.ts";
+import type { RouteRegistrar } from "./static.ts";
 
 /* ---------- the wire ---------- */
 
@@ -173,6 +175,39 @@ export async function readPages(home: string): Promise<{ sessionId: string; page
   const pages = [...counts].map(([sessionId, n]) => ({ sessionId, pages: n }));
   pagesCache.set(home, { key, pages });
   return pages;
+}
+
+/** The read-through's record directory under the home: copied from src/readthrough.ts `readThroughPatches`'
+ * `recordDir`, and pinned to it by tests/desk-feed.test.ts (the face imports nothing from `plugins/`). */
+export const READ_THROUGH_DIR = ["face", "readthrough"] as const;
+/** The record's file name: copied from plugins/readthrough/lib/record.mjs `RECORD_FILE`, pinned the same way. */
+export const DIRECTIONS_FILE = "directions.jsonl";
+
+const directionsCache = new Map<string, { key: string; map: ReadonlyMap<string, DirectionLine> }>();
+
+/** The read-through's directions by id, the last line of an id winning, parsed again only when the size or mtime of
+ * `directions.jsonl` moved. A line that is not JSON or not a {@link DirectionLine} is skipped. The file is the
+ * read-through row's, not the desk's: an absent or unreadable one is an empty map, never a failure. */
+export async function readDirections(home: string): Promise<ReadonlyMap<string, DirectionLine>> {
+  const file = join(home, ...READ_THROUGH_DIR, DIRECTIONS_FILE);
+  try {
+    const st = await stat(file);
+    const key = `${st.size}:${st.mtimeMs}`;
+    const hit = directionsCache.get(home);
+    if (hit !== undefined && hit.key === key) return hit.map;
+    const map = new Map<string, DirectionLine>();
+    for (const line of (await readFile(file, "utf8")).split("\n")) {
+      if (line.trim() === "") continue;
+      let x: unknown;
+      try { x = JSON.parse(line); } catch { continue; }
+      if (isDirectionLine(x)) map.set(x.id, x);
+    }
+    directionsCache.set(home, { key, map });
+    return map;
+  } catch {
+    directionsCache.delete(home);
+    return new Map();
+  }
 }
 
 /* ---------- the view ---------- */
@@ -568,4 +603,26 @@ export function pageOf(items: readonly FeedItem[], before: number, limit: number
     else { end = kept.length; for (let i = 0; i < kept.length; i++) if (kept[i].t !== t) { end = i; break; } }
   }
   return { items: kept.slice(0, end), hasMore: end < kept.length };
+}
+
+/* ---------- the route ---------- */
+
+export interface FeedDeps { home: string; now?: () => number; pictures?: PictureLookup }
+
+/** One page of the Feed from the four cached reads. A desk ledger that exists but cannot be read rejects. */
+export async function deskFeed(deps: FeedDeps, query: FeedQuery = {}): Promise<FeedAnswer> {
+  const now = (deps.now ?? Date.now)();
+  const records = await readAlertsLines(deps.home);
+  const reports = await readReportLines(deps.home);
+  const fetches = await readPages(deps.home);
+  const directions = await readDirections(deps.home);
+  const items = buildFeed({ records, fetches, reports, directions, now, ...(deps.pictures === undefined ? {} : { pictures: deps.pictures }) });
+  return pageOf(items, query.before ?? now, query.limit ?? FEED_LIMIT_DEFAULT);
+}
+
+/** Mount `GET /data/desk/feed` behind the browser fence: the fence answers first, then the query is parsed (a bad one
+ * is a 400), then {@link deskFeed}; a ledger that cannot be read is a 500 with a fixed message. */
+export function registerDeskFeedRoute(webServer: RouteRegistrar, deps: FeedDeps & { isTrusted?: (req: IncomingMessage) => boolean }): void {
+  const isTrusted = deps.isTrusted ?? isTrustedDataRequest;
+  webServer.register({ kind: "exact", path: "/data/desk/feed", handler: fencedGet(isTrusted, (req) => deskFeed(deps, parseFeedQuery(req.url ?? ""))) });
 }
