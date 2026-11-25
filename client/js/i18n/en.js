@@ -1334,6 +1334,7 @@ export const EN = Object.freeze({
   // the Desk page (render/desk-page.js) and its news read (host/desk-news.js)
   'desk.page.title': 'Desk',
   'desk.page.notNews': 'not the desk news',
+  'desk.feed.notFeed': 'not the desk feed',
   'desk.page.pause': 'Pause',
   'desk.page.off': 'Desk is off (FACE_DESK=0)',
   'desk.page.line': { one: 'US equities 04:00–20:00 ET · {n} watch rule', other: 'US equities 04:00–20:00 ET · {n} watch rules' },

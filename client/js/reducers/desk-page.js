@@ -4,8 +4,17 @@
 // Task 7): /data/desk/routines as it last answered under `routines`, a failed read keeping the routines it had; the routine
 // row opened (`rOpen`), the one asked to delete (`rAsk`), the acts under way by id (`rBusy`: `test`) and a refused act's line
 // by id (`rSaid`); and a routine card's refused answer by its proposal's id (`pSaid`: `limit` or `failed`, plan 3 Task 3)
-// and its answer in flight (`pBusy`), its keys hidden meanwhile
+// and its answer in flight (`pBusy`), its keys hidden meanwhile. And the Feed (host/desk-feed.js, desk-feed plan 3 Task 2):
+// `deskPage.feed` holds the items shown, the arrivals waiting behind the pill, Earlier's state, the filter, the cards opened
+// and their sources unfolded by id, this visit's seen mark and the dots cleared by id; the mark itself is `state.feedSeen`
+import { mergeFeed, appendEarlier, takeArrived, latestUpdate } from '../host/desk-feed-items.js';
+
 const deskPage = (s, patch) => ({ ...s, deskPage: { ...s.deskPage, ...patch } });
+const feedOf = (s, patch) => deskPage(s, { feed: { ...s.deskPage.feed, ...patch } });
+const later = (a, b) => (a == null ? b ?? null : b == null ? a : Date.parse(b) > Date.parse(a) ? b : a);
+// an item held (shown or waiting) by id, for its updatedAt
+const heldItem = (f, id) => f.items.find(it => it.id === id) ?? f.arrived.find(it => it.id === id);
+const clearedAt = (f, id) => { const it = heldItem(f, id); return it ? { ...f.cleared, [id]: it.updatedAt } : f.cleared; };
 const isId = id => typeof id === 'string' && id !== '';
 // a map by id with `id` set to `value`, or without it for null
 const keyed = (map, id, value) => {
@@ -14,6 +23,35 @@ const keyed = (map, id, value) => {
 };
 
 export const reducers = {
+  deskFeedLoading: s => feedOf(s, { status: 'loading' }),
+  deskFeedLoaded: (s, { data, at, take = false } = {}) => {
+    const f = s.deskPage.feed;
+    const merged = mergeFeed(f, data, { take });
+    return feedOf(s, { ...merged, status: 'ready', at, message: null, more: f.paged ? f.more : data?.hasMore === true });
+  },
+  deskFeedFailed: (s, { at, message = null } = {}) => feedOf(s, { status: 'error', at, message }),
+  deskFeedEarlierLoading: s => feedOf(s, { earlier: { status: 'loading', message: null } }),
+  deskFeedEarlierLoaded: (s, { data } = {}) => feedOf(s, {
+    earlier: { status: 'idle', message: null }, items: appendEarlier(s.deskPage.feed.items, data), more: data?.hasMore === true, paged: true,
+  }),
+  deskFeedEarlierFailed: (s, { message = null } = {}) => feedOf(s, { earlier: { status: 'error', message } }),
+  deskFeedTake: (s, { all = false } = {}) => feedOf(s, { ...takeArrived(s.deskPage.feed), ...(all === true ? { filter: 'all' } : {}) }),
+  deskFeedFilter: (s, { value } = {}) => feedOf(s, { filter: typeof value === 'string' && value !== '' ? value : 'all' }),
+  deskFeedMore: (s, { id } = {}) => {
+    if (!isId(id)) return s;
+    const f = s.deskPage.feed;
+    const opening = !f.open[id];
+    return feedOf(s, { open: { ...f.open, [id]: opening }, ...(opening ? { cleared: clearedAt(f, id) } : {}) });
+  },
+  deskFeedSources: (s, { id } = {}) => (isId(id) ? feedOf(s, { sources: { ...s.deskPage.feed.sources, [id]: !s.deskPage.feed.sources[id] } }) : s),
+  deskFeedSeen: (s, { id } = {}) => (isId(id) ? feedOf(s, { cleared: clearedAt(s.deskPage.feed, id) }) : s),
+  // the Feed shown (a visit): this visit's mark is the saved one, its cleared dots are forgotten, what waited is shown
+  deskFeedVisit: s => feedOf(s, { mark: s.feedSeen, cleared: {}, ...takeArrived(s.deskPage.feed) }),
+  // the Feed left: the saved mark moves to the latest updatedAt among the items shown, never back
+  deskFeedLeave: s => {
+    const mark = later(s.feedSeen, latestUpdate(s.deskPage.feed.items));
+    return { ...feedOf(s, { mark }), feedSeen: mark };
+  },
   deskNewsLoading: s => deskPage(s, { status: 'loading' }),
   deskNewsLoaded: (s, { data, at } = {}) => deskPage(s, { status: 'ready', data, at, message: null }),
   deskNewsFailed: (s, { at, message = null } = {}) => deskPage(s, { status: 'error', at, message }),

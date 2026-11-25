@@ -48,6 +48,8 @@ export function emptyState() {
     status: { line: said('status.connecting'), bad: false, connected: false },
     orphanGates: {},
     lastSeen: {},
+    // the Desk Feed's seen mark (saved with the prefs): the latest updatedAt shown when the Feed was left, null before a first visit
+    feedSeen: null,
     // Discover from the face (host/discover.js): the six listings, the gravit item, the skills read, its own line; a module
     // page's latest artifact by module (host/modules.js); the one roster its switches draw from (one-entry plan 4)
     discover: {
@@ -129,7 +131,11 @@ export function emptyState() {
     // /data/desk/routines as last read, the row open, the one asked to delete, a Test under way and a refused act's line by id;
     // a routine card's refused answer by its proposal's id (`limit` or `failed`), and its answer in flight
     deskPage: { status: 'idle', data: null, at: null, message: null, filter: 'all', open: {}, rules: false,
-      routines: { status: 'idle', data: null, at: null, message: null }, rOpen: '', rAsk: '', rBusy: {}, rSaid: {}, pSaid: {}, pBusy: {} },
+      routines: { status: 'idle', data: null, at: null, message: null }, rOpen: '', rAsk: '', rBusy: {}, rSaid: {}, pSaid: {}, pBusy: {},
+      // the Desk Feed (host/desk-feed.js): /data/desk/feed as held (items shown, arrivals waiting behind the pill, more behind Earlier),
+      // the filter, the cards opened and their sources unfolded by id, the seen mark of this visit and the dots cleared by id
+      feed: { status: 'idle', items: [], arrived: [], more: false, paged: false, at: null, message: null,
+        earlier: { status: 'idle', message: null }, filter: 'all', open: {}, sources: {}, mark: null, cleared: {} } },
     // the Memory screen (host/memory-page.js): each of its four reads as last answered, read while the screen shows, with
     // the words of its last failure; the rows opened and the differences shown by id, the symbol the decisions are read for;
     // the owner's act open in its drawer (host/memory-acts.js): null, or { act, subject, words, status, show, prepared,

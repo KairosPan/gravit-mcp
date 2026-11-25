@@ -6,7 +6,7 @@ import { chordOf } from './keys.js';
 import { reducers } from './reducers/index.js';
 import { landingOf } from './reducers/messages.js';
 import { emptyState } from './data/empty.js';
-import { sizeOf, cleanFont, applyPrefs } from './prefs.js';
+import { sizeOf, cleanFont, seenMarkOf, applyPrefs } from './prefs.js';
 import { langOf, tableOf, htmlLangOf } from './i18n/langs.js';
 import { parseHash, toHash } from './router.js';
 import { renderRail } from './render/rail.js';
@@ -168,7 +168,7 @@ export function readPrefs(storage) {
     return {};
   }
 }
-export const prefsOf = s => ({ theme: s.theme, lang: s.lang, textSize: s.textSize, codeSize: s.codeSize, textFont: s.textFont, codeFont: s.codeFont, railCollapsed: s.railCollapsed, boxOpen: s.boxOpen, lastSeen: s.lastSeen });
+export const prefsOf = s => ({ theme: s.theme, lang: s.lang, textSize: s.textSize, codeSize: s.codeSize, textFont: s.textFont, codeFont: s.codeFont, railCollapsed: s.railCollapsed, boxOpen: s.boxOpen, lastSeen: s.lastSeen, feedSeen: s.feedSeen });
 export function initialState(storage, now = Date.now()) {
   const p = readPrefs(storage);
   const s = emptyState(now);
@@ -183,6 +183,7 @@ export function initialState(storage, now = Date.now()) {
     railCollapsed: p.railCollapsed === true,
     boxOpen: p.boxOpen === true,
     lastSeen: p.lastSeen && typeof p.lastSeen === 'object' && !Array.isArray(p.lastSeen) ? p.lastSeen : {},
+    feedSeen: seenMarkOf(p.feedSeen),
   };
 }
 // the store never loads a saved state (the host is the state); it writes the prefs on every change

@@ -4,6 +4,9 @@
 
 export const SIZES = { textSize: { min: 12, max: 20, base: 15 }, codeSize: { min: 10, max: 16, base: 12 } };
 
+// the Desk Feed's seen mark: a time Date.parse reads, else none
+export const seenMarkOf = v => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v : null);
+
 // a whole px in its range; the base for anything that is not a finite number
 export function sizeOf(name, v) {
   const r = SIZES[name];

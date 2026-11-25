@@ -1327,6 +1327,7 @@ export const ZH = Object.freeze({
   // the Desk page (render/desk-page.js) and its news read (host/desk-news.js)
   'desk.page.title': '值守台',
   'desk.page.notNews': '不是值守台资讯',
+  'desk.feed.notFeed': '不是值守台动态',
   'desk.page.pause': '暂停',
   'desk.page.off': '值守台已关闭（FACE_DESK=0）',
   'desk.page.line': '美股 04:00–20:00 ET · {n} 条盯盘规则',

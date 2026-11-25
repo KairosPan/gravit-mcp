@@ -96,9 +96,13 @@ test('the store writes only the prefs, never the conversations, and never loads 
   assert.deepEqual(store.get().conversations, []);
   store.dispatch('toggleRail');
   const saved = JSON.parse(storage.getItem(PREFS_KEY));
-  assert.deepEqual(Object.keys(saved).sort(), ['boxOpen', 'codeFont', 'codeSize', 'lang', 'lastSeen', 'railCollapsed', 'textFont', 'textSize', 'theme']);
+  assert.deepEqual(Object.keys(saved).sort(), ['boxOpen', 'codeFont', 'codeSize', 'feedSeen', 'lang', 'lastSeen', 'railCollapsed', 'textFont', 'textSize', 'theme']);
   assert.equal(saved.railCollapsed, true);
-  assert.deepEqual(prefsOf(emptyState()), { theme: 'system', lang: 'en', textSize: 15, codeSize: 12, textFont: '', codeFont: '', railCollapsed: false, boxOpen: false, lastSeen: {} });
+  assert.deepEqual(prefsOf(emptyState()), { theme: 'system', lang: 'en', textSize: 15, codeSize: 12, textFont: '', codeFont: '', railCollapsed: false, boxOpen: false, lastSeen: {}, feedSeen: null });
+  storage.setItem(PREFS_KEY, '{"feedSeen":"2026-11-02T15:00:00.000Z"}');
+  assert.equal(initialState(storage).feedSeen, '2026-11-02T15:00:00.000Z');
+  storage.setItem(PREFS_KEY, '{"feedSeen":"x"}');
+  assert.equal(initialState(storage).feedSeen, null);
 });
 
 test('settle routes by the hash and says which hash the address bar should show', () => {
