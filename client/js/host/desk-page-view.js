@@ -84,8 +84,8 @@ export function moveOf(alert) {
 /** An alert's time on its own New York date, `HH:MM`. */
 export const alertTime = alert => etWhen(str(alert?.t), Date.parse(str(alert?.t)) || Date.now());
 
-// a held-back alert's word, by why the watch held it
-function heldWord(code) {
+/** A held-back alert's word, by why the watch held it; a code it does not name as it came. */
+export function heldWord(code) {
   switch (code) {
     case 'cooldown': return t('desk.row.cooldown');
     case 'cap': return t('desk.row.cap');

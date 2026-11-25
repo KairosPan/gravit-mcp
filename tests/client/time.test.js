@@ -54,3 +54,13 @@ test("a date and a divider's day and clock are in the table's order", () => {
   withTable({ 'time.date': '{day} {month}' }, () => assert.equal(fmtDate(NOW), '9 Oct'));
   withTable({ 'time.dayClock': '{clock}, {day}' }, () => assert.equal(divider(NOW - DAY, null, NOW), '14:07, Yesterday'));
 });
+
+test('etDay is New York\'s date with its weekday', async () => {
+  const { etDay } = await import('../../client/js/time.js');
+  const { ZH } = await import('../../client/js/i18n/zh.js');
+  assert.equal(etDay('2026-11-20T15:00:00Z'), 'Fri Nov 20');
+  assert.equal(withTable(ZH, () => etDay('2026-11-20T15:00:00Z')), '11月20日 周五');
+  assert.equal(etDay('2026-11-21T03:00:00Z'), 'Fri Nov 20', 'still Friday in New York');
+  assert.equal(etDay('2026-11-02T14:58:00.000Z'), 'Mon Nov 2');
+  assert.equal(etDay('x'), '');
+});
