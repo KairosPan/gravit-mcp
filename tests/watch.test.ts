@@ -488,6 +488,29 @@ test("the Market's read busy or unreachable sends one line per session date per 
   await c.watch.dispose();
 });
 
+test("a poll that prices a quote stamps lastGoodPollAt; a failed poll keeps it beside its lastError", async () => {
+  const h = await harness({ start: "2026-11-30T15:20:45Z", files: { "desk/levels.yml": level("NVDA", "stop", 170, "cross_down") } });
+  h.source.tables.us.set("NVDA", us(171, "2026-11-30T15:20:44Z", 174.05));
+  assert.equal(h.watch.status().markets.us.lastGoodPollAt, undefined);
+  await h.wall.advance(0);
+  const first = h.watch.status().markets.us;
+  assert.ok(first.lastPollAt !== undefined);
+  assert.equal(first.lastGoodPollAt, first.lastPollAt);
+  h.source.reject.us = new HttpError(429, "busy: the Market read refused for now; try again shortly");
+  await h.wall.advance(20_000);
+  const failed = h.watch.status().markets.us;
+  assert.equal(failed.lastError, "busy");
+  assert.equal(failed.lastGoodPollAt, first.lastGoodPollAt);
+  assert.ok(failed.lastPollAt !== undefined && failed.lastPollAt > first.lastPollAt);
+  delete h.source.reject.us;
+  await h.wall.advance(20_000);
+  const healed = h.watch.status().markets.us;
+  assert.equal(healed.lastError, undefined);
+  assert.equal(healed.lastGoodPollAt, healed.lastPollAt);
+  assert.ok(healed.lastGoodPollAt !== undefined && healed.lastGoodPollAt > first.lastGoodPollAt!);
+  await h.watch.dispose();
+});
+
 test("a poll whose every A-share quote is refused sends noPrices once", async () => {
   const h = await harness({ start: "2026-12-01T02:00:00Z", files: { "desk/levels.yml": level("600519", "watch", 1400, "cross_down") } });
   h.source.tables.cn.set("600519", { unavailable: "the Market read refused: the account layer is not mounted" });

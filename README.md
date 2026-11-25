@@ -4327,7 +4327,7 @@ restart rebuilds the watch from the last five days of `alerts.jsonl`, so no gap 
 long weekend does not forget Friday's after-hours alert, and the cooldowns and the hour's count
 hold (R75 has the edges); an alert a restart caught before it was sent goes late, `late: the face restarted …`, when
 it is younger than 10 minutes, and is named lost in one line otherwise (spec §16 H2, R92). The pre-close brief lists the alerts and filings since the last brief, and `desk_state`
-carries the watch's state.
+carries the watch's state. Each market's watch status carries `lastPollAt` (its last poll's start), `lastGoodPollAt` (its last poll that priced a quote, kept across failed polls, absent before the first in this run) and `lastError` (why its last poll failed, cleared by a good one); the Desk page reads them from `/data/desk/status`.
 
 **In the browser: the Desk screen** ("In the browser" above). Its head bar carries the watch's
 state and its News the day's alerts with their reasons, the three sources' state, and the rules

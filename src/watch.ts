@@ -218,6 +218,8 @@ export interface MarketWatchStatus {
   watched: number;
   notWatched: string[];
   lastPollAt?: string;
+  /** When the last poll that priced a quote began (as `lastPollAt` stamps it), kept across failed polls; absent before the first in this run. */
+  lastGoodPollAt?: string;
   lastError?: string;
   uncovered?: true;
   today: { sent: number; suppressed: Record<"cooldown" | "cap" | "muted" | "off" | "window", number>; repeats: number };
@@ -929,6 +931,7 @@ export function installWatch(deps: WatchDeps): WatchHandle {
       return;
     }
     delete markets[m].lastError;
+    markets[m].lastGoodPollAt = iso(at);
     for (const q of quotes) if (pricedOf(q)) lastQuotes.set(`${m}:${q.symbol}`, q);
     /* a symbol unpriced on its first polls of the session date (ruling 16) */
     const u = unpriced[m];
