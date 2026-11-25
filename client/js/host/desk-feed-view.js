@@ -138,7 +138,7 @@ const sameWord = (a, b) => a.text === b.text && a.tone === b.tone;
 function alertCard(item, { unseen, open, sourcesOpen, ask }) {
   const rows = records(item.alerts);
   const words = rows.map(wentOf);
-  const shared = words.every(w => sameWord(w, words[0]));
+  const shared = words.length > 0 && words.every(w => sameWord(w, words[0]));
   const pending = item.pending === true;
   const reason = isRecord(item.reason) ? item.reason : null;
   const outcome = pending ? null : outcomeWordOf(reason);

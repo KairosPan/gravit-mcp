@@ -19,6 +19,8 @@ import { askedOf } from '../../../client/js/host/sheet.js';
 import { renderStrategyScreen } from '../../../client/js/render/strategy.js';
 import { renderDiscover, renderPlugin } from '../../../client/js/render/discover.js';
 import { renderDeskScreen } from '../../../client/js/render/desk-page.js';
+import { renderFeed } from '../../../client/js/render/desk-feed.js';
+import { deskFeed, feedAlert, feedRow, feedReason, FEED_ITEMS } from './desk-feed.js';
 import { renderMemoryScreen } from '../../../client/js/render/memory-page.js';
 import { renderModule } from '../../../client/js/render/modules.js';
 import { renderRunSheet } from '../../../client/js/render/run-sheet.js';
@@ -1306,6 +1308,35 @@ function composerBuild() {
   return { pieces, inputs };
 }
 export const composerPieces = () => composerBuild().pieces;
+
+// the Desk Feed's panel (render/desk-feed.js), until the Desk screen mounts it (plan 3 Task 5): a first visit, the box standing with
+// its cards opened and their sources unfolded, a dotted card under the pill, Earlier busy, an empty filter, loading and failed.
+// Each piece its own entry (feedPieces); the states are what they are drawn from, for corpusStrings
+function feedBuild() {
+  const nav = R.nav(emptyState(), { screen: 'desk', id: null });
+  const loaded = (st, items = FEED_ITEMS(), over = {}) => R.deskFeedLoaded(st, { data: deskFeed(items, over), at: DESK_NOW });
+  const boxed = st => R.tasksLoaded(R.hostList(st, { conversations: [], channels: [] }), { conversation: 'c-gravit', tasks: [], at: DESK_NOW });
+  // a level's row (its label and threshold where a move goes) under a reply cut at the limit
+  const cut = feedAlert({
+    id: 'p-8', t: '2026-11-02T13:50:00.000Z', updatedAt: '2026-11-02T13:50:00.000Z',
+    alerts: [feedRow({ id: 'a-4', t: '2026-11-02T13:50:00.000Z', symbol: 'AAPL', kind: 'level', movePct: undefined, label: 'stop', threshold: 170 })],
+    reason: feedReason({ headline: 'Below its stop', cut: true, sources: [] }),
+  });
+  const first = loaded(nav, [...FEED_ITEMS(), cut]);
+  let opened = boxed(first);
+  for (const it of [...FEED_ITEMS(), cut]) opened = R.deskFeedSources(R.deskFeedMore(opened, { id: it.id }), { id: it.id });
+  const marked = R.deskFeedVisit({ ...first, feedSeen: '2026-11-02T14:45:00.000Z' });
+  const arrival = feedAlert({ id: 'p-9', t: '2026-11-02T15:20:00.000Z', updatedAt: '2026-11-02T15:20:00.000Z', alerts: [feedRow({ id: 'a-9', t: '2026-11-02T15:20:00.000Z', symbol: 'QQQ', movePct: 1.53, session: 'post' })] });
+  const pilled = R.deskFeedLoaded(marked, { data: deskFeed([arrival, ...FEED_ITEMS()]), at: DESK_NOW + 1 });
+  const paged = loaded(nav, FEED_ITEMS(), { hasMore: true });
+  const states = [
+    ['first', first], ['opened', opened], ['pilled', pilled], ['earlier', paged], ['earlier-busy', R.deskFeedEarlierLoading(paged)],
+    ['empty', R.deskFeedFilter(loaded(nav, [feedAlert()]), { value: 'reports' })], ['loading', nav],
+    ['failed', R.deskFeedFailed(nav, { at: DESK_NOW, message: said('desk.feed.notFeed') })],
+  ];
+  return { pieces: states.map(([name, st]) => [name, renderFeed(st, DESK_NOW)]), inputs: states.map(([, st]) => st), content: [...FEED_ITEMS(), cut] };
+}
+export const feedPieces = () => feedBuild().pieces;
 export const screenOf = (st, now) => (st.route.screen === 'markets' ? renderMarketsScreen(st, now) : st.route.screen === 'desk' ? renderDeskScreen(st, now) : st.route.screen === 'account' ? renderAccountScreen(st, now)
   : st.route.screen === 'memory' ? renderMemoryScreen(st, now) : st.route.screen === 'trade' ? renderTradeScreen(st, now)
   : st.route.screen === 'strategy' ? renderStrategyScreen(st, now) : st.route.screen === 'discover' ? renderDiscover(st, now)
@@ -1407,7 +1438,7 @@ export async function goldenEntries() {
 export function corpus() {
   setMarkdown(null);
   const states = everyState().flatMap((st, i) => [[`state-${i}`, pageHtml(st)], ...(renderSide(st, NOW) ? [[`state-${i}-pc`, pageHtml(st, { mac: false })]] : [])]);
-  return [...states, ...namedStates().map(([name, st]) => [name, pageHtml(st)]), ...composerPieces().map(([name, html]) => [`composer-${name}`, html])];
+  return [...states, ...namedStates().map(([name, st]) => [name, pageHtml(st)]), ...composerPieces().map(([name, html]) => [`composer-${name}`, html]), ...feedPieces().map(([name, html]) => [`feed-${name}`, html])];
 }
 
 // the fields whose strings are words a screen draws as they come — the operator's, gravit's, a bot's, a venue's or the
@@ -1506,6 +1537,8 @@ export function corpusStrings() {
   };
   for (const st of [...everyState(), ...namedStates().map(([, st]) => st)]) walk(st, null, [], false);
   walk(composerBuild().inputs, null, [], false);
+  walk(feedBuild().inputs, null, [], false);
+  walk(feedBuild().content, null, [], 'values'); // the ledgers' and gravit's own texts, a page's outlet and title
   walk(MODULES, null, [], 'values'); // every value, its keys not
   // iMessage's region list: each region's name as the browser gives it (Intl.DisplayNames), content as a venue's name is
   for (const lang of ['en', 'zh-CN']) for (const o of regionOptions(lang)) out.push({ text: o.name, key: null });

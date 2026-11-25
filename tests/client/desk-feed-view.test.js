@@ -323,3 +323,9 @@ test('the Earlier key: while more and items; busy while it reads; its failure sa
   assert.deepEqual(feedViewOf(feedOf({ more: true, earlier: { status: 'loading', message: null } })).earlier, { busy: true, failure: null });
   assert.deepEqual(feedViewOf(feedOf({ more: true, earlier: { status: 'error', message: 'socket hang up' } })).earlier, { busy: false, failure: 'socket hang up' });
 });
+
+test('an alert card with no alert rows has no undefined where it went', () => {
+  const c = cardOf({ kind: 'alert', id: 'e-0', t: '2026-11-02T14:58:00.000Z', alerts: [], pending: false });
+  assert.deepEqual(c.went, [{ text: 'no reason', tone: 'warn' }]);
+  assert.deepEqual(c.rows, []);
+});
