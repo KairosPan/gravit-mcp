@@ -201,7 +201,7 @@ test('the quote chip stands before the page chip on the Desk, with its line less
   const h = renderBox(st, NOW);
   assert.match(h, /<span class="gbox-chip gbox-quote">[\s\S]*NVDA −5\.11% · 09:58 ET · &lt;b&gt;x&lt;\/b&gt;[\s\S]*data-action="boxUnquote"[\s\S]*Remove the quote[\s\S]*<span class="gbox-chip">/);
   assert.doesNotMatch(h, /<b>x<\/b>/);
-  assert.match(renderBox(R.boxDetach(st), NOW), /gbox-quote[\s\S]*class="gbox-attach"/, 'with the page chip ×d the quote still stands');
+  assert.doesNotMatch(renderBox(R.boxDetach(st), NOW), /gbox-quote/, 'with the page chip x\'d the quote goes');
   const markets = R.boxOpen(at('markets'));
   assert.doesNotMatch(renderBox({ ...markets, boxQuote: '> NVDA' }, NOW), /gbox-quote/);
 });

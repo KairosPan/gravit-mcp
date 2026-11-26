@@ -7,7 +7,8 @@ import { QUOTE_MAX } from '../host/desk-feed-view.js';
 export const reducers = {
   boxOpen: s => ({ ...s, boxOpen: true }),
   boxClose: s => ({ ...s, boxOpen: false }),
-  boxDetach: s => ({ ...s, boxDetached: toHash(s.route) }),
+  // × on the page chip also drops the standing quote: a quote is only ever sent under the tag
+  boxDetach: s => ({ ...s, boxDetached: toHash(s.route), boxQuote: null }),
   // the Feed item Ask gravit quotes: one `> ` line of at most QUOTE_MAX characters; anything else is refused
   boxQuote: (s, { line } = {}) => (typeof line === 'string' && line.startsWith('> ') && line.length <= QUOTE_MAX && !/[\r\n]/.test(line) ? { ...s, boxQuote: line } : s),
   boxUnquote: s => ({ ...s, boxQuote: null }),

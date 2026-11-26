@@ -9,7 +9,11 @@ const RAIL_TAG = /^\[on screen · (?:Desk|Markets|Trade|Discover|Account|Strateg
 // a Feed quote after the tag (a `> ` line) is dropped too: with its line break kept the words after it stay, collapsed to one
 // line they are lost in the 50 characters, so nothing of them is left
 const railQuote = p => (p.startsWith('> ') ? (/^[^\r\n]*\r?\n/.test(p) ? p.replace(/^[^\r\n]*\r?\n/, '') : '') : p);
-const railPrompt = p => (typeof p === 'string' ? railQuote(p.replace(RAIL_TAG, '')) : p);
+const railPrompt = p => {
+  if (typeof p !== 'string') return p;
+  const rest = p.replace(RAIL_TAG, '');
+  return rest !== p ? railQuote(rest) : p;
+};
 
 // {show, ticks: [{turn, seq, loaded, prompt, response}]}: a tick is loaded when nothing is earlier than the window or its
 // turn starts inside it (paging back through its seq brings the whole turn); a prompt sent from the gravit box is its words

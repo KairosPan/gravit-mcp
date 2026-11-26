@@ -9190,6 +9190,11 @@ test("Ask brings a ×'d page chip back; a / line goes as it is, the quote kept",
   f.click({ tagName: 'BUTTON', dataset: { action: 'boxDetach' } }); await settle();
   askAt(f, 'p-3'); await settle();
   assert.equal(boxAttached(store.get()), true);
+  f.click({ tagName: 'BUTTON', dataset: { action: 'boxDetach' } }); await settle();
+  assert.equal(store.get().boxQuote, null, 'x on the page chip drops the quote');
+  typeSay(f, 'plain'); send(f); await settle();
+  assert.equal(boxPrompts(h).at(-1).content[0].text, 'plain', 'no > line goes out untagged');
+  askAt(f, 'p-3'); await settle();
   typeSay(f, '/compact'); send(f); await settle();
   assert.ok(h.calls.every(([, a]) => !JSON.stringify(a ?? {}).includes('[on screen')));
   assert.equal(store.get().boxQuote, P3_QUOTE, 'the quote waits for the words');

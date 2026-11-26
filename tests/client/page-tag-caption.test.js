@@ -65,6 +65,10 @@ test('the turn rail shows the question without the tag', () => {
   assert.equal(quoted.ticks[0].prompt, 'why');
   const collapsed = railView({ id: 'conv', outline: [{ turn: 1, seq: 1, prompt: '[on screen · Desk] > NVDA −5.11% · 09:58 ET · AI 交易…', response: '' }] });
   assert.equal(collapsed.ticks[0].prompt, '');
+  const bare = railView({ id: 'conv', outline: [{ turn: 1, seq: 1, prompt: '> some blockquote', response: '' }] });
+  assert.equal(bare.ticks[0].prompt, '> some blockquote', 'an untagged prompt keeps its label');
+  const words = railView({ id: 'conv', outline: [{ turn: 1, seq: 1, prompt: '[on screen · Desk]\n> nested words', response: '' }] });
+  assert.equal(words.ticks[0].prompt, '', 'tagged: a quote-like first word reads as a quote, so the label is empty (in production a quoted turn\'s tick is usually empty: the outline arrives collapsed and the words fall past the 50-character cap)');
   const fake = railView({ id: 'conv', outline: [{ turn: 1, seq: 1, prompt: '[on screen · Nowhere] hi', response: '' }] });
   assert.equal(fake.ticks[0].prompt, '[on screen · Nowhere] hi');
   const plain = railView({ id: 'conv', outline: [{ turn: 1, seq: 1, prompt: 'plain', response: '' }] });
