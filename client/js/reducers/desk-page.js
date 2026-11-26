@@ -14,6 +14,9 @@ const later = (a, b) => (a == null ? b ?? null : b == null ? a : Date.parse(b) >
 const heldItem = (f, id) => f.items.find(it => it.id === id) ?? f.arrived.find(it => it.id === id);
 const clearedAt = (f, id) => { const it = heldItem(f, id); return it ? { ...f.cleared, [id]: it.updatedAt } : f.cleared; };
 const isId = id => typeof id === 'string' && id !== '';
+// a merge or a take as the slice holds it: one that replaced the held run across a gap (`reset`) pages from the fresh page,
+// so nothing is paged in and more lies behind it
+const taken = ({ reset, ...m }) => (reset === true ? { ...m, paged: false, more: true } : m);
 // a map by id with `id` set to `value`, or without it for null
 const keyed = (map, id, value) => {
   const { [id]: _gone, ...rest } = map;
@@ -37,8 +40,13 @@ export const reducers = {
   deskFeedLoading: s => feedOf(s, { status: 'loading' }),
   deskFeedLoaded: (s, { data, at, take = false } = {}) => {
     const f = s.deskPage.feed;
-    const merged = mergeFeed(f, data, { take });
-    const next = feedOf(s, { ...merged, status: 'ready', at, message: null, more: f.paged ? f.more : data?.hasMore === true });
+    const { reset, ...merged } = mergeFeed(f, data, { take });
+    // more: a reset pages from the fresh page; an answer with nothing behind it holds the whole feed (nothing paged in beyond
+    // it); otherwise Earlier's paging, once it began, decides
+    const paging = reset === true ? { paged: false, more: true }
+      : data?.hasMore !== true ? { paged: false, more: false }
+        : { more: f.paged ? f.more : true };
+    const next = feedOf(s, { ...merged, ...paging, status: 'ready', at, message: null });
     return mendLightbox(next);
   },
   deskFeedFailed: (s, { at, message = null } = {}) => feedOf(s, { status: 'error', at, message }),
@@ -47,7 +55,7 @@ export const reducers = {
     earlier: { status: 'idle', message: null }, items: appendEarlier(s.deskPage.feed.items, data), more: data?.hasMore === true, paged: true,
   }),
   deskFeedEarlierFailed: (s, { message = null } = {}) => feedOf(s, { earlier: { status: 'error', message } }),
-  deskFeedTake: (s, { all = false } = {}) => feedOf(s, { ...takeArrived(s.deskPage.feed), ...(all === true ? { filter: 'all' } : {}) }),
+  deskFeedTake: (s, { all = false } = {}) => feedOf(s, { ...taken(takeArrived(s.deskPage.feed)), ...(all === true ? { filter: 'all' } : {}) }),
   deskFeedFilter: (s, { value } = {}) => feedOf(s, { filter: typeof value === 'string' && value !== '' ? value : 'all' }),
   deskFeedMore: (s, { id } = {}) => {
     if (!isId(id)) return s;
@@ -58,7 +66,7 @@ export const reducers = {
   deskFeedSources: (s, { id } = {}) => (isId(id) ? feedOf(s, { sources: { ...s.deskPage.feed.sources, [id]: !s.deskPage.feed.sources[id] } }) : s),
   deskFeedSeen: (s, { id } = {}) => (isId(id) ? feedOf(s, { cleared: clearedAt(s.deskPage.feed, id) }) : s),
   // the Feed shown (a visit): this visit's mark is the saved one, its cleared dots are forgotten, what waited is shown
-  deskFeedVisit: s => feedOf(s, { mark: s.feedSeen, cleared: {}, ...takeArrived(s.deskPage.feed) }),
+  deskFeedVisit: s => feedOf(s, { mark: s.feedSeen, cleared: {}, ...taken(takeArrived(s.deskPage.feed)) }),
   // the Feed left: the saved mark moves to the latest updatedAt among the items shown, never back
   deskFeedLeave: s => {
     const mark = later(s.feedSeen, latestUpdate(s.deskPage.feed.items));

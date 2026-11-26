@@ -124,3 +124,35 @@ test('picturesOf', () => {
   assert.deepEqual(picturesOf(feedReport({ sources: [{ outlet: 'Reuters', picture: PIC_A }] })), [{ src: '/data/desk/media/' + PIC_A, caption: 'Reuters' }]);
   assert.deepEqual(picturesOf(item('a-7')), []);
 });
+
+// Final review I1: more than one page of arrivals leaves a hole between the held run and the fresh page
+const at = n => new Date(Date.UTC(2026, 10, 20, 0, 0, n)).toISOString();
+const numbered = n => feedAlert({ id: 'n' + n, t: at(n), updatedAt: at(n), alerts: [feedRow({ id: 'r' + n, t: at(n) })] });
+const run = (top, count) => Array.from({ length: count }, (_, i) => numbered(top - i));
+
+test('I1: a fresh page whose floor is above everything shown is a gap: the shown stay, the page waits whole', () => {
+  const held = mergeFeed(empty(), deskFeed(run(40, 40)));
+  const m = mergeFeed(held, deskFeed(run(140, 40), { hasMore: true }));
+  assert.equal(m.gap, true);
+  assert.deepEqual(ids(m.items), ids(run(40, 40)), 'the shown 40 stay');
+  assert.deepEqual(ids(m.arrived), ids(run(140, 40)), 'the fresh 40 wait');
+  // taking replaces the held run with the fresh page: no hole between them
+  const t = mergeFeed(held, deskFeed(run(140, 40), { hasMore: true }), { take: true });
+  assert.deepEqual(ids(t.items), ids(run(140, 40)));
+  assert.deepEqual(t.arrived, []);
+  assert.equal(t.reset, true);
+  const p = takeArrived(m);
+  assert.deepEqual(ids(p.items), ids(run(140, 40)));
+  assert.deepEqual(p.arrived, []);
+  assert.equal(p.reset, true);
+  assert.equal(p.gap, false);
+  // a page that reaches down to the newest shown instant is no gap
+  const touching = mergeFeed(held, deskFeed(run(79, 40), { hasMore: true }));
+  assert.notEqual(touching.gap, true);
+  assert.equal(touching.arrived.length, 39);
+  // a later poll while the gap waits replaces the waiting page, never merges below its floor
+  const again = mergeFeed(m, deskFeed(run(150, 40), { hasMore: true }));
+  assert.equal(again.gap, true);
+  assert.deepEqual(ids(again.arrived), ids(run(150, 40)));
+  assert.deepEqual(ids(again.items), ids(run(40, 40)));
+});

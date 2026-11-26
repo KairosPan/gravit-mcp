@@ -133,9 +133,10 @@ export function emptyState() {
     // proposal's id (`limit` or `failed`), and its answer in flight
     deskPage: {
       routines: { status: 'idle', data: null, at: null, message: null }, rOpen: '', rAsk: '', rBusy: {}, rSaid: {}, pSaid: {}, pBusy: {},
-      // the Desk Feed (host/desk-feed.js): /data/desk/feed as held (items shown, arrivals waiting behind the pill, more behind Earlier),
-      // the filter, the cards opened and their sources unfolded by id, the seen mark of this visit and the dots cleared by id
-      feed: { status: 'idle', items: [], arrived: [], more: false, paged: false, at: null, message: null,
+      // the Desk Feed (host/desk-feed.js): /data/desk/feed as held (items shown, arrivals waiting behind the pill and whether
+      // they wait beyond a gap, more behind Earlier), the filter, the cards opened and their sources unfolded by id, the seen mark
+      // of this visit and the dots cleared by id
+      feed: { status: 'idle', items: [], arrived: [], gap: false, more: false, paged: false, at: null, message: null,
         earlier: { status: 'idle', message: null }, filter: 'all', open: {}, sources: {}, mark: null, cleared: {} } },
     // the Memory screen (host/memory-page.js): each of its four reads as last answered, read while the screen shows, with
     // the words of its last failure; the rows opened and the differences shown by id, the symbol the decisions are read for;

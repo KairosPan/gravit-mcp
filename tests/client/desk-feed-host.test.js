@@ -35,7 +35,7 @@ function rig({ answer = deskFeed(), top = false } = {}) {
 
 test('the slice starts idle and empty, the seen mark none, the poll 15 s', () => {
   const s = emptyState();
-  assert.deepEqual(s.deskPage.feed, { status: 'idle', items: [], arrived: [], more: false, paged: false, at: null, message: null,
+  assert.deepEqual(s.deskPage.feed, { status: 'idle', items: [], arrived: [], gap: false, more: false, paged: false, at: null, message: null,
     earlier: { status: 'idle', message: null }, filter: 'all', open: {}, sources: {}, mark: null, cleared: {} });
   assert.equal(s.feedSeen, null);
   assert.equal(DESK_FEED_POLL_MS, 15_000);
@@ -141,10 +141,14 @@ test('Review Focus 3: Earlier asks before the oldest held t, once at a time, and
   assert.equal(r.f().earlier.status, 'idle');
   assert.equal(r.f().more, true);
   assert.equal(r.f().paged, true);
-  // a later poll no longer decides `more`
+  // a later poll with more behind it no longer decides `more`; one with nothing behind it holds the whole feed (final review I1)
+  r.answers.feed = deskFeed([...held, lone('o-1', '2026-11-02T13:00:00.000Z')], { hasMore: true });
+  r.fire(); await settle();
+  assert.equal(r.f().more, true, 'paged: a poll with more behind it leaves more alone');
   r.answers.feed = deskFeed(held, { hasMore: false });
   r.fire(); await settle();
-  assert.equal(r.f().more, true, 'paged: the poll leaves more alone');
+  assert.equal(r.f().more, false, 'a poll with nothing behind it: the whole feed is held');
+  assert.equal(r.f().paged, false);
   r.answers.feed = deskFeed([...held, lone('o-1', '2026-11-02T13:00:00.000Z'), lone('o-2', '2026-11-02T12:00:00.000Z')], { hasMore: true });
   r.fire(); await settle();
   // the end
@@ -261,4 +265,46 @@ test('openFeedPicture and stepFeedPicture wrap; a poll that drops the card, or i
   const closed = reducers.deskFeedLoaded(s, { data: deskFeed(dropFirst), at: 6 });
   assert.equal(closed.lightbox, null, 'the first picture is gone');
   assert.notEqual(a.src, b.src);
+});
+
+// Final review I1: 40 held, 100 arrive while the Desk is away; the poll answers the newest 40 with more behind
+const atN = n => new Date(Date.UTC(2026, 10, 20, 0, 0, n)).toISOString();
+const runOf = (top, count) => Array.from({ length: count }, (_, i) => lone('n' + (top - i), atN(top - i)));
+const idsOf = list => list.map(it => it.id);
+
+test('I1: a gap waits behind the pill; every take replaces the held run and Earlier continues from the fresh floor', async () => {
+  for (const how of ['pill', 'visit', 'top']) {
+    const r = rig({ answer: deskFeed(runOf(40, 40), { hasMore: false }) });
+    r.df.show(true); await settle();
+    assert.equal(r.f().items.length, 40);
+    assert.equal(r.f().more, false);
+    r.answers.feed = deskFeed(runOf(140, 40), { hasMore: true });
+    if (how === 'top') r.flags.top = true;
+    r.fire(); await settle();
+    if (how !== 'top') {
+      assert.deepEqual(idsOf(r.f().items), idsOf(runOf(40, 40)), 'not taken: the shown 40 stay');
+      assert.equal(r.f().arrived.length, 40, 'and the fresh 40 wait');
+      r.store.dispatch(how === 'pill' ? 'deskFeedTake' : 'deskFeedVisit', {});
+    }
+    assert.deepEqual(idsOf(r.f().items), idsOf(runOf(140, 40)), `${how}: the fresh page only`);
+    assert.deepEqual(r.f().arrived, []);
+    assert.equal(r.f().more, true);
+    assert.equal(r.f().paged, false);
+    await r.df.earlier();
+    assert.equal(r.reads.at(-1), `/data/desk/feed?before=${encodeURIComponent(atN(101))}&limit=40`, `${how}: Earlier asks before the fresh floor`);
+  }
+});
+
+test('I1: a poll that answers hasMore false sets more false even after Earlier paged', async () => {
+  const r = rig({ answer: deskFeed(runOf(40, 40), { hasMore: true }) });
+  r.df.show(true); await settle();
+  r.answers.feed = deskFeed([lone('o-1', '2026-11-19T00:00:00.000Z')], { hasMore: true });
+  await r.df.earlier();
+  assert.equal(r.f().paged, true);
+  assert.equal(r.f().more, true);
+  r.answers.feed = deskFeed([...runOf(40, 40), lone('o-1', '2026-11-19T00:00:00.000Z')], { hasMore: false });
+  r.fire(); await settle();
+  assert.equal(r.f().more, false, 'the whole feed is held: nothing is behind Earlier');
+  assert.equal(r.f().paged, false);
+  assert.equal(r.f().items.length, 41);
 });

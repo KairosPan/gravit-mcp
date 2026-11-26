@@ -1,6 +1,6 @@
 // face/client/js/host/desk-feed-items.js — the Desk Feed's held items (desk-feed plan 3 Task 1): which items of a
 // GET /data/desk/feed answer the page can hold, how a later answer merges into what is held (a new item later than the
-// newest shown waits behind the pill), Earlier's older items, the unseen mark. Pure: no DOM, no words, no store.
+// newest shown waits behind the pill; a page beyond a gap waits whole and replaces what is shown), Earlier's older items, the unseen mark. Pure: no DOM, no words, no store.
 
 export const FEED_LIMIT = 40;
 
@@ -41,6 +41,14 @@ export function mergeFeed(feed, answer, { take = false } = {}) {
   const floor = answer?.hasMore === true && fresh.length > 0 ? ms(fresh[fresh.length - 1].t) : -Infinity;
   const refresh = list => list.flatMap(it => (ms(it.t) >= floor ? (byId.has(it.id) ? [byId.get(it.id)] : []) : [it]));
 
+  // a gap: more lies behind the fresh page and its floor is above every item shown, so items between the two may never have
+  // been read. The held run cannot be proven contiguous with the page: the page waits whole (any earlier waiting page with it),
+  // and taking it replaces what is shown (`reset`: Earlier then continues from the page's own floor)
+  if (!nothingShown && fresh.length > 0 && floor > latestShown) {
+    if (take) return { items: fresh, arrived: [], gap: false, reset: true };
+    return { items: shown, arrived: fresh, gap: true };
+  }
+
   const items = refresh(shown);
   let arrived = refresh(waiting);
   const held = new Set([...shown, ...waiting].map(it => it.id));
@@ -50,7 +58,7 @@ export function mergeFeed(feed, answer, { take = false } = {}) {
     else arrived.push(it);
   }
   if (take || nothingShown) { items.push(...arrived); arrived = []; }
-  return { items: items.sort(order), arrived: arrived.sort(order) };
+  return { items: items.sort(order), arrived: arrived.sort(order), gap: false };
 }
 
 export function appendEarlier(items, answer) {
@@ -59,8 +67,10 @@ export function appendEarlier(items, answer) {
   return [...items, ...older].sort(order);
 }
 
+// the arrivals shown; across a gap (mergeFeed) they replace what was shown, `reset` saying so
 export function takeArrived(feed) {
-  return { items: [...feed.items, ...feed.arrived].sort(order), arrived: [] };
+  if (feed.gap === true) return { items: [...feed.arrived].sort(order), arrived: [], gap: false, reset: true };
+  return { items: [...feed.items, ...feed.arrived].sort(order), arrived: [], gap: false };
 }
 
 export function latestUpdate(items) {
