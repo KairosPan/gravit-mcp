@@ -2,7 +2,8 @@
 // store's desk slice, at once (unless read within the poll already) and every DESK_POLL_MS while Markets is on screen in a
 // visible tab — any tab of it, or a market's page, as startMarkets's own show — so the level marks on the rows stay fresh — and
 // while the Desk is, for its notice line; one read in flight at a time. The page writes nothing to the desk: pausing and
-// resuming are a terminal's (desk-feed plan 3 R12; POST /data/desk/pause stays for the phone). Nothing here touches the DOM.
+// resuming are a terminal's and the phone's (desk-feed plan 3 R12; POST /data/desk/pause stays, loopback-reachable, with no caller
+// in the page: the phone's /pause goes through the bridge). Nothing here touches the DOM.
 import { DESK_POLL_MS } from './desk-view.js';
 import { said } from '../i18n/words.js';
 

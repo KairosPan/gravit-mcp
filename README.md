@@ -3530,8 +3530,8 @@ a cut turn's restart line, not a brief or an alert. The bridge's own
 replies (a command's answer, the paused line) and Gate 2's card notice still go. A pause does not
 stop the one conversation in the browser, nor any task already started: they run on. Phone texts a
 graceful stop carried over a restart that a pause refuses at boot wait for a later boot with no
-pause in force (the lift alone does not post them). Set it from the phone (`/pause`), from `POST /data/desk/pause` (the
-route stays, but the Desk screen has no Pause key since desk-feed plan 3), or from a terminal:
+pause in force (the lift alone does not post them). Set it from the phone (`/pause`, through the bridge), from `POST /data/desk/pause` (the
+route stays, reachable from loopback, but the Desk screen has no Pause key since desk-feed plan 3), or from a terminal:
 
 ```bash
 cd face
@@ -3598,17 +3598,19 @@ routines when there are any. The tab is the route's id: `#/desk` is the Feed, `#
 `#/desk/<x>` is the Feed with the bar set back to `#/desk`; the page tag stays `[on screen · Desk]` on both, and a routine
 card's **View on Desk** opens `#/desk/routines`. Under the switch a **notice line** appears only while something is the
 case, the first that holds: the desk is off (`FACE_DESK=0`), paused (by whom, since and until when, and `Resume from a
-terminal: npm run desk -- resume`), muted (until when), its watch stopped (`The watch is not running` when there is none,
+terminal: npm run desk -- resume`), muted (with until when, only when the mute has an end), its watch stopped (`The watch is not running` when there is none,
 else its state), or the US market is polling and has priced nothing for over ten minutes inside the watch's hours — the later
 of `lastGoodPollAt` (the face's boot before the first) and 04:00 ET of the session, its `lastError` said after the words;
 a status not read yet draws none, and a failed status read draws `Desk status unavailable` with its sentence, so a paused
 desk never looks quiet. A quiet Feed with no notice means a quiet market. **The browser has no Pause key**: pausing and
 resuming are a terminal's (`npm run desk -- pause|resume`) and the phone's, and a timed pause still ends by itself
-(`POST /data/desk/pause` stays, with no caller in the page). The panel under the notice is at most 900 px wide, and full width
+(`POST /data/desk/pause` stays, reachable from loopback, with no caller in the page: the phone's `/pause` goes through the
+bridge). The panel under the notice is at most 900 px wide, and full width
 on a narrow window.
 
 **The Feed** is gravit's own output as cards, newest first under New York's day headings (the weekday and date), read from
-`GET /data/desk/feed` at once when the Feed shows and every 15 s while it is on screen in a visible tab; filters `All`,
+`GET /data/desk/feed` at once when the Desk shows (either tab: the Feed or Routines) and every 15 s while it is on screen in a
+visible tab; filters `All`,
 `Alerts`, `Reports` and each symbol the held cards name, each with its count. An alert card is one annotation pass or a lone
 alert: its head (a dot while unseen, `Alert`, its time `HH:MM ET`, and where it went — `Sent to Telegram`, `Queued`,
 `Sending`, `Undelivered`, `Held back: cooldown` — one word when all its rows share it, else each row its own), a row per
@@ -3646,8 +3648,8 @@ undone`). A store that cannot be read is one line and no rows; a refused act is 
 drawn only once a routines read has answered with neither a routine nor a standing order. Under the routines, the standing
 orders as read-only rows, each with its state and next firing (New York time); an order's switch stays in `standing.yml`. The
 foot says routines are made in Messages and that each run's report lands in the Feed. Every text from the ledgers is drawn as
-written, as text. The screen reads `GET /data/desk/status` every 10 s and `GET /data/desk/feed` (the Feed tab) and
-`GET /data/desk/routines` every 15 s while it is shown. News (资讯), the screen's old left column, and `GET /data/desk/news`
+written, as text. The screen reads `GET /data/desk/status` every 10 s and `GET /data/desk/feed` and
+`GET /data/desk/routines` every 15 s while it is shown, on either tab. News (资讯), the screen's old left column, and `GET /data/desk/news`
 with `src/desk-news.ts` are gone.
 
 `GET /data/desk/feed` (`src/desk-feed.ts`, mounted with the status route, the desk on or off) is gravit's own output as

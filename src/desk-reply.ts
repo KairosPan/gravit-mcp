@@ -1,8 +1,8 @@
-/* The reply reader: one stored gravit reply into { headline, basis, text, sources }, leniently (the Feed's and News's
- * shared reading). Pure: it imports only the sources parser. Texts pass through as written, never rewritten. */
+/* The reply reader: one stored gravit reply into { headline, basis, text, sources }, leniently (the Feed's
+ * reading). Pure: it imports only the sources parser. Texts pass through as written, never rewritten. */
 import { splitSources, type SourceRef } from "./desk-sources.ts";
 
-/** News's label rule: a basis is at most this many characters. */
+/** The basis label's rule: a basis is at most this many characters. */
 export const BASIS_MAX = 40;
 
 export interface ReplyParts { headline: string; basis: string | null; text: string; sources: SourceRef[] }

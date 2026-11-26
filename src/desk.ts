@@ -1913,7 +1913,7 @@ async function readAlertsCached(home: string): Promise<{ records: (RailAlert | R
  *   price alert the phone got (src/memory-alert.ts `createAlertLessons`), handed to the watch as it is - none, the
  *   watch asks nothing; `pictures`, the links' picture store (src/desk-pictures.ts) - made over `home` when absent,
  *   the desk on or off, and fed the links of every `annotated` and routine `report` record (a test passes a stand-in);
- *   its media route is mounted right after the News route; `log`,
+ *   its media route is mounted right after the Feed's route; `log`,
  *   where every line of the desk's goes - the guard's, its line at install naming what the secret
  *   check covers included, the tools', the ledger's, the conversation's, the bridge's and the clock's -
  *   stderr when absent, as main.ts leaves it; tests pass their own, or one that drops the line.
