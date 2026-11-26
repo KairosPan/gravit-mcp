@@ -258,3 +258,26 @@ test("what is not an id is a 400, an id with no picture a 404, never another fil
   assert.equal(await status(`/data/desk/media/${id}`, { host: "evil.example" }), 403);
   assert.equal(await status(`/data/desk/media/${id}`, { method: "POST" }), 405);
 });
+
+test("final review I2: the version moves whenever a lookup may answer otherwise, and holds otherwise", async () => {
+  const h = await home();
+  const r = reader((url) => (url === B ? { ok: false, reason: "refused" } : png(6)));
+  const store = createPictureStore(h, { read: r.read, maxBytes: 10 });
+  const v0 = store.version();
+  assert.equal(store.version(), v0, "nothing moved");
+  store.enqueue([A]);
+  await store.idle();
+  const v1 = store.version();
+  assert.ok(v1 > v0, "a picture stored");
+  store.enqueue([A]);
+  await store.idle();
+  assert.equal(store.version(), v1, "a link read once already moves nothing");
+  store.enqueue([B]);
+  await store.idle();
+  const v2 = store.version();
+  assert.ok(v2 > v1, "a refused read is known too");
+  store.enqueue(["https://example.com/c"]);
+  await store.idle();
+  assert.ok(store.version() > v2, "a picture stored, the oldest removed");
+  assert.equal(store.lookup(A)?.id, undefined);
+});

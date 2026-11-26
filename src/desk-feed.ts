@@ -60,8 +60,9 @@ export const PENDING_MAX_MS = 1_800_000;
 /** Why the gate held an alert back, as its `suppressed` says. */
 export type FeedHeld = "cooldown" | "cap" | "muted" | "off" | "window";
 
-/** What the Feed reads of the picture store. */
-export type PictureLookup = Pick<PictureStore, "lookup">;
+/** What the Feed reads of the picture store: its lookup, and its version (moves whenever a lookup may answer otherwise).
+ * A lookup with no version cannot say it held, so the built Feed is never kept for it. */
+export type PictureLookup = Pick<PictureStore, "lookup"> & Partial<Pick<PictureStore, "version">>;
 
 /* ---------- the records ---------- */
 
@@ -183,6 +184,8 @@ export const READ_THROUGH_DIR = ["face", "readthrough"] as const;
 export const DIRECTIONS_FILE = "directions.jsonl";
 
 const directionsCache = new Map<string, { key: string; map: ReadonlyMap<string, DirectionLine> }>();
+/** No directions: one map, so an absent record leaves the built Feed kept ({@link deskFeed}). */
+const NO_DIRECTIONS: ReadonlyMap<string, DirectionLine> = new Map();
 
 /** The read-through's directions by id, the last line of an id winning, parsed again only when the size or mtime of
  * `directions.jsonl` moved. A line that is not JSON or not a {@link DirectionLine} is skipped. The file is the
@@ -205,7 +208,7 @@ export async function readDirections(home: string): Promise<ReadonlyMap<string, 
     return map;
   } catch {
     directionsCache.delete(home);
-    return new Map();
+    return NO_DIRECTIONS;
   }
 }
 
@@ -331,11 +334,20 @@ type Card = {
  *   ledger's `desk-fetch` events (or a session once with its `pages` counted); `pictures`, the store a link's picture,
  *   title and site are looked up in; `now`, in ms since the epoch.
  */
-export function buildFeed(input: {
+export function buildFeed(input: FeedInput): FeedItem[] {
+  return build(input).items;
+}
+
+type FeedInput = {
   records: readonly unknown[]; fetches: readonly { sessionId: string; pages?: number }[]; pictures?: PictureLookup; now: number;
   reports?: readonly unknown[]; directions?: ReadonlyMap<string, DirectionLine>;
-}): FeedItem[] {
+};
+
+/** {@link buildFeed}'s items, and `turnsAt`: the first instant a pending pass or a waiting alert stops being young, so the
+ * same inputs build otherwise from then (Infinity when none is young). */
+function build(input: FeedInput): { items: FeedItem[]; turnsAt: number } {
   const { now, pictures } = input;
+  let turnsAt = Infinity;
   const alerts: AlertLine[] = [];
   const delivered = new Map<string, DeliveredLine>();
   const annotated = new Map<string, AnnotatedLine>();
@@ -358,7 +370,13 @@ export function buildFeed(input: {
     return Number.isFinite(v) ? v : 0;
   };
   const ordered = alerts.map((a, i) => ({ a, i })).sort((x, y) => ms(x.a) - ms(y.a) || x.i - y.i).map((x) => x.a);
-  const dayOf = (a: AlertLine): string => etDate(new Date(ms(a)));
+  /* each alert's New York day, read once (an Intl format costs microseconds, and a day is asked for three times) */
+  const dayMemo = new Map<AlertLine, string>();
+  const dayOf = (a: AlertLine): string => {
+    let day = dayMemo.get(a);
+    if (day === undefined) { day = etDate(new Date(ms(a))); dayMemo.set(a, day); }
+    return day;
+  };
 
   /* each alert's pass, and each pass's first alert */
   const passOf = new Map<AlertLine, string>();
@@ -380,7 +398,11 @@ export function buildFeed(input: {
   };
   const firstOfPass = firstOf((a) => passOf.get(a));
   const firstOfOwnPass = firstOf((a) => a.pass);
-  const young = (first: number | undefined): boolean => first !== undefined && now - first < PENDING_MAX_MS;
+  const young = (first: number | undefined): boolean => {
+    if (first === undefined || !(now - first < PENDING_MAX_MS)) return false;
+    turnsAt = Math.min(turnsAt, first + PENDING_MAX_MS);
+    return true;
+  };
   const stateOf = (pass: string): PassState => {
     if (annotated.has(pass)) return "answered";
     const result = annotationOfPass.get(pass)?.result ?? "opened";
@@ -549,7 +571,7 @@ export function buildFeed(input: {
     return Number.isFinite(v) ? v : 0;
   };
   items.sort((x, y) => tMs(y.t) - tMs(x.t) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
-  return items;
+  return { items, turnsAt };
 }
 
 /* ---------- the query and the paging ---------- */
@@ -608,14 +630,39 @@ export function pageOf(items: readonly FeedItem[], before: number, limit: number
 
 export interface FeedDeps { home: string; now?: () => number; pictures?: PictureLookup }
 
-/** One page of the Feed from the four cached reads. A desk ledger that exists but cannot be read rejects. */
+/** The last built Feed per home and what it was built from: the cached reads hand back the same array or map while their
+ * file holds, so the same objects, the same picture version and a clock between the build and the first pending turn
+ * build the same items. */
+interface Built {
+  records: readonly unknown[]; reports: readonly unknown[]; fetches: readonly unknown[]; directions: ReadonlyMap<string, DirectionLine>;
+  pictures: PictureLookup | undefined; version: number | undefined; builtAt: number; turnsAt: number; items: FeedItem[];
+}
+const builtCache = new Map<string, Built>();
+
+/** One page of the Feed from the four cached reads, the items built again only when an input moved (a ledger, the
+ * pictures' version, or the clock past a pending card's turn); the page is cut per query. A desk ledger that exists
+ * but cannot be read rejects. */
 export async function deskFeed(deps: FeedDeps, query: FeedQuery = {}): Promise<FeedAnswer> {
   const now = (deps.now ?? Date.now)();
   const records = await readAlertsLines(deps.home);
   const reports = await readReportLines(deps.home);
   const fetches = await readPages(deps.home);
   const directions = await readDirections(deps.home);
-  const items = buildFeed({ records, fetches, reports, directions, now, ...(deps.pictures === undefined ? {} : { pictures: deps.pictures }) });
+  const { pictures } = deps;
+  const version = pictures?.version?.();
+  const hit = builtCache.get(deps.home);
+  let items: FeedItem[];
+  if (
+    hit !== undefined && hit.records === records && hit.reports === reports && hit.fetches === fetches && hit.directions === directions &&
+    hit.pictures === pictures && (pictures === undefined || (version !== undefined && hit.version === version)) &&
+    now >= hit.builtAt && now < hit.turnsAt
+  ) {
+    items = hit.items;
+  } else {
+    const built = build({ records, fetches, reports, directions, now, ...(pictures === undefined ? {} : { pictures }) });
+    builtCache.set(deps.home, { records, reports, fetches, directions, pictures, version, builtAt: now, turnsAt: built.turnsAt, items: built.items });
+    items = built.items;
+  }
   return pageOf(items, query.before ?? now, query.limit ?? FEED_LIMIT_DEFAULT);
 }
 

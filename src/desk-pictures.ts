@@ -50,6 +50,9 @@ export interface PictureStore {
   file(id: string): { path: string; type: string } | undefined;
   /** Resolves once the queue is empty and no read runs. */
   idle(): Promise<void>;
+  /** A number that moves whenever a lookup may answer otherwise (the ledger loaded, a link read, a picture stored or
+   * removed): the Feed keeps what it built while it holds. */
+  version(): number;
 }
 
 interface Known { id: string; title?: string; site?: string }
@@ -76,6 +79,7 @@ export function createPictureStore(home: string, deps: PictureStoreDeps = {}): P
   let totalBytes = 0;
   let loaded = false;
   let inert = false;
+  let version = 0;
 
   const queue: string[] = [];
   const queued = new Set<string>();
@@ -127,6 +131,7 @@ export function createPictureStore(home: string, deps: PictureStoreDeps = {}): P
       totalBytes = 0;
       log(`${BIN}: desk: the pictures ledger at ${ledgerPath} could not be read: ${codeOf(err)}`);
     }
+    version++;
   };
 
   const trim = async (): Promise<void> => {
@@ -142,6 +147,7 @@ export function createPictureStore(home: string, deps: PictureStoreDeps = {}): P
       }
       stored.delete(id);
       totalBytes -= s.bytes;
+      version++;
     }
   };
 
@@ -158,6 +164,7 @@ export function createPictureStore(home: string, deps: PictureStoreDeps = {}): P
     const opts = { log };
     if (!result.ok) {
       known.set(url, { id });
+      version++;
       await appendRecord(home, PICTURES_FILE, { t, kind: "read", url, id, ok: false, reason: result.reason }, opts);
       return;
     }
@@ -185,6 +192,7 @@ export function createPictureStore(home: string, deps: PictureStoreDeps = {}): P
     if (preview.title !== undefined) entry.title = preview.title;
     if (preview.site !== undefined) entry.site = preview.site;
     known.set(url, entry);
+    version++;
     if (keep !== undefined) {
       stored.set(id, keep);
       totalBytes += keep.bytes;
@@ -245,6 +253,10 @@ export function createPictureStore(home: string, deps: PictureStoreDeps = {}): P
       load();
       const s = stored.get(id);
       return s === undefined ? undefined : { path: join(picturesPath, s.file), type: s.type };
+    },
+    version() {
+      load();
+      return version;
     },
     idle() {
       load();

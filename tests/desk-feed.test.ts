@@ -656,3 +656,61 @@ test("GET /data/desk/feed is fenced, pages by its query, and answers a bad query
   assert.deepEqual(await call("/data/desk/feed?limit=0"), { status: 400, body: { ok: false, error: FEED_BAD_QUERY } });
   assert.deepEqual(await call("/data/desk/feed?limit=0", "evil.example.com"), { status: 403, body: { ok: false, error: "forbidden" } });
 });
+
+/* ---------- final review I2: the built list is kept while its inputs hold ---------- */
+
+test("deskFeed builds again only when a ledger, the pictures or a pending card's turn moved", async () => {
+  const h = await feedHome();
+  const t = "2026-11-13T18:00:00.000Z";
+  const ms = Date.parse(t);
+  /* a pending pass: its card turns at its alert's PENDING_MAX_MS */
+  await writeFile(join(deskDir(h), ALERTS_FILE), jsonl([
+    alert("AMD", t, { id: "pd-1", pass: "pd" }), delivered("pd-1", { sent: ["imessage:p"] }), annotation("pd", ["pd-1"], "2026-11-13T18:00:10.000Z"),
+  ]), { flag: "a" });
+  let version = 0;
+  let clock = ms + 10 * 60_000;
+  const pictures: PictureLookup = { lookup: () => undefined, version: () => version };
+  const feed = (): Promise<FeedItem[]> => deskFeed({ home: h, now: () => clock, pictures }).then((a) => a.items);
+  const first = await feed();
+  assert.equal(byId(first, "pd").pending, true);
+  const same = await feed();
+  assert.deepEqual(same.map((i) => i.id), first.map((i) => i.id));
+  same.forEach((item, i) => assert.equal(item, first[i], "unchanged inputs: the same items, not built again"));
+  clock = ms + 29 * 60_000;
+  assert.equal((await feed())[0], first[0], "a later poll before the pending card turns builds nothing");
+
+  version = 1;
+  const pictured = await feed();
+  assert.notEqual(pictured[0], first[0], "a new picture builds again");
+  assert.equal((await feed())[0], pictured[0]);
+
+  clock = ms + 30 * 60_000;
+  const turned = await feed();
+  assert.notEqual(turned[0], pictured[0], "the pending card's turn builds again");
+  assert.equal(byId(turned, "pd").pending, false);
+  assert.equal((await feed())[0], turned[0]);
+
+  await writeFile(join(deskDir(h), ALERTS_FILE), jsonl([alert("QQQ", "2026-11-13T18:20:00.000Z", { id: "q1", pass: "pq" })]), { flag: "a" });
+  const appended = await feed();
+  assert.notEqual(appended[0], turned[0], "a changed ledger builds again");
+  assert.ok(alerts(appended).some((i) => i.alerts.some((r) => r.id === "q1")));
+
+  await writeFile(join(deskDir(h), "routines.jsonl"), jsonl([
+    { t: "2026-11-13T18:25:00.000Z", kind: "report", key: "k2", routine: "r-bbbbbbbb", name: "Noon", headline: "H2", body: "B2" },
+  ]), { flag: "a" });
+  assert.equal((await feed()).filter((i) => i.kind === "report").length, 2, "a changed routines ledger builds again");
+
+  /* a lookup with no version cannot say it held: every read builds */
+  const bare: PictureLookup = { lookup: () => undefined };
+  const a = (await deskFeed({ home: h, now: () => clock, pictures: bare })).items;
+  const b = (await deskFeed({ home: h, now: () => clock, pictures: bare })).items;
+  assert.notEqual(a[0], b[0]);
+});
+
+test("an absent directions.jsonl keeps the built list too", async () => {
+  const h = await feedHome();
+  await rm(DIRECTIONS_PATH(h));
+  const a = (await deskFeed({ home: h, now: () => FRIDAY })).items;
+  const b = (await deskFeed({ home: h, now: () => FRIDAY })).items;
+  assert.equal(a[0], b[0]);
+});
