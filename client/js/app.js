@@ -634,6 +634,8 @@ export function boot(win, host = {}) {
   let openedId = null;   // the conversation the live layer was told to open
   let openedCold = false; // and whether it was opened cold (a history page: paged, never followed)
   let detailsAt = null;  // the Details section the next render scrolls into view (a pill names Usage), then cleared
+  let feedToTop = false; // the pill asked for the Feed's top: the next render sets it after the scroll keep
+  let feedVisiting = false; // the Feed is shown to a visible page: a visit is under way (R2)
   let was = null;        // the route follow() last settled: entering a screen, a tab or a market's page reads what it draws
   let overviewWs = null; // the workspace of the strategy page on screen whose overview follow() asked for
   let searchTimer = null;   // the Markets search waiting for the box to be quiet
@@ -720,6 +722,15 @@ export function boot(win, host = {}) {
     // conversation, or a start that rose (a window taken whole), anchors on the window's first message again
     const anchorSeq = threadStart === null ? null : threadSig === last.thread && last.anchor !== null && last.start !== null && threadStart <= last.start ? last.anchor : threadStart;
     // the anchor's place is read (a layout) only when earlier pages can have landed: the same conversation, its start fallen
+    // the Feed's keep (desk-feed R3): on the Feed, scrolled below its top, the first card still in view is noted with where it
+    // stood, so a card above it that grows (a reply, a picture, a fold line) never moves what is read; the pill asks for the top
+    const feedKeepOn = s.route.screen === 'desk' && s.route.id !== 'routines' && last.screen === screenOf(s) && !feedToTop && (scrolls.main ?? 0) > FEED_TOP_PX;
+    const feedAnchor = feedKeepOn ? (() => {
+      for (const c of root.querySelectorAll('.fd-card')) {
+        if (c.offsetTop + c.offsetHeight > scrolls.main) return { id: c.dataset?.id, off: c.offsetTop - scrolls.main };
+      }
+      return null;
+    })() : null;
     const prepended = threadAt !== null && threadSig !== null && threadSig === last.thread && threadStart !== null && last.start !== null && threadStart < last.start;
     const anchorAt = prepended ? root.querySelector('[data-anchor]')?.offsetTop ?? null : null;
     if (threadSig !== last.thread) { revealed.clear(); rail = freshRail(); }
@@ -798,6 +809,12 @@ export function boot(win, host = {}) {
     if (hits && scrolls.results != null && query === last.query) hits.scrollTop = scrolls.results;
     const main = root.querySelector('main');
     if (main && sameScreen && scrolls.main != null) main.scrollTop = scrolls.main;
+    if (main && feedAnchor?.id) {
+      const card = [...root.querySelectorAll('.fd-card')].find(c => c.dataset?.id === feedAnchor.id);
+      if (card) main.scrollTop = card.offsetTop - feedAnchor.off;
+    }
+    if (main && feedToTop) main.scrollTop = 0;
+    feedToTop = false;
     const drawerBody = root.querySelector('.drawer-body');
     if (drawerBody && last.drawer && last.drawer === drawerOf(s) && scrolls.drawer != null) drawerBody.scrollTop = scrolls.drawer;
     // what waits on you in the open gravit box: a strip that scrolls (a question's options and its Answer key under them), kept
@@ -1067,6 +1084,15 @@ export function boot(win, host = {}) {
   const followOwed = s => toHash(landingOf(s, s.route)) !== toHash(s.route) || opens(s) || (strategyWs(s) !== null && strategyWs(s) !== overviewWs)
     || (openedId !== null && !shownConv(s) && !s.conversations.some(c => c.id === openedId));
 
+  // the Feed's visit (R2): entering it, or the page visible again on it, reads the saved mark and takes what waited; leaving it,
+  // or the page hidden, moves the mark
+  function syncFeedVisit() {
+    const r = store.get().route;
+    const want = r.screen === 'desk' && r.id !== 'routines' && !doc.hidden;
+    if (want && !feedVisiting) { feedVisiting = true; store.dispatch('deskFeedVisit'); }
+    else if (!want && feedVisiting) { feedVisiting = false; store.dispatch('deskFeedLeave'); }
+  }
+
   // route by the address bar, then tell the live layer which conversation is on screen
   function follow() {
     const fixed = settle(store, win.location.hash);
@@ -1078,6 +1104,7 @@ export function boot(win, host = {}) {
     // the owner's act belongs to the Memory screen: leaving it closes the act, and nothing in its air lands after
     if (r.screen !== 'memory' && store.get().memoryPage.act) memoryActs.close();
     showMarkets();
+    syncFeedVisit();
     if (r.screen === 'markets' && was?.screen !== 'markets') readHiddenMarkets();
     showAccount();
     // Account: its page on entering it — past the face's cache when it opens on Cards, whose cards are the page's — and each tab
@@ -2016,7 +2043,7 @@ export function boot(win, host = {}) {
     feedFilter: el => store.dispatch('deskFeedFilter', { value: el.dataset.value }),
     feedMore: el => store.dispatch('deskFeedMore', { id: el.dataset.id }),
     feedSources: el => store.dispatch('deskFeedSources', { id: el.dataset.id }),
-    feedTake: () => store.dispatch('deskFeedTake', { all: true }),
+    feedTake: () => { feedToTop = true; store.dispatch('deskFeedTake', { all: true }); feedToTop = false; },
     feedEarlier: () => { void deskFeed.earlier(); },
     // the Desk page's own choices: a symbol's filter (All is `all`), a row opened or folded, the watch rules unfolded
     dkFilter: el => store.dispatch('deskFilter', { value: el.dataset.value }),
@@ -2575,6 +2602,7 @@ export function boot(win, host = {}) {
   win.addEventListener('hashchange', follow);
   doc.addEventListener('visibilitychange', () => {
     showMarkets();
+    syncFeedVisit();
     showTrade();
     showAccount();
     if (doc.hidden) { stream.close(); marketStream.close(); } else { stream.open(); marketStream.open(); }

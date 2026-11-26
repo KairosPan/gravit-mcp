@@ -22,7 +22,7 @@ import { sayOf, setTable, said as wordLine, wordsEpoch } from '../../client/js/i
 import { EN } from '../../client/js/i18n/en.js';
 import { ZH } from '../../client/js/i18n/zh.js';
 import { deskPageStatus, deskRoutines } from './helpers/desk-news.js';
-import { deskFeed, feedAlert, feedRow, FEED_ITEMS } from './helpers/desk-feed.js';
+import { deskFeed, feedAlert, feedRow, feedReason, FEED_ITEMS } from './helpers/desk-feed.js';
 import { memoryDecisions, memoryDecisionRows, memoryLessons, armedLesson, changedLesson, memoryWaiting, memoryWaitingProposals } from './helpers/memory-page.js';
 
 // every app booted here has its timers stopped after its test, so one that fails half-way never leaves Markets' polls running
@@ -930,6 +930,111 @@ test('an arrival while the Feed is scrolled waits behind the pill; at the top it
   assert.deepEqual(store.get().deskPage.feed.arrived, [], 'at the top: it enters');
   assert.match(f.html(), /class="fd-card" data-id="p-9"/);
   assert.doesNotMatch(f.html(), /fd-pill"/);
+  store.timers.clear();
+});
+
+// R2: the Feed's visit and leave (the seen mark), the pill taking the reader to the top, and the keep (Review Focus 1)
+const feedBoot = (f, h, over = {}) => boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers: new HeldTimers(() => true), now: () => 1_000_000, ...over });
+const feedHost = (items = FEED_ITEMS()) => {
+  const h = host({ rows: [row('s1')] });
+  h.inventory['/data/desk/status'] = deskPageStatus();
+  h.inventory['/data/desk/feed'] = deskFeed(items);
+  return h;
+};
+const dots = f => f.html().split('class="fd-dot"').length - 1;
+
+test('the seen mark: read as the Feed opens; More and Ask clear a card\'s dot; leaving the tab, the Desk or the page moves it, saved in the prefs', async () => {
+  const storage = memoryStorage();
+  storage.setItem(PREFS_KEY, JSON.stringify({ feedSeen: '2026-11-02T15:00:00.000Z' }));
+  const f = fakeWindow({ hash: '#/desk', storage });
+  const h = feedHost();
+  const store = feedBoot(f, h);
+  await h.ready();
+  await settle();
+  assert.equal(dots(f), 1, 'only p-3 is newer than the mark');
+  assert.match(f.html(), /class="dk-badge"><span aria-hidden="true">1</);
+  f.click({ tagName: 'BUTTON', dataset: { action: 'feedMore', id: 'p-3' } });
+  assert.equal(dots(f), 0, 'More clears the dot');
+  assert.equal(JSON.parse(storage.getItem(PREFS_KEY)).feedSeen, '2026-11-02T15:00:00.000Z', 'the mark waits for a leave');
+  f.win.location.hash = '#/desk/routines';
+  await settle();
+  assert.equal(JSON.parse(storage.getItem(PREFS_KEY)).feedSeen, '2026-11-02T15:01:30.000Z', 'leaving the tab moves the mark');
+  // the Desk left and entered again, the page hidden and shown: each a leave and a visit
+  storage.setItem(PREFS_KEY, JSON.stringify({ feedSeen: '2026-11-02T15:00:00.000Z' }));
+  const g = fakeWindow({ hash: '#/desk', storage });
+  const h2 = feedHost();
+  const again = feedBoot(g, h2);
+  await h2.ready();
+  await settle();
+  g.doc.hidden = true;
+  g.fire('doc', 'visibilitychange');
+  await settle();
+  assert.equal(JSON.parse(storage.getItem(PREFS_KEY)).feedSeen, '2026-11-02T15:01:30.000Z', 'hidden on the Feed moves it');
+  g.doc.hidden = false;
+  g.fire('doc', 'visibilitychange');
+  await settle();
+  assert.equal(dots(g), 0, 'visible again: a new visit reads the moved mark');
+  // no saved mark: nothing carries a dot
+  const bare = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
+  const h3 = feedHost();
+  const first = feedBoot(bare, h3);
+  await h3.ready();
+  await settle();
+  assert.equal(dots(bare), 0, 'a first visit has no dot');
+  store.timers.clear();
+  again.timers.clear();
+  first.timers.clear();
+});
+
+test('the pill: pressing it shows the arrivals, sets All, and scrolls the Feed to its top', async () => {
+  const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
+  const main = f.withSelector('main');
+  const h = feedHost();
+  const timers = new HeldTimers(ms => ms === DESK_FEED_POLL_MS);
+  const store = feedBoot(f, h, { timers });
+  await h.ready();
+  await settle();
+  const arrival = feedAlert({ id: 'p-9', t: '2026-11-02T15:20:00.000Z', updatedAt: '2026-11-02T15:20:00.000Z', alerts: [feedRow({ id: 'a-9', t: '2026-11-02T15:20:00.000Z', symbol: 'QQQ', movePct: 1.53 })] });
+  h.inventory['/data/desk/feed'] = deskFeed([arrival, ...FEED_ITEMS()]);
+  main.scrollTop = 500;
+  for (const [id, t] of [...timers.held]) if (t.ms === DESK_FEED_POLL_MS) { timers.held.delete(id); t.fn(); }
+  await settle();
+  f.click({ tagName: 'BUTTON', dataset: { action: 'feedFilter', value: 'sym:NVDA' } });
+  main.scrollTop = 500;
+  assert.equal(store.get().deskPage.feed.arrived.length, 1);
+  f.click({ tagName: 'BUTTON', dataset: { action: 'feedTake' } });
+  assert.deepEqual(store.get().deskPage.feed.arrived, []);
+  assert.equal(store.get().deskPage.feed.filter, 'all');
+  assert.match(f.html(), /class="fd-card" data-id="p-9"/);
+  assert.equal(main.scrollTop, 0);
+  store.timers.clear();
+});
+
+test('Review Focus 1: a card above the one read grows; the one read stays put', async () => {
+  const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
+  const main = f.withSelector('main');
+  const grown = () => f.html().includes('p-2 reply');
+  const card = (id, top, height) => {
+    const el = f.alsoAs('.fd-card', f.element({ dataset: { id }, presentIf: new RegExp(`data-id="${id}"`) }));
+    Object.defineProperty(el, 'offsetTop', { get: () => top() });
+    Object.defineProperty(el, 'offsetHeight', { get: () => height });
+    return el;
+  };
+  card('p-2', () => 0, 600);
+  card('p-1', () => 600 + (grown() ? 120 : 0), 200);
+  const h = feedHost();
+  const timers = new HeldTimers(ms => ms === DESK_FEED_POLL_MS);
+  const store = feedBoot(f, h, { timers });
+  await h.ready();
+  await settle();
+  main.scrollTop = 700;
+  const items = FEED_ITEMS();
+  items[1] = { ...items[1], pending: false, updatedAt: '2026-11-02T15:10:00.000Z', alerts: items[1].alerts.map(a => ({ ...a, delivery: 'sent', network: 'imessage' })), reason: { ...feedReason({ headline: 'p-2 reply', text: 'p-2 reply' }) } };
+  h.inventory['/data/desk/feed'] = deskFeed(items);
+  for (const [id, t] of [...timers.held]) if (t.ms === DESK_FEED_POLL_MS) { timers.held.delete(id); t.fn(); }
+  await settle();
+  assert.ok(grown(), 'the reply is in the markup');
+  assert.equal(main.scrollTop, 820);
   store.timers.clear();
 });
 
