@@ -1,4 +1,4 @@
-// face/client/js/router.js — hash routes: #/messages · #/task/<id> · #/history[/<id>] · #/strategy/<name> · #/desk · #/markets[/<id>] ·
+// face/client/js/router.js — hash routes: #/messages · #/task/<id> · #/history[/<id>] · #/strategy/<name> · #/desk[/routines] · #/markets[/<id>] ·
 // #/trade[/<id>] · #/account/<tab> · #/memory/<tab> · #/discover[/<shelf>] · #/plugin/<id> · #/module/<name>. A market id is the Account's key
 // (coin:BTC, event:predict:…) or the face's (us:AAPL, crypto:BTC/USD, cn:600519): everything after #/markets/, so a coin keeps
 // its slash, written back raw; Trade's market to open (an Account key), a plugin's id, a module's name, a task's or a history
@@ -7,6 +7,7 @@
 // (spec 2026-11-12 §4.3) is #/markets/stock:<SYM>?at=<YYYY-MM-DD>&view=<view id>&case=<case id>: the id is what comes before
 // the `?`, and the query its `event` when the id is a stock's and `at` a real day — any other market's query is dropped. Its
 // `after` (event analog redesign §4.5), the sessions drawn after day 0, is kept only from 61 to 250: 60 is the page's own.
+// The Desk's tab is its id (desk-feed plan 3 R1): #/desk the Feed (no id), #/desk/routines Routines; any other id is the Feed.
 const TABS = ['portfolio', 'money', 'venues', 'agents', 'cards', 'rules', 'identity'];
 /** The Memory screen's tabs, in the order drawn; the first is the one an address with no tab, or an unknown one, opens. */
 export const MEMORY_TABS = Object.freeze(['lessons', 'decisions', 'waiting', 'health']);
@@ -52,7 +53,7 @@ export function parseHash(hash) {
   const path = (hash ?? '').replace(/^#\/?/, '');
   const [screen, a] = path.split('/').filter(Boolean);
   switch (screen) {
-    case 'desk': return { screen: 'desk', id: null };
+    case 'desk': return { screen: 'desk', id: a === 'routines' ? 'routines' : null };
     case 'discover': return { screen: 'discover', id: a ?? null };
     case 'plugin': return { screen: 'plugin', id: restOf(path) };
     case 'module': return { screen: 'module', id: restOf(path) };

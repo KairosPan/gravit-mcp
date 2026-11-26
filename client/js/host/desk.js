@@ -1,23 +1,21 @@
 // face/client/js/host/desk.js — the desk status' impure half (plan 2026-11-01-desk-p3-watch Task 11): /data/desk/status into the
 // store's desk slice, at once (unless read within the poll already) and every DESK_POLL_MS while Markets is on screen in a
-// visible tab — any tab of it, or a market's page, as startMarkets's own show — so the level marks on the rows stay fresh; one read in flight at a time. And the page's
-// one write, Pause: POST /data/desk/pause with no `until` (paused until a terminal resumes), its answer landed at once, then
-// the status read again. There is no resume: the page, like the phone, only pauses (spec §5.7). Nothing here touches the DOM.
+// visible tab — any tab of it, or a market's page, as startMarkets's own show — so the level marks on the rows stay fresh — and
+// while the Desk is, for its notice line; one read in flight at a time. The page writes nothing to the desk: pausing and
+// resuming are a terminal's (desk-feed plan 3 R12; POST /data/desk/pause stays for the phone). Nothing here touches the DOM.
 import { DESK_POLL_MS } from './desk-view.js';
 import { said } from '../i18n/words.js';
 
 const STATUS = '/data/desk/status';
-const PAUSE = '/data/desk/pause';
 const messageOf = err => (err instanceof Error ? err.said ?? err.message : err == null ? said('desk.requestFailed') : String(err));
 // a call made now, at once — the read is asked as Markets shows, not a turn later — its throw a rejection
 const attempt = fn => { try { return Promise.resolve(fn()); } catch (err) { return Promise.reject(err); } };
 
-export function startDesk({ store, getJson, postJson, schedule, cancelTimer, now = Date.now }) {
+export function startDesk({ store, getJson, schedule, cancelTimer, now = Date.now }) {
   let closed = false;
   let shown = false;
   let timer = null;
   let flight = null;
-  let pausing = null;
   let readAt = null;   // when the last read was asked: a Markets shown again within the poll reads at the poll's turn, not at once
 
   function read() {
@@ -56,20 +54,6 @@ export function startDesk({ store, getJson, postJson, schedule, cancelTimer, now
       if (since < DESK_POLL_MS) { arm(DESK_POLL_MS - since); return; }
       arm();
       void read();
-    },
-    /** Pause: one post at a time; the pause in force lands, then the status is read again. A refused pause says so. */
-    pause() {
-      if (closed) return Promise.resolve();
-      if (pausing) return pausing;
-      const current = attempt(() => postJson(PAUSE, {}))
-        .then(body => {
-          if (closed) return undefined;
-          store.dispatch('pauseAnswered', { off: body?.off });
-          return read();
-        }, err => { if (!closed) store.dispatch('deskFailed', { at: now(), message: said('desk.pauseFailed', { reason: messageOf(err) }) }); })
-        .finally(() => { if (pausing === current) pausing = null; });
-      pausing = current;
-      return current;
     },
     dispose() {
       closed = true;

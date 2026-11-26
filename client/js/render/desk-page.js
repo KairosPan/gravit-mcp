@@ -1,39 +1,22 @@
-// face/client/js/render/desk-page.js — the Desk page (#/desk, desk-page plan 1 Task 4, spec 2026-11-14 §6.1–§6.2): the head
-// bar - the title, the state chip, one line and the Pause key (none while off or paused) - the paused
-// banner, then two columns: News (the sources, Calendar's one line, the filter chips, each symbol's group with its latest
-// alert, Details and the earlier rows, the routines' reports, the watch rules folded) and Routines (plan 2 Task 7: the cap's
-// line, each routine's row with its switch, opened to its instruction, when it runs, its run history, Test, Edit with gravit
-// and Delete; then the standing orders as read-only rows, made in a terminal; the foot saying where routines are created).
-// The desk off, or its status not read, is one line and no columns. Every text from the ledgers is drawn escaped, as
-// written; the words are host/desk-page-view.js's and the table's.
+// face/client/js/render/desk-page.js — the Desk page (#/desk, spec 2026-11-23 §6.1, desk-feed plan 3 Task 5): no head bar - a
+// hidden h1 and, in the 76 px top row, the switch: Feed with its badge (the dotted cards and the arrivals waiting) and Routines
+// with its count; under it the notice line (host/desk-page-view.js deskNoticeOf: the desk off, paused, muted, its watch
+// stopped, no prices, its status unavailable), then the tab's panel: the Feed (render/desk-feed.js) or Routines (desk-page
+// plan 2 Task 7: the cap's line, each routine's row with its switch, opened to its instruction, when it runs, its run history,
+// Test, Edit with gravit and Delete; then the standing orders as read-only rows, made in a terminal; the foot saying where
+// routines are created and that each run's report lands in the Feed). The tab is the route's id (R1). News's parts below are
+// kept, uncalled, until the plan's Task 9 deletes them. Every text from the ledgers is drawn escaped, as written; the words
+// are host/desk-page-view.js's and the table's.
 import { esc } from '../html.js';
 import { t, th, tn, thn, rawHtml, sayOf } from '../i18n/words.js';
-import { deskHeadOf, newsViewOf, moveOf, rowWordsOf, nthWord, ruleRowOf, alertTime, reportId, routinesViewOf } from '../host/desk-page-view.js';
+import { newsViewOf, moveOf, rowWordsOf, nthWord, ruleRowOf, alertTime, reportId, routinesViewOf, deskNoticeOf, routineCountOf } from '../host/desk-page-view.js';
+import { feedBadgeOf } from '../host/desk-feed-view.js';
 import { scheduledOf } from '../host/rail-view.js';
-import { watchHead, etWhen } from '../host/desk-view.js';
+import { etWhen } from '../host/desk-view.js';
+import { renderFeed } from './desk-feed.js';
 
-const page = (head, body) => `<main class="main dk">${head}<div class="dk-body">${body}</div></main>`;
-const headBar = (chip, line, key) => `<header class="head"><div class="dk-head-l"><h1 class="head-title">${th('desk.page.title')}</h1>${chip}${line ? `<span class="dk-line">${esc(line)}</span>` : ''}</div>${key}</header>`;
 const chip = (tone, text, dot = false) => `<span class="chip ${tone}">${dot ? '<span class="status-dot"></span>' : ''}${esc(text)}</span>`;
 const dim = text => `<p class="dk-dim">${esc(text)}</p>`;
-
-// the head's chip and line by its state; the stopped watch says why in its own line
-function chipOf(head) {
-  switch (head.state) {
-    case 'paused': return chip('warn', t('desk.chip.paused'));
-    case 'muted': return chip('warn', head.until === undefined ? t('desk.chip.mutedOn') : t('desk.chip.muted', { time: head.until }));
-    case 'stopped': return chip('warn', t('desk.chip.stopped'));
-    case 'monitoring': return chip('ok', t('desk.chip.monitoring'), true);
-    default: return chip('grey', t('desk.chip.offHours'));
-  }
-}
-const headLine = (head, status) => (head.state !== 'stopped' ? tn('desk.page.line', head.rules)
-  : head.reason === 'none' ? t('desk.page.noWatch') : watchHead(status.watch));
-
-function banner(off) {
-  const by = off.until === undefined ? th('desk.page.pausedBy', { by: off.by, since: off.since }) : th('desk.page.pausedUntil', { by: off.by, since: off.since, until: off.until });
-  return `<div class="dk-banner" role="status"><strong>${th('desk.page.paused')}</strong><span>${by}</span><span>${th('desk.page.resume')}</span></div>`;
-}
 
 // ---- News
 
@@ -155,8 +138,9 @@ function routineRow(r) {
   return `<article class="dk-rt"><div class="dk-rt-top">${key}${routineSwitch(r)}</div>${refused}${r.open ? routineOpened(r) : ''}</article>`;
 }
 
-// the column: the cap's line (and the spent one) under the head, a read's failure, the routines - or the store's one line when
-// it cannot be read - then the standing orders' read-only rows; No routines yet. only with neither, once a read has answered
+// the Routines panel: the cap's line (and the spent one), a read's failure, the routines - or the store's one line when it
+// cannot be read - then the standing orders' read-only rows; No routines yet. only with neither, once a read has answered;
+// then the foot. No head of its own: the tab names it (R12)
 function routines(state, now) {
   const p = state.deskPage;
   const view = routinesViewOf(p.routines.data, p, new Date(now).toISOString());
@@ -166,19 +150,36 @@ function routines(state, now) {
   const failed = p.routines.message ? dim(sayOf(p.routines.message)) : '';
   const error = view?.error ? dim(t('desk.routines.unreadable', { error: view.error })) : '';
   const messages = rawHtml(`<a href="#/messages">${th('nav.messages')}</a>`);
-  return `<section class="dk-col" aria-label="${th('desk.routines.title')}"><div class="dk-col-head"><h2>${th('desk.routines.title')}</h2><span class="dk-dim">${th('desk.routines.caption')}</span></div>` +
-    `${cap}${failed}${error}${rows.length ? `<div class="dk-groups">${rows.join('')}</div>` : view?.error || p.routines.status !== 'ready' ? '' : `<p>${th('desk.routines.none')}</p>`}<p class="dk-dim">${th('desk.routines.foot', { messages })}</p></section>`;
+  return `<div class="dk-routines">${cap}${failed}${error}${rows.length ? `<div class="dk-groups">${rows.join('')}</div>` : view?.error || p.routines.status !== 'ready' ? '' : `<p>${th('desk.routines.none')}</p>`}` +
+    `<p class="dk-dim">${th('desk.routines.foot', { messages })}</p></div>`;
 }
 
-/** The Desk screen at `now` (ms): the head and its state, then News and Routines. The desk off is one line; so is its status
- *  not read yet, or failed - the failure's sentence (kept until a read answers) and Desk status unavailable, never a chip
- *  from the status before it. A read on its way over a status read keeps the screen as it stands. */
+// ---- The frame
+
+// one half of the switch: a tab whose content is the one panel; Feed's badge, Routines' count, after its name
+const tab = (id, selected, label, extra) => `<button type="button" role="tab" class="dk-tab" id="dk-tab-${id}" aria-selected="${selected}" aria-controls="dk-panel" ` +
+  `data-action="deskTab" data-value="${id}">${label}${extra}</button>`;
+
+function notice(n) {
+  if (!n) return '';
+  return `<p class="dk-notice" role="status">${n.lead ? `<strong>${esc(n.lead)}</strong> ` : ''}<span>${esc(n.text)}</span>${n.hint ? ` <span class="dk-dim">${esc(n.hint)}</span>` : ''}</p>`;
+}
+
+/** The Desk screen at `now` (ms): the hidden h1 and the switch in the top row, the notice line, then the tab's panel - the Feed
+ *  (`#/desk`) or Routines (`#/desk/routines`). The Feed's badge counts its dotted cards and the arrivals waiting, also from
+ *  Routines; Routines counts its routines while there are any. The status not read yet draws no notice, its failure Desk status
+ *  unavailable with its sentence (kept until a read answers); the panel stands either way. */
 export function renderDeskScreen(state, now) {
+  const route = state.route ?? {};
+  const onRoutines = route.screen === 'desk' && route.id === 'routines';
+  const badge = feedBadgeOf(state.deskPage.feed, { onFeed: !onRoutines, seen: state.feedSeen ?? null });
+  const count = routineCountOf(state.deskPage.routines.data);
+  const tabs = `<div class="dk-tabs" role="tablist" aria-label="${th('desk.page.title')}">` +
+    tab('feed', !onRoutines, th('desk.feed.title'), badge > 0 ? `<span class="dk-badge"><span aria-hidden="true">${badge}</span><span class="sr-only">${esc(tn('desk.feed.newCount', badge))}</span></span>` : '') +
+    tab('routines', onRoutines, th('desk.routines.title'), count > 0 ? `<span class="dk-count">${count}</span>` : '') + '</div>';
+  const head = `<header class="head dk-head"><h1 class="sr-only">${th('desk.page.title')}</h1>${tabs}</header>`;
   const d = state.desk;
-  const head = d.message ? null : deskHeadOf(d.data, new Date(now).toISOString());
-  if (!head) return page(headBar('', null, ''), `${d.message ? dim(sayOf(d.message)) : ''}${dim(d.message ? t('desk.page.unavailable') : t('common.loading'))}`);
-  if (head.state === 'off') return page(headBar('', null, ''), dim(t('desk.page.off')));
-  const pause = head.state === 'paused' ? '' : `<button type="button" class="btn-sm" data-action="deskPause">${th('desk.page.pause')}</button>`;
-  return page(headBar(chipOf(head), headLine(head, d.data), pause),
-    `${head.state === 'paused' ? banner(head.off) : ''}<div class="dk-cols">${news(state, now)}${routines(state, now)}</div>`);
+  const panel = `<section class="dk-panel" id="dk-panel" role="tabpanel" aria-labelledby="dk-tab-${onRoutines ? 'routines' : 'feed'}">` +
+    `${onRoutines ? routines(state, now) : renderFeed(state, now)}</section>`;
+  return `<main class="main dk">${head}<div class="dk-body">${notice(deskNoticeOf(d.data, d.message, new Date(now).toISOString()))}${panel}</div></main>`;
 }

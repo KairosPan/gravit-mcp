@@ -44,7 +44,7 @@ import { VIEW_1027 } from './lunhui-view.js';
 import { EVENT_VIEW, EVENT_VIEW_ID, EVENT_VIEW_WITH_B, EVENT_VIEW_V2, EVENT_VIEW_V2_ID, EVENT_VIEW_V2_RAW } from './event-view.js';
 import { stockDrawerHtml } from '../../../client/js/render/lunhui/stock.js';
 import { deskStatus, DESK_NOW } from './desk-status.js';
-import { deskNews, deskPageStatus, deskRoutines, deskNewsWithReports } from './desk-news.js';
+import { deskPageStatus, deskRoutines } from './desk-news.js';
 import {
   memoryLessons, memoryNotConnected, memoryWaiting, memoryProposals, armedLesson, changedLesson, unarmedLesson, retiredLesson, refusedLesson, brokenLesson, memoryReseal,
   memoryDecisions, memoryDecisionRows, memoryWaitingProposals, memoryHealthFull,
@@ -460,12 +460,12 @@ export function namedStates() {
     ...abilityStates(),
     // the Desk page (desk-page plan 1 Task 3): its title alone before the desk's status is read
     ['desk-page', R.nav(emptyState(), { screen: 'desk', id: null })],
-    // the Desk page drawn (desk-page plan 1 Task 4): monitoring with the news, CRWV's Details and the rules open; paused; the
-    // desk off; an empty day with a standing order
+    // the Desk page drawn (desk-page plan 1 Task 4; desk-feed plan 3 Task 5, the switch over the Feed): monitoring with More
+    // open on NVDA's card; paused; the desk off; an empty Feed with a standing order
     ...deskPageStates(),
-    // the Routines column (desk-page plan 2 Task 7): a routine open with its history and a test running, the other paused with
-    // a refused act's line, a standing order after them; Delete asked; the cap spent; a store that cannot be read; a report
-    // under News with its Details open
+    // the Routines tab (desk-page plan 2 Task 7; #/desk/routines since desk-feed plan 3 Task 5): a routine open with its history
+    // and a test running, the other paused with a refused act's line, a standing order after them; Delete asked; the cap
+    // spent; a store that cannot be read; and the Feed under its Reports filter with the report opened
     ...deskRoutineStates(),
     // the routine card in Messages (desk-page plan 3 Task 3): pending, with the turn's closing words left out; added, with its
     // first run; a change waiting, with the routine it replaces; a confirm refused for the limit
@@ -513,6 +513,9 @@ export function namedStates() {
     // the market page at a version 2 event (event analog redesign Task 10): SPLB's listing from the v2 view, 250 sessions
     // after day 0, a flag at each horizon, its price over its split a dashed level, the line against SPY
     ['market-event-window-v2', marketEventWindowV2()],
+    // the Desk's notice and the Feed's own states (desk-feed plan 3 Task 5): muted, stopped, no prices, the status unavailable;
+    // More sources with a visit's dots and the box standing; an arrival behind the pill; Earlier refused
+    ...deskFeedStates(),
   ];
 }
 
@@ -834,33 +837,60 @@ function routineCardStates() {
   ];
 }
 
-// the Routines column's states (desk-page plan 2 Task 7), read at the desk status' own clock
+// the Desk on its tab (desk-feed plan 3 Task 5) under a status, with the Feed read (none for null), at the desk status' own clock
+const deskAt = ({ status = deskPageStatus(), feed = deskFeed(), id = null } = {}) => {
+  const s = R.deskLoaded(R.nav(emptyState(), { screen: 'desk', id }), { data: status, at: DESK_NOW });
+  return feed ? R.deskFeedLoaded(s, { data: feed, at: DESK_NOW }) : s;
+};
+const deskScheduled = { scheduled: [{ order: 'pre-close', next: '2026-11-02T20:30:00.000Z', enabled: true, expired: false }], lines: [] };
+
+// the Routines tab's states (desk-page plan 2 Task 7, on #/desk/routines since desk-feed plan 3 Task 5), read at the desk
+// status' own clock; and the Feed's Reports filter with the report opened, where the routines' reports now stand
 function deskRoutineStates() {
-  const desk = (routines, news = deskNews()) => R.deskRoutinesLoaded(R.deskNewsLoaded(R.deskLoaded(R.nav(emptyState(), { screen: 'desk', id: null }),
-    { data: deskPageStatus(), at: DESK_NOW }), { data: news, at: DESK_NOW }), { data: routines, at: DESK_NOW });
-  const scheduled = { scheduled: [{ order: 'pre-close', next: '2026-11-02T20:30:00.000Z', enabled: true, expired: false }], lines: [] };
+  const desk = routines => R.deskRoutinesLoaded(deskAt({ id: 'routines' }), { data: routines, at: DESK_NOW });
   const open = R.deskRoutineOpen(desk(deskRoutines()), { id: 'idea-screening' });
+  const reports = R.deskFeedMore(R.deskFeedFilter(deskAt(), { value: 'reports' }), { id: 'report:idea-screening:2026-10-30' });
   return [
-    ['desk-page-routines', R.deskRoutineSaid(R.tasksLoaded(open, { conversation: 's1', tasks: [], desk: scheduled, at: DESK_NOW }), { id: 'close-recap', message: said('desk.routines.refusedPaused') })],
+    ['desk-page-routines', R.deskRoutineSaid(R.tasksLoaded(open, { conversation: 's1', tasks: [], desk: deskScheduled, at: DESK_NOW }), { id: 'close-recap', message: said('desk.routines.refusedPaused') })],
     ['desk-page-routine-delete', R.deskRoutineAsk(open, { id: 'idea-screening' })],
     ['desk-page-cap-spent', desk(deskRoutines({ cap: { dailyTokens: 10_000_000, used: 10_200_000, spent: true } }))],
     ['desk-page-routines-unreadable', desk(deskRoutines({ load: { ok: false, error: 'routines.json: Unexpected end of JSON input' } }))],
-    ['desk-page-reports', R.deskToggle(desk(deskRoutines({ routines: [] }), deskNewsWithReports()), { id: 'report:idea-screening:2026-11-13:12:30' })],
+    ['desk-page-reports', R.deskRoutinesLoaded(reports, { data: deskRoutines({ routines: [] }), at: DESK_NOW })],
   ];
 }
 
-// the Desk page's states (desk-page plan 1 Task 4), read at the desk status' own clock
+// the Desk page's states (desk-page plan 1 Task 4; the switch over the Feed since desk-feed plan 3 Task 5), read at the desk
+// status' own clock
 function deskPageStates() {
-  const desk = (status, news) => {
-    const s = R.deskLoaded(R.nav(emptyState(), { screen: 'desk', id: null }), { data: status, at: DESK_NOW });
-    return news ? R.deskNewsLoaded(s, { data: news, at: DESK_NOW }) : s;
-  };
-  const scheduled = { scheduled: [{ order: 'pre-close', next: '2026-11-02T20:30:00.000Z', enabled: true, expired: false }], lines: [] };
   return [
-    ['desk-page-monitoring', R.deskRules(R.deskToggle(desk(deskPageStatus(), deskNews()), { id: 'a-4' }))],
-    ['desk-page-paused', desk(deskPageStatus({ off: { setAt: '2026-11-02T14:00:00.000Z', by: 'telegram', until: '2026-11-02T16:00:00.000Z' } }), deskNews())],
-    ['desk-page-off', desk(deskPageStatus({ desk: { enabled: false } }), null)],
-    ['desk-page-empty', R.tasksLoaded(desk(deskPageStatus(), deskNews({ alerts: { total: 0, groups: [] } })), { conversation: 's1', tasks: [], desk: scheduled, at: DESK_NOW })],
+    ['desk-page-monitoring', R.deskFeedMore(deskAt(), { id: 'p-3' })],
+    ['desk-page-paused', deskAt({ status: deskPageStatus({ off: { setAt: '2026-11-02T14:00:00.000Z', by: 'telegram', until: '2026-11-02T16:00:00.000Z' } }) })],
+    ['desk-page-off', deskAt({ status: deskPageStatus({ desk: { enabled: false } }), feed: deskFeed([]) })],
+    ['desk-page-empty', R.tasksLoaded(deskAt({ feed: deskFeed([]) }), { conversation: 's1', tasks: [], desk: deskScheduled, at: DESK_NOW })],
+  ];
+}
+
+// the Desk's notice and the Feed's own states (desk-feed plan 3 Task 5), at the end of namedStates: muted until a time; the
+// watch held elsewhere; no US prices for fifteen minutes with the watch's error; the status read failing; the box standing with
+// More sources open on NVDA's card and a visit's mark dotting two cards; one arrival waiting behind the pill with the badge;
+// Earlier refused
+function deskFeedStates() {
+  const watch = patch => { const s = deskPageStatus(); return { ...s, watch: { ...s.watch, ...patch } }; };
+  const us = patch => { const s = deskPageStatus(); return { ...s, watch: { ...s.watch, markets: { ...s.watch.markets, us: { ...s.watch.markets.us, ...patch } } } }; };
+  const visited = st => R.deskFeedVisit({ ...st, feedSeen: '2026-11-02T14:45:00.000Z' });
+  const boxed = st => R.tasksLoaded(R.hostList(st, { conversations: [], channels: [], bots: [] }), { conversation: 'c-gravit', tasks: [], at: DESK_NOW });
+  const arrival = feedAlert({ id: 'p-9', t: '2026-11-02T15:20:00.000Z', updatedAt: '2026-11-02T15:20:00.000Z', alerts: [feedRow({ id: 'a-9', t: '2026-11-02T15:20:00.000Z', symbol: 'QQQ', movePct: 1.53, session: 'post' })] });
+  const paged = deskAt({ feed: deskFeed(FEED_ITEMS(), { hasMore: true }) });
+  return [
+    ['desk-page-muted', deskAt({ status: watch({ muted: { setAt: '2026-11-02T14:00:00.000Z', by: 'telegram', until: '2026-11-02T16:00:00.000Z' } }) })],
+    ['desk-page-stopped', deskAt({ status: watch({ state: 'held-elsewhere', holder: { pid: 5151 } }) })],
+    // the goldens draw at NOW: its last good poll a quarter of an hour before it, inside a session that opened at 09:30 ET
+    ['desk-page-no-prices', deskAt({ status: us({ lastGoodPollAt: new Date(NOW - 15 * MIN).toISOString(), lastError: 'Nasdaq answered 503',
+      session: { date: '2026-10-19', open: new Date(NOW - 157 * MIN).toISOString(), close: new Date(NOW + 233 * MIN).toISOString() } }) })],
+    ['desk-page-unavailable', R.deskFailed(deskAt(), { at: DESK_NOW, message: said('desk.notStatus') })],
+    ['desk-feed-sources', R.deskFeedSources(visited(boxed(deskAt())), { id: 'p-3' })],
+    ['desk-feed-pill', R.deskFeedLoaded(visited(deskAt()), { data: deskFeed([arrival, ...FEED_ITEMS()]), at: DESK_NOW + 1 })],
+    ['desk-feed-earlier', R.deskFeedEarlierFailed(paged, { message: said('desk.feed.notFeed') })],
   ];
 }
 
@@ -1492,6 +1522,7 @@ const CONTENT_FIELDS = new Set([
 const CONTENT = [['memoryGate', '*', 'gate'], ['memoryLunhui', '*', 'lessons', 'leaders', 'lessons', 'words'], ['memoryLunhui', '*', 'lessons', 'leaders', 'untold', 'needs'],
   ['memoryLunhui', '*', 'lessons', 'leaders', 'fault'],['lunhui', 'views', '*', 'view'], ['discover', 'shelves', 'modules', 'data'], ['channel', 'data'], ['channel', 'positions', 'venue'], ['channel', 'positions', 'rows'], ['**', 'shown'],
   ['account', 'data', 'orders'], ['account', 'agents', 'data', 'agents', 'limits'], ['analog', 'views', '*', 'view'], ['analog', 'tasks', '*', 'task'], ['deskPage', 'data'],
+  ['deskPage', 'feed', 'items'], ['deskPage', 'feed', 'arrived'], ['desk', 'data', 'watch', 'markets', 'us', 'lastError'],
   ['deskPage', 'routines', 'data', 'routines', 'when'], ['deskPage', 'routines', 'data', 'routines', 'instruction'],
   ['conversations', 'messages', 'data', 'when'], ['conversations', 'messages', 'data', 'instruction'],
   ['deskPage', 'routines', 'data', 'proposals', 'when'], ['deskPage', 'routines', 'data', 'proposals', 'instruction'], ['deskPage', 'routines', 'data', 'proposals', 'replacesName'],
@@ -1508,6 +1539,10 @@ const CONTENT = [['memoryGate', '*', 'gate'], ['memoryLunhui', '*', 'lessons', '
   ['memoryPage', 'health', 'data', 'prices', 'url'], ['memoryPage', 'health', 'data', 'prices', 'last', 't'], ['memoryPage', 'health', 'data', 'facts', '*'], ['memoryPage', 'health', 'data', 'commands', '*'],
   ['memoryPage', 'act', 'subject'], ['memoryPage', 'act', 'words'], ['memoryPage', 'act', 'message'], ['memoryPage', 'act', 'show', '*'], ['memoryPage', 'act', 'done', '*']];
 const isContent = at => CONTENT.some(c => (c[0] === '**' ? at.at(-1) === c[1] : c.length === at.length && c.every((p, i) => p === '*' || p === at[i])));
+// the content read by its values alone, its keys not: the Feed's items (desk-feed plan 3 Task 5) are the ledgers' and gravit's
+// texts, but their keys are the wire's names (a read-through's `logic`, `verdict`), never drawn
+const VALUES_ONLY = [['deskPage', 'feed', 'items'], ['deskPage', 'feed', 'arrived']];
+const isValuesOnly = at => VALUES_ONLY.some(c => c.length === at.length && c.every((p, i) => p === at[i]));
 // the strings a content field holds that are an ability's declared parts, its tools' and skills' names in the abilities listing
 // (an array adds nothing to a path): drawn each whole, they pass as runs (abilityRuns below) and lend no known word
 const DECLARED = [['discover', 'shelves', 'abilities', 'data', 'abilities', 'tools', 'name'], ['discover', 'shelves', 'abilities', 'data', 'abilities', 'skills', 'name']];
@@ -1530,7 +1565,7 @@ export function corpusStrings() {
     if (v instanceof Set || Array.isArray(v)) { for (const x of v) walk(x, key, path, content); return; }
     for (const [k, x] of Object.entries(v)) {
       const at = [...path, k];
-      const inside = content || isContent(at);
+      const inside = content || (isContent(at) ? (isValuesOnly(at) ? 'values' : true) : false);
       if (inside === true) out.push({ text: k, key: null });
       walk(x, k, at, inside);
     }

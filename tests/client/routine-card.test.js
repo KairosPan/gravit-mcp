@@ -133,7 +133,7 @@ test('the card drawn: the name and chip, the when line with the clock, the instr
 test('the settled lines: First run with View on Desk, Next run for a change, Not added, Replaces while a change waits', () => {
   const added = renderMessage(card(), conv(), stateWith(read(proposal({ state: 'confirmed', current: true, routine: 'r-idea', next: NEXT_TODAY }))));
   assert.match(added, /<span class="chip up">Added to Routines<\/span>/);
-  assert.match(added, /<div class="rt-done"><span class="dim">First run Today at 08:30 ET<\/span><a href="#\/desk">View on Desk<\/a><\/div>/);
+  assert.match(added, /<div class="rt-done"><span class="dim">First run Today at 08:30 ET<\/span><a href="#\/desk\/routines">View on Desk<\/a><\/div>/);
   assert.doesNotMatch(added, /rt-ask|routineYes/);
   const change = card({ data: { ...card().data, replaces: 'r-idea' } });
   assert.match(renderMessage(change, conv(), stateWith(read(proposal({ state: 'confirmed', current: true, routine: 'r-idea', next: NEXT_LATER })))), /Next run Nov 17 at 08:30 ET/);

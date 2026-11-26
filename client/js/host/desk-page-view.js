@@ -4,10 +4,11 @@
 // unfolded), an alert's move, its row word and its count of the day, and a rule's words (a standing order's state is
 // host/rail-view.js scheduledOf's); and the Routines column (plan 2 Task 7) from /data/desk/routines (src/routine-clock.ts
 // RoutinesStatus): each routine's row, its run history worded, the cap's line; and the routine card in the thread (plan 3
-// Task 3) from the same read's proposals. Every text from the ledgers is passed as it came, for the renderer to escape; the
-// page translates nothing. Pure: nothing here reads, polls or touches the DOM.
-import { t, tn } from '../i18n/words.js';
-import { deskTime, etWhen } from './desk-view.js';
+// Task 3) from the same read's proposals; and (desk-feed plan 3 Task 5) the Desk's notice line under its switch and the
+// Routines tab's count. Every text from the ledgers is passed as it came, for the renderer to escape; the page translates
+// nothing. Pure: nothing here reads, polls or touches the DOM.
+import { t, tn, sayOf } from '../i18n/words.js';
+import { deskTime, etWhen, watchHead } from './desk-view.js';
 import { etDate } from '../time.js';
 
 const isRecord = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -35,6 +36,51 @@ export function deskHeadOf(status, nowIso) {
   if (!w || w.state !== 'watching') return { state: 'stopped', rules, reason: w ? str(w.state) : 'none' };
   if (w.markets?.us?.state === 'polling') return { state: 'monitoring', rules };
   return { state: 'offHours', rules };
+}
+
+/** How long the watch may go without a US price inside its hours before the notice says so (R11): ten minutes. */
+export const NO_PRICES_MS = 600_000;
+// 04:00 ET, where the watch's hours begin: the session's open (09:30 ET) less five and a half hours
+const HOURS_BEFORE_OPEN_MS = 5.5 * 3_600_000;
+
+// the no-prices notice (R11): the US market polling, and more than NO_PRICES_MS since the later of its last good poll (the
+// face's boot before one) and 04:00 ET of its session, so the ten minutes count inside the watch's hours only
+function noPricesOf(us, bootedAt, now) {
+  if (!isRecord(us) || us.state !== 'polling') return null;
+  const good = Date.parse(typeof us.lastGoodPollAt === 'string' ? us.lastGoodPollAt : str(bootedAt));
+  const open = Date.parse(str(us.session?.open));
+  const since = Math.max(Number.isFinite(good) ? good : -Infinity, Number.isFinite(open) ? open - HOURS_BEFORE_OPEN_MS : -Infinity);
+  if (!Number.isFinite(since) || now - since <= NO_PRICES_MS) return null;
+  const reason = str(us.lastError);
+  return { lead: null, text: reason ? t('desk.feed.noPricesWhy', { reason }) : t('desk.feed.noPrices'), hint: null };
+}
+
+/** The Desk's notice line under its switch, or null: a failed status read (`message` the desk slice's) says Desk status
+ *  unavailable and its sentence, so a paused desk never looks quiet; no status read draws none; then the desk off, paused
+ *  (by whom, since and until when, and how to resume), muted (until when), its watch stopped (none, or the watch's line), and
+ *  no US prices for over ten minutes inside the watch's hours (R11) - the first that holds. `{ lead, text, hint }`, `lead`
+ *  and `hint` null when the line has none. A failing headline, filing or calendar read draws nothing. */
+export function deskNoticeOf(status, message, nowIso) {
+  if (message != null) return { lead: t('desk.page.unavailable'), text: sayOf(message), hint: null };
+  const head = deskHeadOf(status, nowIso);
+  if (!head) return null;
+  const line = text => ({ lead: null, text, hint: null });
+  switch (head.state) {
+    case 'off': return line(t('desk.page.off'));
+    case 'paused': {
+      const o = head.off;
+      return { lead: t('desk.page.paused'), text: o.until === undefined ? t('desk.page.pausedBy', { by: o.by, since: o.since }) : t('desk.page.pausedUntil', { by: o.by, since: o.since, until: o.until }), hint: t('desk.page.resume') };
+    }
+    case 'muted': return line(head.until === undefined ? t('desk.chip.mutedOn') : t('desk.chip.muted', { time: head.until }));
+    case 'stopped': return line(head.reason === 'none' ? t('desk.page.noWatch') : watchHead(status.watch));
+    case 'monitoring': return noPricesOf(status.watch.markets.us, status.bootedAt, nowOf(nowIso));
+    default: return null;
+  }
+}
+
+/** The routines a RoutinesStatus read holds, for the Routines tab's count: 0 with none, or no read. */
+export function routineCountOf(data) {
+  return isRecord(data) ? records(data.routines).length : 0;
 }
 
 /** News as the page draws it from a DeskNews body under the slice's choices `ui` (`filter`, `open`, `rules`), or null with

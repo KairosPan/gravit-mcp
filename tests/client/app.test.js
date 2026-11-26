@@ -44,6 +44,11 @@ test('parseHash and toHash round-trip; Messages and Markets route, every other s
   assert.deepEqual(parseHash('#/desk'), { screen: 'desk', id: null });
   assert.equal(toHash(parseHash('#/desk')), '#/desk');
   assert.deepEqual(routeOf('#/desk'), { screen: 'desk', id: null });
+  // its tab is its id (desk-feed plan 3 R1): Routines at #/desk/routines; any other id is the Feed, written back as #/desk
+  assert.deepEqual(routeOf('#/desk/routines'), { screen: 'desk', id: 'routines' });
+  assert.equal(toHash(routeOf('#/desk/routines')), '#/desk/routines');
+  assert.deepEqual(routeOf('#/desk/x'), { screen: 'desk', id: null });
+  assert.equal(toHash(routeOf('#/desk/x')), '#/desk');
   // the Memory screen (memory screen plan Task 2): its tab in the hash, as the Account keeps its own; Lessons the default
   assert.deepEqual(routeOf('#/memory'), { screen: 'memory', tab: 'lessons' });
   assert.deepEqual(routeOf('#/memory/lessons'), { screen: 'memory', tab: 'lessons' });
@@ -120,6 +125,10 @@ test('settle routes by the hash and says which hash the address bar should show'
   assert.equal(settle(store, '#/markets/crypto:btc-usd'), '#/markets/crypto:BTC/USD');
   assert.equal(settle(store, '#/markets/garbage'), '#/markets', 'one that is not a market opens Markets');
   assert.equal(settle(store, '#/markets'), null);
+  assert.equal(settle(store, '#/desk/routines'), null, "the Desk's Routines tab routes as it is");
+  assert.deepEqual(store.get().route, { screen: 'desk', id: 'routines' });
+  assert.equal(settle(store, '#/desk/x'), '#/desk', 'any other id settles on the Feed');
+  assert.deepEqual(store.get().route, { screen: 'desk', id: null });
 });
 
 test('Timers tracks pending timers and clear() cancels them', async () => {

@@ -7,7 +7,6 @@ import { createStore } from '../../client/js/store.js';
 import { reducers } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
 import { startDeskNews, DESK_NEWS_POLL_MS } from '../../client/js/host/desk-news.js';
-import { renderDeskScreen } from '../../client/js/render/desk-page.js';
 
 const tick = () => new Promise(r => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 6; i++) await tick(); };
@@ -117,11 +116,4 @@ test('the three UI reducers change only their own fields', () => {
   const failed = reducers.deskNewsFailed(f, { at: 6, message: 'x' });
   assert.deepEqual(failed.deskPage, { ...f.deskPage, status: 'error', at: 6, message: 'x' });
   assert.equal(reducers.deskNewsLoading(failed).deskPage.message, 'x', 'the sentence stays while a read is on its way');
-});
-
-test('the Desk page before the desk status is read: its title and Loading…, no columns', () => {
-  const html = renderDeskScreen(emptyState(), 0);
-  assert.match(html, /^<main class="main dk"><header class="head">.*<h1 class="head-title">Desk<\/h1>/);
-  assert.match(html, /Loading…/);
-  assert.doesNotMatch(html, /dk-cols/);
 });

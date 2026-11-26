@@ -26,7 +26,7 @@ import { startLive } from './host/live.js';
 import { makeActions } from './host/actions.js';
 import { startMarkets } from './host/markets.js';
 import { startDesk } from './host/desk.js';
-import { startDeskNews } from './host/desk-news.js';
+import { startDeskFeed } from './host/desk-feed.js';
 import { startDeskRoutines } from './host/desk-routines.js';
 import { startMemoryPage } from './host/memory-page.js';
 import { startMemoryActs } from './host/memory-acts.js';
@@ -103,6 +103,9 @@ export const SEARCH_QUIET_MS = 300;
 // how long after the last dragover the drop overlay goes: dragover fires all the while files are over the page, so its
 // silence is the leave (a dragleave flickers between the page's own elements, and may never come)
 export const DROP_QUIET_MS = 300;
+/** The Desk Feed counts as read at its top while `main` is scrolled at most this far (R3): a poll's arrivals enter there, and
+ *  wait behind the pill below it. */
+export const FEED_TOP_PX = 40;
 
 // gravit's words as the thread draws them: DOM-built markdown (wire/markdown.js returns {node, doc}), serialized for
 // the string renderers
@@ -498,10 +501,15 @@ export function boot(win, host = {}) {
   // followed on the stream its line is on; the stars in this browser's storage
   const markets = startMarkets({ store, storage, getJson, win, now, stream, marketStream, schedule, cancelTimer, owner, afterAction });
   // the desk's status beside the markets (plan 2026-11-01-desk-p3-watch Task 11): the level marks on the rows;
-  // and on the Desk page (desk-page plan 1), beside its news
-  const desk = startDesk({ store, getJson, postJson, schedule, cancelTimer, now });
-  // the Desk page's news: the day's alerts with their reasons, read while the Desk shows
-  const deskNews = startDeskNews({ store, getJson, schedule, cancelTimer, now });
+  // and on the Desk page (desk-page plan 1), for its notice line
+  const desk = startDesk({ store, getJson, schedule, cancelTimer, now });
+  // the Desk's Feed (desk-feed plan 3): read while the Desk shows, on either tab; a poll's arrivals enter at once while the Feed
+  // shows at its top (R3), else wait behind the pill
+  const atTop = () => {
+    const r = store.get().route;
+    return r.screen === 'desk' && r.id !== 'routines' && (root.querySelector('main')?.scrollTop ?? 0) <= FEED_TOP_PX;
+  };
+  const deskFeed = startDeskFeed({ store, getJson, schedule, cancelTimer, now, atTop });
   // the Desk page's routines: read while the Desk shows; a switch, a Test and a Delete, each read again after it answers
   const deskRoutines = startDeskRoutines({ store, getJson, postJson, schedule, cancelTimer, now });
   // the Memory screen's reads: its open tab's and what waits, read while it shows
@@ -533,13 +541,13 @@ export function boot(win, host = {}) {
   // a room member's trace, read without activating the member's session
   const traces = startTraces({ store, call, loadMemberTrace, now });
   // the quotes run only while Markets is on screen in a visible tab, the desk's status while Markets or the Desk is, the Desk's
-  // news while the Desk is, the routines while the Desk, Messages or the open gravit box (their routine cards) is, the memory's
+  // Feed while the Desk is (either tab), the routines while the Desk, Messages or the open gravit box (their routine cards) is, the memory's
   // reads while Memory is, on its open tab; Trade's picks only while Trade is
   const showMarkets = () => {
     const { screen, tab } = store.get().route;
     markets.show(screen === 'markets' && !doc.hidden);
     desk.show((screen === 'markets' || screen === 'desk') && !doc.hidden);
-    deskNews.show(screen === 'desk' && !doc.hidden);
+    deskFeed.show(screen === 'desk' && !doc.hidden);
     deskRoutines.show((screen === 'desk' || screen === 'messages' || boxOpenHere(store.get())) && !doc.hidden);
     memoryPage.show(screen === 'memory' && !doc.hidden, tab);
   };
@@ -2002,8 +2010,14 @@ export function boot(win, host = {}) {
     mkMain: () => marketsChoice('marketsBackToMain'),
     mkBack: () => endSearch(),
     mkSort: el => marketsChoice('setMarketsSort', el.dataset.value),
-    // the Desk page's one control on the desk: Pause (no Resume: a terminal resumes)
-    deskPause: () => { void desk.pause(); },
+    // the Desk's switch (R1): its tab is the route's id, so the address bar and a reload keep it
+    deskTab: el => go({ screen: 'desk', id: el.dataset.value === 'routines' ? 'routines' : null }),
+    // the Feed's keys: a filter chip, More on a card, its sources unfolded, the pill (every arrival, under All), Earlier
+    feedFilter: el => store.dispatch('deskFeedFilter', { value: el.dataset.value }),
+    feedMore: el => store.dispatch('deskFeedMore', { id: el.dataset.id }),
+    feedSources: el => store.dispatch('deskFeedSources', { id: el.dataset.id }),
+    feedTake: () => store.dispatch('deskFeedTake', { all: true }),
+    feedEarlier: () => { void deskFeed.earlier(); },
     // the Desk page's own choices: a symbol's filter (All is `all`), a row opened or folded, the watch rules unfolded
     dkFilter: el => store.dispatch('deskFilter', { value: el.dataset.value }),
     dkToggle: el => store.dispatch('deskToggle', { id: el.dataset.id }),

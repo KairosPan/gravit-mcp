@@ -1,7 +1,7 @@
 // boot() against a fake window and a fake host: what the person sees after the list lands, opening, sending, answering.
 import { TASKS_POLL_MS } from '../../client/js/host/tasks.js';
 import { DESK_POLL_MS } from '../../client/js/host/desk-view.js';
-import { DESK_NEWS_POLL_MS } from '../../client/js/host/desk-news.js';
+import { DESK_FEED_POLL_MS } from '../../client/js/host/desk-feed.js';
 import { DESK_ROUTINES_POLL_MS } from '../../client/js/host/desk-routines.js';
 import { MEMORY_POLL_MS } from '../../client/js/host/memory-page.js';
 import { test, afterEach } from 'node:test';
@@ -21,7 +21,8 @@ import { rebuildQuery } from '../../src/account-proxy.ts';
 import { sayOf, setTable, said as wordLine, wordsEpoch } from '../../client/js/i18n/words.js';
 import { EN } from '../../client/js/i18n/en.js';
 import { ZH } from '../../client/js/i18n/zh.js';
-import { deskNews, deskPageStatus, deskRoutines } from './helpers/desk-news.js';
+import { deskPageStatus, deskRoutines } from './helpers/desk-news.js';
+import { deskFeed, feedAlert, feedRow, FEED_ITEMS } from './helpers/desk-feed.js';
 import { memoryDecisions, memoryDecisionRows, memoryLessons, armedLesson, changedLesson, memoryWaiting, memoryWaitingProposals } from './helpers/memory-page.js';
 
 // every app booted here has its timers stopped after its test, so one that fails half-way never leaves Markets' polls running
@@ -64,6 +65,7 @@ function host({ rows = [], pages = {}, meta = { ok: true, archived: [], deleted:
     '/data/memory.json': { ok: true, groups: [] },
     '/data/bots.json': { ok: true, bots: [{ id: 'buffett', name: 'Buffett Type', description: '', homeCwd: '/r/bots/buffett/home', soul: '# B', revision: 'r1', isDefault: false, listed: true, skills: [], setupIssues: [] }] },
     '/data/modules.json': modulesListing(),
+    '/data/desk/feed': { ok: true, items: [], hasMore: false },
   };
   const newest = () => [...rows].filter(r => !meta.archived.includes(r.sessionId)).sort((x, y) => y.updatedAt - x.updatedAt)[0]?.sessionId ?? null;
   inventory['/data/tasks'] = () => ({ ok: true, conversation: conversation === undefined ? newest() : conversation, tasks });
@@ -821,40 +823,114 @@ test("typing in the search box searches; a star watches and writes the face's ke
   store.timers.clear();
 });
 
-// the Desk page (desk-page plan 1 Task 3): the desk's status polls on Markets and on the Desk, the news and (plan 2 Task 7)
-// the routines on the Desk alone, and a hidden tab stops them all
-test('the Desk reads its news, its routines and the desk status; Markets keeps the status alone; a hidden tab stops them', async () => {
+// the Desk page (desk-page plan 1 Task 3, desk-feed plan 3 Task 5): the desk's status polls on Markets and on the Desk, the Feed
+// and the routines on the Desk alone - either tab - and a hidden tab stops them all; News is never read
+test('the Desk reads its Feed, its routines and the desk status; the Feed polls on either tab, not on Markets, not hidden', async () => {
   const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
   const h = host({ rows: [row('s1')] });
-  const timers = new HeldTimers(ms => ms === DESK_POLL_MS || ms === DESK_NEWS_POLL_MS);
+  const timers = new HeldTimers(ms => ms === DESK_POLL_MS || ms === DESK_FEED_POLL_MS);
   const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers, now: () => 1_000_000 });
   await h.ready();
   // a clock that stands still, so a screen shown again inside a poll re-arms it whole; counted against Markets, as the tasks'
-  // poll may share the news' and the routines' period (one period: the Desk holds both)
-  assert.equal(DESK_ROUTINES_POLL_MS, DESK_NEWS_POLL_MS);
+  // poll may share the Feed's and the routines' period (one period: the Desk holds both)
+  assert.equal(DESK_ROUTINES_POLL_MS, DESK_FEED_POLL_MS);
   const held = ms => timers.delays().filter(x => x === ms).length;
   assert.deepEqual(store.get().route, { screen: 'desk', id: null });
-  assert.ok(['/data/desk/news', '/data/desk/status', '/data/desk/routines'].every(p => h.reads.includes(p)), 'all three read on entering the Desk');
+  assert.ok(['/data/desk/feed', '/data/desk/status', '/data/desk/routines'].every(p => h.reads.includes(p)), 'all three read on entering the Desk');
   assert.equal(held(DESK_POLL_MS), 1, 'the status polls on the Desk');
-  const onDesk = held(DESK_NEWS_POLL_MS);
+  const onDesk = held(DESK_FEED_POLL_MS);
+  f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'routines' } });
+  await settle();
+  assert.equal(f.win.location.hash, '#/desk/routines');
+  assert.equal(held(DESK_POLL_MS), 1, 'the status polls on Routines');
+  assert.equal(held(DESK_FEED_POLL_MS), onDesk, 'and the Feed and the routines, as on the Feed');
   f.win.location.hash = '#/markets';
   await settle();
   assert.equal(held(DESK_POLL_MS), 1, 'and on Markets');
-  assert.equal(held(DESK_NEWS_POLL_MS), onDesk - 2, 'neither the news nor the routines poll on Markets');
+  assert.equal(held(DESK_FEED_POLL_MS), onDesk - 2, 'neither the Feed nor the routines poll on Markets');
   f.win.location.hash = '#/desk';
   await settle();
   assert.equal(held(DESK_POLL_MS), 1);
-  assert.equal(held(DESK_NEWS_POLL_MS), onDesk, 'back on the Desk both poll again');
+  assert.equal(held(DESK_FEED_POLL_MS), onDesk, 'back on the Desk both poll again');
   f.doc.hidden = true;
   f.fire('doc', 'visibilitychange');
   assert.equal(held(DESK_POLL_MS), 0, 'hidden: the status stops');
-  assert.equal(held(DESK_NEWS_POLL_MS), onDesk - 2, 'and the news and the routines');
+  assert.equal(held(DESK_FEED_POLL_MS), onDesk - 2, 'and the Feed and the routines');
   f.doc.hidden = false;
   f.fire('doc', 'visibilitychange');
   f.win.location.hash = '#/messages';
   await settle();
   assert.equal(held(DESK_POLL_MS), 0, 'on Messages neither the status');
-  assert.equal(held(DESK_NEWS_POLL_MS), onDesk - 1, 'nor the news; the routines poll there, for the routine cards (plan 3 Task 3)');
+  assert.equal(held(DESK_FEED_POLL_MS), onDesk - 1, 'nor the Feed; the routines poll there, for the routine cards (plan 3 Task 3)');
+  assert.ok(!h.reads.includes('/data/desk/news'), 'News is never read');
+});
+
+// the Desk's switch (desk-feed plan 3 R1): the tab is the route's id, so the address bar, a reload and a link keep it
+test('the switch: Routines puts #/desk/routines in the bar and its panel on screen; a boot there keeps it; Feed comes back', async () => {
+  const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
+  const h = host({ rows: [row('s1')] });
+  h.inventory['/data/desk/status'] = deskPageStatus();
+  h.inventory['/data/desk/feed'] = deskFeed();
+  h.inventory['/data/desk/routines'] = deskRoutines({ running: undefined });
+  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers: new HeldTimers(() => true), now: () => 1_000_000 });
+  await h.ready();
+  await settle();
+  assert.match(f.html(), /role="tabpanel" aria-labelledby="dk-tab-feed"/);
+  assert.match(f.html(), /class="fd-card" data-id="p-3"/);
+  f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'routines' } });
+  await settle();
+  assert.equal(f.win.location.hash, '#/desk/routines');
+  assert.deepEqual(store.get().route, { screen: 'desk', id: 'routines' });
+  assert.match(f.html(), /id="dk-tab-routines" aria-selected="true"/);
+  assert.match(f.html(), /role="tabpanel" aria-labelledby="dk-tab-routines"/);
+  assert.match(f.html(), /Idea screening/);
+  assert.doesNotMatch(f.html(), /fd-card/);
+  f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'feed' } });
+  await settle();
+  assert.equal(f.win.location.hash, '#/desk');
+  assert.deepEqual(store.get().route, { screen: 'desk', id: null });
+  assert.match(f.html(), /class="fd-card" data-id="p-3"/);
+  const g = fakeWindow({ hash: '#/desk/routines', storage: memoryStorage() });
+  const h2 = host({ rows: [row('s1')] });
+  const again = boot(g.win, { editor: valueEditor, openMux: h2.openMux, call: h2.call, getJson: h2.getJson, postJson: h2.postJson, markdown: h2.markdown, timers: new HeldTimers(() => true), now: () => 1_000_000 });
+  await h2.ready();
+  await settle();
+  assert.equal(g.win.location.hash, '#/desk/routines', 'a boot on Routines keeps it');
+  assert.deepEqual(again.get().route, { screen: 'desk', id: 'routines' });
+  assert.match(g.html(), /role="tabpanel" aria-labelledby="dk-tab-routines"/);
+  g.win.location.hash = '#/desk/x';
+  await settle();
+  assert.equal(g.win.location.hash, '#/desk', 'any other tab is the Feed, the bar set back');
+  store.timers.clear();
+  again.timers.clear();
+});
+
+// R3: a poll's arrivals enter while the Feed shows at its top (main scrolled at most FEED_TOP_PX), else wait behind the pill
+test('an arrival while the Feed is scrolled waits behind the pill; at the top it enters', async () => {
+  const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
+  const main = f.withSelector('main');
+  const h = host({ rows: [row('s1')] });
+  h.inventory['/data/desk/status'] = deskPageStatus();
+  h.inventory['/data/desk/feed'] = deskFeed();
+  const timers = new HeldTimers(ms => ms === DESK_FEED_POLL_MS);
+  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers, now: () => 1_000_000 });
+  await h.ready();
+  await settle();
+  // every poll of the Feed's period (the tasks' and the routines' share it) run once
+  const poll = async () => { for (const [id, t] of [...timers.held]) if (t.ms === DESK_FEED_POLL_MS) { timers.held.delete(id); t.fn(); } await settle(); };
+  const arrival = feedAlert({ id: 'p-9', t: '2026-11-02T15:20:00.000Z', updatedAt: '2026-11-02T15:20:00.000Z', alerts: [feedRow({ id: 'a-9', t: '2026-11-02T15:20:00.000Z', symbol: 'QQQ', movePct: 1.53 })] });
+  h.inventory['/data/desk/feed'] = deskFeed([arrival, ...FEED_ITEMS()]);
+  main.scrollTop = 500;
+  await poll();
+  assert.deepEqual(store.get().deskPage.feed.arrived.map(it => it.id), ['p-9'], 'scrolled: it waits');
+  assert.match(f.html(), /<button type="button" class="fd-pill" data-action="feedTake">1 new · QQQ \+1\.53%<\/button>/);
+  assert.doesNotMatch(f.html(), /data-id="p-9"/);
+  main.scrollTop = 0;
+  await poll();
+  assert.deepEqual(store.get().deskPage.feed.arrived, [], 'at the top: it enters');
+  assert.match(f.html(), /class="fd-card" data-id="p-9"/);
+  assert.doesNotMatch(f.html(), /fd-pill"/);
+  store.timers.clear();
 });
 
 // the Memory screen (memory screen plan Task 2): its open tab's read and the waiting read while it shows in a visible tab, and
@@ -1026,7 +1102,7 @@ test("a routine card in Messages: the reply is the card alone; ✓ adds it and t
   assert.deepEqual(h.posted.filter(([p]) => p === '/data/desk/routines/confirm').map(([, b]) => b), [{ proposal: P }]);
   assert.equal(h.reads.filter(p => p === '/data/desk/routines').length, before + 1, 'read again after the answer');
   assert.match(f.html(), /<span class="chip up">Added to Routines<\/span>/);
-  assert.match(f.html(), /First run Today at 08:30 ET<\/span><a href="#\/desk">View on Desk<\/a>/);
+  assert.match(f.html(), /First run Today at 08:30 ET<\/span><a href="#\/desk\/routines">View on Desk<\/a>/);
   assert.doesNotMatch(f.html(), /data-action="routineYes"/);
   f.click({ tagName: 'BUTTON', dataset: { action: 'routineNo', proposal: P } });
   await settle();
@@ -1039,28 +1115,41 @@ test("a routine card in Messages: the reply is the card alone; ✓ adds it and t
   store.timers.clear();
 });
 
-// the Desk page drawn (desk-page plan 1 Task 4): its keys clicked - a symbol's filter chip, Details on an alert and the
-// watch rules' fold - each redrawing the screen
-test("the Desk's filter, Details and rules keys narrow the news, open a reason and unfold the rules", async () => {
+// the Feed's keys (desk-feed plan 3 Task 5): a symbol's chip, More on a card, its sources unfolded, Earlier - each redrawing the
+// screen; Earlier asks for the page before the oldest t held, in the form toISOString writes
+test("the Feed's keys: a symbol's chip narrows it, More opens a card, More sources shows five rows, Earlier asks before the oldest t", async () => {
   const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
   const h = host({ rows: [row('s1')] });
   h.inventory['/data/desk/status'] = deskPageStatus();
-  h.inventory['/data/desk/news'] = deskNews();
+  h.inventory['/data/desk/feed'] = deskFeed(FEED_ITEMS(), { hasMore: true });
+  const older = feedAlert({ id: 'p-old', t: '2026-10-29T15:00:00.000Z', updatedAt: '2026-10-29T15:00:00.000Z', alerts: [feedRow({ id: 'a-old', t: '2026-10-29T15:00:00.000Z', symbol: 'TSLA', movePct: 6.01 })] });
+  const earlier = '/data/desk/feed?before=2026-10-30T13%3A30%3A00.000Z&limit=40';
+  h.inventory[earlier] = deskFeed([older], { hasMore: false });
   const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers: new HeldTimers(() => true), now: () => 1_000_000 });
   await h.ready();
   await settle();
-  assert.match(f.html(), /4th alert today/, 'the news drawn');
-  f.click({ tagName: 'BUTTON', dataset: { action: 'dkFilter', value: 'NVDA' } });
-  assert.equal(store.get().deskPage.filter, 'NVDA');
-  assert.match(f.html(), /data-value="NVDA" aria-pressed="true"/);
-  assert.doesNotMatch(f.html(), /4th alert today/, 'CRWV filtered out');
-  f.click({ tagName: 'BUTTON', dataset: { action: 'dkFilter', value: 'all' } });
-  f.click({ tagName: 'BUTTON', dataset: { action: 'dkToggle', id: 'a-4' } });
-  assert.deepEqual(store.get().deskPage.open, { 'a-4': true });
-  assert.match(f.html(), /<pre class="dk-reason">CRWV 52\.10, &lt;script&gt;/);
-  f.click({ tagName: 'BUTTON', dataset: { action: 'dkRules' } });
-  assert.equal(store.get().deskPage.rules, true);
-  assert.match(f.html(), /Price levels · 3/);
+  assert.match(f.html(), /class="fd-card" data-id="p-2"/, 'the Feed drawn');
+  f.click({ tagName: 'BUTTON', dataset: { action: 'feedFilter', value: 'sym:NVDA' } });
+  assert.equal(store.get().deskPage.feed.filter, 'sym:NVDA');
+  assert.match(f.html(), /data-value="sym:NVDA" aria-pressed="true"/);
+  assert.match(f.html(), /data-id="p-3"/);
+  assert.doesNotMatch(f.html(), /data-id="p-2"/, 'AMD filtered out');
+  f.click({ tagName: 'BUTTON', dataset: { action: 'feedFilter', value: 'all' } });
+  assert.match(f.html(), /data-id="p-2"/);
+  f.click({ tagName: 'BUTTON', dataset: { action: 'feedMore', id: 'p-3' } });
+  assert.equal(store.get().deskPage.feed.open['p-3'], true);
+  assert.match(f.html(), /data-action="feedMore" data-id="p-3" aria-expanded="true">Less</);
+  const p3 = () => f.html().slice(f.html().indexOf('data-id="p-3"'), f.html().indexOf('data-id="p-2"'));
+  assert.equal(p3().split('class="fd-source"').length - 1, 3, 'three sources before More sources');
+  f.click({ tagName: 'BUTTON', dataset: { action: 'feedSources', id: 'p-3' } });
+  assert.equal(p3().split('class="fd-source"').length - 1, 5, 'all five after');
+  assert.match(p3(), /aria-expanded="true">Fewer sources</);
+  assert.match(f.html(), /data-action="feedEarlier"/);
+  f.click({ tagName: 'BUTTON', dataset: { action: 'feedEarlier' } });
+  await settle();
+  assert.ok(h.reads.includes(earlier), 'before the oldest t, as toISOString writes it');
+  assert.match(f.html(), /class="fd-card" data-id="p-old"/);
+  assert.doesNotMatch(f.html(), /data-action="feedEarlier"/, 'nothing more behind it');
   store.timers.clear();
 });
 
@@ -1068,11 +1157,10 @@ test("the Desk's filter, Details and rules keys narrow the news, open a reason a
 // reading Running…, Delete asking once more with only Delete routine posting, Edit with gravit putting its words in the gravit
 // box's composer, the Desk unmoved, and sending nothing
 test("the Desk's routines: open a row, flip its switch, Test it, Delete it once asked, Edit it with gravit", async () => {
-  const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
+  const f = fakeWindow({ hash: '#/desk/routines', storage: memoryStorage() });
   const say = f.withId('say', { tagName: 'TEXTAREA' });
   const h = host({ rows: [row('s1')], conversation: 's1' });
   h.inventory['/data/desk/status'] = deskPageStatus();
-  h.inventory['/data/desk/news'] = deskNews();
   h.inventory['/data/desk/routines'] = deskRoutines({ running: undefined });
   const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers: new HeldTimers(() => true), now: () => 1_000_000 });
   await h.ready();
@@ -1107,7 +1195,7 @@ test("the Desk's routines: open a row, flip its switch, Test it, Delete it once 
   assert.equal(store.get().deskPage.rAsk, '');
   f.click({ tagName: 'BUTTON', dataset: { action: 'dkEdit', text: 'Edit your routine: Idea screening' } });
   await settle();
-  assert.equal(f.win.location.hash, '#/desk', 'the Desk stays');
+  assert.equal(f.win.location.hash, '#/desk/routines', 'the Desk stays, on Routines');
   assert.equal(store.get().boxOpen, true, 'the box opens');
   assert.equal(say.value, 'Edit your routine: Idea screening');
   assert.deepEqual(h.calls.filter(c => c[0] === 'session/prompt' || c[0] === 'commands/execute' || c[0] === 'session/create'), [], 'nothing sent');

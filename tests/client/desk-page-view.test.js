@@ -3,7 +3,7 @@
 // move, its row word and its count of the day, a rule's row and a standing order's state.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deskHeadOf, newsViewOf, moveOf, rowWordsOf, nthWord, ruleRowOf, routinesViewOf, runNoteOf, reportId } from '../../client/js/host/desk-page-view.js';
+import { deskHeadOf, newsViewOf, moveOf, rowWordsOf, nthWord, ruleRowOf, routinesViewOf, runNoteOf, reportId, deskNoticeOf, routineCountOf, NO_PRICES_MS } from '../../client/js/host/desk-page-view.js';
 import { deskNews, deskPageStatus, deskRoutines, deskNewsWithReports } from './helpers/desk-news.js';
 import { deskStatus, DESK_NOW } from './helpers/desk-status.js';
 import { withTable } from '../../client/js/i18n/words.js';
@@ -148,4 +148,33 @@ test("News' reports: under All and Reports, each group's latest open by its id; 
   const reports = newsViewOf(deskNewsWithReports(), { filter: 'reports' });
   assert.deepEqual([reports.groups.length, reports.reports.length, reports.reports[0].open], [0, 1, false]);
   assert.deepEqual(newsViewOf(deskNewsWithReports(), { filter: 'CRWV' }).reports, []);
+});
+
+// R11 (desk-feed plan 3): the no-prices notice counts ten minutes from the later of the last good poll (the boot before one)
+// and 04:00 ET of the session - the fixture's open 14:30Z puts it at 09:00Z - and only while the US market is polling
+test('R11: no US prices for over ten minutes inside the watch\'s hours, and none otherwise', () => {
+  assert.equal(NO_PRICES_MS, 600_000);
+  const us = (patch, over = {}) => { const s = deskPageStatus(over); return { ...s, watch: { ...s.watch, markets: { ...s.watch.markets, us: { ...s.watch.markets.us, ...patch } } } }; };
+  const { lastGoodPollAt: _g, ...neverGood } = deskPageStatus().watch.markets.us;
+  const none = (bootedAt, patch = {}) => { const s = deskPageStatus({ bootedAt }); return { ...s, watch: { ...s.watch, markets: { ...s.watch.markets, us: { ...neverGood, ...patch } } } }; };
+  const NO_PRICES = { lead: null, text: 'The watch has had no US prices for over ten minutes', hint: null };
+  assert.deepEqual(deskNoticeOf(us({ lastGoodPollAt: '2026-11-02T14:45:00.000Z' }), null, NOW), NO_PRICES, 'fifteen minutes since the last good poll');
+  assert.equal(deskNoticeOf(us({ lastGoodPollAt: '2026-11-02T14:55:00.000Z' }), null, NOW), null, 'five minutes: none');
+  assert.equal(deskNoticeOf(none('2026-11-02T14:52:00.000Z'), null, NOW), null, 'no good poll yet, booted eight minutes ago: none');
+  assert.equal(deskNoticeOf(none('2026-11-02T03:00:00.000Z'), null, '2026-11-02T09:05:00.000Z'), null, 'five minutes into the hours: none');
+  assert.deepEqual(deskNoticeOf(none('2026-11-02T03:00:00.000Z'), null, '2026-11-02T09:11:00.000Z'), NO_PRICES, 'eleven minutes into the hours');
+  assert.equal(deskNoticeOf(us({ lastGoodPollAt: '2026-11-02T14:45:00.000Z', state: 'after-close' }), null, NOW), null, 'after the close: none');
+  assert.deepEqual(deskNoticeOf(us({ lastGoodPollAt: '2026-11-02T14:45:00.000Z', lastError: 'busy' }), null, NOW),
+    { lead: null, text: 'The watch has had no US prices for over ten minutes: busy', hint: null }, 'its last error said after the words');
+  assert.equal(deskNoticeOf(us({ lastError: 'busy' }), null, NOW), null, 'an error with a good poll just now: none');
+  assert.equal(deskNoticeOf(null, null, NOW), null, 'no status: none');
+  assert.deepEqual(deskNoticeOf(null, 'HTTP 502', NOW), { lead: 'Desk status unavailable', text: 'HTTP 502', hint: null }, 'a failed read');
+});
+
+test("routineCountOf: a RoutinesStatus read's routines, 0 with none", () => {
+  assert.equal(routineCountOf(deskRoutines()), 2);
+  assert.equal(routineCountOf(deskRoutines({ routines: [] })), 0);
+  assert.equal(routineCountOf(deskRoutines({ load: { ok: false, error: 'x' }, routines: [] })), 0);
+  assert.equal(routineCountOf(null), 0);
+  assert.equal(routineCountOf({ ok: true }), 0);
 });

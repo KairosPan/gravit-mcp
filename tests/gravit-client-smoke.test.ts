@@ -2,8 +2,9 @@
  * modules under `/client`, and the host layer (js/host/live.js over the page's
  * own api.js + mapper.js) listing, opening and reading a session over the
  * real wire — the stage-1 wiring of spec 2026-10-19 end to end. The Desk
- * screen (desk-page plan 1): `GET /data/desk/news` on the booted face, and
- * `#/desk` drawn from it with its nav item current. And, over the
+ * screen (desk-page plan 1, desk-feed plan 3): `GET /data/desk/feed` on the
+ * booted face, and `#/desk` drawn from it - the switch and the Feed - with its
+ * nav item current. And, over the
  * Account's own stand-in when its install is there (`npm ci` in account/), the
  * page's Account › Identity (plan B1b): the identity read through the face's
  * proxy, drawn as its three cards, and Connect Telegram's modules served.
@@ -143,9 +144,9 @@ test("gravit client smoke: the page at /, its modules under /client, and the liv
     assert.ok(Array.isArray(opened.messages));
     assert.equal(state().status.line, "", "no complaint on the status line");
 
-    /* 6. the Desk screen (desk-page plan 1): `installDesk` mounts `/data/desk/status` and `/data/desk/news` (a bare bootFace
-     * mounts no /data route); the news read answers on this fresh home, and `#/desk` draws the Desk nav item current and
-     * the screen's two columns from the two reads as the host layer would dispatch them */
+    /* 6. the Desk screen (desk-page plan 1, desk-feed plan 3): `installDesk` mounts `/data/desk/status` and `/data/desk/feed`
+     * (a bare bootFace mounts no /data route); the Feed read answers on this fresh home, and `#/desk` draws the Desk nav item
+     * current and the screen's switch - Feed and Routines - from the two reads as the host layer would dispatch them */
     const desk = installDesk(ctx.webServer, { home, enabled: true, log: () => {} });
     try {
       await desk.ready;
@@ -157,19 +158,22 @@ test("gravit client smoke: the page at /, its modules under /client, and the liv
       assert.equal(news.alerts.total, 0, "a fresh home has no alert");
       const feedRes = await realFetch(`${base}/data/desk/feed`, { headers: { cookie } });
       assert.equal(feedRes.status, 200);
-      assert.deepEqual(await feedRes.json(), { ok: true, items: [], hasMore: false }, "a fresh home has an empty Feed");
+      const feed = await feedRes.json();
+      assert.deepEqual(feed, { ok: true, items: [], hasMore: false }, "a fresh home has an empty Feed");
       assert.equal((await realFetch(`${base}/data/desk/feed?limit=0`, { headers: { cookie } })).status, 400, "the query reaches the route through the real server");
       const status = await (await realFetch(`${base}/data/desk/status`, { headers: { cookie } })).json();
       assert.equal(status.ok, true);
       const deskStore = createStore({ initial: emptyState(), reducers });
       deskStore.dispatch("nav", parseHash("#/desk"));
       deskStore.dispatch("deskLoaded", { data: status, at: Date.now() });
-      deskStore.dispatch("deskNewsLoaded", { data: news, at: Date.now() });
+      deskStore.dispatch("deskFeedLoaded", { data: feed, at: Date.now() });
       const nav = renderNav(deskStore.get());
       assert.match(nav, /<a[^>]*href="#\/desk"[^>]*aria-current="page"|<a[^>]*aria-current="page"[^>]*href="#\/desk"/, "the Desk nav item is current");
       assert.match(nav, />Desk</);
       const screen = renderDeskScreen(deskStore.get(), Date.now());
-      for (const column of ["News", "Routines"]) assert.match(screen, new RegExp(`<section class="dk-col" aria-label="${column}">`), column);
+      assert.match(screen, /role="tablist"/);
+      for (const id of ["dk-tab-feed", "dk-tab-routines"]) assert.match(screen, new RegExp(`id="${id}"`), id);
+      assert.match(screen, /role="tabpanel" aria-labelledby="dk-tab-feed"/, "the Feed's panel by default");
       // the gravit box on the Desk: opened on the same store, it draws its panel and composer, and the page tag names the Desk
       deskStore.dispatch("tasksLoaded", { conversation: "conv", tasks: [], at: Date.now() });
       deskStore.dispatch("boxOpen");
@@ -178,7 +182,8 @@ test("gravit client smoke: the page at /, its modules under /client, and the liv
       assert.match(boxHtml, /id="say"/);
       assert.equal(pageTagOf(deskStore.get()), "[on screen · Desk]");
       // the page module, the box's modules and its two host modules are served to the browser too
-      for (const path of ["/client/js/render/desk-page.js", "/client/js/host/desk-page-view.js", "/client/js/host/desk-news.js", "/client/js/render/box.js", "/client/js/host/box-view.js", "/client/js/host/page-tag.js"]) {
+      for (const path of ["/client/js/render/desk-page.js", "/client/js/host/desk-page-view.js", "/client/js/render/desk-feed.js", "/client/js/host/desk-feed.js",
+        "/client/js/host/desk-feed-view.js", "/client/js/host/desk-feed-items.js", "/client/js/render/box.js", "/client/js/host/box-view.js", "/client/js/host/page-tag.js"]) {
         const res = await realFetch(base + path);
         assert.equal(res.status, 200, path);
       }

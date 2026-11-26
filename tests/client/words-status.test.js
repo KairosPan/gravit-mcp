@@ -381,16 +381,14 @@ test("the owner device's lines as the store holds them: a refusal, what was said
 });
 
 test("Markets', Trade's and the desk's host lines as the store holds them: the desk's failures, the halves down, a draft's missing words, a fill", async () => {
-  // the desk's reads and its Pause (host/desk.js): a body that is no status, a read that throws nothing, a refused pause
+  // the desk's reads (host/desk.js): a body that is no status, a read that throws nothing (the page has no Pause since
+  // desk-feed plan 3 R12)
   const ds = createStore({ initial: emptyState(), reducers });
-  const answers = { status: { ok: false }, pause: new Error("<no> & won't") };
-  const desk = startDesk({ store: ds, getJson: async () => answers.status, postJson: async () => { throw answers.pause; }, schedule: () => 0, cancelTimer: () => {}, now: () => 0 });
+  const desk = startDesk({ store: ds, getJson: async () => ({ ok: false }), schedule: () => 0, cancelTimer: () => {}, now: () => 0 });
   desk.show(true);
   await settle();
   follows(ds.get().desk.message, 'not a desk status');
-  await desk.pause();
-  follows(ds.get().desk.message, "Pause failed: <no> & won't");
-  const dn = startDesk({ store: ds, getJson: () => Promise.reject(undefined), postJson: async () => ({}), schedule: () => 0, cancelTimer: () => {}, now: () => 1e9 });
+  const dn = startDesk({ store: ds, getJson: () => Promise.reject(undefined), schedule: () => 0, cancelTimer: () => {}, now: () => 1e9 });
   dn.show(true);
   await settle();
   follows(ds.get().desk.message, 'request failed');

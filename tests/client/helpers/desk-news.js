@@ -43,11 +43,13 @@ export function deskNews(over = {}) {
   };
 }
 
-// the desk's status on the Desk page: monitoring US shares, no mute, desk/rules.yml's two rules
+// the desk's status on the Desk page: monitoring US shares, its last poll a good one (no notice), no mute, desk/rules.yml's
+// two rules
 export function deskPageStatus(over = {}) {
   const s = deskStatus();
   const { muted: _muted, ...watch } = s.watch;
-  return { ...s, watch: { ...watch, rules: [{ id: 'crwv-8' }, { id: 'filings' }] }, ...over };
+  const markets = { ...watch.markets, us: { ...watch.markets.us, lastGoodPollAt: '2026-11-02T14:59:30.000Z' } };
+  return { ...s, watch: { ...watch, markets, rules: [{ id: 'crwv-8' }, { id: 'filings' }] }, ...over };
 }
 
 // A RoutinesStatus as GET /data/desk/routines answers it (src/routine-clock.ts), read at DESK_NOW (New York's 2 November,

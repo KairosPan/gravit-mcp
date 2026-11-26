@@ -168,7 +168,7 @@ function routineCard(m, state) {
   const above = c.keys && c.line?.kind === 'replaces' ? `<div class="dim">${esc(line)}</div>` : '';
   const under = c.keys && c.line && c.line.kind !== 'replaces' ? `<div class="rt-said">${esc(line)}</div>` : '';
   const settled = c.keys ? ''
-    : c.desk ? `<div class="rt-done">${line ? `<span class="dim">${esc(line)}</span>` : ''}<a href="#/desk">${th('thread.routine.viewOnDesk')}</a></div>`
+    : c.desk ? `<div class="rt-done">${line ? `<span class="dim">${esc(line)}</span>` : ''}<a href="#/desk/routines">${th('thread.routine.viewOnDesk')}</a></div>`
       : line ? `<div class="dim">${esc(line)}</div>` : '';
   return `<div class="card orange"><div class="card-head"><div class="card-title">${esc(c.name)}</div>${routineChip(c.chip)}</div>` +
     `<div class="rt-when">${icon('clock', 14, 2)}<span>${esc(c.when)}</span></div><p class="rt-text">${esc(c.instruction)}</p>` +
