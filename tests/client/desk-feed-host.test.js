@@ -8,6 +8,7 @@ import { emptyState } from '../../client/js/data/empty.js';
 import { sayOf } from '../../client/js/i18n/words.js';
 import { startDeskFeed, DESK_FEED_POLL_MS } from '../../client/js/host/desk-feed.js';
 import { deskFeed, feedAlert, feedRow, FEED_ITEMS } from './helpers/desk-feed.js';
+import { picturesOf } from '../../client/js/host/desk-feed-items.js';
 
 const tick = () => new Promise(r => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 6; i++) await tick(); };
@@ -228,4 +229,36 @@ test('a visit reads the mark and shows what waited; leaving moves the mark to th
   assert.equal(reducers.deskFeedLeave(s).feedSeen, '2026-11-02T15:30:00.000Z', 'the shown arrival moves it forward');
   assert.equal(reducers.deskFeedLeave({ ...emptyState(), feedSeen: latest }).feedSeen, latest, 'nothing shown keeps the mark');
   assert.equal(reducers.deskFeedLeave(emptyState()).feedSeen, null);
+});
+
+test('openFeedPicture and stepFeedPicture wrap; a poll that drops the card, or its picture, closes the lightbox', () => {
+  const p3 = FEED_ITEMS().find(it => it.id === 'p-3');
+  assert.equal(p3.id, 'p-3');
+  let s = reducers.deskFeedLoaded(emptyState(), { data: deskFeed(), at: 5, take: true });
+  assert.equal(picturesOf(p3).length, 2);
+  assert.equal(reducers.openFeedPicture(s, { item: {}, index: 0 }), s, 'an empty item opens nothing');
+  assert.equal(reducers.openFeedPicture(s, { item: p3, index: -1 }), s);
+  assert.equal(reducers.openFeedPicture(s, { item: p3, index: 0.5 }), s);
+  s = reducers.openFeedPicture(s, { item: p3, index: 0 });
+  assert.deepEqual(s.lightbox, { feed: { item: p3, index: 0 } });
+  assert.equal(reducers.stepFeedPicture(s, { by: 1 }).lightbox.feed.index, 1);
+  assert.equal(reducers.stepFeedPicture(s, { by: -1 }).lightbox.feed.index, 1, 'Previous from the first wraps');
+  assert.equal(reducers.stepFeedPicture(reducers.stepFeedPicture(s, { by: 1 }), { by: 1 }).lightbox.feed.index, 0, 'Next from the last wraps');
+  assert.equal(reducers.stepFeedPicture(emptyState(), { by: 1 }).lightbox, null, 'no feed lightbox, no step');
+  // a poll that still holds the card and picture keeps it open on the fresh card
+  const same = reducers.deskFeedLoaded(s, { data: deskFeed(FEED_ITEMS()), at: 6 });
+  assert.equal(same.lightbox.feed.index, 0);
+  // a card that is gone closes it
+  const gone = reducers.deskFeedLoaded(s, { data: deskFeed(FEED_ITEMS().filter(it => it.id !== 'p-3')), at: 6 });
+  assert.equal(gone.lightbox, null);
+  // a picture that is gone closes it; one that moved up is followed
+  const [a, b] = picturesOf(p3);
+  const dropFirst = FEED_ITEMS().map(it => (it.id === 'p-3' ? { ...it, reason: { ...it.reason, sources: it.reason.sources.map(x => (x.picture && b.src.endsWith(x.picture) ? x : { ...x, picture: undefined })) } } : it));
+  const onSecond = reducers.stepFeedPicture(s, { by: 1 });
+  const followed = reducers.deskFeedLoaded(onSecond, { data: deskFeed(dropFirst), at: 6 });
+  assert.equal(followed.lightbox.feed.index, 0, 'the second picture, now the first, is followed');
+  assert.equal(picturesOf(followed.lightbox.feed.item)[0].src, b.src);
+  const closed = reducers.deskFeedLoaded(s, { data: deskFeed(dropFirst), at: 6 });
+  assert.equal(closed.lightbox, null, 'the first picture is gone');
+  assert.notEqual(a.src, b.src);
 });

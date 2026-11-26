@@ -7,7 +7,7 @@
 // and its answer in flight (`pBusy`), its keys hidden meanwhile. And the Feed (host/desk-feed.js, desk-feed plan 3 Task 2):
 // `deskPage.feed` holds the items shown, the arrivals waiting behind the pill, Earlier's state, the filter, the cards opened
 // and their sources unfolded by id, this visit's seen mark and the dots cleared by id; the mark itself is `state.feedSeen`
-import { mergeFeed, appendEarlier, takeArrived, latestUpdate } from '../host/desk-feed-items.js';
+import { mergeFeed, appendEarlier, takeArrived, latestUpdate, picturesOf } from '../host/desk-feed-items.js';
 
 const deskPage = (s, patch) => ({ ...s, deskPage: { ...s.deskPage, ...patch } });
 const feedOf = (s, patch) => deskPage(s, { feed: { ...s.deskPage.feed, ...patch } });
@@ -22,12 +22,26 @@ const keyed = (map, id, value) => {
   return value == null ? rest : { ...rest, [id]: value };
 };
 
+// a Feed lightbox follows its card: the card as the poll holds it, the picture by its place among the card's now; a card or a
+// picture that is gone closes it
+function mendLightbox(s) {
+  const held = s.lightbox?.feed;
+  if (!held) return s;
+  const f = s.deskPage.feed;
+  const fresh = f.items.find(it => it.id === held.item.id) ?? f.arrived.find(it => it.id === held.item.id);
+  const was = picturesOf(held.item)[held.index]?.src;
+  const index = fresh ? picturesOf(fresh).findIndex(p => p.src === was) : -1;
+  if (index < 0) return { ...s, lightbox: null };
+  return { ...s, lightbox: { feed: { item: fresh, index } } };
+}
+
 export const reducers = {
   deskFeedLoading: s => feedOf(s, { status: 'loading' }),
   deskFeedLoaded: (s, { data, at, take = false } = {}) => {
     const f = s.deskPage.feed;
     const merged = mergeFeed(f, data, { take });
-    return feedOf(s, { ...merged, status: 'ready', at, message: null, more: f.paged ? f.more : data?.hasMore === true });
+    const next = feedOf(s, { ...merged, status: 'ready', at, message: null, more: f.paged ? f.more : data?.hasMore === true });
+    return mendLightbox(next);
   },
   deskFeedFailed: (s, { at, message = null } = {}) => feedOf(s, { status: 'error', at, message }),
   deskFeedEarlierLoading: s => feedOf(s, { earlier: { status: 'loading', message: null } }),

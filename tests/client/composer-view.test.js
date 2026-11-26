@@ -1,7 +1,7 @@
 // The composer's view (plan 3 of the dsh UI port, Task 3): the editor's runs as markup, the / and @ menus drawn.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { editorHtml, renderMenu } from '../../client/js/composer/view.js';
+import { editorHtml, renderMenu, feedLightboxHtml } from '../../client/js/composer/view.js';
 import { slashItems, atItems } from '../../client/js/composer/menus.js';
 import { avatarGlyph } from '../../client/js/wire/room.js';
 import { icon } from '../../client/js/icons.js';
@@ -164,4 +164,18 @@ test("the @ menu's conversation title is masked", () => {
   const h = renderMenu({ kind: '@', from: 0, query: '', groups, active: 0 });
   assert.ok(h.includes('use sk-proj-' + '*'.repeat(SK.length - 8)));
   assert.doesNotMatch(h, /aB3dE6fG9h/);
+});
+
+test('feedLightboxHtml: the picture, its caption escaped, 2 of 2 between Previous and Next; one picture, no steps; any other src draws nothing', () => {
+  const src = '/data/desk/media/cf369bd1da44a94709474bdbaa37cc15';
+  const two = feedLightboxHtml({ src, name: 'CNBC <b>TV18</b>', index: 1, count: 2 });
+  assert.match(two, /class="lightbox" role="dialog" aria-modal="true" aria-label="CNBC &lt;b&gt;TV18&lt;\/b&gt;"/);
+  assert.match(two, /<img class="lightbox-img" src="\/data\/desk\/media\/cf369bd1da44a94709474bdbaa37cc15" alt="CNBC &lt;b&gt;TV18&lt;\/b&gt;"/);
+  assert.match(two, /<span class="lightbox-caption">CNBC &lt;b&gt;TV18&lt;\/b&gt;<\/span>/);
+  assert.match(two, /data-action="lightboxPrev"[^>]*aria-label="Previous picture"[\s\S]*2 of 2[\s\S]*data-action="lightboxNext"[^>]*aria-label="Next picture"/);
+  assert.match(two, /lightbox-close/);
+  const one = feedLightboxHtml({ src, name: 'Reuters', index: 0, count: 1 });
+  assert.doesNotMatch(one, /lightboxPrev|lightboxNext|of 1/);
+  assert.match(one, /lightbox-close/);
+  for (const bad of ['https://example.com/a.png', 'blob:fake', '/data/desk/media/xyz', undefined]) assert.equal(feedLightboxHtml({ src: bad, name: 'x', index: 0, count: 2 }), '', String(bad));
 });

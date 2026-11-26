@@ -27,6 +27,7 @@ import { makeActions } from './host/actions.js';
 import { startMarkets } from './host/markets.js';
 import { startDesk } from './host/desk.js';
 import { startDeskFeed } from './host/desk-feed.js';
+import { picturesOf } from './host/desk-feed-items.js';
 import { startDeskRoutines } from './host/desk-routines.js';
 import { startMemoryPage } from './host/memory-page.js';
 import { startMemoryActs } from './host/memory-acts.js';
@@ -63,12 +64,12 @@ import { isComputeKey } from './wire/compute.js';
 import { makeEditor } from './composer/dom.js';
 import { textDraft, isBlank, lengthOf, normalize, replaceRange, serialize, serialContext, triggerAt } from './composer/draft.js';
 import { flatItems, slashItems, atItems, conversationChoices, moveActive, chipOf } from './composer/menus.js';
-import { renderMenu, menuAria, filesRail, dropOverlay, lightboxHtml } from './composer/view.js';
+import { renderMenu, menuAria, filesRail, dropOverlay, lightboxHtml, feedLightboxHtml } from './composer/view.js';
 import { thumbsNeeded, railHtml } from './render/thread.js';
 import { railView, activeTurn, clockText } from './host/turns-view.js';
 import { startJobs, shownOutput } from './host/jobs.js';
 import { jobsView, isLive } from './host/jobs-view.js';
-import { admit, blocking, hasImage, contentParts, encodeBase64, modelRefusalLine, isImageSrc } from './composer/files.js';
+import { admit, blocking, hasImage, contentParts, encodeBase64, modelRefusalLine, isImageSrc, isFeedPictureSrc } from './composer/files.js';
 import { senderName } from './render/rail.js';
 import { t, said, sayOf, isLine, wordsEpoch, setTable } from './i18n/words.js';
 import { HOST_NAME } from './wire/speaker.js';
@@ -249,6 +250,13 @@ const thumbOf = (s, id) => (typeof id === 'string' && s.thumbs && Object.hasOwn(
 // the lightbox over the page: open on Messages, or over the open gravit box, on a thumb that is an image's URL (isImageSrc; the
 // host's thumbs are blob: URLs)
 const lightboxOf = s => {
+  // a Desk card's picture stands on the Desk alone, on its own media route
+  if (s.lightbox?.feed) {
+    if (s.route.screen !== 'desk') return null;
+    const pics = picturesOf(s.lightbox.feed.item);
+    const p = pics[s.lightbox.feed.index];
+    return p && isFeedPictureSrc(p.src) ? { src: p.src, name: p.caption, feed: { index: s.lightbox.feed.index, count: pics.length } } : null;
+  }
   if (!s.lightbox || (s.route.screen !== 'messages' && !boxOpenHere(s))) return null;
   const src = thumbOf(s, s.lightbox.attachmentId);
   return isImageSrc(src) ? { src, name: s.lightbox.name } : null;
@@ -644,6 +652,7 @@ export function boot(win, host = {}) {
   let sheetOpens = 0;       // the sheets opened so far: a read a sheet waits on opens none over one opened since
   let sheetKind = null;     // the kind of the sheet open as the store last changed: which one a close closed
   let orderFields = null;   // the ticket's order sheet's fields as they last stood, for when another sheet took its place
+  let lightStep = null;     // the step key pressed in the lightbox: its redraw keeps focus on it (a click need not have focused it)
   let lightFrom = null;     // the image key the lightbox opened from: focus goes back to it on closing
   let scFrom = null;        // what opened the shortcut sheet (Show all, or what had focus at ⌘/): focus goes back to it on closing
   // the operator's keys shown through their eye, as `<convId>|<msgId>|<n>` (render/thread.js): the page's, not the store's,
@@ -750,7 +759,7 @@ export function boot(win, host = {}) {
     const overlayHtml = s.dropping && composerOn(s) ? dropOverlay(attachments.limits()) : '';
     // an operator image at full size, over everything (D34: Esc closes it after a menu)
     const lit = lightboxOf(s);
-    const lightHtml = lit ? lightboxHtml(lit) : '';
+    const lightHtml = lit ? (lit.feed ? feedLightboxHtml({ ...lit, ...lit.feed }) : lightboxHtml(lit)) : '';
     // the gravit box over the screen (it draws nothing where it does not stand), under the shortcut sheet; its panel grows only
     // inside BOX_GROW_MS of its opening (this write replaces the panel, and a grow on every redraw would move its keys away from
     // the operator's click on a page that redraws on each quote)
@@ -858,7 +867,10 @@ export function boot(win, host = {}) {
     const inSheet = el => el === doc.getElementById('sc-q') || el === root.querySelector(closeKeyOf('shortcuts'));
     if (lightUp) {
       if (!last.lightbox && !lightFrom) lightFrom = activeKey;
-      target = root.querySelector('.lightbox-close') ?? target;
+      // standing already, a step key keeps focus through its redraw; else the close key takes it
+      const kept = last.lightbox ? find(lightStep ?? activeKey) : null;
+      lightStep = null;
+      target = (kept && /^lightbox(Prev|Next)$/.test(kept.dataset?.action ?? '') ? kept : null) ?? root.querySelector('.lightbox-close') ?? target;
     } else if (last.lightbox) {
       target = find(lightFrom) ?? (overlay ? root.querySelector(closeKeyOf(overlay)) : say) ?? target;
       // over the shortcut sheet, focus stays inside it
@@ -2209,6 +2221,15 @@ export function boot(win, host = {}) {
       if (revealed.has(k)) revealed.delete(k); else revealed.add(k);
       requestRender();
     },
+    // a Desk card's picture opens in the same lightbox: the card as the page holds it now
+    feedPicture: el => {
+      const item = store.get().deskPage.feed.items.find(it => it.id === el.dataset.id);
+      if (!item) return;
+      lightFrom = focusKey(el);
+      store.dispatch('openFeedPicture', { item, index: Number(el.dataset.index) });
+    },
+    lightboxPrev: el => { lightStep = focusKey(el); store.dispatch('stepFeedPicture', { by: -1 }); },
+    lightboxNext: el => { lightStep = focusKey(el); store.dispatch('stepFeedPicture', { by: 1 }); },
     lightboxClose: () => store.dispatch('closeLightbox'),
     lightboxKeep: () => {},
     // Settings' Show all opens the shortcut sheet over the drawer; focus returns to the key pressed, which a click need not
@@ -2505,10 +2526,13 @@ export function boot(win, host = {}) {
       else if (chord === 'settings') store.dispatch('openSettings');
       return;
     }
-    // while the lightbox stands, Tab and Shift+Tab stay on its one key
+    // while the lightbox stands, Tab and Shift+Tab stay on its keys (Previous, Next, Close), wrapping
     if (ev.key === 'Tab' && lightboxOf(store.get())) {
       ev.preventDefault();
-      root.querySelector('.lightbox-close')?.focus();
+      const ring = [root.querySelector('[data-action="lightboxPrev"]'), root.querySelector('[data-action="lightboxNext"]'), root.querySelector('.lightbox-close')].filter(Boolean);
+      const at = ring.indexOf(doc.activeElement);
+      const next = at < 0 ? (ev.shiftKey ? ring.length - 1 : 0) : (at + (ev.shiftKey ? -1 : 1) + ring.length) % ring.length;
+      (ring.length === 0 ? root.querySelector('.lightbox-close') : ring[next])?.focus();
       return;
     }
     // while the shortcut sheet stands, Tab and Shift+Tab move between its box and its close key only

@@ -1258,6 +1258,52 @@ test("the Feed's keys: a symbol's chip narrows it, More opens a card, More sourc
   store.timers.clear();
 });
 
+test("a Desk thumbnail opens the picture; Next and Previous wrap; Tab stays on its keys; Esc closes it and focus returns to the thumbnail; Messages' lightbox is as before", async () => {
+  const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
+  const h = host({ rows: [row('s1')] });
+  h.inventory['/data/desk/status'] = deskPageStatus();
+  h.inventory['/data/desk/feed'] = deskFeed(FEED_ITEMS());
+  const shot = f.withSelector('[data-action="feedPicture"][data-id="p-3"][data-index="0"]', { tagName: 'BUTTON', dataset: { action: 'feedPicture', id: 'p-3', index: '0' }, presentIf: /data-action="feedPicture"/ });
+  const keyOf = (action, label) => f.withSelector(`[data-action="${action}"]`, { tagName: 'BUTTON', dataset: { action }, presentIf: /class="lightbox"/ });
+  const prev = keyOf('lightboxPrev');
+  const next = keyOf('lightboxNext');
+  const close = f.withSelector('.lightbox-close', { tagName: 'BUTTON', dataset: { action: 'lightboxClose' }, presentIf: /class="lightbox"/ });
+  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers: new HeldTimers(() => true), now: () => 1_000_000 });
+  await h.ready();
+  await settle();
+  assert.doesNotMatch(f.html(), /class="lightbox"/);
+  shot.focus();
+  f.click(shot);
+  assert.equal(store.get().lightbox.feed.index, 0);
+  assert.match(f.html(), /class="lightbox" role="dialog" aria-modal="true" aria-label="CNBC TV18 · Nvidia slides with chip peers"/);
+  assert.match(f.html(), /class="lightbox-img" src="\/data\/desk\/media\/cf369bd1da44a94709474bdbaa37cc15"/);
+  assert.match(f.html(), /1 of 2/);
+  assert.equal(f.doc.activeElement, close, 'focus moves to its close key');
+  f.click(next);
+  assert.match(f.html(), /2 of 2/);
+  assert.equal(f.doc.activeElement, next, 'a step keeps focus on its key');
+  f.click(next);
+  assert.match(f.html(), /1 of 2/, 'Next from the last wraps');
+  f.click(prev);
+  assert.match(f.html(), /2 of 2/, 'Previous from the first wraps');
+  // Tab and Shift+Tab walk Previous, Next, Close and wrap
+  const tab = (shiftKey = false) => f.fire('doc', 'keydown', { key: 'Tab', shiftKey, target: f.doc.activeElement });
+  prev.focus(); tab(); assert.equal(f.doc.activeElement, next);
+  tab(); assert.equal(f.doc.activeElement, close);
+  tab(); assert.equal(f.doc.activeElement, prev, 'Tab wraps');
+  tab(true); assert.equal(f.doc.activeElement, close, 'Shift+Tab wraps');
+  f.fire('doc', 'keydown', { key: 'Escape' });
+  assert.equal(store.get().lightbox, null);
+  assert.doesNotMatch(f.html(), /class="lightbox"/);
+  assert.equal(f.doc.activeElement, shot, 'focus returns to the thumbnail');
+  // leaving the Desk closes it, and a feed lightbox stands on the Desk alone
+  f.click(shot);
+  assert.ok(store.get().lightbox);
+  store.dispatch('nav', { screen: 'markets', id: null });
+  assert.equal(store.get().lightbox, null);
+  store.timers.clear();
+});
+
 // the Routines column (desk-page plan 2 Task 7): a row opened, its switch posting and the routines read again, Test posting and
 // reading Running…, Delete asking once more with only Delete routine posting, Edit with gravit putting its words in the gravit
 // box's composer, the Desk unmoved, and sending nothing

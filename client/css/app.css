@@ -654,6 +654,13 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .lightbox { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--bg) 92%, transparent); }
 .lightbox-img { display: block; max-width: 92vw; max-height: 88vh; border-radius: var(--radius-s); box-shadow: var(--shadow-lift); }
 .lightbox-close { position: absolute; top: 16px; right: 16px; }
+.lightbox { flex-direction: column; gap: 10px; }
+.lightbox-under { display: flex; justify-content: center; max-width: 92vw; }
+.lightbox-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: center; color: var(--text); font-size: calc(13px * var(--fs)); }
+.lightbox-caption { overflow-wrap: anywhere; }
+.lightbox-steps { display: inline-flex; align-items: center; gap: 6px; }
+.lightbox-step { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--text); cursor: pointer; }
+.lightbox-count { min-width: 3.5em; text-align: center; color: var(--dim); }
 /* the editor grows from one line to eight, then scrolls; a chip in it is one atom */
 .composer-input { flex: 1 1 0; min-width: 0; min-height: 1.45em; max-height: calc(8 * 1.45em); overflow-y: auto; padding: 8px 0; font-size: calc(14px * var(--fs)); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; cursor: text; }
 .composer-input:empty::before { content: attr(data-placeholder); color: var(--dim); pointer-events: none; }

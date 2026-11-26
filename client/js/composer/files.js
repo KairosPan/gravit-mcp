@@ -48,6 +48,9 @@ export function admit(files, picked, limits = DEFAULT_LIMITS) {
  *  the four kinds the host takes (no thumb is one today; a raster data URL fetches nothing). Any other scheme (http(s), an SVG or HTML data URL, javascript:) is never drawn; its image is a card. */
 export const isImageSrc = src => typeof src === 'string' && (src.startsWith('blob:') || /^data:image\/(png|jpeg|webp|gif);base64,/.test(src));
 
+/** Whether a URL is one of the Desk's own pictures: exactly the media route with a 32-hex id, nothing else. isImageSrc refuses it. */
+export const isFeedPictureSrc = src => typeof src === 'string' && /^\/data\/desk\/media\/[0-9a-f]{32}$/.test(src);
+
 export const hasImage = files => files.some(f => f.kind === 'image');
 
 /** What keeps a draft from sending: an upload in flight, else a failed one, else null. */

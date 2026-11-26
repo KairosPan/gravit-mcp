@@ -49,7 +49,8 @@ import {
   memoryLessons, memoryNotConnected, memoryWaiting, memoryProposals, armedLesson, changedLesson, unarmedLesson, retiredLesson, refusedLesson, brokenLesson, memoryReseal,
   memoryDecisions, memoryDecisionRows, memoryWaitingProposals, memoryHealthFull,
 } from './memory-page.js';
-import { editorHtml, dropOverlay, lightboxHtml } from '../../../client/js/composer/view.js';
+import { picturesOf } from '../../../client/js/host/desk-feed-items.js';
+import { editorHtml, dropOverlay, lightboxHtml, feedLightboxHtml } from '../../../client/js/composer/view.js';
 import { DEFAULT_LIMITS } from '../../../client/js/composer/files.js';
 import { slashItems, atItems } from '../../../client/js/composer/menus.js';
 import { sessionUri } from '../../../client/js/composer/draft.js';
@@ -873,7 +874,7 @@ function deskPageStates() {
 // the Desk's notice and the Feed's own states (desk-feed plan 3 Task 5), at the end of namedStates: muted until a time; the
 // watch held elsewhere; no US prices for fifteen minutes with the watch's error; the status read failing; the box standing with
 // More sources open on NVDA's card and a visit's mark dotting two cards; one arrival waiting behind the pill with the badge;
-// Earlier refused
+// Earlier refused; and p-3's first picture open in the lightbox, 1 of 2
 function deskFeedStates() {
   const watch = patch => { const s = deskPageStatus(); return { ...s, watch: { ...s.watch, ...patch } }; };
   const us = patch => { const s = deskPageStatus(); return { ...s, watch: { ...s.watch, markets: { ...s.watch.markets, us: { ...s.watch.markets.us, ...patch } } } }; };
@@ -891,6 +892,7 @@ function deskFeedStates() {
     ['desk-feed-sources', R.deskFeedSources(visited(boxed(deskAt())), { id: 'p-3' })],
     ['desk-feed-pill', R.deskFeedLoaded(visited(deskAt()), { data: deskFeed([arrival, ...FEED_ITEMS()]), at: DESK_NOW + 1 })],
     ['desk-feed-earlier', R.deskFeedEarlierFailed(paged, { message: said('desk.feed.notFeed') })],
+    ['desk-feed-lightbox', R.openFeedPicture(R.deskFeedLoaded(deskAt(), { data: deskFeed(FEED_ITEMS()), at: DESK_NOW, take: true }), { item: FEED_ITEMS().find(it => it.id === 'p-3'), index: 0 })],
   ];
 }
 
@@ -1374,10 +1376,18 @@ export const screenOf = (st, now) => (st.route.screen === 'markets' ? renderMark
   : st.route.screen === 'task' ? renderTaskScreen(st, now)
   : st.route.screen === 'plugin' ? renderPlugin(st, now) : st.route.screen === 'module' ? renderModule(st, now) : renderMessagesScreen(st, now));
 
+// a Desk picture open at full size, as app.js lays it over the page
+function feedLightboxOf(st) {
+  const held = st.lightbox?.feed;
+  const pics = held ? picturesOf(held.item) : [];
+  const p = pics[held?.index];
+  return p ? feedLightboxHtml({ src: p.src, name: p.caption, index: held.index, count: pics.length }) : '';
+}
+
 // a state's page as css.test.js draws it: the rail, the screen, then every drawer and sheet that may stand over it
 export function pageHtml(st, { mac = true } = {}) {
   return renderRail(st, NOW, { mac }) + screenOf(st, NOW) + renderBox(st, NOW, {}, { mac }) + (st.settingsOpen ? renderSettings(st, { mac }) : '') + stockDrawerHtml(st) + renderSellMany(st) +
-    renderSheet(st, NOW) + renderConnectDrawer(st) + renderRunSheet(st, NOW) + (st.route.screen === 'memory' ? renderMemoryAct(st, NOW) : '') + renderShortcuts(st, { mac });
+    renderSheet(st, NOW) + renderConnectDrawer(st) + renderRunSheet(st, NOW) + (st.route.screen === 'memory' ? renderMemoryAct(st, NOW) : '') + renderShortcuts(st, { mac }) + feedLightboxOf(st);
 }
 
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setTimeout(r, 0)); };
