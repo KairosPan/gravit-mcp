@@ -1334,7 +1334,7 @@ export const EN = Object.freeze({
   'markets.down.market': 'the market',
   'markets.down.marketWhy': 'The market is not answering: public markets are not listed',
 
-  // the desk status' reads and its Pause (host/desk.js)
+  // the desk status' reads (host/desk.js; the page does not pause the desk)
   'desk.requestFailed': 'request failed',
   'desk.notStatus': 'not a desk status',
 

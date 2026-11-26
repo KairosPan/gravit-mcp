@@ -2077,7 +2077,6 @@ export function boot(win, host = {}) {
     feedSources: el => store.dispatch('deskFeedSources', { id: el.dataset.id }),
     feedTake: () => { feedToTop = true; store.dispatch('deskFeedTake', { all: true }); feedToTop = false; },
     feedEarlier: () => { void deskFeed.earlier(); },
-    // the Desk page's own choices: a symbol's filter (All is `all`), a row opened or folded, the watch rules unfolded
     // the Routines column: a row opened or folded, its switch, its Test, Delete asked once more and answered; Edit with gravit
     // puts its words in gravit's composer as an ability's ask key does, and sends nothing
     dkRoutine: el => store.dispatch('deskRoutineOpen', { id: el.dataset.id }),

@@ -1327,7 +1327,7 @@ export const ZH = Object.freeze({
   'markets.down.market': '市场服务',
   'markets.down.marketWhy': '市场服务无响应：未列出公开市场',
 
-  // the desk status' reads and its Pause (host/desk.js)
+  // the desk status' reads (host/desk.js; the page does not pause the desk)
   'desk.requestFailed': '请求失败',
   'desk.notStatus': '不是值守台状态',
 

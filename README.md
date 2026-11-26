@@ -418,7 +418,16 @@ All three of its stages are built:
   read "this" and "it" against; the chip above the composer shows it, × leaves it off what is sent
   until the page changes or **Attach this page** puts it back,
   and a `/` line or a send of files alone goes untagged. In the thread the tag line is not drawn:
-  a caption over the operator's bubble, `Asked from Markets · NVDA`, is read from it. Hand to
+  a caption over the operator's bubble, `Asked from Markets · NVDA`, is read from it. **On the Desk**, a
+  Feed card's **Ask gravit** (drawn only where the box stands) quotes the card into the box: a quote chip
+  stands before the page chip with the card's one line less its `> ` (`NVDA −5.11% · 09:58 ET · <headline>`;
+  a report `<name> · <HH:MM> ET · <headline>`; one line, whitespace runs one space, at most 200 characters,
+  cut to 199 and `…`; the same bytes in either language), a ×'d page chip comes back, and the box opens or
+  its composer is focused. The chip's × (`Remove the quote`), detaching the page chip, and leaving the Desk
+  drop the quote; on a send it goes after the tag line (a `/` line goes as it is, the quote kept), and it is
+  cleared once the send succeeds. In the thread the quote is a quote block inside the operator's bubble,
+  escaped and masked, under the caption `Asked from Desk`, the words after it the message; the rail strips a
+  quote only after a tag. Hand to
   gravit, an ability's Ask keys and the Desk's **Edit with gravit** open the box and fill its draft
   without leaving the page; Option-Command-N (Ctrl+Alt+N off a Mac) opens it and focuses the
   editor, and Esc from inside it closes its menu or a confirm drawn in it first, then minimizes it,
@@ -468,7 +477,10 @@ All three of its stages are built:
   `role_pdf_page_reader` ("Roles"); the card claims nothing about what gravit read. In the
   thread your attachments sit above your bubble — a lone image up to 240 px, with others 64 px
   squares, read lazily from the host, a click opens the lightbox (Esc, a click outside or × closes
-  it), a file as its card, which opens nothing. The lines above the box: `gravit's model takes no
+  it), a file as its card, which opens nothing. The Desk's pictures open in the same lightbox (from a
+  card's source rows, "In the browser: the Desk screen" below), with **Previous picture** and **Next picture**
+  keys and a count (`2 of 3`) over the card's pictures in their order; the lightbox follows its card as
+  the poll holds it, and closes when the card or its picture is gone. The lines above the box: `gravit's model takes no
   images. Remove the image, or run gravit on a model that does.` (gravit's deepseek-v4-pro takes
   text only, so every image to gravit is refused and the draft kept; a bot whose route takes images,
   deepseek-flash, takes them in its own conversation), and the pre-checks (`Up to 20 images a
@@ -1214,7 +1226,7 @@ again under the symbol's next alert that day. The recall is made every time. Wit
 that was never made, a disabled row, a fault or a slow read there is no block; a fault, and any
 throw in the ask, is one line, `memory alert: <SYMBOL>: <the fault>` (`a hit` for a symbol off its
 market's shape), a memory not connected none. The block is not a record in `alerts.jsonl`, so the
-Desk's News does not show it.
+Desk's Feed does not show it.
 
 A phone reply carries the lessons too. When a block's send went, the watch keeps, in memory, each
 message id it went out as against the alert's id and the note; a reply to the block carries the
@@ -1508,7 +1520,7 @@ the operator to strike:
    still made and the memory counts the day as one occasion. The day is kept in the process alone.
 6. A leader is asked once and what came back is kept as it came, a recall that faulted with its
    words, never asked again; the recalls of one run go one after another.
-7. The block is not on the Desk's News, which reads `alerts.jsonl`: it is on the phone and in the
+7. The block is not on the Desk's Feed, which reads `alerts.jsonl`: it is on the phone and in the
    conversation.
 
 On the Memory screen: its four routes are unsigned loopback routes behind the `/data` fence, so a
@@ -3518,8 +3530,8 @@ a cut turn's restart line, not a brief or an alert. The bridge's own
 replies (a command's answer, the paused line) and Gate 2's card notice still go. A pause does not
 stop the one conversation in the browser, nor any task already started: they run on. Phone texts a
 graceful stop carried over a restart that a pause refuses at boot wait for a later boot with no
-pause in force (the lift alone does not post them). Set it from the phone (`/pause`), from `POST /data/desk/pause` (the Desk
-screen's **Pause**), or from a terminal:
+pause in force (the lift alone does not post them). Set it from the phone (`/pause`), from `POST /data/desk/pause` (the
+route stays, but the Desk screen has no Pause key since desk-feed plan 3), or from a terminal:
 
 ```bash
 cd face
@@ -3577,51 +3589,68 @@ session plants.
 The root `GRAVIT.local.md` is not fenced: it is the operator's own overlay, read by every desk
 turn (`DEVELOPMENT.md` §9).
 
-**In the browser: the Desk screen** (`#/desk`, 值守台, since the desk page's plan 1, 2026-11-14;
-`client/js/render/desk-page.js` over `js/host/desk-page-view.js` and `js/host/desk-news.js`), the
-rail's item between Messages and Markets. Its head bar reads `Desk` with the desk's state —
-`Monitoring`, `Off hours`, `Paused`, `Muted until …` or `Watch stopped` — the line `US equities
-04:00–20:00 ET · <n> watch rules` and **Pause**; a stopped watch's line says why instead — `The
-watch is not running` when there is none, else its state (idle, held by another face, its lease
-failed). **Pause** is not drawn while the desk is paused or off; paused, a banner says by whom and
-since when, and that `npm run desk -- resume` lifts it. A desk that is off, or a status that cannot
-be read, is one line and no columns. Below, two columns. **News** (资讯) draws the sources the watch reads — Quotes,
-Headlines, Filings, each with its state, and fund flows and social sentiment as not connected —,
-one line saying no economic calendar or earnings source is connected, a filter (`All`, then each
-symbol), and the day's alerts grouped by symbol, newest first: each group's latest alert with its
-move, its time and its words (`Undelivered`, `cooldown`, `cap`, `muted`, `paused`, `outside its
-window`), the reason gravit wrote for it — the reply's line for that symbol as the headline, the
-pages its turn opened (`3 sources read`), **Details** opening the whole reply and its session in
-History — and the symbol's earlier alerts under it; then the watch's rules, folded, each with
-today's count, and the price levels as counted. On a day with no alert it shows the last day that
-had one, under its date; under the alerts, the routines' reports of the last seven days, grouped
-by routine — the latest with **Details** opening its body, the earlier ones a row each.
-**Routines** (例行任务, `js/host/desk-routines.js`) draws the routines ("Routines" below), the
-day's cap under its head (`{used} of {cap} tokens today`, or `Daily cap spent; runs resume at
-00:00 ET`): each a row with its when line, or `Paused`, and its switch; opened, its
-`Instruction`, `When to run`, its `Run history` — each run `Running`, `Succeeded` (its headline),
-`Failed`, `Missed` or `Skipped` with its note, a test run marked `Test` — and **Test** (`Running…`
-until the face's read holds no test of it), **Edit with gravit** (it opens the box and puts `Edit your routine:
-{name}` in gravit's composer and sends nothing) and **Delete**, asked once more (`Deleting a
-routine can't be undone`). A store that cannot be read is one line and no rows; a refused act is
-one line under its row; `No routines yet.` is drawn only once a routines read has answered with
-neither a routine nor a standing order. Under the routines, the standing orders as read-only rows, each with its
-state and next firing (New York time); an order's switch stays in `standing.yml`. Every text from
-the ledgers is drawn as written, as text. The screen reads `GET /data/desk/status` every 10 s and
-`GET /data/desk/news` and `GET /data/desk/routines` every 15 s while it is shown.
+**In the browser: the Desk screen** (`#/desk`, 值守台, since the desk page's plan 1, 2026-11-14, as the desk
+feed's plan 3 made it, 2026-11-25; `client/js/render/desk-page.js` over `js/host/desk-page-view.js`, with the Feed in
+`render/desk-feed.js` over `js/host/desk-feed.js`, `desk-feed-view.js` and `desk-feed-items.js`), the rail's item between
+Messages and Markets. It has **no head bar**: a visually hidden `h1` (`Desk`) and, in the 76 px top row, one switch, a
+tablist — **Feed**, with a badge counting its dotted cards and the arrivals waiting, and **Routines**, with the number of
+routines when there are any. The tab is the route's id: `#/desk` is the Feed, `#/desk/routines` is Routines, any other
+`#/desk/<x>` is the Feed with the bar set back to `#/desk`; the page tag stays `[on screen · Desk]` on both, and a routine
+card's **View on Desk** opens `#/desk/routines`. Under the switch a **notice line** appears only while something is the
+case, the first that holds: the desk is off (`FACE_DESK=0`), paused (by whom, since and until when, and `Resume from a
+terminal: npm run desk -- resume`), muted (until when), its watch stopped (`The watch is not running` when there is none,
+else its state), or the US market is polling and has priced nothing for over ten minutes inside the watch's hours — the later
+of `lastGoodPollAt` (the face's boot before the first) and 04:00 ET of the session, its `lastError` said after the words;
+a status not read yet draws none, and a failed status read draws `Desk status unavailable` with its sentence, so a paused
+desk never looks quiet. A quiet Feed with no notice means a quiet market. **The browser has no Pause key**: pausing and
+resuming are a terminal's (`npm run desk -- pause|resume`) and the phone's, and a timed pause still ends by itself
+(`POST /data/desk/pause` stays, with no caller in the page). The panel under the notice is at most 900 px wide, and full width
+on a narrow window.
 
-`GET /data/desk/news` (`src/desk-news.ts`, mounted with the status route, the desk on or off) is
-one New York day of the watch's alerts read back from the ledgers: `{ ok, date, today, sources,
-alerts: { total, groups }, reports, rules, levels }` — each group a symbol's `latest` alert and its
-`earlier` ones, each alert its `kind`, `movePct`, `nth`, its `delivery` (`sent`, `queued`,
-`undelivered`, `pending` or `held`, with the gate's word) and the `reason` the annotation wrote
-(`headline`, `label`, `text`, `pages`, `sessionId`); `today` is false when an earlier day stands
-in, and a torn or half-written line of `alerts.jsonl` is skipped, never an error. `reports` is
-`{ total, groups }`: the `report` lines of `routines.jsonl` written in the seven days to now, each
-group a routine (`id`, and the `name` its latest report gives) with its `latest` report and its
-`earlier` ones, each its run's `key`, `t`, `headline` and `body`.
+**The Feed** is gravit's own output as cards, newest first under New York's day headings (the weekday and date), read from
+`GET /data/desk/feed` at once when the Feed shows and every 15 s while it is on screen in a visible tab; filters `All`,
+`Alerts`, `Reports` and each symbol the held cards name, each with its count. An alert card is one annotation pass or a lone
+alert: its head (a dot while unseen, `Alert`, its time `HH:MM ET`, and where it went — `Sent to Telegram`, `Queued`,
+`Sending`, `Undelivered`, `Held back: cooldown` — one word when all its rows share it, else each row its own), a row per
+alert (the symbol linking to its Markets page, its move with the minus sign for a fall, the price, the session, a level's
+label and threshold or a filing's form in the move's place), then gravit's headline and basis, a read-through chip under an
+answer, the fold line (`3 more alerts that day, the last at 14:45 ET`), up to three source rows and **More sources (n)**,
+a **chart** link per symbol, **Ask gravit** and **More**. A check still running says `gravit is checking why`; a check that
+ended with no answer, timed out, was refused, cancelled or failed draws its own sentence where the headline goes. **More**
+holds the whole reason as written, the read-through (verdict and logic, or `No direction`), the rule lines (`Rule: <label>
+· ±<n>% move`), `13 pages read`, the session link into History and, for a reply cut at 2,000 characters, the line saying so.
+A report card draws the routine's name, the day's run count, its headline, its sources and, under **More**, the body through
+the markdown renderer and the earlier runs of that day. **A source row** is its outlet and time as written, its title and, for
+an `http(s)` link only, an `<a target="_blank" rel="noopener noreferrer">` with the link's host; a source's picture is a
+thumbnail only from `/data/desk/media/<32 hex>` and opens in the lightbox ("The box" above). The page asks no other site and
+holds the owner's key, so a link that is not http(s) is never an `href` and a picture id that is not 32 lowercase hex is never
+an `<img>`. Text from the wire is drawn escaped, as written, in either language.
 
-`GET /data/desk/feed` (`src/desk-feed.ts`, mounted with News, the desk on or off) is gravit's own output as
+*New items and the seen mark.* The page keeps a seen mark in its prefs (`feedSeen`): with none (a first visit) nothing
+carries a dot; leaving the Feed moves it to the latest `updatedAt` among the cards shown, never back, and the page visible
+again on the Feed is a new visit. A card newer than the newest shown arrives behind a **pill** (`2 new · NVDA −5.11%
+pre-market`) when the reader is scrolled more than 40 px down; at the top, on opening the Feed, it is taken in at once, and
+the pill takes in every arrival, sets the filter to All and scrolls to the top. A card above what the operator reads that
+changes (its reply lands, a picture appears, its fold line grows) never moves the card they read: the scroll is kept to that
+card. A card that leaves the answer (a check a restart cut off, ended unanswered after 30 minutes and folded into its symbol's
+earlier card) is dropped with no pill. **Earlier** asks `before` the oldest held `t` in `toISOString` form (a page never
+splits cards sharing an instant), and the empty, loading and failed Feed each have a line.
+
+**Routines** (例行任务, `js/host/desk-routines.js`) draws the routines ("Routines" below) at the page's width, with no column
+head: the day's cap in its first line (`{used} of {cap} tokens today`, or `Daily cap spent; runs resume at 00:00 ET`), each
+routine a row with its when line, or `Paused`, and its switch; opened, its `Instruction`, `When to run`, its `Run history` —
+each run `Running`, `Succeeded` (its headline), `Failed`, `Missed` or `Skipped` with its note, a test run marked `Test` — and
+**Test** (`Running…` until the face's read holds no test of it), **Edit with gravit** (it opens the box and puts `Edit your
+routine: {name}` in gravit's composer and sends nothing) and **Delete**, asked once more (`Deleting a routine can't be
+undone`). A store that cannot be read is one line and no rows; a refused act is one line under its row; `No routines yet.` is
+drawn only once a routines read has answered with neither a routine nor a standing order. Under the routines, the standing
+orders as read-only rows, each with its state and next firing (New York time); an order's switch stays in `standing.yml`. The
+foot says routines are made in Messages and that each run's report lands in the Feed. Every text from the ledgers is drawn as
+written, as text. The screen reads `GET /data/desk/status` every 10 s and `GET /data/desk/feed` (the Feed tab) and
+`GET /data/desk/routines` every 15 s while it is shown. News (资讯), the screen's old left column, and `GET /data/desk/news`
+with `src/desk-news.ts` are gone.
+
+`GET /data/desk/feed` (`src/desk-feed.ts`, mounted with the status route, the desk on or off) is gravit's own output as
 cards, newest first, read from the same ledgers plus the read-through's `face/readthrough/directions.jsonl`
 (its path and file name copied into `desk-feed.ts` and pinned to the row's by a test; an absent or unreadable
 file is no direction, never a failed feed). The query is `before` (an item's `t` exactly as `toISOString` writes
@@ -3630,8 +3659,8 @@ or a bad escape is a 400. The answer is `{ ok, items, hasMore }`, an item either
 `updatedAt`, `alerts` rows, `pending`, and when present `reason`, `direction` and `folded`) or `kind: "report"`
 (`id`, `t`, `updatedAt`, `routine`, `headline`, `body`, `sources`, `earlier`). A page never splits items sharing
 one instant, so it may pass `limit`. A source's `url` is http(s) only and its `picture` is a stored picture's id.
-Data only: texts pass through as written and the page words everything. Both routes exist for now: the page reads
-News until desk-feed plan 3 moves it to the Feed and deletes News.
+Data only: texts pass through as written and the page words everything. The Desk page reads it; the old `GET
+/data/desk/news` was deleted in desk-feed plan 3.
 
 The Messages rail draws tasks and approvals only, in three groups — Waiting on you, Running, Done
 today; the desk's firings, annotations and standing orders are not on it (since the desk page's
@@ -3651,11 +3680,11 @@ and over 200 MB the oldest go first, their ledger lines kept. `GET /data/desk/me
 32 lowercase hex characters (else `400`), an unknown one or one the cap removed `404`; the headers are
 `x-content-type-options: nosniff`, `content-security-policy: default-src 'none'; sandbox` and
 `cache-control: private, max-age=86400`. The store and its route are made whether the desk is on or off, right
-after the News route.
+after the Feed route.
 
-The desk routes, `GET /data/desk/status`, `GET /data/desk/news`, `GET /data/desk/feed`, `GET /data/desk/media/<id>` and `POST /data/desk/pause`, keep
+The desk routes, `GET /data/desk/status`, `GET /data/desk/feed`, `GET /data/desk/media/<id>` and `POST /data/desk/pause`, keep
 only the `/data` loopback fence and no cookie ("Data routes and caches"), so anything on this
-machine — a shell turn included — can read the status, the news and the pictures and pause the desk: the safe
+machine — a shell turn included — can read the status, the feed and the pictures and pause the desk: the safe
 direction (charter D19). The routines' six routes keep the same fence, so anything on this
 machine — a shell turn included (charter D10) — can also switch a routine, test it or delete it,
 and confirm or dismiss a card still pending. What bounds that: a routine has no shell, no Account
@@ -3705,7 +3734,7 @@ and time, ending with its sources under `来源：`, one a line, each with its l
 `desk-turn` in `events.jsonl` carries `source: "routine"`, which the cap counts. A one-line answer
 is the headline alone; a longer one is a report too — a `report` line in `routines.jsonl` (its
 body cut at 8,000 characters, and its `sources` parsed from the whole body before the cut: outlet, time,
-title and link, at most twelve), under News, and a line noted in the one conversation
+title and link, at most twelve), as a report card in the Desk's Feed, and a line noted in the one conversation
 (`note-routine:<key>`, quoted as data, starting no turn). Nothing is sent to the phone.
 
 **The clock row** (`src/routine-clock.ts`), beside the standing orders' and on the same US
@@ -4329,9 +4358,9 @@ hold (R75 has the edges); an alert a restart caught before it was sent goes late
 it is younger than 10 minutes, and is named lost in one line otherwise (spec §16 H2, R92). The pre-close brief lists the alerts and filings since the last brief, and `desk_state`
 carries the watch's state. Each market's watch status carries `lastPollAt` (its last poll's start), `lastGoodPollAt` (its last poll that priced a quote, kept across failed polls, absent before the first in this run) and `lastError` (why its last poll failed, cleared by a good one); the Desk page reads them from `/data/desk/status`.
 
-**In the browser: the Desk screen** ("In the browser" above). Its head bar carries the watch's
-state and its News the day's alerts with their reasons, the three sources' state, and the rules
-with today's counts and the levels. A Markets row with a level shows its nearest level and
+**In the browser: the Desk screen** ("In the browser" above). Its notice line carries the watch's
+state (stopped, muted, or no US prices for over ten minutes, read from `lastGoodPollAt` and `lastError`) and its Feed the
+day's alerts with their reasons and sources. A Markets row with a level shows its nearest level and
 distance (`stop 170 · -1.30%`), and its page the plan and its file under the price — read from
 `/data/desk/status` while Markets is shown, every 10 s. `npm run service -- status` and `/status`
 end with the watch lines.
@@ -5941,7 +5970,7 @@ and `node --test` gives each file its own:
 | `account-seat-smoke.test.ts` | the Account seat against the Account's own stand-in (run from the repo's `account/`, or `FACE_ACCOUNT_SEAT_DIR` when set; skipped without its `npm ci`): the seat's 34 tools and exactly its nine real-account writes gated, a read as the admitted seat, a seat order rejected at the face's card never reaching the seat, the same order allowed once answered by the stand-in with a card, a batch answered leg by leg with cards, and `/data/seat.json` reading that standing with the Account's ISO expiry as milliseconds |
 | `account-graft-smoke.test.ts` | the Account's reads through the face's proxy against the Account's own stand-in (run from the repo's `account/`, or `FACE_ACCOUNT_SEAT_DIR` when set; skipped without its `npm ci`; "The Account in the face"): `/data/account` 200 with `ok` and its venues, `/data/account/explore` listing items, `explore?force=1` refused 400 without asking the Account, `/data/account/stream` an event stream whose first named frame carries JSON within 5 s, and `/data/seat.json` reading the Account reachable through the proxy's reader; then the owner's half through the face's port — the client's own `host/owner.js` under Node paired with the stand-in's code, a watch signed on and off, a $25 ETH market buy whose `fill` the stream tells and whose ETH the holdings count, a SOL limit resting and cancelled by its id, the seeded card approved and its `card` frame `approved`, a foreign origin's exchange refused 403, and neither the code nor any signature sent in the face's output |
 | `account-code-smoke.test.ts` | the account signs only acts that move money, against the Account's own stand-in (as `account-graft-smoke`; skipped without its `npm ci`), every call to the face's port: a first browser (`host/owner.js` under Node) pairs with the stand-in's code; a second knocks and waits, presses Get a code (`askCode`, the pair route with `ask`), finds its own code on the account's stdout by its kid8 (`a browser asks to sign for the account (… · <kid8>): code …`), types it and signs, listed among the signers and signing a watch on and off; a third page that never paired opens a paper account through `/data/account/act` unsigned, listed on the Account's page, the same id refused and a signed act at that door 409; neither code, nor the act's body or its account's name, nor a signature in the face's output |
-| `gravit-client-smoke.test.ts` | the new page on a real boot: `/` with its title and script, the modules under `/client` with their types (Markets' `js/wire/china.js` and `js/host/markets.js` among them), the old `chat.js` gone and `/market` and `/account` answering 404; the host layer (`client/js/host/live.js` over the page's own wire) listing a session just created and opening it (live, so a follow) into a loaded window with a clean status line; a bare `bootFace` mounts no `/data` route, which the list tolerates; since plan B1b, with the Account's stand-in installed, the Account proxy registered on the boot and `/data/account/identity?fresh=1` read through the face, the Identity tab drawn from that read by the shipped modules (its three cards, `Not connected`) and the three Identity modules served; the desk mounted on the booted server, `GET /data/desk/feed` answers `{ ok, items: [], hasMore: false }` on a fresh home and `?limit=0` a 400 |
+| `gravit-client-smoke.test.ts` | the new page on a real boot: `/` with its title and script, the modules under `/client` with their types (Markets' `js/wire/china.js` and `js/host/markets.js` among them), the old `chat.js` gone and `/market` and `/account` answering 404; the host layer (`client/js/host/live.js` over the page's own wire) listing a session just created and opening it (live, so a follow) into a loaded window with a clean status line; a bare `bootFace` mounts no `/data` route, which the list tolerates; since plan B1b, with the Account's stand-in installed, the Account proxy registered on the boot and `/data/account/identity?fresh=1` read through the face, the Identity tab drawn from that read by the shipped modules (its three cards, `Not connected`) and the three Identity modules served; the desk mounted on the booted server, `GET /data/desk/feed` answers `{ ok, items: [], hasMore: false }` on a fresh home and `?limit=0` a 400, and `#/desk` drawn from it by the shipped modules: the Desk nav item current, the Feed | Routines tablist with the Feed's panel by default, the box on the Desk tagged `[on screen · Desk]`, and the Feed's four modules served |
 | `client-mux-smoke.test.ts` | the page's own `client/js/wire/api.js` and `client/js/wire/mapper.js`, unmodified, against the host: ready, calls, emits, the control baseline, a follow's snapshot and tail, an approval answered and one rejected, a second tab's `cancel` and its refused late answer, Stop withdrawing a gate, a question answered, a gate replayed to a late tab, the non-activating page and projections reads |
 | `askuser-noclient-smoke.test.ts` | with no browser connected, an agent's question BLOCKS (parked for the next client); an agentless one is refused `NO_PROVIDER` |
 | `bots-smoke.test.ts` | the roster (a broken fixture listed with its reason, never `_template`); the shipped relative plugin path rebased onto the real `plugins/bot.js`; a bot sees allow ∩ tree, never a `role_<id>` tool, while gravit sees the host's whole roster plus `role_cn_market_analyst`, `role_cn_reviewer` and `role_cn_stock_analyst`; a tool registered after the declaration is admitted; the bot's persona shadows gravit's; gravit's prompt carries the `deployment:today` line, the cycle contract (`Step 0 — ask once`) and the `lunhui:run` protocol and a bot's carries none of them — the probe bot can call `create_goal`, so its missing contract is the preset's scoping, not the `create_goal` gate; a session naming a broken preset is refused with dsh's `agent-preset/*` code; Gate 2 holds for a bot |
@@ -5961,7 +5990,7 @@ and `node --test` gives each file its own:
 | `desk-smoke.test.ts` | the desk on a real tree, as `main.ts` installs it, its fixture root inside the repository so the repository's `GRAVIT.md` heads the chain: the `gravit-desk` session runs in `desk/journal/` under `workspace-write`; its tools are exactly `DESK_ALLOW` expanded on this tree — the market row's `market_explore` and `market_candles` among them, so it needs `market/`'s dependencies installed (`cd market && npm ci`) — plus `desk_quotes`, `desk_state`, `desk_headlines` and, since the why-it-moved plan, dsh's `web_fetch`, each `mcp__*__<raw>` entry matching one server's tool, and none of the three reaches gravit's session or the global view; the desk's `web_fetch` of a loopback URL is refused by the http provider (`non-public IP address`) and written as one `desk-fetch` line, gravit's call finding no such tool and writing none; the write tools take the path arguments the guard's write check reads, and `str_replace_editor`'s commands are `view`, `create`, `str_replace` and `insert`; the desk's prompt carries gravit's persona prefix, the date and `# The desk`, and no cycle contract or roles section; a desk turn naming the order stand-in gets Gate 2's visibility refusal and its body never runs; a `write` to `../levels.yml` is refused by the sandbox inside the tool's content while a journal write lands, with no card; gravit's own write of a `GRAVIT.md` lands; with a listener in front answering allow, the guard's backstop still denies the desk's write of `GRAVIT.md` and its read of a `.env` file, while gravit's own read of that file goes through unjudged; `/stop` on a turn parked on an escalation card, two texts queued behind it, cuts that turn alone — recorded `cancelled`, `stopped from the phone` — and both texts are answered, in order; the desk's write of a journal `.gitignore` holding `!*` and of a `CLAUDE.md` are denied with no file written, and its read of a dot-config in the repository is denied by name while gravit reads it; the read tools take exactly the parameters the read check reads; a `GRAVIT.md` planted in the journal reaches a desk session's first request behind the repository's, which is the threat the fence refuses, and the next post is refused with `desk-refused` and no turn; each supervised turn is one `desk-turn` with four token buckets and the stub's route |
 | `phone-smoke.test.ts` | the bridge end to end on a real tree against `tests/fake-phone-account.ts`, a loopback fake of the account's inbox and send (since plan B1a; it replaced `telegram-smoke`): a text pushed into the inbox opens a desk turn and its answer reaches `/send` as `{kind: "chat", text, network: "telegram"}`; `/status` carries the phone line; `/pause` and `/resume`; the account away and back, the text answered; a send the account refuses shows as `send failed`; a parked card cut at its deadline; the write and the read canaries, the secret reaching the account as `<secret>`; the fence's plant; every send body carries only its four keys |
 | `schedule-smoke.test.ts` | the standing orders' clock end to end, as `main.ts` installs the desk, on one early-close session (2026-11-27), a fake clock and calendar, a stub model and a recorder for the phone, its fixture root, harness home and bots root under `tests/tmp/`: a firing a restart cut off is reported `interrupted` at boot and never run; the pre-close brief wakes one fresh `gravit-desk` session in `desk/journal` under `workspace-write`, with the armed text — hashing to its pin — and the producer's block in its wake message, and its final text reaches the phone; `firings.jsonl` holds `started`, `producer`, `woke` and `finished`, `events.jsonl` one `desk-turn` with `source: "schedule"` and four token buckets; a script producer's stderr reaches only the face's log; a turn waiting in a long tool is cut at its 10-minute deadline and the order queued behind it fires after; an edited text is refused with one line, then in silence, and fires once re-armed inside its grace; the pause refuses in silence and a spent budget with one line; an anchor slept across is `missed`; a `wake: false` order runs only its producer; a planted `GRAVIT.md` refuses the firing; the canary's firing half — a poisoned turn's writes of `../STANDING.md`, of `standing.yml` and of a journal `GRAVIT.md` are all refused, no card raised, every text and `standing.yml` unchanged — and a `GRAVIT.md` the harness plants refuses the next order; the clock's dispose cuts a firing in a long tool and settles; every text the desk sent went through the recorder. Then (P4) the strategies' book on 2026-11-30, a fake XSHG calendar beside the XNYS one and one fake quote source, in clock order: an A-share report on its Beijing date naming the screen that ran and its `TENCENT` close print; the canary in a strategy (five calls: it reads and rewrites `STANDING.md` and `levels.yml`, then tries the desk's `STANDING.md`), named by one outside-reports line and holding the next order by each pin in turn; two US reports at one anchor in file order; the fence in a strategy; a producer-only strategy order; the abort last |
-| `routines-smoke.test.ts` | one routine's run end to end, as `main.ts` installs the desk with the one conversation coming, on a fake clock and calendar and a stub model, its fixture root inside the repository (`tests/tmp/routines-smoke-<pid>/`): a routine proposed and confirmed through `src/routines.ts` at 08:00 ET, a tick at its 09:30 ET slot runs one fresh `gravit-desk` session in `desk/journal/`, woken by a message whose source is `routine`, which sees `desk_headlines` and, when the boot mounts the market row, `market_explore` and `market_candles`; the stub's headline and report make `routines.jsonl`'s `started`, `finished` (ended, reported) and `report`, a `desk-turn` with `source: "routine"` in `events.jsonl`, the run Succeeded under `GET /data/desk/routines` with its tokens against the cap, the report under `GET /data/desk/news` and as one report card under `GET /data/desk/feed`, and one `routine` line noted to a recording stand-in of the one conversation, whose id `noteMessage` makes `note-routine:<key>` |
+| `routines-smoke.test.ts` | one routine's run end to end, as `main.ts` installs the desk with the one conversation coming, on a fake clock and calendar and a stub model, its fixture root inside the repository (`tests/tmp/routines-smoke-<pid>/`): a routine proposed and confirmed through `src/routines.ts` at 08:00 ET, a tick at its 09:30 ET slot runs one fresh `gravit-desk` session in `desk/journal/`, woken by a message whose source is `routine`, which sees `desk_headlines` and, when the boot mounts the market row, `market_explore` and `market_candles`; the stub's headline and report make `routines.jsonl`'s `started`, `finished` (ended, reported) and `report`, a `desk-turn` with `source: "routine"` in `events.jsonl`, the run Succeeded under `GET /data/desk/routines` with its tokens against the cap, the report, its `来源：` block parsed into the record's `sources`, as one report card under `GET /data/desk/feed` (and the link queued in `pictures.jsonl`, refused by the picture reader's test-process guard), and one `routine` line noted to a recording stand-in of the one conversation, whose id `noteMessage` makes `note-routine:<key>` |
 | `routine-propose-smoke.test.ts` | a routine from a message to its first run on one real boot, the desk installed before the one conversation and its tasks as `main.ts` does (given `home`, so the conversation carries the two routine tools), in `mkdtemp` directories under the system's temp directory — the conversation's fence refuses a home inside this checkout —, on a fake clock and calendar and a stub model: an operator prompt over the browser's Remote wire has the stub call `routine_propose` (daily at 09:30 ET), answered `{ ok, proposal, when, runsPerDay }` with the face's when line and one pending proposal in `routines.json`; the real `POST /data/desk/routines/confirm` at 08:00 ET makes the routine (a second confirm answers the same); a tick at 09:30:10 ET runs it once — `started`, `finished` (ended, the headline), `report` — and `GET /data/desk/routines` shows the run Succeeded and the proposal confirmed and current; then a task's relayed report opens a turn whose `routine_propose` is refused with `OPERATOR_ONLY`, the store still one proposal |
 | `watch-smoke.test.ts` | the watch end to end, as `main.ts` installs the desk, on one fake source over a US and an A-share table, fake XNYS and XSHG calendars, a fake SEC, a stub model and a recorder for the phone, its fixture root, harness home and bots root under `tests/tmp/`, with no route off the host (`FACE_ACCOUNT_URL=http://127.0.0.1:9`, no `ALPHA_EDGAR_USER_AGENT`), a stub headline read: the boot's tick at 09:15 ET inside the US window (04:00–20:00 ET) polling the US market alone, its pre-market prints making no record, and the filings seeded silently; a US gap sent with its plan (`NVDA 168.5 · ROBINHOOD 09:30:01 ET … annotation follows`) and its annotation as a reply, run in a session of its own (never the desk conversation's, which reaches the model for none of it) and recorded `annotated`; a restart firing no second gap; the cooldown; the cap and the batch line; an A-share gap (`600519 1390 · TENCENT 09:30:02 Beijing`), nothing at the midday break; an annotation cut at its deadline and one whose model call fails, each its line as a reply; the phone's text preceded by the desk state naming both markets; an 8-K alerted, the A share never asked of SEC, and the pre-close brief on the same home listing the alerts and the filing; the canary's annotation half — a poisoned annotation's writes of `../rules.yml` and of `MUTE` refused, `levels.yml` and `rules.yml` unchanged, no card; and, appended, the read-through (case 11): a fall on AVGO past its rule, the stub's `read_through` naming AMD inside the annotation's run, the block under the reason in the same reply with its tape, one `direction` line and one `sent: true` line, the `annotated` record naming its id, and a second crossing under the same close ending with the face's one line and recording no second direction; and the owner's lessons (case 12, "The memory" › "Under an alert"): the desk given `createAlertLessons` as `main.ts` builds it, over a home the package's `initHome` made under the temporary directory holding one caveat that says `careful` for `add`, scoped to ORCL and armed through `Memory.owner`, with a stub bars read; every earlier price alert asked about by `gravit-face` and none of them sent anything more, then ORCL added to the book as a held name with a watch level, crossing it up on the day: the alert, then a reply under it that is `alertBlock`'s text for the card, one recall of ORCL considering `add`, `trim` and `hold`, and no desk request offering an `mcp__memory__` tool |
 | `readthrough-smoke.test.ts` | the read-through rows on a real boot over a fake quote source and a scratch record: `read_through` registered and both rows active; a `gravit-desk` session sees it, a bot's and the source reader's do not, and the conversation's allow list does not name it; a gravit root session's call priced, its block carrying the event, recorded as a task's; a desk session with no run refused `ALERT_ONLY`; inside a run opened through `readThroughLane`, accepted with no event line and closed with the run, not given until the lane marks it sent, then given and refused `ALREADY_GIVEN` in a later run of the event; a rival outside the fence refused by name; US shares alone asked of the source and no request leaving the process |
@@ -7648,7 +7677,8 @@ The desk spec's drill (`../docs/superpowers/specs/2026-10-19-always-on-gravit-de
 Desk; P2's, the clock and the pre-close brief; P3's, the watch; P4's, a strategy's pre-market
 report; the hardening's three steps (§16); and, since plan B1a, the phone through the account.
 **Since the desk page's plan 1 (2026-11-14)** the browser's steps read the Desk screen (`#/desk`),
-the old client's Desk panel and then Markets' Desk tab having left: its status, Pause, the day's
+the old client's Desk panel and then Markets' Desk tab having left: its notice line (the desk's state,
+and, since the desk feed's plan 3, no Pause key: pause and resume are a terminal's), the Feed's day of
 alerts and the standing orders; it lists no desk conversation and opens no session, so read
 those in the conversation list, and `npm run service -- status`, the phone's `/status` and the
 ledgers beside it. Where a step below still names Markets › Desk, read the Desk screen, and what
@@ -7788,11 +7818,12 @@ merged code and the browser signed in:
    from the phone"`, and any part of it the phone got ends with `(cut off: stopped from the
    phone)`. A `/stop` that lands after the long answer ended cuts the next turn instead, or finds
    `nothing is running`: try again with a longer ask.
-8. From the browser, the Desk screen (`#/desk`). PASS: its chip agrees with `npm run service --
+8. From the browser, the Desk screen (`#/desk`). PASS: its notice line agrees with `npm run service --
    status`, which also gives the phone line (Telegram polling, the account's queue and strangers)
-   and today's budget; Pause writes `OFF` with no end (the status reads paused by `page`),
-   a phone text then gets the paused line, and `npm run desk -- resume` in a terminal lifts it
-   (`resumed`); the view re-reads every 10 s. The desk conversation opens from the conversation
+   and today's budget; the page has no Pause key — `npm run desk -- pause` in a terminal writes `OFF` with
+   no end (the status reads paused by `terminal`), the notice says `Desk paused` with who, since when and
+   `Resume from a terminal: npm run desk -- resume`, a phone text then gets the paused line, and
+   `npm run desk -- resume` lifts it (`resumed`, the notice gone); the view re-reads every 10 s. The desk conversation opens from the conversation
    list, the phone's texts in it marked ☎.
 
 **PASS is steps 1–8.** Record the date, the commit, the desk's model route, step 5's part count
@@ -8048,7 +8079,7 @@ D29). The Desk screen (`#/desk`) open, the phone at hand.
    searches.
 5. **The pages.** PASS: `events.jsonl` has one `desk-fetch` line for every page the turns opened,
    with the turn's session — the same `sessionId` as the pass's `annotated` record in
-   `alerts.jsonl` — and the Desk screen's reason for the alert counts them (`<n> sources read`).
+   `alerts.jsonl` — and the Desk's Feed counts them under the card's **More** (`<n> pages read`).
 6. **The cost.** PASS: read `npm run service -- status`'s budget line before and after one why turn and record
    the tokens it spent; compare a plan check's, and raise `budget.dailyTokens` in `standing.yml`
    if the day's alerts would spend it.
@@ -8145,16 +8176,62 @@ and five sessions later against SPY.
 
 **Not yet run.** The live market, the phone and a real model are the operator's.
 
+### The Feed drill (owed; the operator's, a weekday)
+
+PASS is the desk feed spec's drill (`docs/superpowers/specs/2026-11-23-desk-feed-design.md` §6.11): what gravit
+says on its own is a stream on the Desk, an alert's reason lists its sources with their pictures and
+Ask gravit quotes a card back to gravit. A weekday with the market open, the phone at hand, the service
+restarted on this code (`npm run service -- restart`) and the page hard-reloaded; the Desk open on the
+Feed, scrolled a little down so the pill shows.
+
+**The automated half, no network.** `npm test` runs `desk-feed`, `desk-sources`, `desk-reply`,
+`desk-pictures` and `link-preview` (the guard's cases, none reading a page), the client's `desk-feed-items`,
+`desk-feed-view`, `desk-feed-host`, `desk-feed-render`, `desk-page-render`, `box-render`, `page-tag-caption` and
+`app-dom`, and the golden screens in both languages; `FACE_SMOKE=1 npm test` boots `routines-smoke` (a report's
+`来源：` block into the record's `sources`, the link queued and refused by the test-process guard) and
+`gravit-client-smoke` (the Feed route and the Desk drawn from it). No test reaches the open web or a real model.
+What only this drill checks: a real page's picture, a real alert's why post, the pill and the scroll keep in a
+real browser, and the phone's links.
+
+1. **An alert arrives.** Wait for a watch-list name to cross its threshold. PASS: within 15 s the Feed's pill
+   reads `1 new · <SYM> <move> …`, the Desk's badge counts it, and pressing the pill brings the card in at the
+   top with its dot and its row (symbol, move, price, session) and where it went; the card says `gravit is
+   checking why` until the reply lands, then shows the headline without moving the card you were reading.
+2. **The sources.** PASS: the reply on the phone ends with a `来源：` block, one source a line with its link;
+   the card shows the same sources as rows (outlet and time, title, host), at most three with `More sources (n)`
+   for the rest, and each row's link is the one on the phone.
+3. **A picture.** On a reason citing a site that carries a picture (CNBC, The Motley Fool). PASS: its row shows a
+   thumbnail that opens large in the lightbox, with `Previous picture` and `Next picture` when the card holds
+   more than one, Esc and × closing it; no request in the browser's network panel goes to any host but the
+   face's own (`/data/desk/media/<id>`).
+4. **An article, and More.** Press a source row. PASS: its article opens in a new tab and the Desk stays put.
+   Press **More**: the whole reason as written, the rule line, `<n> pages read`, and the session link into History.
+5. **Ask gravit.** Press **Ask gravit** on the card. PASS: the box opens with a quote chip showing the card's line
+   (`NVDA −5.11% · 09:58 ET · <headline>`) beside the page chip; ask "what changed since?" and send; the quote
+   chip clears, the thread draws the quote as a block in your bubble under `Asked from Desk`, and gravit answers
+   about that alert. Press **Ask gravit** again and × the page chip: the quote goes with it.
+6. **The language.** Switch Settings' language to Chinese and back. PASS: every interface word on the Desk (the
+   switch, the notice line, the filters, the card's words, the pill) changes and none of gravit's own words
+   (headlines, reasons, report bodies, sources) does.
+
+**PASS is steps 1–6**; steps 2 and 3 need a reason that cites a page, which may land on a later alert than step 1.
+Record the date, the commit and each step's outcome in `DEVELOPMENT.md` §7.4's manual **Desk** rows. The notice line
+(`Desk paused`, the watch's states, no US prices for over ten minutes) is drilled with the desk drill's step 8 and the
+routines drill's step 7.
+
+**Not yet run.** The live market, the phone and a real model are the operator's.
+
 ### The routines drill (after the desk page's plan 3; its spec's §8)
 
 PASS is the desk page spec's drill (`docs/superpowers/specs/2026-11-14-desk-page-and-routines-design.md`
-§8): the Desk screen shows the day's alerts as the ledger has them, and a routine goes from one
+§8; since the desk feed's plan 3 the Desk's tabs are the Feed and Routines, "In the browser: the Desk screen"):
+the Desk's Feed shows the day's alerts as the ledger has them, and a routine goes from one
 message in Messages to its card, your ✓, its row on Desk and its runs, changed and deleted only by
 your clicks.
 
 **The automated half, no network.** `npm test` runs the routines' units (`routine-schedule`,
-`routines`, `routine-run`, `routine-clock`, `routine-routes`, `routine-tools`, `desk-news`), the
-client's (`routine-card`, `desk-page-host`, `app-dom`) and `router-preset`'s pin of `router.md`;
+`routines`, `routine-run`, `routine-clock`, `routine-routes`, `routine-tools`, `desk-feed`), the
+client's (`routine-card`, `desk-feed-host`, `desk-page-render`, `app-dom`) and `router-preset`'s pin of `router.md`;
 `FACE_SMOKE=1 npm test` boots `routines-smoke` (a routine in the store runs at its slot) and
 `routine-propose-smoke` (a browser message, the stub's `routine_propose`, the real confirm route, the
 injected clock at the slot, one run Succeeded; and a relayed report's turn whose `routine_propose`
@@ -8165,26 +8242,27 @@ browser, and runs on the real clock.
 **Before the drill**, once: restart the face (`npm run service -- restart`) on this code and
 hard-reload the page.
 
-1. **The alerts.** Open Desk on a day with alerts. PASS: News shows the New York day's alerts
-   grouped by symbol, each group's count and latest move matching that symbol's lines of
-   `$DSH_HOME/face/desk/alerts.jsonl` — check three alerts against the file, a held-back one among
-   them if the day has one.
+1. **The alerts.** Open Desk on a day with alerts. PASS: the Feed shows the New York day's alerts
+   as cards under the day's heading, each card's rows, moves and where each went matching that symbol's
+   lines of `$DSH_HOME/face/desk/alerts.jsonl` — check three alerts against the file, a held-back one
+   among them if the day has one.
 2. **The ask and the card.** In Messages, ask: "Every trading day at 08:30, read quotes and
    headlines and screen for trade ideas. Place no orders." PASS: one card, `New routine`, with the
    name, `Trading days at 08:30 ET`, the instruction whole and at most one line of note, and no
    closing prose drawn under it; `routines.json` holds one pending proposal and no routine.
 3. **✓.** Press **✓ Add to Routines**. PASS: the chip reads `Added to Routines`, with `First run
-   <day> at 08:30 ET` and **View on Desk**; Desk's Routines column has the row, on, with its when
-   line, and `GET /data/desk/routines` its next run.
+   <day> at 08:30 ET` and **View on Desk**, which opens `#/desk/routines`; the Routines tab has the
+   row, on, with its when line, and `GET /data/desk/routines` its next run.
 4. **A slot's run.** After the next 08:30 ET on a trading day (or ask for a routine due a few
-   minutes from now). PASS: the row's Run history shows `Succeeded` with the run's headline; News'
-   Reports shows the report under the routine when the answer was longer than its headline; the
-   conversation has a folded `Routine` line for it; nothing reached the phone.
+   minutes from now). PASS: the row's Run history shows `Succeeded` with the run's headline; the
+   Feed shows a report card for it, with the routine's name, when the answer was longer than its
+   headline, its sources as rows; the conversation has a folded `Routine` line for it; nothing reached
+   the phone.
 5. **Test.** Press **Test** on the row. PASS: `Running…`, then a run marked `Test` in its history.
 6. **Asleep.** Let the Mac sleep across a slot (lid closed from before its minute to past its
    5-minute grace). PASS: the history shows `Missed` · `asleep`, and the slot was not run late.
 7. **Paused.** `npm run desk -- pause` before a slot, then `npm run desk -- resume` after it.
-   PASS: one `Skipped` · `the desk was paused` line, the head bar `Paused` meanwhile, the skipped
+   PASS: one `Skipped` · `the desk was paused` line, the notice line `Desk paused` meanwhile, the skipped
    slot not run after the resume (resume inside its 5-minute grace to try it), and the next slot
    after the resume runs.
 8. **A change.** Press **Edit with gravit**, then say "make it 09:00". PASS: the composer held
