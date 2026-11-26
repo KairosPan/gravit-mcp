@@ -9,7 +9,7 @@ import { reducers } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
 import { startDeskRoutines, DESK_ROUTINES_POLL_MS } from '../../client/js/host/desk-routines.js';
 import { sayOf } from '../../client/js/i18n/words.js';
-import { deskRoutines } from './helpers/desk-news.js';
+import { deskRoutines } from './helpers/desk-page.js';
 
 const tick = () => new Promise(r => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
@@ -210,5 +210,4 @@ test('the reducers: a row opened and closed, its delete question with it; busy a
   assert.deepEqual(reducers.deskRoutineSaid(s, { id: 'a' }).deskPage.rSaid, {});
   const loaded = reducers.deskRoutinesLoaded(s, { data: { ok: true }, at: 5 });
   assert.deepEqual(loaded.deskPage.routines, { status: 'ready', data: { ok: true }, at: 5, message: null });
-  assert.equal(loaded.deskPage.status, 'idle', "the news' own status untouched");
 });

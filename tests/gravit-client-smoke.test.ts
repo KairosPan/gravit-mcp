@@ -150,12 +150,6 @@ test("gravit client smoke: the page at /, its modules under /client, and the liv
     const desk = installDesk(ctx.webServer, { home, enabled: true, log: () => {} });
     try {
       await desk.ready;
-      const newsRes = await realFetch(`${base}/data/desk/news`, { headers: { cookie } });
-      assert.equal(newsRes.status, 200);
-      const news = await newsRes.json();
-      assert.equal(news.ok, true);
-      assert.equal(typeof news.alerts, "object");
-      assert.equal(news.alerts.total, 0, "a fresh home has no alert");
       const feedRes = await realFetch(`${base}/data/desk/feed`, { headers: { cookie } });
       assert.equal(feedRes.status, 200);
       const feed = await feedRes.json();

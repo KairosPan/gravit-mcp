@@ -128,11 +128,10 @@ export function emptyState() {
     seat: { status: 'idle', data: null, at: null },
     // the desk's status (host/desk.js): /data/desk/status as last read, read while Markets shows; the sentence of the last failure
     desk: { status: 'idle', data: null, at: null, message: null },
-    // the Desk page (host/desk-news.js): /data/desk/news as last read, read while the Desk shows; the sentence of the last
-    // failure; the symbol filter, the rows opened by id, the watch rules unfolded; the Routines column (host/desk-routines.js):
-    // /data/desk/routines as last read, the row open, the one asked to delete, a Test under way and a refused act's line by id;
-    // a routine card's refused answer by its proposal's id (`limit` or `failed`), and its answer in flight
-    deskPage: { status: 'idle', data: null, at: null, message: null, filter: 'all', open: {}, rules: false,
+    // the Desk page: the Routines column (host/desk-routines.js): /data/desk/routines as last read, read while the Desk shows, the
+    // row open, the one asked to delete, a Test under way and a refused act's line by id; a routine card's refused answer by its
+    // proposal's id (`limit` or `failed`), and its answer in flight
+    deskPage: {
       routines: { status: 'idle', data: null, at: null, message: null }, rOpen: '', rAsk: '', rBusy: {}, rSaid: {}, pSaid: {}, pBusy: {},
       // the Desk Feed (host/desk-feed.js): /data/desk/feed as held (items shown, arrivals waiting behind the pill, more behind Earlier),
       // the filter, the cards opened and their sources unfolded by id, the seen mark of this visit and the dots cleared by id

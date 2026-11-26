@@ -11,7 +11,7 @@
  * 3. the stub answers a headline and a report: `routines.jsonl` holds the run's `started`, `finished` (`ended`, the
  *    headline, reported) and `report`; `events.jsonl` holds its `desk-turn` with `source: "routine"` - what the daily
  *    cap counts, and what no unit test could show of the real supervisor; `GET /data/desk/routines` shows the run
- *    Succeeded with the headline as its note; `GET /data/desk/news` shows the report under the routine;
+ *    Succeeded with the headline as its note; `GET /data/desk/feed` shows the report as a card;
  * 4. the report's line reaches gravit's one conversation: the desk is installed with `router: true` and bound to a
  *    recording stand-in of that conversation (src/phone-bridge.ts `PhoneConversation`), whose `note` receives one
  *    `{ kind: "routine", … }` line - and src/conversation.ts `noteMessage` gives it the id `note-routine:<key>`. The
@@ -22,8 +22,8 @@
  * reports all four token buckets, as in tests/schedule-smoke.test.ts, and it answers the routine's wake - the last
  * message whose `source.kind` is `routine` - with the report. The clock rows run on a WallClock (tests/desk-fakes.ts)
  * that moves only when told, over fake calendars; the standing orders' tick is a day and no standing order is armed;
- * the routines' clock ticks only when the test calls its `tick()`. The desk's `now` is the same clock, so News reads
- * its seven days from the fixture's Monday. AKShare is off, the market a dead port (helpers/no-market.ts); the quote
+ * the routines' clock ticks only when the test calls its `tick()`. The desk's `now` is the same clock, so the Feed reads
+ * its days from the fixture's Monday. AKShare is off, the market a dead port (helpers/no-market.ts); the quote
  * source is a fake that nothing asks. No phone is connected, and a routine never sends to one. Nothing leaves the
  * machine.
  *
@@ -52,7 +52,6 @@ import { noteMessage, type DeskLine } from "../src/conversation.ts";
 import { deskDir, installDesk, readEvents, readRecords, type DeskEvent, type DeskHandle } from "../src/desk.ts";
 import type { DeskConversationCtxLike } from "../src/desk-conversation.ts";
 import type { FeedAnswer } from "../src/desk-feed.ts";
-import type { DeskNews } from "../src/desk-news.ts";
 import { DESK_ALLOW } from "../src/desk-preset.ts";
 import type { DeskSessionDeps } from "../src/desk-session.ts";
 import type { MarketSession } from "../src/market-clock.ts";
@@ -134,7 +133,7 @@ async function waitFor(what: string, check: () => boolean | Promise<boolean>, ms
 
 type DeskTurnEvent = Extract<DeskEvent, { kind: "desk-turn" }>;
 
-test("routines smoke: a routine confirmed in the store runs at its slot on a real boot, its report reaching the ledger, the page, News and the conversation", {
+test("routines smoke: a routine confirmed in the store runs at its slot on a real boot, its report reaching the ledger, the page, the Feed and the conversation", {
   skip: gated && "set FACE_SMOKE=1", timeout: 240_000,
 }, async () => {
   let booted: BootedFace | undefined;
@@ -318,17 +317,13 @@ test("routines smoke: a routine confirmed in the store runs at its slot on a rea
     assert.deepEqual(finished.usage && [finished.usage.uncachedInputTokens, finished.usage.outputTokens, finished.usage.cacheReadTokens, finished.usage.cacheWriteTokens],
       [USAGE.inputTokens, USAGE.outputTokens, USAGE.cacheReadTokens, USAGE.cacheWriteTokens], "the finished record keeps the turn's one model call's tokens");
 
-    /* ---------- 4. THE PAGE AND NEWS ---------- */
+    /* ---------- 4. THE PAGE AND THE FEED ---------- */
     const after = await get<RoutinesStatus>("/data/desk/routines");
     const listed = after.routines.find((r) => r.id === routine.id);
     assert.ok(listed !== undefined);
     assert.deepEqual(listed.runs.map((r) => [r.key, r.status, r.note, r.sessionId]), [[KEY, "succeeded", HEADLINE, runId]],
       "GET /data/desk/routines: the run Succeeded, its note the headline");
     assert.deepEqual(after.cap, { dailyTokens: 10_000_000, used: spent, spent: false }, "the day's cap, the run's tokens counted against it");
-    const news = await get<{ ok: true } & DeskNews>("/data/desk/news");
-    assert.equal(news.reports.total, 1, "GET /data/desk/news: one report");
-    assert.deepEqual(news.reports.groups.map((g) => [g.routine, g.latest.key, g.latest.headline, g.latest.body, g.earlier.length]),
-      [[{ id: routine.id, name: NAME }, KEY, HEADLINE, BODY, 0]], "under the routine, the report");
     const feed = await get<{ ok: true } & FeedAnswer>(`/data/desk/feed?before=${encodeURIComponent(new Date(Math.max(Date.parse(report.t), clock.now()) + 1000).toISOString())}`);
     assert.deepEqual(feed.items.map((i) => i.kind === "report" ? [i.routine, i.headline, i.earlier.length] : i.kind),
       [[{ id: routine.id, name: NAME }, HEADLINE, 0]], "GET /data/desk/feed: the same report, one card");

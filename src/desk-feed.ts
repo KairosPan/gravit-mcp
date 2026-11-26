@@ -2,14 +2,13 @@
  * one annotation pass - the alerts a post named, a row each, and the reason gravit wrote for it (the `annotated`
  * line) - or, for an alert with no pass of its own, a card under its own id. A card whose check is still running is
  * pending; a later alert of the same symbol and New York day that has nothing of its own folds into that day's latest
- * card. The ledgers' guards and cached reads live here and News (src/desk-news.ts) reads through them too, so the two
- * share one parse.
+ * card. The ledgers' guards and cached reads live here.
  *
  * Data only: texts pass through as written - the server never escapes; the page words everything. Reads only: no
  * network, no picture `enqueue`, nothing written. A line the guards refuse - torn, half written, of another shape - is
  * skipped, so a bad line never fails a read.
  *
- * src/desk.ts loads this module (through src/desk-news.ts) and this module reads the ledgers through src/desk.ts:
+ * src/desk.ts loads this module and this module reads the ledgers through src/desk.ts:
  * neither uses the other at module top level, so the cycle is safe. The watch's modules and the picture store are
  * named for their types alone (tests/desk-weight.test.ts). */
 import { readFile, stat } from "node:fs/promises";

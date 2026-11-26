@@ -9,7 +9,7 @@ import { emptyState } from '../../client/js/data/empty.js';
 import { renderDeskScreen } from '../../client/js/render/desk-page.js';
 import { withTable } from '../../client/js/i18n/words.js';
 import { ZH } from '../../client/js/i18n/zh.js';
-import { deskPageStatus, deskRoutines } from './helpers/desk-news.js';
+import { deskPageStatus, deskRoutines } from './helpers/desk-page.js';
 import { deskFeed, feedAlert, feedRow } from './helpers/desk-feed.js';
 import { DESK_NOW } from './helpers/desk-status.js';
 

@@ -7,7 +7,7 @@
  *
  * The reader (src/link-preview.ts, which loads the network and the page parser) is loaded by `import()` at the first
  * read, so a face whose desk is off, or whose ledger holds every link it meets, never loads it. src/desk.ts is used inside
- * functions only, the cycle src/desk-news.ts has: neither loads the other at module top level.
+ * functions only, the cycle src/desk-feed.ts has: neither loads the other at module top level.
  *
  * One writer per home: the face whose desk is on. A face whose desk is off makes a store too, enqueues nothing and
  * serves what is stored. */

@@ -1,7 +1,5 @@
-// face/client/js/reducers/desk-page.js — the Desk page (host/desk-news.js): /data/desk/news as it last answered, when, and the
-// sentence of the last failure — a failed read keeps the news it had, as the desk's status does — and the page's own choices:
-// the symbol filter, the rows opened by id, the watch rules unfolded. And the Routines column (host/desk-routines.js, plan 2
-// Task 7): /data/desk/routines as it last answered under `routines`, a failed read keeping the routines it had; the routine
+// face/client/js/reducers/desk-page.js — the Desk page's slice (`state.deskPage`): the Routines column (host/desk-routines.js,
+// plan 2 Task 7): /data/desk/routines as it last answered under `routines`, a failed read keeping the routines it had; the routine
 // row opened (`rOpen`), the one asked to delete (`rAsk`), the acts under way by id (`rBusy`: `test`) and a refused act's line
 // by id (`rSaid`); and a routine card's refused answer by its proposal's id (`pSaid`: `limit` or `failed`, plan 3 Task 3)
 // and its answer in flight (`pBusy`), its keys hidden meanwhile. And the Feed (host/desk-feed.js, desk-feed plan 3 Task 2):
@@ -66,12 +64,6 @@ export const reducers = {
     const mark = later(s.feedSeen, latestUpdate(s.deskPage.feed.items));
     return { ...feedOf(s, { mark }), feedSeen: mark };
   },
-  deskNewsLoading: s => deskPage(s, { status: 'loading' }),
-  deskNewsLoaded: (s, { data, at } = {}) => deskPage(s, { status: 'ready', data, at, message: null }),
-  deskNewsFailed: (s, { at, message = null } = {}) => deskPage(s, { status: 'error', at, message }),
-  deskFilter: (s, { value } = {}) => deskPage(s, { filter: typeof value === 'string' && value !== '' ? value : 'all' }),
-  deskToggle: (s, { id } = {}) => (typeof id === 'string' && id !== '' ? deskPage(s, { open: { ...s.deskPage.open, [id]: !s.deskPage.open[id] } }) : s),
-  deskRules: s => deskPage(s, { rules: !s.deskPage.rules }),
   // a read that holds the routines drops the row open, the delete question, the acts under way and the lines of an id it no
   // longer holds; one whose store cannot be read says nothing of which are gone, and drops nothing
   deskRoutinesLoaded: (s, { data, at } = {}) => {

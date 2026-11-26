@@ -21,7 +21,7 @@ import { rebuildQuery } from '../../src/account-proxy.ts';
 import { sayOf, setTable, said as wordLine, wordsEpoch } from '../../client/js/i18n/words.js';
 import { EN } from '../../client/js/i18n/en.js';
 import { ZH } from '../../client/js/i18n/zh.js';
-import { deskPageStatus, deskRoutines } from './helpers/desk-news.js';
+import { deskPageStatus, deskRoutines } from './helpers/desk-page.js';
 import { deskFeed, feedAlert, feedRow, feedReason, FEED_ITEMS } from './helpers/desk-feed.js';
 import { memoryDecisions, memoryDecisionRows, memoryLessons, armedLesson, changedLesson, memoryWaiting, memoryWaitingProposals } from './helpers/memory-page.js';
 
@@ -824,7 +824,7 @@ test("typing in the search box searches; a star watches and writes the face's ke
 });
 
 // the Desk page (desk-page plan 1 Task 3, desk-feed plan 3 Task 5): the desk's status polls on Markets and on the Desk, the Feed
-// and the routines on the Desk alone - either tab - and a hidden tab stops them all; News is never read
+// and the routines on the Desk alone - either tab - and a hidden tab stops them all
 test('the Desk reads its Feed, its routines and the desk status; the Feed polls on either tab, not on Markets, not hidden', async () => {
   const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
   const h = host({ rows: [row('s1')] });
@@ -862,7 +862,6 @@ test('the Desk reads its Feed, its routines and the desk status; the Feed polls 
   await settle();
   assert.equal(held(DESK_POLL_MS), 0, 'on Messages neither the status');
   assert.equal(held(DESK_FEED_POLL_MS), onDesk - 1, 'nor the Feed; the routines poll there, for the routine cards (plan 3 Task 3)');
-  assert.ok(!h.reads.includes('/data/desk/news'), 'News is never read');
 });
 
 // the Desk's switch (desk-feed plan 3 R1): the tab is the route's id, so the address bar, a reload and a link keep it

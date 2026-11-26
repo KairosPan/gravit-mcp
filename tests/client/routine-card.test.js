@@ -15,7 +15,7 @@ import { emptyState } from '../../client/js/data/empty.js';
 import { startDeskRoutines } from '../../client/js/host/desk-routines.js';
 import { withTable } from '../../client/js/i18n/words.js';
 import { ZH } from '../../client/js/i18n/zh.js';
-import { deskRoutines } from './helpers/desk-news.js';
+import { deskRoutines } from './helpers/desk-page.js';
 
 const P = 'p-0a1b2c3d';
 const NOW_ISO = '2026-11-14T13:00:00.000Z'; // Fri Nov 14, 08:00 New York
