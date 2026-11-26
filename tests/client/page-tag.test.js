@@ -1,7 +1,7 @@
 // The gravit box's page tag (plan 2, Task 1): built from ids the store knows, read back from a message's first line.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pageTagOf, parseTag, tagWords, TAG_MAX } from '../../client/js/host/page-tag.js';
+import { pageTagOf, parseTag, parseQuote, tagWords, TAG_MAX } from '../../client/js/host/page-tag.js';
 import { reducers as R } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
 
@@ -54,4 +54,12 @@ test('tagWords: the screen in words, a market without its kind', () => {
   assert.equal(tagWords({ page: 'Trade', id: 'buy stock:NVDA', at: null }), 'Trade · Buy NVDA');
   assert.equal(tagWords({ page: 'Strategy', id: 'beta', at: null }), 'Strategy · beta');
   assert.equal(tagWords({ page: 'Desk', id: null, at: null }), 'Desk');
+});
+
+test('parseQuote reads one > line and the words after it; text without one gives null', () => {
+  assert.deepEqual(parseQuote('> NVDA -5% · 09:58 ET\nwhy?'), { quote: 'NVDA -5% · 09:58 ET', rest: 'why?' });
+  assert.deepEqual(parseQuote('> a\r\nb\nc'), { quote: 'a', rest: 'b\nc' });
+  assert.equal(parseQuote('why?'), null);
+  assert.equal(parseQuote('>no space\nwhy'), null);
+  assert.equal(parseQuote('> only'), null);
 });

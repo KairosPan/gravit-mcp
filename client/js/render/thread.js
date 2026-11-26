@@ -289,11 +289,15 @@ const phoneChip = network => chip(Object.hasOwn(NETWORKS, network) ? t('thread.p
 // a message sent from the gravit box (host/kinds.js onScreen) is the operator's bubble under Asked from <the page in words>
 const askedFrom = onScreen => `<span class="you-from">${icon('screen', 13)}${th('gbox.asked', { where: tagWords(onScreen) })}</span>`; // words-order: an icon before one key's words
 
+// the quote Ask gravit sent under the tag: a block above the words, the Feed's line as written, escaped and masked
+const quoteBlock = quote => `<span class="you-quote">${icon('quote', 13)}<span>${esc(maskExcerpt(quote))}</span></span>`; // words-order: an icon before the quote
+
 function youMessage(m, conv, state, page) {
   const list = Array.isArray(m.data?.attachments) ? m.data.attachments : [];
   const tag = m.data?.source === 'telegram' ? phoneChip(m.data.network) : m.data?.onScreen ? askedFrom(m.data.onScreen) : '';
   if (!list.length && !tag) return `<div class="msg you"><div class="bubble you">${youText(m.text, m, conv, page)}</div>${avatar('you', 28)}</div>`;
-  const bubble = m.text ? `<div class="bubble you">${youText(m.text, m, conv, page)}</div>` : '';
+  const quote = typeof m.data?.quote === 'string' ? quoteBlock(m.data.quote) : '';
+  const bubble = m.text || quote ? `<div class="bubble you">${quote}${m.text ? youText(m.text, m, conv, page) : ''}</div>` : '';
   const files = list.length ? youFiles(list, state?.thumbs ?? {}) : '';
   return `<div class="msg you"><div class="you-body">${tag}${files}${bubble}</div>${avatar('you', 28)}</div>`;
 }

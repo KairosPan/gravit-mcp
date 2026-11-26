@@ -18,6 +18,7 @@ export const ICONS = {
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path>',
   send: '<path d="M12 19V5M5 12l7-7 7 7"></path>',
   check: '<path d="M5 12l5 5 9-10"></path>',
+  quote: '<path d="M7 7h4v4c0 3-2 5-4 6M14 7h4v4c0 3-2 5-4 6"></path>',
   x: '<path d="M6 6l12 12M18 6L6 18"></path>',
   screen: '<rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 21h8M12 17v4"></path>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"></path>',

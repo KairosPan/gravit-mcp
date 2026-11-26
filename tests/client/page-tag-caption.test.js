@@ -61,8 +61,25 @@ test('the turn rail shows the question without the tag', () => {
   assert.equal(clipped.ticks[0].prompt, '');
   const twoLine = railView({ id: 'conv', outline: [{ turn: 1, seq: 1, prompt: '[on screen · Desk]\nwhy', response: '' }] });
   assert.equal(twoLine.ticks[0].prompt, 'why');
+  const quoted = railView({ id: 'conv', outline: [{ turn: 1, seq: 1, prompt: '[on screen · Desk]\n> NVDA −5.11% · 09:58 ET · AI\nwhy', response: '' }] });
+  assert.equal(quoted.ticks[0].prompt, 'why');
+  const collapsed = railView({ id: 'conv', outline: [{ turn: 1, seq: 1, prompt: '[on screen · Desk] > NVDA −5.11% · 09:58 ET · AI 交易…', response: '' }] });
+  assert.equal(collapsed.ticks[0].prompt, '');
   const fake = railView({ id: 'conv', outline: [{ turn: 1, seq: 1, prompt: '[on screen · Nowhere] hi', response: '' }] });
   assert.equal(fake.ticks[0].prompt, '[on screen · Nowhere] hi');
   const plain = railView({ id: 'conv', outline: [{ turn: 1, seq: 1, prompt: 'plain', response: '' }] });
   assert.equal(plain.ticks[0].prompt, 'plain');
+});
+
+test('a quoted message: the quote is a you-quote block inside the bubble, escaped and masked, the words after it; the preview shows the words alone', () => {
+  const [msg] = mapped('[on screen · Desk]\n> NVDA −5.11% · 09:58 ET · <script>x</script> sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789\nwhy with the sector?');
+  assert.equal(msg.text, 'why with the sector?');
+  assert.match(msg.data.quote, /^NVDA /);
+  const h = renderThread(convWith([msg]), stateWith(), NOW, {});
+  assert.match(h, /Asked from Desk/);
+  assert.match(h, /<div class="bubble you"><span class="you-quote">/);
+  assert.match(h, /&lt;script&gt;x&lt;\/script&gt;/);
+  assert.doesNotMatch(h, /<script>/);
+  assert.doesNotMatch(h, /abcdefghijklmnopqrstuvwxyz0123456789/);
+  assert.match(h, /you-quote[\s\S]*why with the sector\?/);
 });

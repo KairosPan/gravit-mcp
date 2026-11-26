@@ -22,6 +22,8 @@ export function emptyState() {
     boxOpen: false,
     // the page × took off what the box sends (its hash, router.js toHash), or null; the chip is back on any other page; not a pref
     boxDetached: null,
+    // the Feed item Ask gravit quoted into the box (one `> ` line), kept only on the Desk; not a pref
+    boxQuote: null,
     // the narrow-screen list is an in-page disclosure, never a saved preference
     listOpen: false,
     // files are being dragged over the page: the drop overlay shows over a screen with a composer (plan 4)

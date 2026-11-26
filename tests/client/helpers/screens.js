@@ -893,6 +893,10 @@ function deskFeedStates() {
     ['desk-feed-pill', R.deskFeedLoaded(visited(deskAt()), { data: deskFeed([arrival, ...FEED_ITEMS()]), at: DESK_NOW + 1 })],
     ['desk-feed-earlier', R.deskFeedEarlierFailed(paged, { message: said('desk.feed.notFeed') })],
     ['desk-feed-lightbox', R.openFeedPicture(R.deskFeedLoaded(deskAt(), { data: deskFeed(FEED_ITEMS()), at: DESK_NOW, take: true }), { item: FEED_ITEMS().find(it => it.id === 'p-3'), index: 0 })],
+    // Ask gravit on p-3 (Task 8): the box open on the Desk with the quote chip and the page chip; and Messages with that message
+    ['box-panel-quote', R.boxQuote(R.boxOpen(boxed(deskAt())), { line: '> NVDA −5.11% · 09:58 ET · AI 交易整体降杠杆 <b>芯片股</b> 板块同跌' })],
+    ['thread-quote', R.nav(R.tasksLoaded(R.hostList(emptyState(), { conversations: [{ id: 'qt', title: 'T', kind: 'gravit', members: ['gravit'], memberSessions: [], channel: null, preset: 'gravit', running: false, live: true, updatedAt: 5, created: null, loaded: true, preview: null, usage: null, thinking: null, lastSeen: 0,
+      messages: [m('qt1', { from: 'you', text: 'why with the sector?', data: { onScreen: { page: 'Desk', id: null, at: null }, quote: 'NVDA −5.11% · 09:58 ET · AI 交易整体降杠杆 <b>芯片股</b> 板块同跌' } })] }], channels: [], bots: [] }), { conversation: 'qt', tasks: [], at: NOW }), { screen: 'messages', id: null })],
   ];
 }
 
@@ -1532,7 +1536,7 @@ const CONTENT_FIELDS = new Set([
 const CONTENT = [['memoryGate', '*', 'gate'], ['memoryLunhui', '*', 'lessons', 'leaders', 'lessons', 'words'], ['memoryLunhui', '*', 'lessons', 'leaders', 'untold', 'needs'],
   ['memoryLunhui', '*', 'lessons', 'leaders', 'fault'],['lunhui', 'views', '*', 'view'], ['discover', 'shelves', 'modules', 'data'], ['channel', 'data'], ['channel', 'positions', 'venue'], ['channel', 'positions', 'rows'], ['**', 'shown'],
   ['account', 'data', 'orders'], ['account', 'agents', 'data', 'agents', 'limits'], ['analog', 'views', '*', 'view'], ['analog', 'tasks', '*', 'task'], ['deskPage', 'data'],
-  ['deskPage', 'feed', 'items'], ['deskPage', 'feed', 'arrived'], ['desk', 'data', 'watch', 'markets', 'us', 'lastError'],
+  ['deskPage', 'feed', 'items'], ['deskPage', 'feed', 'arrived'], ['boxQuote', 'line'], ['desk', 'data', 'watch', 'markets', 'us', 'lastError'],
   ['deskPage', 'routines', 'data', 'routines', 'when'], ['deskPage', 'routines', 'data', 'routines', 'instruction'],
   ['conversations', 'messages', 'data', 'when'], ['conversations', 'messages', 'data', 'instruction'],
   ['deskPage', 'routines', 'data', 'proposals', 'when'], ['deskPage', 'routines', 'data', 'proposals', 'instruction'], ['deskPage', 'routines', 'data', 'proposals', 'replacesName'],

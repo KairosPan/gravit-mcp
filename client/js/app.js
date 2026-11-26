@@ -90,6 +90,7 @@ import { indexedDbKeys, memoryKeys, signedOutFlag } from './wire/key-store.js';
 import { onScreenId, boxOpenHere, boxShown } from './host/sessions.js';
 import { boxCovered, boxAside, boxAttached } from './host/box-view.js';
 import { pageTagOf } from './host/page-tag.js';
+import { quoteLineOf } from './host/desk-feed-view.js';
 import { renderBox, BOX_GROW_MS } from './render/box.js';
 import { createAccountStream } from './wire/account-stream.js';
 import { createMarketStream } from './wire/market-stream.js';
@@ -1444,9 +1445,14 @@ export function boot(win, host = {}) {
       if (row && row.input?.attachments !== true) { refuse(said('status.takesNoFiles', { name })); return; }
     }
     // from the box with its chip on, the first line names the page (spec §6.7); a / line and a send of files alone go as they are
-    if (boxOpenHere(s) && boxAttached(s) && text !== '' && !text.startsWith('/')) {
-      const tag = pageTagOf(s);
-      if (tag !== null) text = `${tag}\n${text}`;
+    // and, while the Desk's quote stands, its line follows the tag (R10); a / line goes as it is, the quote kept
+    let quoted = false;
+    if (boxOpenHere(s) && text !== '' && !text.startsWith('/')) {
+      if (typeof s.boxQuote === 'string' && s.route.screen === 'desk') { text = `${s.boxQuote}\n${text}`; quoted = true; }
+      if (boxAttached(s)) {
+        const tag = pageTagOf(s);
+        if (tag !== null) text = `${tag}\n${text}`;
+      }
     }
     // words and files added under the key while the send was on its way are kept, after the sent ones (A7)
     const back = () => {
@@ -1471,7 +1477,7 @@ export function boot(win, host = {}) {
     if (data.size && draftKey(store.get()) !== key) { back(); return; }
     const parts = contentParts('', files, k => data.get(k));
     const sent = await sendText(text, { attachments: parts, attachmentRefused });
-    if (sent) { sentOff(key); render(); return; }
+    if (sent) { sentOff(key); if (quoted) store.dispatch('boxUnquote'); render(); return; }
     back();
     if (RESTAGED.has(reason) && !restaged) { void restage(key, reason); return; }
     refused(key, reason);
@@ -1758,6 +1764,20 @@ export function boot(win, host = {}) {
     boxClose: () => closeBox(),
     boxDetach: () => { store.dispatch('boxDetach'); render(); },
     boxAttach: () => { store.dispatch('boxAttach'); render(); },
+    boxUnquote: () => { store.dispatch('boxUnquote'); render(); },
+    // Ask gravit on a Feed card: its line quoted into the box with the page chip back, the box opened (or its composer focused)
+    feedAsk: el => {
+      const s = store.get();
+      const item = s.deskPage.feed.items.find(it => it.id === el.dataset.id);
+      if (!boxShown(s) || !item) return;
+      store.dispatch('deskFeedSeen', { id: item.id });
+      store.dispatch('boxQuote', { line: quoteLineOf(item) });
+      store.dispatch('boxAttach');
+      if (store.get().boxOpen !== true) { openBox(); return; }
+      render();
+      const say = doc.getElementById('say');
+      if (say) { say.focus(); editor.place(say, lengthOf(currentRuns())); }
+    },
     // a channel's page: Retry reads it again
     channelRetry: el => { void channels.overview(el.dataset.id); },
     // Discover: a shelf read again, the CLI agents' three writes

@@ -2324,6 +2324,7 @@ export const EN = Object.freeze({
   'gbox.page.strategy': 'Strategy',
   'gbox.attach': 'Attach this page',
   'gbox.detach': 'Do not attach this page',
+  'gbox.unquote': 'Remove the quote',
   'gbox.asked': 'Asked from {where}',
   // the Memory screen (memory screen plan Task 2)
   'memory.page.title': 'Memory',

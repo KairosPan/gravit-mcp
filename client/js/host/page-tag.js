@@ -58,6 +58,13 @@ export function parseTag(text) {
   return { tag: { page: g[1], id: g[2] ?? null, at: g[3] ?? null }, rest: m[2] };
 }
 
+/** The quote line a message carries after its tag (R10), and the words after it; null for text without one. */
+export function parseQuote(text) {
+  if (typeof text !== 'string') return null;
+  const m = /^> ([^\r\n]*)\r?\n([\s\S]*)$/.exec(text);
+  return m ? { quote: m[1], rest: m[2] } : null;
+}
+
 const shown = key => key.replace(/^[^:]*:/, '');
 const screenWord = page => {
   const words = [t('nav.desk'), t('nav.markets'), t('nav.trade'), t('nav.discover'), t('nav.account'), t('gbox.page.strategy')]; // in PAGES' order

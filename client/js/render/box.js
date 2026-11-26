@@ -9,6 +9,7 @@ import { chordLabel, shortcut } from '../keys.js';
 import { HOST_NAME } from '../wire/speaker.js';
 import { boxShown, boxOpenHere } from '../host/sessions.js';
 import { boxCovered, boxAside, ballMarks, boxAttached } from '../host/box-view.js';
+import { maskExcerpt } from '../mask.js';
 import { pageTagOf, parseTag, tagWords } from '../host/page-tag.js';
 import { renderComposer, renderStatus } from './messages.js';
 import { renderThread } from './thread.js';
@@ -54,12 +55,20 @@ function waiting(state, now) {
 
 // the page chip over the composer (spec §6.7): the page the next message names, in the operator's words, with × to leave it
 // off; once ×'d, a ghost key puts it back; nothing where the page has no tag
+function quoteChip(state) {
+  if (typeof state.boxQuote !== 'string' || state.route?.screen !== 'desk') return '';
+  const off = th('gbox.unquote');
+  return `<span class="gbox-chip gbox-quote">${icon('quote', 14)}<span>${esc(maskExcerpt(state.boxQuote.slice(2)))}</span>` +
+    `<button type="button" class="gbox-chip-x" data-action="boxUnquote" aria-label="${off}" title="${off}">${icon('x', 12, 2.2)}</button></span>`;
+}
+
 function chips(state) {
   const tag = pageTagOf(state);
   if (tag === null) return '';
-  if (!boxAttached(state)) return `<div class="gbox-chips"><button type="button" class="gbox-attach" data-action="boxAttach">${icon('screen', 14)}<span>${th('gbox.attach')}</span></button></div>`;
+  const quote = quoteChip(state);
+  if (!boxAttached(state)) return `<div class="gbox-chips">${quote}<button type="button" class="gbox-attach" data-action="boxAttach">${icon('screen', 14)}<span>${th('gbox.attach')}</span></button></div>`;
   const off = th('gbox.detach');
-  return `<div class="gbox-chips"><span class="gbox-chip">${icon('screen', 14)}<span>${esc(tagWords(parseTag(`${tag}\n`).tag))}</span>` +
+  return `<div class="gbox-chips">${quote}<span class="gbox-chip">${icon('screen', 14)}<span>${esc(tagWords(parseTag(`${tag}\n`).tag))}</span>` +
     `<button type="button" class="gbox-chip-x" data-action="boxDetach" aria-label="${off}" title="${off}">${icon('x', 12, 2.2)}</button></span></div>`;
 }
 

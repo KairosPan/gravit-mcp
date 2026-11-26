@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  feedViewOf, feedBadgeOf, cardOf, sourceRowsOf, moveTextOf, wentOf, outcomeWordOf, ruleLinesOf, marketHrefOf,
+  feedViewOf, feedBadgeOf, cardOf, sourceRowsOf, moveTextOf, wentOf, outcomeWordOf, ruleLinesOf, marketHrefOf, quoteLineOf, QUOTE_MAX,
 } from '../../client/js/host/desk-feed-view.js';
 import { PIC_A, PIC_B, feedRow, feedAlert, feedReason, FEED_ITEMS } from './helpers/desk-feed.js';
 import { withTable, said } from '../../client/js/i18n/words.js';
@@ -328,4 +328,26 @@ test('an alert card with no alert rows has no undefined where it went', () => {
   const c = cardOf({ kind: 'alert', id: 'e-0', t: '2026-11-02T14:58:00.000Z', alerts: [], pending: false });
   assert.deepEqual(c.went, [{ text: 'no reason', tone: 'warn' }]);
   assert.deepEqual(c.rows, []);
+});
+
+test('quoteLineOf: one line per item, the same bytes in either language, no headline for a pending card', () => {
+  const expect = new Map([
+    ['p-3', '> NVDA {M}5.11% · 09:58 ET · AI 交易整体降杠杆 <b>芯片股</b> 板块同跌'],
+    ['p-1', '> SPY {M}1.53%, QQQ {M}2.98% · 09:05 ET · Index futures slipped'],
+    ['p-2', '> AMD {M}7.51% · 09:50 ET'],
+    ['report:idea-screening:2026-10-30', '> Idea screening · 13:30 ET · 1 idea: long AMD'],
+  ].map(([id, line]) => [id, line.replaceAll('{M}', MINUS)]));
+  for (const [id, line] of expect) {
+    assert.equal(quoteLineOf(item(id)), line, id);
+    assert.equal(withTable(ZH, () => quoteLineOf(item(id))), line, `${id} in Chinese`);
+  }
+});
+
+test('quoteLineOf: a break or a leading > in the headline stays on one line; 300 characters give exactly 200 ending in an ellipsis', () => {
+  const odd = feedAlert({ reason: feedReason({ headline: '> first\n second' }) });
+  assert.equal(quoteLineOf(odd), `> NVDA ${MINUS}5.11% · 09:58 ET · > first second`);
+  const long = quoteLineOf(feedAlert({ reason: feedReason({ headline: 'x'.repeat(300) }) }));
+  assert.equal(long.length, QUOTE_MAX);
+  assert.ok(long.endsWith('…'));
+  assert.doesNotMatch(long, /[\r\n]/);
 });

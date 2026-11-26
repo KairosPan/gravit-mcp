@@ -7,6 +7,7 @@ import { emptyState } from '../../client/js/data/empty.js';
 import { parseHash } from '../../client/js/router.js';
 import { settle } from '../../client/js/app.js';
 import { spoken } from './helpers/spoken.js';
+import { QUOTE_MAX } from '../../client/js/host/desk-feed-view.js';
 
 const NOW = new Date(2026, 9, 9, 14, 7).getTime();
 const hostConv = (id, over = {}) => ({ id, title: id, kind: 'gravit', members: ['gravit'], memberSessions: [], channel: null, preset: 'gravit', running: false, live: false, archived: false, updatedAt: 1, created: null, messages: [], loaded: false, preview: null, usage: null, thinking: null, lastSeen: 0, ...over });
@@ -358,4 +359,20 @@ test('openDetails opens Details and leaves it open', () => {
   assert.equal(opened.detailsOpen, true);
   assert.equal(opened.settingsOpen, false, 'one overlay at a time');
   assert.equal(R.openDetails(opened), opened, 'open already: unchanged, never closed');
+});
+
+test('boxQuote takes one > line within the limit; boxUnquote clears; the Desk keeps it on either tab, any other page drops it', () => {
+  const s0 = emptyState();
+  assert.equal(s0.boxQuote, null);
+  const s1 = R.boxQuote(s0, { line: '> NVDA · 09:58 ET' });
+  assert.equal(s1.boxQuote, '> NVDA · 09:58 ET');
+  assert.equal(R.boxQuote(s0, { line: '> a\nb' }).boxQuote, null, 'a line break');
+  assert.equal(R.boxQuote(s0, { line: '> a\rb' }).boxQuote, null, 'a carriage return');
+  assert.equal(R.boxQuote(s0, { line: `> ${'x'.repeat(QUOTE_MAX)}` }).boxQuote, null, 'over the limit');
+  assert.equal(R.boxQuote(s0, { line: `> ${'x'.repeat(QUOTE_MAX - 2)}` }).boxQuote?.length, QUOTE_MAX, 'at the limit');
+  assert.equal(R.boxQuote(s0, { line: 'NVDA' }).boxQuote, null, 'no > prefix');
+  assert.equal(R.boxUnquote(s1).boxQuote, null);
+  const onDesk = R.nav(s1, { screen: 'desk', id: null });
+  assert.equal(R.nav(onDesk, { screen: 'desk', id: 'routines' }).boxQuote, '> NVDA · 09:58 ET');
+  assert.equal(R.nav(onDesk, { screen: 'markets', id: null }).boxQuote, null);
 });

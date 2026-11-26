@@ -4,7 +4,7 @@
 import { roundEndLine } from '../wire/room.js';
 import { t, tn } from '../i18n/words.js';
 import { tableLineViews } from './analog.js';
-import { parseTag } from './page-tag.js';
+import { parseTag, parseQuote } from './page-tag.js';
 
 // the Account seat's twelve write tools (spec 2026-10-20 §6.1): what the host's Gate 2 cards under any server name
 export const SEAT_TOOLS = Object.freeze(['portfolio_live_order', 'portfolio_live_batch', 'portfolio_live_amend', 'portfolio_live_cancel',
@@ -263,7 +263,10 @@ function bubble(view, speaker) {
   if (view.source === 'user' || view.source === undefined) {
     const data = { mention: view.mention, ...(Array.isArray(view.attachments) ? { attachments: view.attachments } : {}) };
     const tagged = parseTag(view.text);
-    if (tagged) return { ...b, from: 'you', kind: 'text', text: tagged.rest, data: { ...data, onScreen: tagged.tag } };
+    if (tagged) {
+      const quoted = parseQuote(tagged.rest);
+      return { ...b, from: 'you', kind: 'text', text: quoted ? quoted.rest : tagged.rest, data: { ...data, onScreen: tagged.tag, ...(quoted ? { quote: quoted.quote } : {}) } };
+    }
     return { ...b, from: 'you', kind: 'text', text: view.text ?? '', data };
   }
   if (view.source === 'telegram') return phoneMessage(b, view);

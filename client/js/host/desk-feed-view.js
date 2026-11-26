@@ -193,6 +193,26 @@ function reportCard(item, { unseen, open, sourcesOpen, ask }) {
   };
 }
 
+export const QUOTE_MAX = 200;
+const oneLine = v => str(v).replace(/\s+/g, ' ').trim();
+
+/** The line Ask gravit quotes (R10): `> NVDA −5.11% · 09:58 ET · <headline>`, a pass naming every symbol with its move, a
+ *  report `> <name> · <HH:MM> ET · <headline>`; no headline part for a card with none (pending, or not ended). One line, its
+ *  whitespace runs one space, at most QUOTE_MAX characters (cut to one fewer and `…`). The same bytes in either language. */
+export function quoteLineOf(item) {
+  const time = iso => (Number.isFinite(Date.parse(iso)) ? `${etWhen(iso, Date.parse(iso))} ET` : '');
+  const parts = [];
+  if (item?.kind === 'report') {
+    parts.push(oneLine(item.routine?.name), time(item.updatedAt), oneLine(item.headline));
+  } else {
+    const rows = records(item?.alerts).map(r => [oneLine(r.symbol), moveTextOf(r.movePct)?.text].filter(Boolean).join(' ')).filter(Boolean);
+    const reason = isRecord(item?.reason) ? item.reason : null;
+    parts.push(rows.join(', '), time(item?.t), item?.pending !== true && reason?.outcome === 'ended' ? oneLine(reason.headline) : '');
+  }
+  const line = `> ${parts.filter(Boolean).join(' · ')}`; // words-order: the quote's parts under the visual separator
+  return line.length > QUOTE_MAX ? `${line.slice(0, QUOTE_MAX - 1)}…` : line;
+}
+
 /** An item of the Feed as its card: an alert's or a report's (see the module's head); `unseen`, `open`, `sourcesOpen` and
  *  `ask` as the page's state has them. */
 export function cardOf(item, { unseen = false, open = false, sourcesOpen = false, ask = false } = {}) {

@@ -8659,6 +8659,7 @@ const boxRig = (hash, over = {}) => {
   const f = fakeWindow({ hash, ...(over.storage ? { storage: over.storage } : {}) });
   if (over.mac) f.win.navigator = { platform: 'MacIntel' };
   const h = host({ rows: [row('conv', { updatedAt: 30, agentAvailable: true }), ...(over.rows ?? [])], conversation: 'conv', tasks: over.tasks ?? [], channels: over.channels ?? [] });
+  Object.assign(h.inventory, over.inventory ?? {});
   const store = started(f, h, over.now ? { now: over.now } : {});
   return { f, h, store };
 };
@@ -9148,4 +9149,48 @@ test("the Memory screen's act refused for its signature: the page pairs again, t
   assert.match(f.html(), /<code class="mp-command">npx --no gravit-memory review/, 'the command is back');
   assert.match(f.html(), /This browser does not sign for the account<\/a>/);
   store.timers.clear();
+});
+
+// Ask gravit on a Feed card (desk-feed plan 3 Task 8, R10): the card's line quoted into the box
+const askRig = async hash => {
+  const rig = boxRig(hash, { inventory: { '/data/desk/status': deskPageStatus(), '/data/desk/feed': deskFeed() } });
+  await rig.h.ready(); await settle();
+  return rig;
+};
+const askAt = (f, id) => f.click({ tagName: 'BUTTON', dataset: { action: 'feedAsk', id } });
+const P3_QUOTE = '> NVDA −5.11% · 09:58 ET · AI 交易整体降杠杆 <b>芯片股</b> 板块同跌';
+
+test('Ask gravit opens the box with the quote; the message is the tag, the quote, the words; the chip leaves with the send', async () => {
+  const { f, h, store } = await askRig('#/desk');
+  assert.equal(store.get().boxOpen, false);
+  askAt(f, 'p-3'); await settle();
+  assert.equal(store.get().boxOpen, true);
+  assert.equal(store.get().boxQuote, P3_QUOTE);
+  assert.match(f.html(), /class="gbox-chip gbox-quote"/);
+  typeSay(f, 'why with the sector?'); send(f); await settle();
+  assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Desk]\n' + P3_QUOTE + '\nwhy with the sector?');
+  assert.equal(store.get().boxQuote, null);
+  assert.doesNotMatch(f.html(), /class="gbox-chip gbox-quote"/);
+});
+
+test('a second Ask replaces the first; × on the quote sends none', async () => {
+  const { f, h, store } = await askRig('#/desk');
+  askAt(f, 'p-3'); await settle();
+  askAt(f, 'p-2'); await settle();
+  assert.equal(store.get().boxQuote, '> AMD −7.51% · 09:50 ET');
+  f.click({ tagName: 'BUTTON', dataset: { action: 'boxUnquote' } }); await settle();
+  assert.equal(store.get().boxQuote, null);
+  typeSay(f, 'plain'); send(f); await settle();
+  assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Desk]\nplain');
+});
+
+test("Ask brings a ×'d page chip back; a / line goes as it is, the quote kept", async () => {
+  const { f, h, store } = await askRig('#/desk');
+  openBox(f); await settle();
+  f.click({ tagName: 'BUTTON', dataset: { action: 'boxDetach' } }); await settle();
+  askAt(f, 'p-3'); await settle();
+  assert.equal(boxAttached(store.get()), true);
+  typeSay(f, '/compact'); send(f); await settle();
+  assert.ok(h.calls.every(([, a]) => !JSON.stringify(a ?? {}).includes('[on screen')));
+  assert.equal(store.get().boxQuote, P3_QUOTE, 'the quote waits for the words');
 });
