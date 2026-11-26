@@ -132,3 +132,19 @@ test("desk-sources.ts imports nothing", async () => {
   const source = await readFile(join(HERE, "..", "src", "desk-sources.ts"), "utf8");
   assert.deepEqual(source.match(/^import\b.*$/gm) ?? [], []);
 });
+
+test("final review I3: a hostile whitespace run costs its length, in an entry and on the one line", () => {
+  for (const run of [" ".repeat(80_000), "\t ".repeat(40_000), " ".repeat(40_000) + "·" + " ".repeat(40_000)]) {
+    for (const text of ["来源：\n- CNBC" + run + "x", "来源：CNBC" + run + "x", "来源：\n- CNBC ·" + run + "11-20 10:10 ET" + run + "· title"]) {
+      const started = performance.now();
+      const out = splitSources(text);
+      const ms = performance.now() - started;
+      assert.ok(ms < 50, `${JSON.stringify(text.slice(0, 12))}: ${ms.toFixed(0)} ms for ${text.length} chars`);
+      assert.equal(out.body, "");
+      assert.ok(out.sources.length >= 1);
+    }
+  }
+  // a run inside an entry reads as one space
+  assert.deepEqual(splitSources("来源：\n- CNBC    11-20 10:10 ET   ·   Some   title").sources,
+    [{ outlet: "CNBC", time: "11-20 10:10 ET", title: "Some title" }]);
+});

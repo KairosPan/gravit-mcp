@@ -71,8 +71,12 @@ function make(outlet: string, time: string | undefined, title: string | undefine
   return ref;
 }
 
+/** A whitespace run reads as one space before any pattern sees it: DOT_SPLIT and TIME_TAIL each retry a run from every
+ * place in it, so a long run (a reply padded with spaces) would cost its length squared. */
+const RUN = /\s+/g;
+
 function partsOf(text: string): string[] {
-  return text.trim().split(DOT_SPLIT).map((s) => s.trim());
+  return text.replace(RUN, " ").trim().split(DOT_SPLIT).map((s) => s.trim());
 }
 
 function readEntry(text: string): SourceRef | undefined {
