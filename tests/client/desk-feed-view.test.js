@@ -350,4 +350,11 @@ test('quoteLineOf: a break or a leading > in the headline stays on one line; 300
   assert.equal(long.length, QUOTE_MAX);
   assert.ok(long.endsWith('…'));
   assert.doesNotMatch(long, /[\r\n]/);
+  // final review: the cut never splits a character written as two UTF-16 units (an emoji), whichever unit it falls on
+  for (const pad of ['', 'x']) {
+    const astral = quoteLineOf(feedAlert({ reason: feedReason({ headline: pad + '😀'.repeat(150) }) }));
+    assert.ok(astral.isWellFormed(), `no lone half (pad ${pad.length})`);
+    assert.ok(astral.length <= QUOTE_MAX);
+    assert.ok(astral.endsWith('😀…'));
+  }
 });

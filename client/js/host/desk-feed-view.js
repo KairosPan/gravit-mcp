@@ -198,7 +198,7 @@ const oneLine = v => str(v).replace(/\s+/g, ' ').trim();
 
 /** The line Ask gravit quotes (R10): `> NVDA −5.11% · 09:58 ET · <headline>`, a pass naming every symbol with its move, a
  *  report `> <name> · <HH:MM> ET · <headline>`; no headline part for a card with none (pending, or not ended). One line, its
- *  whitespace runs one space, at most QUOTE_MAX characters (cut to one fewer and `…`). The same bytes in either language. */
+ *  whitespace runs one space, at most QUOTE_MAX UTF-16 units (cut by code point to at most one fewer, and `…`). The same bytes in either language. */
 export function quoteLineOf(item) {
   const time = iso => (Number.isFinite(Date.parse(iso)) ? `${etWhen(iso, Date.parse(iso))} ET` : '');
   const parts = [];
@@ -210,7 +210,11 @@ export function quoteLineOf(item) {
     parts.push(rows.join(', '), time(item?.t), item?.pending !== true && reason?.outcome === 'ended' ? oneLine(reason.headline) : '');
   }
   const line = `> ${parts.filter(Boolean).join(' · ')}`; // words-order: the quote's parts under the visual separator
-  return line.length > QUOTE_MAX ? `${line.slice(0, QUOTE_MAX - 1)}…` : line;
+  if (line.length <= QUOTE_MAX) return line;
+  // cut by code point: a character written as two UTF-16 units (an emoji) is never split, its half never left alone
+  let cut = '';
+  for (const ch of line) { if (cut.length + ch.length > QUOTE_MAX - 1) break; cut += ch; }
+  return `${cut}…`;
 }
 
 /** An item of the Feed as its card: an alert's or a report's (see the module's head); `unseen`, `open`, `sourcesOpen` and

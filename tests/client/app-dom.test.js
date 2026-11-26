@@ -1009,6 +1009,31 @@ test('the pill: pressing it shows the arrivals, sets All, and scrolls the Feed t
   store.timers.clear();
 });
 
+test('final review: the pill pressed while a render is held (an IME composing) still scrolls the Feed to its top', async () => {
+  const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
+  const main = f.withSelector('main');
+  const say = f.withId('say', { tagName: 'INPUT' });
+  const h = feedHost();
+  const timers = new HeldTimers(ms => ms === DESK_FEED_POLL_MS);
+  const store = feedBoot(f, h, { timers });
+  await h.ready();
+  await settle();
+  const arrival = feedAlert({ id: 'p-9', t: '2026-11-02T15:20:00.000Z', updatedAt: '2026-11-02T15:20:00.000Z', alerts: [feedRow({ id: 'a-9', t: '2026-11-02T15:20:00.000Z', symbol: 'QQQ', movePct: 1.53 })] });
+  h.inventory['/data/desk/feed'] = deskFeed([arrival, ...FEED_ITEMS()]);
+  main.scrollTop = 500;
+  for (const [id, t] of [...timers.held]) if (t.ms === DESK_FEED_POLL_MS) { timers.held.delete(id); t.fn(); }
+  await settle();
+  main.scrollTop = 500;
+  f.fire('root', 'compositionstart');
+  f.click({ tagName: 'BUTTON', dataset: { action: 'feedTake' } });
+  assert.equal(main.scrollTop, 500, 'held: nothing rendered yet');
+  f.fire('root', 'compositionend', { target: say });
+  await settle();
+  assert.match(f.html(), /class="fd-card" data-id="p-9"/);
+  assert.equal(main.scrollTop, 0, 'the held render takes the Feed to its top');
+  store.timers.clear();
+});
+
 test('Review Focus 1: a card above the one read grows; the one read stays put', async () => {
   const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
   const main = f.withSelector('main');
@@ -9170,6 +9195,25 @@ test('Ask gravit opens the box with the quote; the message is the tag, the quote
   assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Desk]\n' + P3_QUOTE + '\nwhy with the sector?');
   assert.equal(store.get().boxQuote, null);
   assert.doesNotMatch(f.html(), /class="gbox-chip gbox-quote"/);
+});
+
+test('final review: a second Ask while the first send is on its way keeps the second quote', async () => {
+  const f = fakeWindow({ hash: '#/desk' });
+  const h = host({ rows: [row('conv', { updatedAt: 30, agentAvailable: true })], conversation: 'conv' });
+  Object.assign(h.inventory, { '/data/desk/status': deskPageStatus(), '/data/desk/feed': deskFeed() });
+  let release = null;
+  const sent = new Promise(r => { release = r; });
+  // the prompt answers only when released: the send is on its way meanwhile
+  const call = h.call;
+  h.call = async (endpoint, args) => { const out = call(endpoint, args); if (endpoint === 'session/prompt') await sent; return out; };
+  const store = started(f, h);
+  await h.ready(); await settle();
+  askAt(f, 'p-3'); await settle();
+  typeSay(f, 'why?'); send(f); await settle();
+  askAt(f, 'p-2'); await settle();
+  assert.equal(store.get().boxQuote, '> AMD −7.51% · 09:50 ET');
+  release(); await settle();
+  assert.equal(store.get().boxQuote, '> AMD −7.51% · 09:50 ET', 'the send of the first quote leaves the second alone');
 });
 
 test('a second Ask replaces the first; × on the quote sends none', async () => {

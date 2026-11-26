@@ -1446,9 +1446,9 @@ export function boot(win, host = {}) {
     }
     // from the box with its chip on, the first line names the page (spec §6.7); a / line and a send of files alone go as they are
     // and, while the Desk's quote stands, its line follows the tag (R10); a / line goes as it is, the quote kept
-    let quoted = false;
+    let quoted = null;
     if (boxOpenHere(s) && text !== '' && !text.startsWith('/')) {
-      if (typeof s.boxQuote === 'string' && s.route.screen === 'desk') { text = `${s.boxQuote}\n${text}`; quoted = true; }
+      if (typeof s.boxQuote === 'string' && s.route.screen === 'desk') { text = `${s.boxQuote}\n${text}`; quoted = s.boxQuote; }
       if (boxAttached(s)) {
         const tag = pageTagOf(s);
         if (tag !== null) text = `${tag}\n${text}`;
@@ -1477,7 +1477,8 @@ export function boot(win, host = {}) {
     if (data.size && draftKey(store.get()) !== key) { back(); return; }
     const parts = contentParts('', files, k => data.get(k));
     const sent = await sendText(text, { attachments: parts, attachmentRefused });
-    if (sent) { sentOff(key); if (quoted) store.dispatch('boxUnquote'); render(); return; }
+    // the quote sent leaves; one a second Ask set while the send was on its way stays for the next words
+    if (sent) { sentOff(key); if (quoted !== null && store.get().boxQuote === quoted) store.dispatch('boxUnquote'); render(); return; }
     back();
     if (RESTAGED.has(reason) && !restaged) { void restage(key, reason); return; }
     refused(key, reason);
@@ -2075,7 +2076,8 @@ export function boot(win, host = {}) {
     feedFilter: el => store.dispatch('deskFeedFilter', { value: el.dataset.value }),
     feedMore: el => store.dispatch('deskFeedMore', { id: el.dataset.id }),
     feedSources: el => store.dispatch('deskFeedSources', { id: el.dataset.id }),
-    feedTake: () => { feedToTop = true; store.dispatch('deskFeedTake', { all: true }); feedToTop = false; },
+    // the to-top is the render's to consume (and clear): a render held meanwhile (an IME composing, a press) still takes it
+    feedTake: () => { feedToTop = true; store.dispatch('deskFeedTake', { all: true }); },
     feedEarlier: () => { void deskFeed.earlier(); },
     // the Routines column: a row opened or folded, its switch, its Test, Delete asked once more and answered; Edit with gravit
     // puts its words in gravit's composer as an ability's ask key does, and sends nothing
