@@ -1,0 +1,143 @@
+// face/src/news-wire.ts
+/**
+ * The news bus's wire, as the face reads it: the Market's `GET /api/news/bus` answer (market/src/live/news-bus.ts
+ * `BusAnswer`: a cursor's items and every source's state) and its `GET /api/news/names` answer (each US share's
+ * English name and Chinese names), declared here as the Market writes them. The face imports nothing of the Market's:
+ * tests/news-wire.test.ts reads the Market's module as text and ties its types to these, member for member and field
+ * for field.
+ *
+ * {@link readBusAnswer} and {@link readNamesAnswer} take what came over the wire and keep what is of the shape, so
+ * nothing past them trusts the Market's bytes. A bus answer is its envelope or nothing; each item is kept made safe -
+ * its texts cut, its link `https://` or `null`, its symbols US tickers - or dropped and counted; a source state of an
+ * unknown id or word is dropped. The Market's `ok: true` beside the fields is not read.
+ *
+ * MODULE WEIGHT. Imports only src/symbols.ts, a leaf.
+ * @module
+ */
+import { SYMBOL_RE } from "./symbols.ts";
+
+export type NewsSourceId = "benzinga" | "finnhub" | "nasdaq" | "cls" | "futu" | "em" | "sina" | "ths";
+export type NewsSourceWord = "ok" | "polling" | "delayed" | "off" | "refused" | "unavailable";
+export interface BusItem {
+  seq: number; id: string;                 // id is "<source>:<native id>"
+  source: NewsSourceId; outlet: string;
+  time: string; seenAt: string;            // ISO UTC
+  title: string;                           // plain text, at most 200 characters
+  summary: string;                         // plain text, at most 600 characters
+  url: string | null;                      // https, at most 500 characters
+  symbols: string[];                       // the US tickers the source itself tagged
+  lang: "zh" | "en";
+  importance: "high" | null;
+}
+export interface SourceState { id: NewsSourceId; state: NewsSourceWord; reason?: string; lastOkAt?: string; lastItemAt?: string }
+export interface BusAnswer { epoch: string; next: number; items: BusItem[]; sources: SourceState[] }
+
+/** Each US share's names, by its ticker: the English name (`""` when the Market knows none) and the Chinese names (none
+ * when there is no Chinese name). */
+export type NamesAnswer = Record<string, { en: string; zh: string[] }>;
+
+/** Every source, in the order a bus answer lists them. */
+export const NEWS_SOURCE_IDS: readonly NewsSourceId[] = ["benzinga", "finnhub", "nasdaq", "cls", "futu", "em", "sina", "ths"];
+/** Every word a source's state says. */
+export const NEWS_SOURCE_WORDS: readonly NewsSourceWord[] = ["ok", "polling", "delayed", "off", "refused", "unavailable"];
+/** A bus item's fields, as {@link BusItem} declares them. */
+export const BUS_ITEM_FIELDS: readonly (keyof BusItem)[] = ["seq", "id", "source", "outlet", "time", "seenAt", "title", "summary", "url", "symbols", "lang", "importance"];
+/** A source state's fields, as {@link SourceState} declares them. */
+export const SOURCE_STATE_FIELDS: readonly (keyof SourceState)[] = ["id", "state", "reason", "lastOkAt", "lastItemAt"];
+
+/** The longest epoch an answer may carry, in characters. */
+const EPOCH_MAX = 64;
+/** The longest title, summary and outlet kept, in code points, and the longest link kept, in characters. */
+const TITLE_MAX = 200,
+  SUMMARY_MAX = 600,
+  OUTLET_MAX = 80,
+  URL_MAX = 500;
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+/** A seq or a cursor: a safe integer, at least 0. */
+const isSeq = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+/** A time the face can read: a string `Date.parse` reads. */
+const isTime = (v: unknown): v is string => typeof v === "string" && Number.isFinite(Date.parse(v));
+const isSourceId = (v: unknown): v is NewsSourceId => typeof v === "string" && (NEWS_SOURCE_IDS as readonly string[]).includes(v);
+const isSourceWord = (v: unknown): v is NewsSourceWord => typeof v === "string" && (NEWS_SOURCE_WORDS as readonly string[]).includes(v);
+/** The first `max` code points of `s` (a surrogate pair is one). */
+const cut = (s: string, max: number): string => Array.from(s).slice(0, max).join("");
+
+/** An item of the shape, made safe; `undefined` for any other. */
+function itemOf(v: unknown): BusItem | undefined {
+  if (!isRecord(v)) return undefined;
+  const { seq, id, source, time, seenAt, title, summary, lang, importance } = v;
+  if (!isSeq(seq) || !isSourceId(source) || typeof id !== "string" || !id.startsWith(`${source}:`)) return undefined;
+  if (!isTime(time) || !isTime(seenAt) || typeof title !== "string" || title === "" || typeof summary !== "string") return undefined;
+  if ((lang !== "zh" && lang !== "en") || (importance !== "high" && importance !== null)) return undefined;
+  return {
+    seq,
+    id,
+    source,
+    outlet: typeof v.outlet === "string" ? cut(v.outlet, OUTLET_MAX) : "",
+    time,
+    seenAt,
+    title: cut(title, TITLE_MAX),
+    summary: cut(summary, SUMMARY_MAX),
+    url: typeof v.url === "string" && v.url.startsWith("https://") && v.url.length <= URL_MAX ? v.url : null,
+    symbols: Array.isArray(v.symbols) ? v.symbols.filter((s): s is string => typeof s === "string" && SYMBOL_RE.test(s)) : [],
+    lang,
+    importance,
+  };
+}
+
+/** A source state of a known id and word, its optional fields kept when they are of the shape (left out, never
+ * `undefined`); `undefined` for any other. */
+function sourceStateOf(v: unknown): SourceState | undefined {
+  if (!isRecord(v) || !isSourceId(v.id) || !isSourceWord(v.state)) return undefined;
+  return {
+    id: v.id,
+    state: v.state,
+    ...(typeof v.reason === "string" ? { reason: v.reason } : {}),
+    ...(isTime(v.lastOkAt) ? { lastOkAt: v.lastOkAt } : {}),
+    ...(isTime(v.lastItemAt) ? { lastItemAt: v.lastItemAt } : {}),
+  };
+}
+
+/**
+ * A bus answer as the face keeps it.
+ * @param x - the Market's answer, parsed: `{ ok: true, epoch, next, items, sources }`.
+ * @returns `undefined` unless `epoch` is a string of 1 to 64 characters, `next` a safe integer at least 0, and `items`
+ * and `sources` arrays; else the answer, each item kept made safe or dropped (`dropped` counts them), each source state
+ * of an unknown id or word dropped.
+ */
+export function readBusAnswer(x: unknown): { answer: BusAnswer; dropped: number } | undefined {
+  if (!isRecord(x)) return undefined;
+  const { epoch, next, items, sources } = x;
+  if (typeof epoch !== "string" || epoch.length < 1 || epoch.length > EPOCH_MAX || !isSeq(next) || !Array.isArray(items) || !Array.isArray(sources)) {
+    return undefined;
+  }
+  const kept: BusItem[] = [];
+  for (const raw of items) {
+    const item = itemOf(raw);
+    if (item !== undefined) kept.push(item);
+  }
+  const states: SourceState[] = [];
+  for (const raw of sources) {
+    const state = sourceStateOf(raw);
+    if (state !== undefined) states.push(state);
+  }
+  return { answer: { epoch, next, items: kept, sources: states }, dropped: items.length - kept.length };
+}
+
+/**
+ * A names answer as the face keeps it.
+ * @param x - the Market's answer, parsed: `{ ok: true, names: { <SYM>: { en, zh } } }`.
+ * @returns `undefined` when `names` is no object; else its entries keyed by a US ticker (src/symbols.ts `SYMBOL_RE`,
+ * so no answer is ever keyed `unreachable`) whose `en` is a string and `zh` an array of strings.
+ */
+export function readNamesAnswer(x: unknown): NamesAnswer | undefined {
+  if (!isRecord(x) || !isRecord(x.names)) return undefined;
+  const kept: [string, { en: string; zh: string[] }][] = [];
+  for (const [symbol, v] of Object.entries(x.names)) {
+    if (!SYMBOL_RE.test(symbol) || !isRecord(v) || typeof v.en !== "string" || !Array.isArray(v.zh)) continue;
+    const zh = v.zh;
+    if (zh.every((name): name is string => typeof name === "string")) kept.push([symbol, { en: v.en, zh: [...zh] }]);
+  }
+  return Object.fromEntries(kept);
+}
