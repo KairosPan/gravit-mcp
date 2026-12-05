@@ -134,6 +134,8 @@ test("the price line", () => {
   assert.equal(priceLine("NVDA", read({ change_pct: -9.16, as_of: "2026-11-19T21:00:00Z", feed: "nasdaq close" }), NOW), `NVDA 132.61 ${MINUS}9.16% · NASDAQ CLOSE 11-19 16:00 ET`);
   assert.equal(priceLine("NVDA", { unavailable: "it did not answer in 3 s" }, NOW), "NVDA 价格不可用：it did not answer in 3 s");
   assert.equal(priceLine("NVDA", read({ price: null, as_of: null }), NOW), "NVDA 价格不可用：no price");
+  assert.equal(priceLine("NVDA", read({ price: null }), NOW), "NVDA 价格不可用：no price", "no price, with its time");
+  assert.equal(priceLine("NVDA", read({ as_of: null }), NOW), "NVDA 价格不可用：no price", "a price without its time");
   assert.equal(priceLine("NVDA", { unavailable: "busy\nnow" }, NOW), "NVDA 价格不可用：busy now", "a reason is one line");
 
   const at = Date.parse("2026-11-20T20:21:30Z");

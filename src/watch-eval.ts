@@ -468,8 +468,9 @@ export function snapOf(q: WatchQuote): QuoteSnap | null {
   return { market: q.market, price: q.price, asOf: q.asOf, feed: q.feed, status: q.status, prevClose: q.prevClose, chgPct: q.changePct, receivedAt: q.receivedAt };
 }
 
-/** One alert: what fired, what it read, and what the gate decided. A filing's `label` is its form; a news alert's, its
- * message's label. `quiet` is a news alert's alone: held in quiet hours for the catch-up. */
+/** One alert: what fired, what it read, and what the gate decided. A filing's `label` is its form; a news alert's is
+ * `news`, and its `symbol` the message's label (a ticker, or `大盘`). `quiet` is a news alert's alone: held in quiet
+ * hours for the catch-up. */
 export type AlertHit = {
   t: string;
   kind: "alert";

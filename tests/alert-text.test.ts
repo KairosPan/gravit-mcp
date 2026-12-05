@@ -255,7 +255,7 @@ test("lateAlertText opens with the late line and keeps the alert's text", () => 
 test("a news alert's text is the message it sent, and a late replay keeps it under the late line", () => {
   const text = ["NVDA · 监管与诉讼 · 媒体报道", "据路透报道，美国 SEC 对英伟达的调查聚焦其会计处理", "来源：Benzinga 10:02 (ET)", "NVDA 132.61 · NASDAQ 10:13 ET"].join("\n");
   const news = hit({
-    symbol: "NVDA", label: "NVDA", key: "news:s-000000000001", source: { file: "desk/rules.yml", index: 3 },
+    symbol: "NVDA", label: "news", key: "news:s-000000000001", source: { file: "desk/rules.yml", index: 3 },
     trigger: {
       type: "news", story: "s-000000000001", items: ["benzinga:1"], category: "监管与诉讼", certainty: "媒体报道", about: "NVDA",
       decision: "push", judged: true, label: "NVDA", line: "据路透报道，美国 SEC 对英伟达的调查聚焦其会计处理", text,

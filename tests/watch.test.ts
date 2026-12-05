@@ -750,23 +750,30 @@ test("an orphan younger than ten minutes is delivered once at the first read, re
 });
 
 test("a news alert is not counted in a market's today", async () => {
-  const delivered = {
-    t: "2026-11-30T15:10:01.000Z", kind: "delivered", id: "a-sent", delivery: { sent: ["telegram:90"] }, latency: { tradeMs: 1000, receivedMs: 1000 },
-  };
-  /* a news alert held in quiet hours, as the news step records one: key news:<story>, suppressed quiet */
-  const news = {
-    t: "2026-11-30T15:15:00.000Z", kind: "alert", id: "a-news", pass: "p-000000000002", date: "2026-11-30", key: "news:s-000000000001", market: "us",
-    symbol: "NVDA", label: "NVDA", gap: false, quote: null, holding: null, plan: null, source: { file: "desk/rules.yml", index: 0 },
-    decision: "suppressed", suppressed: "quiet", annotate: false,
+  const delivered = (id: string, t: string): Record<string, unknown> => ({
+    t, kind: "delivered", id, delivery: { sent: ["telegram:90"] }, latency: { tradeMs: 1000, receivedMs: 1000 },
+  });
+  /* news alerts as the news step records them: key news:<story>, label news, symbol the message's label - one sent,
+   * one held by the cap, one held in quiet hours */
+  const news = (id: string, t: string, story: string, gate: Record<string, unknown>): Record<string, unknown> => ({
+    t, kind: "alert", id, pass: "p-000000000002", date: "2026-11-30", key: `news:${story}`, market: "us",
+    symbol: "NVDA", label: "news", gap: false, quote: null, holding: null, plan: null, source: { file: "desk/rules.yml", index: 0 },
+    ...gate, annotate: false,
     trigger: {
-      type: "news", story: "s-000000000001", items: ["benzinga:1"], category: "监管与诉讼", certainty: "媒体报道", about: "NVDA",
+      type: "news", story, items: ["benzinga:1"], category: "监管与诉讼", certainty: "媒体报道", about: "NVDA",
       decision: "push", judged: true, label: "NVDA", line: "l", text: "NVDA · 监管与诉讼 · 媒体报道\nl",
     },
-  };
-  const h = await overLedger([orphan("a-sent", "2026-11-30T15:10:00.000Z"), delivered, news]);
+  });
+  const h = await overLedger([
+    orphan("a-sent", "2026-11-30T15:10:00.000Z"), delivered("a-sent", "2026-11-30T15:10:01.000Z"),
+    news("a-news-sent", "2026-11-30T15:12:00.000Z", "s-000000000001", { decision: "send" }), delivered("a-news-sent", "2026-11-30T15:12:01.000Z"),
+    news("a-news-cap", "2026-11-30T15:14:00.000Z", "s-000000000002", { decision: "suppressed", suppressed: "cap" }),
+    news("a-news-quiet", "2026-11-30T15:15:00.000Z", "s-000000000003", { decision: "suppressed", suppressed: "quiet" }),
+  ]);
   await h.wall.advance(0);
   await until("the first poll", () => h.source.calls.length === 1);
-  assert.deepEqual(h.watch.status().markets.us.today, { sent: 1, suppressed: { cooldown: 0, cap: 0, muted: 0, off: 0, window: 0 }, repeats: 0 });
+  assert.deepEqual(h.watch.status().markets.us.today, { sent: 1, suppressed: { cooldown: 0, cap: 0, muted: 0, off: 0, window: 0 }, repeats: 0 },
+    "the one price alert; the news alerts, sent or held, are no market's count");
   await h.watch.dispose();
 });
 
