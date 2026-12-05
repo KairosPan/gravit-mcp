@@ -89,7 +89,7 @@ import {
 import type { DeskConversationCtxLike } from "../src/desk-conversation.ts";
 import { deskJournalDir, type DeskSessionDeps } from "../src/desk-session.ts";
 import { EDGAR_SUBMISSIONS, EDGAR_TICKERS_URL, type EdgarFetch } from "../src/edgar.ts";
-import { bjDate, etDate } from "../src/et.ts";
+import { bjDate, etClock, etDate } from "../src/et.ts";
 import { isFilingRecord, type FilingRecord } from "../src/filings.ts";
 import { isFiringRecord, type FiringRecord } from "../src/firing.ts";
 import type { MarketSession } from "../src/market-clock.ts";
@@ -858,7 +858,7 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
 
     /* ---------- 11. THE READ-THROUGH ---------- */
     const record = createRecord(join(HOME, "face", "readthrough"));
-    type Line = { kind: string; id: string; sent?: boolean; caller?: { kind: string; pass?: string; sessionId?: string; ref?: string } };
+    type Line = { kind: string; id: string; t: string; sent?: boolean; caller?: { kind: string; pass?: string; sessionId?: string; ref?: string } };
     const lines = async (): Promise<Line[]> => (await record.all()) as Line[];
     assert.deepEqual(await lines(), [], "no direction before the case: the rule never fired");
     /* the rival and SPY trade first, then AVGO falls 6% past its 5% rule - the session's first judged print of it */
@@ -904,7 +904,13 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     assert.equal(againReply.replyTo, againAt, "its reply is under its alert");
     const last = againReply.text.split("\n").at(-1)!;
     assert.ok(last.startsWith("推演（") && last.includes("已给）：做多"), `it ends with the face's line for the direction given; saw ${JSON.stringify(againReply.text)}`);
-    assert.match(last, new RegExp(`^推演（\\d{2}:\\d{2} ET 已给）：做多 ${RIVAL}，此后 \\+1\\.0%$`), "the rival re-priced from its recorded print");
+    /* the direction is recorded at the read-through row's own clock, the wall clock here (as for the tape's stampDay
+     * above), and a rival is re-priced only to a print later than its direction: the rival's 10:20 ET print of
+     * 2026-12-01 is later only on a run before that instant, and on any later run the row names the rival with no figure */
+    const givenAt = etClock(new Date(direction.t)).slice(0, 5);
+    const repriced = Date.parse("2026-12-01T15:20:00Z") > Date.parse(direction.t);
+    if (repriced) assert.match(last, new RegExp(`^推演（${givenAt} ET 已给）：做多 ${RIVAL}，此后 \\+1\\.0%$`), "the rival re-priced from its recorded print");
+    else assert.equal(last, `推演（${givenAt} ET 已给）：做多 ${RIVAL}`, "the rival named with no figure: its print is not later than the direction's wall-clock time");
     heard([phone[expected.length], againReply], "the alert, then the reply with the face's line");
     await waitFor("the second annotated record", async () => (await annotated()).some((r) => r.pass === again.pass));
     assert.equal((await annotated()).find((r) => r.pass === again.pass)?.directions, undefined, "it carried no block");
