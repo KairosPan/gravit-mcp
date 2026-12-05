@@ -126,6 +126,61 @@ test("an envelope of another shape is refused; an item of another shape is dropp
   assert.deepEqual(states, { answer: FIXTURE, dropped: 0 });
 });
 
+test("a kept time is an ISO instant written in UTC; any other time drops its item, or leaves out a source's", () => {
+  const [cls, futu, em, nasdaq] = FIXTURE.items as [BusItem, BusItem, BusItem, BusItem, BusItem];
+  const got = readBusAnswer({
+    ...FIXTURE,
+    items: [
+      // V8's fallback parser reads parentheses as a comment: this parses, and is no instant
+      { ...cls, time: "Dec 4 2026 (a\nb)" },
+      { ...futu, seenAt: "2026-12-04T14:01:30" },
+      { ...em, time: "2026-11-22T09:05:00+08:00", seenAt: "2026-11-22T01:06Z" },
+      nasdaq,
+    ],
+    sources: FIXTURE.sources.map((s) => (s.id === "nasdaq" ? { ...s, lastOkAt: "2026-11-22T09:05:00+08:00", lastItemAt: "Dec 4 2026 (a\nb)" } : s)),
+  });
+  const { lastItemAt: _lastItemAt, ...nasdaqState } = FIXTURE.sources[2]!;
+  assert.deepEqual(got, {
+    answer: {
+      ...FIXTURE,
+      items: [{ ...em, time: "2026-11-22T01:05:00.000Z", seenAt: "2026-11-22T01:06:00.000Z" }, nasdaq],
+      sources: FIXTURE.sources.map((s) => (s.id === "nasdaq" ? { ...nasdaqState, lastOkAt: "2026-11-22T01:05:00.000Z" } : s)),
+    },
+    dropped: 2,
+  });
+});
+
+test("the link, the id, the outlet and a source's reason are bounded as text", () => {
+  const [cls, futu, em, nasdaq, sina] = FIXTURE.items as [BusItem, BusItem, BusItem, BusItem, BusItem];
+  const reason = `${"r".repeat(150)}\n${"r".repeat(149)}`;
+  const got = readBusAnswer({
+    ...FIXTURE,
+    items: [
+      { ...futu, url: "https://example.com/a b", outlet: "富途\r\n牛牛" },
+      // the URL parser itself strips a line break, so the link is refused before it is parsed
+      { ...em, url: "https://example.com/a\nb" },
+      { ...nasdaq, id: `nasdaq:${"1".repeat(593)}` },
+      { ...sina, id: `sina:${"1".repeat(596)}` },
+      { ...cls, id: "cls:22\n10001" },
+    ],
+    sources: FIXTURE.sources.map((s) => (s.id === "benzinga" ? { ...s, reason } : s.id === "finnhub" ? { ...s, reason: "\n\t" } : s)),
+  });
+  const { reason: _reason, ...finnhub } = FIXTURE.sources[1]!;
+  assert.deepEqual(got, {
+    answer: {
+      ...FIXTURE,
+      items: [
+        { ...futu, url: null, outlet: "富途 牛牛" },
+        { ...em, url: null },
+        // 600 characters is the most an id holds; 601 drops its item, as a line break in it does
+        { ...nasdaq, id: `nasdaq:${"1".repeat(593)}` },
+      ],
+      sources: FIXTURE.sources.map((s) => (s.id === "benzinga" ? { ...s, reason: `${"r".repeat(150)} ${"r".repeat(49)}` } : s.id === "finnhub" ? finnhub : s)),
+    },
+    dropped: 2,
+  });
+});
+
 test("newsBusRead asks after a seq for the symbols, and says why not", async () => {
   const ok = stub(() => market(FIXTURE));
   const read = newsBusRead({ fetch: ok.fetch, baseUrl: BASE });
@@ -206,6 +261,11 @@ test("newsNamesRead asks the symbols' names; with no base it reads FACE_MARKET_U
   assert.deepEqual(await newsNamesRead({ fetch: refusing.fetch, baseUrl: BASE })(["NVDA"]), { unreachable: "the Market answered 409" });
   const down = stub(() => refused());
   assert.deepEqual(await newsNamesRead({ fetch: down.fetch, baseUrl: BASE })(["NVDA"]), { unreachable: "the Market did not answer: ECONNREFUSED" });
+
+  // no US name to ask is no Market failure: nothing is asked
+  const none = stub(() => refused());
+  assert.deepEqual(await newsNamesRead({ fetch: none.fetch, baseUrl: BASE })([]), {});
+  assert.deepEqual(none.urls, []);
 });
 
 test("readNamesAnswer keeps each entry of the shape, keyed by a ticker", () => {

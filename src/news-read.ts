@@ -85,11 +85,13 @@ export function newsBusRead(deps: NewsReadDeps = {}): NewsBusRead {
 }
 
 /**
- * The names read.
+ * The names read. No symbol is no question: `{}`, and nothing asked (the Market refuses an empty list, and a book with
+ * no US name is no Market failure).
  * @param deps - the fetch, the Market's base URL and the read's deadline ({@link NEWS_NAMES_ABORT_MS}).
  */
 export function newsNamesRead(deps: NewsReadDeps = {}): NewsNamesRead {
   return async (symbols) => {
+    if (symbols.length === 0) return {};
     const query = new URLSearchParams({ symbols: symbols.join(",") });
     const url = `${deps.baseUrl ?? marketUrl()}/api/news/names?${query.toString()}`;
     const got = bodyOf(await askUpstream(deps.fetch ?? fetch, url, deps.abortMs ?? NEWS_NAMES_ABORT_MS));
