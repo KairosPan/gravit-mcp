@@ -1,0 +1,372 @@
+/** NASDAQ'S FEED AS A BUS READER (live/news-nasdaq.ts): the Market's per-symbol Nasdaq headlines read round-robin over the symbols the bus
+ * follows — one symbol every six seconds, each every three minutes; a request that threw asked once more, a 403, a 429, a redirect or a
+ * place rule pausing every read a quarter of an hour, any other refusal the source's unavailable in its own words — over a fake headline
+ * source that answers a table, under a fake clock; once over the recorded INTC feed (test/fixtures/news), and once on the real bus.
+ * Nothing leaves the process. */
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { refuse, type Refusal } from "../../src/core/errors.ts";
+import { createNewsBus, type BusItemIn, type NewsBus, type NewsReader } from "../../src/live/news-bus.ts";
+import { busItemOf, NASDAQ_EVERY_MS, NASDAQ_TICK_MS, nasdaqReader, NO_SYMBOL } from "../../src/live/news-nasdaq.ts";
+import { NEWS_URL, nasdaqNews, parseNasdaqRss, type Headline } from "../../src/live/news.ts";
+import { publicNo } from "../../src/live/public-markets.ts";
+import { unreachable, type HttpReply } from "../../src/live/types.ts";
+import { network } from "./live-public-markets-fixtures.ts";
+
+const NOW = Date.parse("2026-11-22T01:05:00Z");
+const SEC = 1_000;
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const iso = (ms: number) => new Date(ms).toISOString();
+
+const INTC = readFileSync(new URL("../fixtures/news/nasdaq-rss-INTC.xml", import.meta.url), "utf8");
+const rss = (text: string): HttpReply => ({ status: 200, body: undefined, text });
+const noPace = async () => undefined;
+
+/** headline `n` about `symbol`, timed at `at` */
+const headline = (symbol: string, n: number, at: number): Headline => ({
+  time: iso(at),
+  outlet: "Reuters",
+  title: `${symbol} headline ${n}`,
+  url: `https://www.nasdaq.com/articles/${symbol.toLowerCase()}-${n}`,
+});
+/** the feed's refusal of an answer with this status and no body */
+const said = (status: number): Refusal => publicNo("nasdaq-news", "Nasdaq's news feed", { status, body: undefined, text: "" });
+/** the feed's refusal of a request that threw */
+const threw = (): Refusal => unreachable("nasdaq-news", "Nasdaq's news feed", new Error("boom"));
+const notReadYet = { id: "nasdaq", state: "unavailable", reason: "not read yet" };
+
+type Answer = Headline[] | Refusal | Promise<Headline[] | Refusal>;
+/** a headline source that keeps every ask (its symbol, and when: ms after NOW) and answers each symbol from a table (called with how many
+ * asks of that symbol came before); a symbol not in the table has no headlines */
+function fakeFeed(table: Record<string, (n: number) => Answer> = {}) {
+  const asks: Array<[string, number]> = [];
+  const headlines = async (symbol: string): Promise<Headline[] | Refusal> => {
+    const n = asks.filter(([s]) => s === symbol).length;
+    asks.push([symbol, Date.now() - NOW]);
+    return table[symbol]?.(n) ?? [];
+  };
+  return { headlines, asks, of: (symbol: string) => asks.filter(([s]) => s === symbol).map(([, at]) => at) };
+}
+type Feed = ReturnType<typeof fakeFeed>;
+
+const started: NewsReader[] = [];
+const buses: NewsBus[] = [];
+/** a reader over `feed`, started with a sink that keeps every batch it is handed and a followed list the test sets (`follow.now`) */
+function run(feed: Feed, followed: readonly string[]) {
+  const reader = nasdaqReader({ headlines: feed.headlines });
+  started.push(reader);
+  const sunk: BusItemIn[][] = [];
+  const follow = { now: followed };
+  reader.start((items) => void sunk.push(items), () => follow.now);
+  return { reader, sunk, follow };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: NOW });
+});
+afterEach(() => {
+  for (const r of started.splice(0)) r.stop();
+  for (const b of buses.splice(0)) b.stop();
+  vi.useRealTimers();
+});
+
+describe("Nasdaq's feed as a bus reader", () => {
+  it("a headline as a bus item", async () => {
+    const first = parseNasdaqRss(INTC, "INTC")[0]!;
+    expect(busItemOf(first, "INTC")).toEqual({
+      id: "nasdaq:https://www.nasdaq.com/articles/ai-stocks-are-falling-bitcoin-holding-ground-heres-what-could-come-next",
+      source: "nasdaq",
+      outlet: "Nasdaq · The Motley Fool",
+      time: "2026-11-07T16:51:00.000Z",
+      title: "AI Stocks Are Falling; Bitcoin Is Holding Ground. Here's What Could Come Next.",
+      summary: "",
+      url: "https://www.nasdaq.com/articles/ai-stocks-are-falling-bitcoin-holding-ground-heres-what-could-come-next",
+      symbols: ["INTC"],
+      lang: "en",
+      importance: null,
+    });
+
+    // the Market's own headline source, over a network that answers the recorded feed, is the reader's `headlines`
+    const net = network([[NEWS_URL, rss(INTC)]]);
+    const reader = nasdaqReader({ headlines: nasdaqNews({ http: net.http, pace: noPace }).headlines });
+    started.push(reader);
+    const sunk: BusItemIn[][] = [];
+    reader.start((items) => void sunk.push(items), () => ["INTC"]);
+    await vi.advanceTimersByTimeAsync(NASDAQ_TICK_MS);
+    expect(net.sent.map((s) => s.url)).toEqual([`${NEWS_URL}INTC`]);
+    expect(sunk).toEqual([parseNasdaqRss(INTC, "INTC").map((h) => busItemOf(h, "INTC"))]);
+    expect(sunk[0]![0]).toEqual(busItemOf(first, "INTC"));
+    expect(reader.state()).toEqual({ id: "nasdaq", state: "ok", lastOkAt: iso(NOW + 6 * SEC) });
+  });
+
+  it("each followed symbol every three minutes, one every six seconds", async () => {
+    expect([NASDAQ_EVERY_MS, NASDAQ_TICK_MS]).toEqual([180_000, 6_000]);
+    const feed = fakeFeed();
+    run(feed, ["NVDA", "INTC"]);
+    await vi.advanceTimersByTimeAsync(186 * SEC - 1);
+    expect(feed.asks).toEqual([
+      ["NVDA", 6 * SEC],
+      ["INTC", 12 * SEC],
+    ]);
+    await vi.advanceTimersByTimeAsync(6 * SEC + 1);
+    expect(feed.asks).toEqual([
+      ["NVDA", 6 * SEC],
+      ["INTC", 12 * SEC],
+      ["NVDA", 186 * SEC],
+      ["INTC", 192 * SEC],
+    ]);
+  });
+
+  it("one read out at a time; of those due, the one read longest ago first", async () => {
+    let release: (() => void) | undefined;
+    const feed = fakeFeed({ AMD: (n) => (n === 0 ? new Promise<Headline[]>((go) => (release = () => go([]))) : []) });
+    const r = run(feed, ["NVDA", "INTC", "AMD"]);
+    await vi.advanceTimersByTimeAsync(5 * MIN);
+    // AMD's read, out since 18 s, holds every other
+    expect(feed.asks).toEqual([
+      ["NVDA", 6 * SEC],
+      ["INTC", 12 * SEC],
+      ["AMD", 18 * SEC],
+    ]);
+    r.follow.now = ["INTC", "NVDA", "AMD"];
+    release!();
+    await vi.advanceTimersByTimeAsync(NASDAQ_TICK_MS);
+    // all three are due: INTC leads the list, but NVDA was read longest ago
+    expect(feed.asks.slice(3)).toEqual([["NVDA", 306 * SEC]]);
+    await vi.advanceTimersByTimeAsync(2 * NASDAQ_TICK_MS);
+    expect(feed.asks.slice(3)).toEqual([
+      ["NVDA", 306 * SEC],
+      ["INTC", 312 * SEC],
+      ["AMD", 318 * SEC],
+    ]);
+  });
+
+  it("a symbol no longer followed is read no more", async () => {
+    const feed = fakeFeed();
+    const r = run(feed, ["NVDA", "INTC"]);
+    await vi.advanceTimersByTimeAsync(6 * SEC);
+    expect(feed.of("NVDA")).toEqual([6 * SEC]);
+    r.follow.now = ["INTC"];
+    await vi.advanceTimersByTimeAsync(10 * MIN);
+    expect(feed.of("NVDA")).toEqual([6 * SEC]);
+    expect(feed.of("INTC")).toEqual([12 * SEC, 192 * SEC, 372 * SEC, 552 * SEC]);
+
+    // it is forgotten: followed again within three minutes of its last read, it is read at the next turn, as one never read
+    r.follow.now = ["INTC", "NVDA"];
+    await vi.advanceTimersByTimeAsync(NASDAQ_TICK_MS);
+    r.follow.now = ["INTC"];
+    await vi.advanceTimersByTimeAsync(NASDAQ_TICK_MS);
+    r.follow.now = ["INTC", "NVDA"];
+    await vi.advanceTimersByTimeAsync(NASDAQ_TICK_MS);
+    expect(feed.of("NVDA")).toEqual([6 * SEC, 612 * SEC, 624 * SEC]);
+  });
+
+  it("nothing followed: ok, no US share followed, nothing asked", async () => {
+    expect(NO_SYMBOL).toBe("no US share followed");
+    const feed = fakeFeed();
+    const r = run(feed, []);
+    await vi.advanceTimersByTimeAsync(5 * MIN);
+    expect(r.reader.state()).toEqual({ id: "nasdaq", state: "ok", reason: "no US share followed" });
+    expect(feed.asks).toEqual([]);
+
+    // a symbol followed: not read yet until its read ends, then the read's outcome, which stays when nothing is followed again
+    r.follow.now = ["NVDA"];
+    expect(r.reader.state()).toEqual(notReadYet);
+    await vi.advanceTimersByTimeAsync(NASDAQ_TICK_MS);
+    const ok = { id: "nasdaq", state: "ok", lastOkAt: iso(NOW + 306 * SEC) };
+    expect(r.reader.state()).toEqual(ok);
+    r.follow.now = [];
+    expect(r.reader.state()).toEqual(ok);
+  });
+
+  it("a request that threw is asked once more, never a loop", async () => {
+    const feed = fakeFeed({
+      INTC: () => threw(),
+      // asked once more and answered: its headlines go on
+      NVDA: (n) => (n === 0 ? threw() : [headline("NVDA", n, NOW)]),
+    });
+    const r = run(feed, ["INTC", "NVDA"]);
+    await vi.advanceTimersByTimeAsync(6 * SEC);
+    expect(feed.of("INTC")).toEqual([6 * SEC, 6 * SEC]);
+    expect(r.reader.state()).toEqual({ id: "nasdaq", state: "unavailable", reason: "Nasdaq's news feed could not be reached" });
+    await vi.advanceTimersByTimeAsync(6 * SEC);
+    expect(feed.of("NVDA")).toEqual([12 * SEC, 12 * SEC]);
+    expect(r.sunk).toEqual([[busItemOf(headline("NVDA", 1, NOW), "NVDA")]]);
+    expect(r.reader.state()).toEqual({ id: "nasdaq", state: "ok", lastOkAt: iso(NOW + 12 * SEC) });
+
+    await vi.advanceTimersByTimeAsync(174 * SEC - 1);
+    expect(feed.of("INTC")).toEqual([6 * SEC, 6 * SEC]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(feed.of("INTC")).toEqual([6 * SEC, 6 * SEC, 186 * SEC, 186 * SEC]);
+    // a failure keeps the last read that ended ok
+    expect(r.reader.state()).toEqual({ id: "nasdaq", state: "unavailable", reason: "Nasdaq's news feed could not be reached", lastOkAt: iso(NOW + 12 * SEC) });
+    await vi.advanceTimersByTimeAsync(6 * SEC);
+    expect(feed.of("NVDA")).toEqual([12 * SEC, 12 * SEC, 192 * SEC]);
+  });
+
+  it("a 429 pauses every read fifteen minutes", async () => {
+    const feed = fakeFeed({ NVDA: (n) => (n === 0 ? said(429) : []) });
+    const r = run(feed, ["NVDA", "INTC"]);
+    await vi.advanceTimersByTimeAsync(6 * SEC);
+    const paused = { id: "nasdaq", state: "unavailable", reason: "paused for 15 minutes after HTTP 429" };
+    expect(r.reader.state()).toEqual(paused);
+    await vi.advanceTimersByTimeAsync(15 * MIN - 1);
+    expect(feed.asks).toEqual([["NVDA", 6 * SEC]]);
+    expect(r.reader.state()).toEqual(paused);
+    // then reads resume, the one never read first
+    await vi.advanceTimersByTimeAsync(1);
+    expect(feed.asks).toEqual([
+      ["NVDA", 6 * SEC],
+      ["INTC", 906 * SEC],
+    ]);
+    await vi.advanceTimersByTimeAsync(NASDAQ_TICK_MS);
+    expect(feed.asks.at(-1)).toEqual(["NVDA", 912 * SEC]);
+    expect(r.reader.state()).toEqual({ id: "nasdaq", state: "ok", lastOkAt: iso(NOW + 912 * SEC) });
+  });
+
+  it("a pause outlives a stop and a start", async () => {
+    const feed = fakeFeed({ NVDA: (n) => (n === 0 ? said(429) : []) });
+    const r = run(feed, ["NVDA", "INTC"]);
+    await vi.advanceTimersByTimeAsync(6 * SEC);
+    r.reader.stop();
+    await vi.advanceTimersByTimeAsync(114 * SEC);
+    r.reader.start((items) => void r.sunk.push(items), () => r.follow.now);
+    expect(r.reader.state()).toEqual(notReadYet);
+    // the first turn after the start finds every read still paused, and says so
+    await vi.advanceTimersByTimeAsync(NASDAQ_TICK_MS);
+    expect(r.reader.state()).toEqual({ id: "nasdaq", state: "unavailable", reason: "paused for 15 minutes after HTTP 429" });
+    await vi.advanceTimersByTimeAsync(780 * SEC - 1);
+    expect(feed.asks).toEqual([["NVDA", 6 * SEC]]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(feed.asks).toEqual([
+      ["NVDA", 6 * SEC],
+      ["NVDA", 906 * SEC],
+    ]);
+  });
+
+  it("a 403, a redirect or a place rule pauses every read too, in the words it gives", async () => {
+    const cases: Array<[Refusal, string]> = [
+      [said(403), "paused for 15 minutes after HTTP 403"],
+      [said(302), "paused for 15 minutes after HTTP 302"],
+      [said(451), "paused for 15 minutes after HTTP 451"],
+      [refuse("E_VENUE_GEOBLOCKED", { venue: "nasdaq-news" }), "paused for 15 minutes"],
+    ];
+    const runs = cases.map(([no]) => {
+      const feed = fakeFeed({ NVDA: (n) => (n === 0 ? no : []) });
+      return { feed, r: run(feed, ["NVDA", "INTC"]) };
+    });
+    await vi.advanceTimersByTimeAsync(15 * MIN + 6 * SEC - 1);
+    cases.forEach(([, words], k) => {
+      expect(runs[k]!.r.reader.state(), words).toEqual({ id: "nasdaq", state: "unavailable", reason: words });
+      expect(runs[k]!.feed.asks, words).toEqual([["NVDA", 6 * SEC]]);
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    for (const { feed } of runs) expect(feed.asks.at(-1)).toEqual(["INTC", 906 * SEC]);
+  });
+
+  it("another refusal is unavailable in its own words", async () => {
+    const feed = fakeFeed({ NVDA: (n) => (n === 0 ? said(500) : []) });
+    const r = run(feed, ["NVDA"]);
+    await vi.advanceTimersByTimeAsync(6 * SEC);
+    expect(r.reader.state()).toEqual({ id: "nasdaq", state: "unavailable", reason: "Nasdaq's news feed did not answer" });
+    // an answer with a status is not asked again at once
+    expect(feed.of("NVDA")).toEqual([6 * SEC]);
+    // the next turn reads again
+    await vi.advanceTimersByTimeAsync(NASDAQ_EVERY_MS);
+    expect(feed.of("NVDA")).toEqual([6 * SEC, 186 * SEC]);
+    expect(r.reader.state()).toEqual({ id: "nasdaq", state: "ok", lastOkAt: iso(NOW + 186 * SEC) });
+  });
+
+  it("the state is ok only once the sink has taken the items", async () => {
+    const feed = fakeFeed({ NVDA: (n) => [headline("NVDA", n, NOW)] });
+    const reader = nasdaqReader({ headlines: feed.headlines });
+    started.push(reader);
+    const during: string[] = [];
+    let full = true;
+    reader.start(() => {
+      during.push(reader.state().state);
+      if (full) throw new Error("full");
+    }, () => ["NVDA"]);
+    await vi.advanceTimersByTimeAsync(6 * SEC);
+    // the sink threw: the items were not taken, and the state does not say they were
+    expect(reader.state()).toEqual(notReadYet);
+    full = false;
+    await vi.advanceTimersByTimeAsync(NASDAQ_EVERY_MS);
+    expect(feed.of("NVDA")).toEqual([6 * SEC, 186 * SEC]);
+    expect(during).toEqual(["unavailable", "unavailable"]);
+    expect(reader.state()).toEqual({ id: "nasdaq", state: "ok", lastOkAt: iso(NOW + 186 * SEC) });
+  });
+
+  it("stop ends the asking; a read that ends after a stop changes nothing; lastOkAt outlives a stop and a start", async () => {
+    let release: ((h: Headline[]) => void) | undefined;
+    const feed = fakeFeed({ NVDA: (n) => (n === 1 ? new Promise<Headline[]>((go) => (release = go)) : [headline("NVDA", n, NOW)]) });
+    const reader = nasdaqReader({ headlines: feed.headlines });
+    started.push(reader);
+    expect(reader.state()).toEqual(notReadYet);
+    const sunk: BusItemIn[][] = [];
+    const sink = (items: BusItemIn[]) => void sunk.push(items);
+    reader.start(sink, () => ["NVDA"]);
+    expect(reader.state()).toEqual(notReadYet);
+    await vi.advanceTimersByTimeAsync(6 * SEC);
+    const ok = { id: "nasdaq", state: "ok", lastOkAt: iso(NOW + 6 * SEC) };
+    expect(reader.state()).toEqual(ok);
+    expect(sunk).toHaveLength(1);
+
+    // its second read is out when the reader stops: what it answers then is not handed on
+    await vi.advanceTimersByTimeAsync(NASDAQ_EVERY_MS);
+    expect(feed.of("NVDA")).toEqual([6 * SEC, 186 * SEC]);
+    reader.stop();
+    release!([headline("NVDA", 9, NOW)]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sunk).toHaveLength(1);
+    expect(reader.state()).toEqual(ok);
+    await vi.advanceTimersByTimeAsync(10 * MIN);
+    expect(feed.asks).toHaveLength(2);
+
+    // started again: not read yet, with the last read that ended ok; every followed symbol is read afresh
+    reader.start(sink, () => ["NVDA"]);
+    expect(reader.state()).toEqual({ ...notReadYet, lastOkAt: iso(NOW + 6 * SEC) });
+    await vi.advanceTimersByTimeAsync(NASDAQ_TICK_MS);
+    expect(feed.of("NVDA")).toEqual([6 * SEC, 186 * SEC, 792 * SEC]);
+    expect(sunk).toHaveLength(2);
+    expect(reader.state()).toEqual({ id: "nasdaq", state: "ok", lastOkAt: iso(NOW + 792 * SEC) });
+  });
+
+  it("on the bus: a newly followed symbol's day-old headlines are a backlog, never lateness", async () => {
+    // NVDA's headlines are older than INTC's: had both been marked under one set of symbols, INTC's would all be late samples
+    const feed = fakeFeed({
+      NVDA: () => [0, 1, 2].map((i) => headline("NVDA", i, NOW - 23 * HOUR - 50 * MIN + i * MIN)),
+      INTC: () => Array.from({ length: 10 }, (_, i) => headline("INTC", i, NOW - 20 * HOUR - i * MIN)),
+    });
+    const lines: string[] = [];
+    const bus = createNewsBus({ readers: [nasdaqReader({ headlines: feed.headlines })], log: (line) => lines.push(line) });
+    buses.push(bus);
+    const nasdaq = () => bus.read(0, []).sources.find((s) => s.id === "nasdaq")!;
+    bus.read(0, ["NVDA"]);
+    await vi.advanceTimersByTimeAsync(NASDAQ_TICK_MS);
+    expect(nasdaq().state).toBe("ok");
+
+    bus.read(0, ["INTC"]);
+    await vi.advanceTimersByTimeAsync(NASDAQ_TICK_MS);
+    expect(feed.asks).toEqual([
+      ["NVDA", 6 * SEC],
+      ["INTC", 12 * SEC],
+    ]);
+    expect(nasdaq()).toEqual({ id: "nasdaq", state: "ok", lastOkAt: iso(NOW + 12 * SEC), lastItemAt: iso(NOW - 20 * HOUR) });
+    // each item carries the one symbol it was asked for
+    expect(bus.read(0, []).items.map((it) => [it.id, it.symbols])).toEqual([
+      ...[0, 1, 2].map((i) => [`nasdaq:https://www.nasdaq.com/articles/nvda-${i}`, ["NVDA"]]),
+      ...Array.from({ length: 10 }, (_, i) => [`nasdaq:https://www.nasdaq.com/articles/intc-${i}`, ["INTC"]]),
+    ]);
+
+    // followed on, each read again every three minutes: never delayed
+    for (let k = 0; k < 10; k++) {
+      bus.read(0, ["NVDA", "INTC"]);
+      await vi.advanceTimersByTimeAsync(MIN);
+      expect(nasdaq().state, `minute ${k + 1}`).toBe("ok");
+    }
+    expect(feed.of("INTC")).toEqual([12 * SEC, 192 * SEC, 372 * SEC, 552 * SEC]);
+    expect(lines).toEqual(["news nasdaq: unavailable -> ok"]);
+  });
+});
