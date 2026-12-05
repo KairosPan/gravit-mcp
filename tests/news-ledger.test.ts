@@ -1,0 +1,286 @@
+// face/tests/news-ledger.test.ts
+/** The news ledger (src/news-ledger.ts, spec §5.5, §5.12): `news.jsonl`'s four kinds and nothing else, a torn line
+ * skipped; a story read back as its record, every item that names it as a source (a dup through its first item), oldest
+ * first, and its updates; only a window's stories, oldest first; a push without a judgment `judged: false`; the memory
+ * the step keeps - the ids of 48 h, each title key's first item of 24 h, the stories of 72 h, each story's last sent line
+ * - the same from the records in memory and from the file after a restart, under a wall clock set years back;
+ * `news.cursor` round-tripped at 0600, none `undefined`, a torn one said so; an unreadable `news.jsonl` rejecting. Offline;
+ * the homes sit under tests/tmp/news-ledger-<pid>/ and are removed afterwards. */
+import test, { after, mock } from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { appendChain, deskDir, readRecords } from "../src/desk.ts";
+import {
+  NEWS_CURSOR_FILE, NEWS_DUP_WINDOW_MS, NEWS_FILE, NEWS_ID_WINDOW_MS, NEWS_STORY_WINDOW_MS,
+  catchUpId, isNewsRecord, newsBatchId, newsMemoryOf, readCursor, readStories, storiesOf, storyId, writeCursor,
+  type NewsBatchRecord, type NewsCatchUpRecord, type NewsItemRecord, type NewsRecord, type NewsStory, type NewsStoryRecord,
+} from "../src/news-ledger.ts";
+import { titleKey } from "../src/news-match.ts";
+import type { NewsSourceId } from "../src/news-wire.ts";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const TEST_DIR = join(HERE, "tmp", `news-ledger-${process.pid}`);
+after(() => rm(TEST_DIR, { recursive: true, force: true }));
+
+let made = 0;
+/** A fresh harness home with nothing in it; its path. */
+async function freshHome(): Promise<string> {
+  made += 1;
+  const home = join(TEST_DIR, `home-${made}`);
+  await mkdir(home, { recursive: true });
+  return home;
+}
+
+/** `records` appended to `news.jsonl` one by one, through the chain the step will write with. */
+async function write(home: string, records: readonly NewsRecord[]): Promise<void> {
+  const chain = appendChain(home, NEWS_FILE);
+  for (const record of records) chain.append(record);
+  await chain.settled();
+}
+
+/** The time the reads are made at: 2026-12-04 16:00 UTC. */
+const NOW = Date.parse("2026-12-04T16:00:00.000Z");
+/** A time on 2026-12-04, `hh:mm` or `hh:mm:ss` UTC, as the wire writes one. */
+const at = (time: string): string => new Date(`2026-12-04T${time.length === 5 ? `${time}:00` : time}.000Z`).toISOString();
+/** The time `ms` before {@link NOW}. */
+const ago = (ms: number): string => new Date(NOW - ms).toISOString();
+const MINUTE = 60_000;
+const HOUR = 3_600_000;
+
+/** An item record: its source from its id, its time and first sight its `t` unless given, its title key its title's. */
+function item(over: Partial<NewsItemRecord> & Pick<NewsItemRecord, "id" | "t" | "decision">): NewsItemRecord {
+  const title = over.title ?? "英伟达遭美国司法部调查";
+  return {
+    kind: "item",
+    source: over.id.split(":")[0] as NewsSourceId,
+    outlet: "财联社",
+    time: over.t,
+    seenAt: over.t,
+    title,
+    url: null,
+    titleKey: titleKey(title),
+    matches: [{ key: "NVDA", how: "name", via: "英伟达" }],
+    ...over,
+  };
+}
+
+/** A story record about NVDA, judged. */
+function story(over: Partial<NewsStoryRecord> & Pick<NewsStoryRecord, "id" | "t" | "firstItem">): NewsStoryRecord {
+  return { kind: "story", about: "NVDA", label: "NVDA", category: "监管与诉讼", certainty: "媒体报道", line: "L", ...over };
+}
+
+test("the names, the windows and the ids are the spec's", () => {
+  assert.equal(NEWS_FILE, "news.jsonl");
+  assert.equal(NEWS_CURSOR_FILE, "news.cursor");
+  assert.equal(NEWS_ID_WINDOW_MS, 172_800_000);
+  assert.equal(NEWS_DUP_WINDOW_MS, 86_400_000);
+  assert.equal(NEWS_STORY_WINDOW_MS, 259_200_000);
+  assert.match(storyId(), /^s-[0-9a-f]{12}$/);
+  assert.match(catchUpId(), /^c-[0-9a-f]{12}$/);
+  assert.match(newsBatchId(), /^n-[0-9a-f]{12}$/);
+  assert.notEqual(storyId(), storyId());
+});
+
+test("the four kinds and nothing else; a torn line is skipped", async () => {
+  const home = await freshHome();
+  const itemRecord = item({ id: "cls:1", t: at("14:02"), decision: "push", story: "s-a", url: "https://www.cls.cn/detail/1" });
+  const storyRecord = story({ id: "s-a", t: at("14:02"), firstItem: "cls:1" });
+  const catchUp: NewsCatchUpRecord = { t: at("15:00"), kind: "catch-up", id: "c-0123456789ab", alerts: ["a-1"], stories: ["s-a"], delivery: { sent: ["telegram:9"] } };
+  const batch: NewsBatchRecord = { t: at("15:01"), kind: "news-batch", id: "n-0123456789ab", alerts: ["a-2", "a-3"], dropped: "muted" };
+  const lines = [
+    JSON.stringify(itemRecord),
+    JSON.stringify(storyRecord),
+    JSON.stringify(catchUp),
+    JSON.stringify(batch),
+    JSON.stringify(itemRecord).slice(0, 40),
+    '{"kind":"alert"}',
+  ];
+  await mkdir(deskDir(home), { recursive: true });
+  await writeFile(join(deskDir(home), NEWS_FILE), `${lines.join("\n")}\n`);
+  const read = await readRecords(home, NEWS_FILE, isNewsRecord);
+  assert.deepEqual(read, { records: [itemRecord, storyRecord, catchUp, batch], skipped: 2 });
+
+  /* what the readers rely on is checked: a word outside its list, a field of the wrong kind, a time that is none */
+  for (const bad of [
+    { ...itemRecord, decision: "sent" },
+    { ...itemRecord, source: "reuters" },
+    { ...itemRecord, url: 7 },
+    { ...itemRecord, time: "soon" },
+    { ...itemRecord, t: "later" },
+    { ...itemRecord, matches: [{ key: "NVDA", how: "guess", via: "x" }] },
+    { ...itemRecord, fact: 3 },
+    { ...storyRecord, category: "其他" },
+    { ...storyRecord, certainty: "确认" },
+    { ...storyRecord, judged: true },
+    { ...catchUp, stories: "s-a" },
+    { ...batch, dropped: "paused" },
+    { ...batch, kind: "batch" },
+  ]) {
+    assert.equal(isNewsRecord(bad), false, JSON.stringify(bad));
+  }
+});
+
+test("a story is its record, its sources oldest first and its updates", async () => {
+  const home = await freshHome();
+  /* in the ledger's order, which is not the items' own: 东方财富's copy was published before 财联社's */
+  await write(home, [
+    story({ id: "s-a", t: at("14:02"), firstItem: "cls:1" }),
+    item({ id: "cls:1", t: at("14:02"), time: at("14:01"), decision: "push", story: "s-a", url: "https://www.cls.cn/detail/1" }),
+    item({ id: "em:2", t: at("14:03"), time: at("14:00:30"), decision: "dup", of: "cls:1", outlet: "东方财富", title: "【英伟达遭美国司法部调查】" }),
+    item({ id: "futu:3", t: at("14:04"), time: at("14:03"), decision: "same", story: "s-a", outlet: "富途", title: "英伟达被司法部调查" }),
+    item({ id: "ths:5", t: at("14:10"), decision: "seeded", outlet: "同花顺", title: "苹果发布新品" }),
+    item({ id: "sina:6", t: at("14:11"), decision: "dup", of: "ths:5", outlet: "新浪", title: "苹果 发布新品" }),
+    item({ id: "futu:4", t: at("15:31"), time: at("15:30"), decision: "update", story: "s-a", fact: "F", outlet: "富途", title: "英伟达回应司法部调查" }),
+  ]);
+  const expected: NewsStory = {
+    id: "s-a",
+    t: at("14:02"),
+    about: "NVDA",
+    label: "NVDA",
+    category: "监管与诉讼",
+    certainty: "媒体报道",
+    line: "L",
+    firstItem: "cls:1",
+    sources: [
+      { outlet: "东方财富", time: at("14:00:30"), title: "【英伟达遭美国司法部调查】", url: null },
+      { outlet: "财联社", time: at("14:01"), title: "英伟达遭美国司法部调查", url: "https://www.cls.cn/detail/1" },
+      { outlet: "富途", time: at("14:03"), title: "英伟达被司法部调查", url: null },
+      { outlet: "富途", time: at("15:30"), title: "英伟达回应司法部调查", url: null },
+    ],
+    updates: [{ t: at("15:31"), fact: "F" }],
+  };
+  assert.deepEqual(await readStories(home, NEWS_STORY_WINDOW_MS, NOW), [expected]);
+});
+
+test("only the window's stories, oldest first", async () => {
+  const home = await freshHome();
+  const records = [
+    story({ id: "s-hour", t: ago(HOUR), firstItem: "cls:1" }),
+    story({ id: "s-73h", t: ago(73 * HOUR), firstItem: "cls:2" }),
+    story({ id: "s-72h", t: ago(72 * HOUR), firstItem: "cls:3" }),
+    story({ id: "s-71h", t: ago(71 * HOUR), firstItem: "cls:4" }),
+    /* stamped after the read: a clock set back since, still inside the window */
+    story({ id: "s-ahead", t: ago(-5 * MINUTE), firstItem: "cls:5" }),
+  ];
+  await write(home, records);
+  const ids = (stories: readonly NewsStory[]): string[] => stories.map((s) => s.id);
+  assert.deepEqual(ids(await readStories(home, NEWS_STORY_WINDOW_MS, NOW)), ["s-72h", "s-71h", "s-hour", "s-ahead"]);
+  assert.deepEqual(ids(storiesOf(records, 24 * HOUR, NOW)), ["s-hour", "s-ahead"]);
+  /* an hour on, 72 h is the boundary s-71h now sits on, and s-72h is past it */
+  assert.deepEqual(ids(storiesOf(records, NEWS_STORY_WINDOW_MS, NOW + HOUR)), ["s-71h", "s-hour", "s-ahead"]);
+  assert.deepEqual(storiesOf([], NEWS_STORY_WINDOW_MS, NOW), []);
+});
+
+test("a push without a judgment is judged: false", async () => {
+  const home = await freshHome();
+  await write(home, [
+    story({ id: "s-hard", t: at("14:02"), firstItem: "cls:1", category: "其他重大", certainty: "媒体报道", line: "英伟达遭美国司法部调查", judged: false }),
+    item({ id: "cls:1", t: at("14:02"), decision: "push", story: "s-hard", reason: "no judgment: 司法部" }),
+    story({ id: "s-judged", t: at("14:30"), firstItem: "futu:2" }),
+    item({ id: "futu:2", t: at("14:30"), decision: "push", story: "s-judged", title: "英伟达发布财报" }),
+  ]);
+  const [hard, judged] = await readStories(home, NEWS_STORY_WINDOW_MS, NOW);
+  assert.equal(hard.id, "s-hard");
+  assert.equal(hard.judged, false);
+  assert.equal(hard.category, "其他重大");
+  assert.equal(judged.id, "s-judged");
+  assert.equal("judged" in judged, false, "a judged story leaves the field out");
+});
+
+test("the memory: ids of 48 h, each title key's first item of 24 h, each story's last sent line", async () => {
+  const records: NewsRecord[] = [
+    story({ id: "s-old", t: ago(73 * HOUR), firstItem: "cls:old", line: "Lold" }),
+    item({ id: "cls:old", t: ago(73 * HOUR), decision: "push", story: "s-old", title: "旧闻" }),
+    item({ id: "cls:49h", t: ago(49 * HOUR), decision: "seeded", title: "四十九小时前" }),
+    item({ id: "cls:47h", t: ago(47 * HOUR), decision: "seeded", title: "四十七小时前" }),
+    story({ id: "s-b", t: ago(30 * HOUR), firstItem: "em:b", line: "Lb" }),
+    item({ id: "em:b", t: ago(30 * HOUR), decision: "push", story: "s-b", title: "三十小时前的新闻" }),
+    /* a key first seen 25 h ago and copied 20 h ago is still seen within the 24 h: its first item is the copy's */
+    item({ id: "ths:6", t: ago(25 * HOUR), decision: "skip", title: "二十五小时前" }),
+    item({ id: "sina:7", t: ago(20 * HOUR), decision: "dup", of: "ths:6", title: "【二十五小时前】" }),
+    story({ id: "s-a", t: ago(3 * HOUR), firstItem: "cls:1" }),
+    item({ id: "cls:1", t: ago(3 * HOUR), decision: "push", story: "s-a" }),
+    item({ id: "em:2", t: ago(2 * HOUR), decision: "dup", of: "cls:1", title: "英伟达 遭美国司法部调查" }),
+    item({ id: "futu:4", t: ago(HOUR), decision: "update", story: "s-a", fact: "F", title: "英伟达回应调查" }),
+    /* a fourth update of the day is held: recorded, never sent */
+    item({ id: "futu:5", t: ago(30 * MINUTE), decision: "held", story: "s-a", fact: "G", reason: "past 3 updates today", title: "英伟达再回应" }),
+  ];
+  const expectIds = ["cls:47h", "em:b", "ths:6", "sina:7", "cls:1", "em:2", "futu:4", "futu:5"];
+  const expectKeys = new Map([
+    [titleKey("二十五小时前"), { item: "ths:6", t: NOW - 20 * HOUR }],
+    [titleKey("英伟达遭美国司法部调查"), { item: "cls:1", story: "s-a", t: NOW - 2 * HOUR }],
+    [titleKey("英伟达回应调查"), { item: "futu:4", story: "s-a", t: NOW - HOUR }],
+    [titleKey("英伟达再回应"), { item: "futu:5", story: "s-a", t: NOW - 30 * MINUTE }],
+  ]);
+  const expectSent = new Map([
+    ["s-b", { t: ago(30 * HOUR), line: "Lb" }],
+    ["s-a", { t: ago(HOUR), line: "F" }],
+  ]);
+  const check = (memory: ReturnType<typeof newsMemoryOf>, label: string): void => {
+    assert.deepEqual(memory.ids, new Set(expectIds), `${label}: the ids`);
+    assert.deepEqual(memory.titleKeys, expectKeys, `${label}: the title keys`);
+    assert.deepEqual([...memory.stories.keys()], ["s-b", "s-a"], `${label}: the stories`);
+    assert.deepEqual(memory.stories.get("s-a")?.updates, [{ t: ago(HOUR), fact: "F" }, { t: ago(30 * MINUTE), fact: "G" }], `${label}: the held update is listed`);
+    assert.deepEqual(memory.lastSent, expectSent, `${label}: the last sent lines`);
+  };
+
+  /* a wall clock set years back: nothing here reads it, so nothing changes */
+  mock.timers.enable({ apis: ["Date"], now: Date.parse("2001-01-01T00:00:00.000Z") });
+  try {
+    check(newsMemoryOf(records, NOW), "during a run");
+  } finally {
+    mock.timers.reset();
+  }
+
+  /* after a restart: a fresh index from the file alone */
+  const home = await freshHome();
+  await write(home, records);
+  const { records: read, skipped } = await readRecords(home, NEWS_FILE, isNewsRecord);
+  assert.equal(skipped, 0);
+  mock.timers.enable({ apis: ["Date"], now: Date.parse("2001-01-01T00:00:00.000Z") });
+  try {
+    check(newsMemoryOf(read, NOW), "after a restart");
+    /* 50 h later the same file holds no id and no title key to skip by, and one story */
+    const later = newsMemoryOf(read, NOW + 50 * HOUR);
+    assert.deepEqual(later.ids, new Set(), "the ids have aged out");
+    assert.deepEqual(later.titleKeys, new Map(), "the title keys have aged out");
+    assert.deepEqual([...later.stories.keys()], ["s-a"], "s-a stays 72 h from its opening");
+    assert.deepEqual(later.lastSent, new Map([["s-a", { t: ago(HOUR), line: "F" }]]));
+  } finally {
+    mock.timers.reset();
+  }
+  assert.deepEqual(newsMemoryOf([], NOW), { ids: new Set(), titleKeys: new Map(), stories: new Map(), lastSent: new Map() });
+});
+
+test("the cursor round-trips at 0600; none is undefined; a torn one says so", async () => {
+  const home = await freshHome();
+  assert.equal(await readCursor(home), undefined, "no desk directory, no cursor");
+
+  await writeCursor(home, { epoch: "e-20261204", next: 42 });
+  const path = join(deskDir(home), NEWS_CURSOR_FILE);
+  assert.deepEqual(await readCursor(home), { epoch: "e-20261204", next: 42 });
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  assert.equal(await readFile(path, "utf8"), '{"epoch":"e-20261204","next":42}\n', "one JSON line");
+
+  await writeCursor(home, { epoch: "e-20261205", next: 0 });
+  assert.deepEqual(await readCursor(home), { epoch: "e-20261205", next: 0 });
+
+  for (const text of ["{", "", "[]", "null", '"e"', '{"epoch":"","next":1}', '{"epoch":"e","next":-1}', '{"epoch":"e","next":1.5}', '{"epoch":"e"}', '{"epoch":"e","next":1}\n{"epoch":"e","next":2}\n']) {
+    await writeFile(path, text);
+    assert.deepEqual(await readCursor(home), { torn: "not a cursor" }, JSON.stringify(text));
+  }
+
+  /* any other read failure rejects: a cursor that is a directory */
+  const other = await freshHome();
+  await mkdir(join(deskDir(other), NEWS_CURSOR_FILE), { recursive: true });
+  await assert.rejects(readCursor(other), { code: "EISDIR" });
+});
+
+test("a news.jsonl that cannot be read rejects", async () => {
+  const home = await freshHome();
+  assert.deepEqual(await readStories(home, NEWS_STORY_WINDOW_MS, NOW), [], "no file is no story");
+  await mkdir(join(deskDir(home), NEWS_FILE), { recursive: true });
+  await assert.rejects(readStories(home, NEWS_STORY_WINDOW_MS, NOW), { code: "EISDIR" });
+});
