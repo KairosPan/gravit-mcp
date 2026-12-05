@@ -35,8 +35,7 @@ export const NEWS_PER_HOUR = 6;
 export const NEWS_MARKET_PER_HOUR = 3;
 /** The most updates one story sends an ET date. */
 export const NEWS_UPDATES_PER_DAY = 3;
-/** How long after a try the Account answered `quiet hours`, or a try while the window could not be read, the catch-up
- * waits before it is tried again: 15 minutes. */
+/** How long after a try, whatever its answer, the catch-up waits before it is tried again: 15 minutes. */
 export const CATCH_UP_RETRY_MS = 900_000;
 /** How old a held news alert may be and still wait for the catch-up: 16 h. */
 export const CATCH_UP_MAX_AGE_MS = 57_600_000;
@@ -209,19 +208,16 @@ export function heldForCatchUp(alerts: readonly unknown[], news: readonly NewsRe
 }
 
 /**
- * Whether the catch-up is due. Nothing held never is. With the window read: not while it holds an alert now; after it,
- * due unless the last try was answered `quiet hours` under {@link CATCH_UP_RETRY_MS} ago. With the window not read: due
- * when never tried, or tried {@link CATCH_UP_RETRY_MS} ago or more.
- * @param input - how many stories are held, the window as read, the time, and the last try: when, and whether the
- * Account answered it `quiet hours`.
+ * Whether the catch-up is due (spec §5.9: "tried every 15 minutes until it is delivered or 16 h old"). Nothing held
+ * never is; a window read and holding an alert now is not; else it is due when never tried, or when the last try began
+ * {@link CATCH_UP_RETRY_MS} ago or more - whatever that try was answered, so a failure that persists costs one try a
+ * quarter hour, never one a check.
+ * @param input - how many stories are held, the window as read (one not read holds nothing), the time, and when the
+ * last try began.
  */
-export function catchUpDue(input: { held: number; quiet: QuietRead; now: number; lastTry?: { at: number; quietHours: boolean } }): boolean {
+export function catchUpDue(input: { held: number; quiet: QuietRead; now: number; lastTry?: { at: number } }): boolean {
   const { held, quiet, now, lastTry } = input;
   if (held <= 0) return false;
-  const since = lastTry === undefined ? Number.POSITIVE_INFINITY : now - lastTry.at;
-  if (quiet.ok) {
-    if (quietHolds("alert", now, quiet.quiet)) return false;
-    return !(lastTry?.quietHours === true && since < CATCH_UP_RETRY_MS);
-  }
-  return since >= CATCH_UP_RETRY_MS;
+  if (quiet.ok && quietHolds("alert", now, quiet.quiet)) return false;
+  return lastTry === undefined || now - lastTry.at >= CATCH_UP_RETRY_MS;
 }

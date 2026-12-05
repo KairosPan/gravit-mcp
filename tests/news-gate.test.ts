@@ -178,12 +178,20 @@ test("heldForCatchUp: one line a story, held by the window or the Account, not y
     newsAlert("a-16h", iso(now - 16 * HOUR), { story: "s-i", line: "sixteen hours old", suppressed: "quiet" }),
     newsAlert("a-cap", "2026-11-20T06:00:00.000Z", { story: "s-j", suppressed: "cap" }),
     newsAlert("a-market", "2026-11-20T06:10:00.000Z", { story: "s-k", about: "market", line: "the market", suppressed: "quiet" }),
+    newsAlert("a-bare", "2026-11-20T06:20:00.000Z", { story: "s-n", line: "a catch-up with no end", suppressed: "quiet" }),
+    newsAlert("a-failed", "2026-11-20T06:25:00.000Z", { story: "s-o", line: "a catch-up that failed", suppressed: "quiet" }),
+    newsAlert("a-queued", "2026-11-20T06:30:00.000Z", { story: "s-q", suppressed: "quiet" }),
+    newsAlert("a-ahead", iso(now + 5 * MIN), { story: "s-l", line: "stamped ahead of now", suppressed: "quiet" }),
     "a torn line",
   ]);
   const news = written([
     catchUp("c-went", "2026-11-20T12:05:00.000Z", ["a-caught"], { delivery: { sent: ["telegram:4"] } }),
     catchUp("c-quiet", "2026-11-20T12:00:00.000Z", ["a-retry"], { delivery: { undelivered: "quiet hours" } }),
     catchUp("c-muted", "2026-11-20T12:10:00.000Z", ["a-dropped"], { dropped: "muted" }),
+    catchUp("c-queued", "2026-11-20T12:11:00.000Z", ["a-queued"], { delivery: { queued: true } }),
+    catchUp("c-failed", "2026-11-20T12:12:00.000Z", ["a-failed"], { delivery: { undelivered: "send failed: ECONNRESET" } }),
+    /* a record with neither a delivery nor `dropped` */
+    { t: "2026-11-20T12:13:00.000Z", kind: "catch-up", id: "c-bare", alerts: ["a-bare"], stories: [] } satisfies NewsCatchUpRecord,
   ]);
   const held: HeldStory[] = heldForCatchUp(alerts, news, now);
   assert.deepEqual(held, [
@@ -192,7 +200,10 @@ test("heldForCatchUp: one line a story, held by the window or the Account, not y
     { story: "s-a", alerts: ["a-push", "a-upd"], t: "2026-11-20T03:00:00.000Z", label: "NVDA", line: "the update" },
     { story: "s-f", alerts: ["a-retry"], t: "2026-11-20T05:30:00.000Z", label: "NVDA", line: "still held" },
     { story: "s-k", alerts: ["a-market"], t: "2026-11-20T06:10:00.000Z", label: "大盘", line: "the market" },
-  ], "oldest first; a push and its held update one line, the update's, at the push's time");
+    { story: "s-n", alerts: ["a-bare"], t: "2026-11-20T06:20:00.000Z", label: "NVDA", line: "a catch-up with no end" },
+    { story: "s-o", alerts: ["a-failed"], t: "2026-11-20T06:25:00.000Z", label: "NVDA", line: "a catch-up that failed" },
+    { story: "s-l", alerts: ["a-ahead"], t: iso(now + 5 * MIN), label: "NVDA", line: "stamped ahead of now" },
+  ], "oldest first; a push and its held update one line, the update's, at the push's time; a catch-up queued clears what it named, one with no end or one that failed clears nothing; an alert stamped ahead of now is held");
 
   /* a sent catch-up clears what it named; the story's later hold is held again, at its own time */
   const later = written([newsAlert("a-upd2", "2026-11-20T12:20:00.000Z", { story: "s-a", decision: "update", line: "another update", suppressed: "quiet" })]);
@@ -212,18 +223,20 @@ test("catchUpDue", () => {
   assert.equal(catchUpDue({ held: 0, quiet: night, now: after }), false, "nothing held is never due");
   assert.equal(catchUpDue({ held: 0, quiet: unread, now: after }), false);
 
+  const SEC = 1_000;
   assert.equal(catchUpDue({ held: 2, quiet: night, now: inside }), false, "the window holds now");
-  assert.equal(catchUpDue({ held: 2, quiet: night, now: after }), true, "the window is over");
+  assert.equal(catchUpDue({ held: 2, quiet: night, now: inside, lastTry: { at: inside - CATCH_UP_RETRY_MS } }), false, "the window holds now, whenever the last try");
+  assert.equal(catchUpDue({ held: 2, quiet: night, now: after }), true, "the window is over, never tried");
   assert.equal(catchUpDue({ held: 2, quiet: off, now: inside }), true, "no window holds nothing");
-  assert.equal(catchUpDue({ held: 2, quiet: night, now: after, lastTry: { at: after - CATCH_UP_RETRY_MS + 1, quietHours: true } }), false,
-    "the Account answered quiet hours under 15 minutes ago");
-  assert.equal(catchUpDue({ held: 2, quiet: night, now: after, lastTry: { at: after - CATCH_UP_RETRY_MS, quietHours: true } }), true, "15 minutes ago");
-  assert.equal(catchUpDue({ held: 2, quiet: night, now: after, lastTry: { at: after - MIN, quietHours: false } }), true,
-    "a try that failed otherwise does not wait for the window");
+  assert.equal(catchUpDue({ held: 2, quiet: night, now: after, lastTry: { at: after - MIN } }), false,
+    "read and not holding: a try a minute ago, whatever its answer, waits");
+  assert.equal(catchUpDue({ held: 2, quiet: night, now: after, lastTry: { at: after - (14 * MIN + 59 * SEC) } }), false, "read: tried 14 min 59 s ago");
+  assert.equal(catchUpDue({ held: 2, quiet: night, now: after, lastTry: { at: after - 15 * MIN } }), true, "read: tried 15 minutes ago");
+  assert.equal(catchUpDue({ held: 2, quiet: off, now: inside, lastTry: { at: inside - (14 * MIN + 59 * SEC) } }), false, "read off: tried 14 min 59 s ago");
+  assert.equal(catchUpDue({ held: 2, quiet: off, now: inside, lastTry: { at: inside - 15 * MIN } }), true, "read off: tried 15 minutes ago");
 
   assert.equal(catchUpDue({ held: 2, quiet: unread, now: inside }), true, "not read and never tried");
-  assert.equal(catchUpDue({ held: 2, quiet: unread, now: inside, lastTry: { at: inside - CATCH_UP_RETRY_MS + 1, quietHours: false } }), false,
-    "not read, tried under 15 minutes ago");
-  assert.equal(catchUpDue({ held: 2, quiet: unread, now: inside, lastTry: { at: inside - CATCH_UP_RETRY_MS, quietHours: true } }), true,
-    "not read, tried 15 minutes ago");
+  assert.equal(catchUpDue({ held: 2, quiet: unread, now: inside, lastTry: { at: inside - (14 * MIN + 59 * SEC) } }), false, "not read: tried 14 min 59 s ago");
+  assert.equal(catchUpDue({ held: 2, quiet: unread, now: inside, lastTry: { at: inside - 15 * MIN } }), true, "not read: tried 15 minutes ago");
+  assert.equal(15 * MIN, CATCH_UP_RETRY_MS);
 });
