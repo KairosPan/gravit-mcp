@@ -4,14 +4,16 @@
  * one read longest ago once NASDAQ_EVERY_MS has passed since. A headline is handed as an item tagged with the one symbol it was asked for:
  * the bus marks lateness per set of symbols, so a newly followed symbol's backlog is not counted as lateness.
  *
- * A request that threw (E_VENUE_UNREACHABLE with no HTTP status) is asked once more at once, and never again that tick. A 403, a 429, a
- * redirect or a place rule pauses every read for PAUSE_MS, as politeHosts pauses a host. Any other refusal is the source's `unavailable` in
+ * A request that threw (E_VENUE_UNREACHABLE with no HTTP status, no ban) is asked once more at once, never again that tick. A 403, a 429, a
+ * redirect, a place rule or a ban the Market read (publicNo's bannedNo) pauses every read for PAUSE_MS, as politeHosts pauses a host, or
+ * until the time the host gave when that is later: its own word is never cut short. Any other refusal is the source's `unavailable` in
  * its own words. Its `headlines` is to be nasdaqNews()'s own, not the read cache's: a kept refusal would answer its one retry. news.ts is
  * imported for its types only: it sits in us-quotes.ts's import cycle (news-imports.test.ts). Never throws, never logs: the bus logs a
  * change of its word. */
 import type { Refusal } from "../core/errors.ts";
 import { PAUSE_MS } from "./local-http.ts";
 import { NOT_READ_YET, type BusItemIn, type NewsReader, type SourceState } from "./news-bus.ts";
+import { plainText } from "./news-text.ts";
 import type { Headline } from "./news.ts";
 
 /** a followed symbol is read every NASDAQ_EVERY_MS, and at most one symbol every NASDAQ_TICK_MS */
@@ -37,17 +39,36 @@ export function busItemOf(h: Headline, symbol: string): BusItemIn {
   };
 }
 
-/** the HTTP status a refusal's `native` carries, when it carries one */
-function statusOf(r: Refusal): number | undefined {
-  const status = (r.native as { status?: unknown } | null | undefined)?.status;
-  return typeof status === "number" ? status : undefined;
+/** the most of a rejected `headlines`'s words said in the state's reason */
+const FAILURE_MAX = 200;
+
+/** what a refusal's `native` carries that the reader reads: the HTTP status, the time the host said to wait until, and whether it is a
+ * ban (types.ts bannedNo) */
+function nativeOf(r: Refusal): { status?: number; until?: number; ban: boolean } {
+  const n = r.native as { status?: unknown; until?: unknown; ban?: unknown } | null | undefined;
+  return {
+    ...(typeof n?.status === "number" ? { status: n.status } : {}),
+    ...(typeof n?.until === "number" && Number.isFinite(n.until) ? { until: n.until } : {}),
+    ban: n?.ban === true,
+  };
+}
+
+/** the pause a refusal asks for as of `now`, with its words; none for a refusal that does not pause. It lasts PAUSE_MS, or until the
+ * host's own time when that is later; a ban's words name the minute it has ended by */
+function pauseOf(r: Refusal, now: number): { until: number; words: string } | undefined {
+  const { status, until: said, ban } = nativeOf(r);
+  const pauses = ban || r.code === "E_VENUE_GEOBLOCKED" || status === 403 || status === 429 || (status !== undefined && status >= 300 && status < 400);
+  if (!pauses) return undefined;
+  const until = Math.max(now + PAUSE_MS, said ?? 0);
+  if (ban) return { until, words: `paused until ${new Date(Math.ceil(until / 60_000) * 60_000).toISOString().slice(11, 16)} UTC: the host banned this address` };
+  return { until, words: `paused for ${Math.ceil((until - now) / 60_000)} minutes${status !== undefined ? ` after HTTP ${status}` : ""}` };
 }
 
 /** THE READER, over `o.headlines` (nasdaqNews().headlines). Its start says NOT_READ_YET (NO_SYMBOL while nothing is followed)
  * and ticks every `tickMs`; a tick that finds a read still out, nothing due, or every read paused asks nothing. A read's headlines go to
- * the sink, then the state is ok, `lastOkAt` the read's end; a refusal leaves the state unavailable, with the last `lastOkAt`. A read of an
- * earlier start (one that ends after a stop) changes nothing. A start reads every followed symbol afresh; `lastOkAt` and a pause outlive a
- * stop and a start. */
+ * the sink, then the state is ok, `lastOkAt` the read's end; a refusal, or a `headlines` that rejects, leaves the state unavailable, with
+ * the last `lastOkAt`. A read of an earlier start (one that ends after a stop) changes nothing but a pause it is answered with. A start
+ * reads every followed symbol afresh; `lastOkAt` and a pause outlive a stop and a start. */
 export function nasdaqReader(o: {
   headlines: (symbol: string) => Promise<Headline[] | Refusal>;
   clock?: () => number;
@@ -66,7 +87,7 @@ export function nasdaqReader(o: {
   let outcome: SourceState | undefined;
   /** each followed symbol read in this start, with when its last read was asked */
   const lastRead = new Map<string, number>();
-  /** every read waits until then, after a 403, a 429, a redirect or a place rule, with these words */
+  /** every read waits until then, after a 403, a 429, a redirect, a place rule or a ban, with these words */
   let pausedUntil = 0;
   let pausedFor = "";
   /** the followed symbols of the last start */
@@ -93,35 +114,41 @@ export function nasdaqReader(o: {
     return pick;
   };
 
-  /** what a refusal leaves: every read paused after a 403, a 429, a redirect or a place rule, else the source unavailable in the
-   * refusal's own words */
-  const refused = (r: Refusal): SourceState => {
-    const status = statusOf(r);
-    if (r.code === "E_VENUE_GEOBLOCKED" || status === 403 || status === 429 || (status !== undefined && status >= 300 && status < 400)) {
-      pausedUntil = clock() + PAUSE_MS;
-      pausedFor = `paused for ${PAUSE_MS / 60_000} minutes${status !== undefined ? ` after HTTP ${status}` : ""}`;
-      return unavailable(pausedFor);
-    }
-    return unavailable(r.message);
+  /** a refusal that is a request that threw: unreachable, with no HTTP status and no ban */
+  const threw = (r: Refusal): boolean => {
+    const n = nativeOf(r);
+    return r.code === "E_VENUE_UNREACHABLE" && n.status === undefined && !n.ban;
   };
 
   const read = async (mine: number, symbol: string, sink: (items: BusItemIn[]) => void): Promise<void> => {
     out = true;
     try {
-      let got = await o.headlines(symbol);
-      // a request that threw is asked once more at once, and never again this tick
-      if (mine === run && !Array.isArray(got) && got.code === "E_VENUE_UNREACHABLE" && statusOf(got) === undefined) got = await o.headlines(symbol);
-      if (mine !== run) return;
-      if (!Array.isArray(got)) {
-        outcome = refused(got);
+      let got: Headline[] | Refusal;
+      try {
+        got = await o.headlines(symbol);
+        // a request that threw is asked once more at once, and never again this tick
+        if (mine === run && !Array.isArray(got) && threw(got)) got = await o.headlines(symbol);
+      } catch (err) {
+        // a `headlines` that rejects, against its contract, is this read's outcome, in its error's words
+        if (mine === run) outcome = unavailable(plainText(err instanceof Error ? err.message || err.name : String(err), FAILURE_MAX) || "an error");
         return;
       }
+      if (!Array.isArray(got)) {
+        // a pause holds whichever start the read was of: the host said it, and a pause outlives a stop and a start
+        const pause = pauseOf(got, clock());
+        if (pause) {
+          pausedUntil = pause.until;
+          pausedFor = pause.words;
+        }
+        if (mine === run) outcome = unavailable(pause ? pause.words : got.message);
+        return;
+      }
+      if (mine !== run) return;
       sink(got.map((h) => busItemOf(h, symbol)));
       lastOkAt = new Date(clock()).toISOString();
       outcome = { id, state: "ok", lastOkAt };
     } catch {
-      // only the bus's sink can throw here (nasdaqNews answers every failure as a refusal), and the bus contains its own failures: a
-      // rejection left to a timer would end the Market
+      // only the bus's sink can throw here, and the bus contains its own failures: a rejection left to a timer would end the Market
     } finally {
       out = false;
     }
