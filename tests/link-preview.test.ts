@@ -92,6 +92,13 @@ test("isNeverReadHost: the Market's hosts exactly and by subdomain, all of nasda
   for (const host of ["nasdaq.com.evil.example", "notnasdaq.com", "www.cnbc.com"]) assert.equal(isNeverReadHost(host), false, host);
 });
 
+// the Feed drill (2026-11-26): a report cited m.nasdaqtrader.com and the face asked it, refused only by its redirect to
+// http; the Market reads www.nasdaqtrader.com, so the whole domain is never read, as all of nasdaq.com is
+test("isNeverReadHost: all of nasdaqtrader.com, the domain of the Market's Nasdaq Trader host", () => {
+  for (const host of ["m.nasdaqtrader.com", "nasdaqtrader.com", "ftp.nasdaqtrader.com"]) assert.equal(isNeverReadHost(host), true, host);
+  for (const host of ["nasdaqtrader.com.evil.example", "notnasdaqtrader.com"]) assert.equal(isNeverReadHost(host), false, host);
+});
+
 test("MARKET_PUBLIC_HOSTS is the Market's PUBLIC_HOSTS, entry for entry", () => {
   const text = readFileSync(join(MARKET_SRC, "live", "public-markets.ts"), "utf8");
   const m = /export const PUBLIC_HOSTS: readonly string\[\] = \[([^\]]*)\]/.exec(text);
