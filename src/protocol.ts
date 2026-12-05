@@ -6,7 +6,8 @@
  * value was read from its venue (live/public-markets.ts readAtOf): for an object its moment, for a list a parallel list of each item's
  * (null where one was not stamped), left out when nothing was stamped. A Map goes over the wire as a list of `[key, value]` entries.
  *
- *   GET  /api/health                                   {ok, service: "market", sources, china, akshare, ifind} — no token named
+ *   GET  /api/health                                   {ok, service: "market", sources, china, akshare, ifind, wencai, news} — no token
+ *                                                      named; news: each news source's word alone (live/news-bus.ts healthWords)
  *   GET  /api/sources                                  each source: id, name, kind, connectTo, connector, readOnly?, historyApart?,
  *                                                      sessions? (its clock's zone) and `has` (which reads it answers)
  *   GET  /api/source/:id/listings?q=&limit=            Listing[] · readAt[] · notes: string[] (the source's notes, after the listing)
@@ -32,6 +33,7 @@ import { isRefusal } from "./core/errors.ts";
 import type { MarketCore } from "./core.ts";
 import type { ChinaSource } from "./live/china.ts";
 import type { ChinaRange } from "./live/cn-history.ts";
+import { healthWords } from "./live/news-bus.ts";
 import { readAtOf, type PublicSource } from "./live/public-markets.ts";
 import { IDLE_MS, type HubBook, type HubQuote, type MarketHub } from "./live/stream-hub.ts";
 import { CANDLE_INTERVALS, CANDLE_RANGES, HISTORY_MOST, type CandleInterval, type CandleRange, type CandleWindow } from "./live/trade.ts";
@@ -160,7 +162,7 @@ export interface ProtocolOptions {
 }
 
 export function mountProtocol(app: express.Express, core: MarketCore, o: ProtocolOptions = {}): void {
-  app.get("/api/health", (_req, res) => void res.json({ ok: true, service: "market", sources: core.sources().length, china: !!core.china, akshare: !!core.akshare, ifind: core.cn?.ifind.configured() ?? false, wencai: core.cn?.wencai?.enabled() ?? false }));
+  app.get("/api/health", (_req, res) => void res.json({ ok: true, service: "market", sources: core.sources().length, china: !!core.china, akshare: !!core.akshare, ifind: core.cn?.ifind.configured() ?? false, wencai: core.cn?.wencai?.enabled() ?? false, news: healthWords(core.newsBus) }));
 
   // ---- the sources ---------------------------------------------------------------------------------------------------------------
   app.get("/api/sources", (_req, res) => void res.json({ ok: true, value: core.sources().map(described) }));

@@ -7,6 +7,7 @@ import { startMarketServer, type MarketServerHandle } from "../../src/server.ts"
 import type { ChinaMarket, ChinaSource, ChinaStatus } from "../../src/live/china.ts";
 import type { CnWencai } from "../../src/live/cn-wencai.ts";
 import type { CnIfind } from "../../src/live/cn-ifind.ts";
+import { createNewsBus, type NewsBus, type NewsReader, type SourceState } from "../../src/live/news-bus.ts";
 import { readLike, type Listing, type PublicSource } from "../../src/live/public-markets.ts";
 import type { MarketStats } from "../../src/live/trade.ts";
 
@@ -59,6 +60,22 @@ const get = async (url: string): Promise<{ status: number; body: any }> => {
   const r = await fetch(url);
   return { status: r.status, body: await r.json() };
 };
+
+/** a news reader that says `said` and counts its starts */
+function newsReader(said: SourceState): NewsReader & { starts: number } {
+  const r = {
+    id: said.id,
+    starts: 0,
+    start() {
+      r.starts++;
+    },
+    stop() {},
+    state: () => said,
+  };
+  return r;
+}
+/** a bus over `readers` that logs nowhere */
+const quietBus = (...readers: NewsReader[]): NewsBus => createNewsBus({ readers, log: () => undefined });
 
 describe("the source protocol", () => {
   it("lists the sources and what each answers", async () => {
@@ -150,8 +167,43 @@ describe("the source protocol", () => {
     const { url } = await serve({ sources: [fake()], cn: { relay: async () => ({ kind: "refused", word: "unreachable" }), ifind } });
     const r = await fetch(`${url}/api/health`);
     const text = await r.text();
-    expect(JSON.parse(text)).toEqual({ ok: true, service: "market", sources: 1, china: false, akshare: false, ifind: true, wencai: false });
+    expect(JSON.parse(text)).toEqual({
+      ok: true,
+      service: "market",
+      sources: 1,
+      china: false,
+      akshare: false,
+      ifind: true,
+      wencai: false,
+      news: { benzinga: "off", finnhub: "off", nasdaq: "off", cls: "off", futu: "off", em: "off", sina: "off", ths: "off" },
+    });
     expect(text.toLowerCase()).not.toContain("token");
+  });
+
+  it("says each news source's word on health, and nothing else of it", async () => {
+    const bus = quietBus(
+      newsReader({ id: "cls", state: "ok" }),
+      newsReader({ id: "futu", state: "unavailable", reason: "paused for 15 minutes after HTTP 429" }),
+      newsReader({ id: "nasdaq", state: "ok", reason: "no US share followed" }),
+    );
+    const { url } = await serve({ sources: [fake()], newsBus: bus });
+    bus.read(0, []);
+    const text = await (await fetch(`${url}/api/health`)).text();
+    expect(JSON.parse(text).news).toEqual({ benzinga: "off", finnhub: "off", nasdaq: "ok", cls: "ok", futu: "unavailable", em: "off", sina: "off", ths: "off" });
+    for (const word of ["token", "reason", "HTTP 429", "NEWS_", "followed"]) expect(text).not.toContain(word);
+    expect(text.toLowerCase()).not.toContain("token");
+  });
+
+  it("starts no news reader on health", async () => {
+    const cls = newsReader({ id: "cls", state: "ok" });
+    const bus = quietBus(cls);
+    const { url } = await serve({ sources: [fake()], newsBus: bus });
+    const one = await get(`${url}/api/health`);
+    await get(`${url}/api/health`);
+    expect(bus.running()).toBe(false);
+    expect(cls.starts).toBe(0);
+    // a bus not read yet: the words of a reader not started
+    expect(one.body.news).toEqual({ benzinga: "off", finnhub: "off", nasdaq: "off", cls: "unavailable", futu: "off", em: "off", sina: "off", ths: "off" });
   });
 
   it("says on health whether 问财 answers", async () => {

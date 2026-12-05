@@ -5,7 +5,8 @@
  *   npm run market                    → http://127.0.0.1:4821 · `--port <n>` listens elsewhere; MARKET_BIND widens the listener and
  *                                       MARKET_HOSTS (comma-separated `host:port`) names extra Host values answered as local
  *
- *   GET  /api/health                  {ok: true, service: "market", sources, china, akshare, ifind, wencai} (protocol.ts; no token named)
+ *   GET  /api/health                  {ok: true, service: "market", sources, china, akshare, ifind, wencai, news} (protocol.ts; no
+ *                                     token named; news: each news source's word alone)
  *   the source protocol               protocol.ts: the sources, the hub, China and a price, for the account's adapters
  *   Lunhui's reach and AKShare        routes-cn.ts: /api/cn/relay, /api/cn/ifind, /api/cn/wencai, /api/akshare/tools, /api/akshare/call
  *   the public reads                  reads.ts: /api/explore, /api/quotes, /api/candles, /api/book, /api/trades (for the face, plan A2),
