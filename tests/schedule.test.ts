@@ -14,7 +14,8 @@ import { execFileSync } from "node:child_process";
 import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { appendEvent, appendRecord, clearOff, deskDir, FIRINGS_FILE, readBudget, readEvents, readRecords, writeOff, type DeskEvent } from "../src/desk.ts";
+import type { Brief } from "../src/brief.ts";
+import { ALERTS_FILE, appendEvent, appendRecord, clearOff, deskDir, FIRINGS_FILE, readBudget, readEvents, readRecords, writeOff, type DeskEvent } from "../src/desk.ts";
 import type { DeliverResult } from "../src/desk-conversation.ts";
 import type { DeskSessionCtxLike } from "../src/desk-session.ts";
 import { bjDate } from "../src/et.ts";
@@ -1563,6 +1564,33 @@ test("deskBuiltins: both builtins over the one source, a seam replaces only its 
   assert.equal(unwired.ok, false);
   assert.equal(!unwired.ok && unwired.error, `quotes unavailable: ${unwiredMarketQuotes().unavailable}`);
   assert.equal(JSON.parse(unwired.text ?? "{}").takenAt, "08:00:05 ET", "the report reads the schedule's clock");
+});
+
+test("deskBuiltins: the brief is taken at the schedule's clock, as the report is, never the real date", async () => {
+  const fx = await fixture();
+  const quotes: MarketQuoteSource = { snapshot: () => Promise.reject(new Error("asked")) };
+  /* 15:30:05 ET on Monday 2026-11-30, a date long past: the order has no earlier brief, so the brief's watch blocks
+   * reach back to 00:00 ET three ET dates before the clock's date - and the alert sent at 10:21 ET that day is in them */
+  const now = () => Date.parse("2026-11-30T20:30:05Z");
+  const alert = {
+    t: "2026-11-30T15:21:04.000Z", kind: "alert", id: "a-sent", pass: "p-a-sent", date: "2026-11-30", key: "level:desk/levels.yml:0", market: "us", symbol: "NVDA",
+    label: "stop 170", trigger: { type: "level", kind: "stop", price: 170, when: "cross_down" }, gap: false,
+    quote: { market: "us", price: 169.8, asOf: "2026-11-30T15:21:03Z", feed: "robinhood", status: "live", prevClose: 175, chgPct: -2.97, receivedAt: null },
+    holding: { qty: 100, avgCost: 120.5 }, plan: "sell half", source: { file: "desk/levels.yml", index: 0 }, decision: "send", annotate: false,
+  };
+  await writeFile(join(deskDir(fx.home), ALERTS_FILE), `${JSON.stringify(alert)}\n`);
+  const input: ProducerInput = {
+    order: "preclose", firing: "preclose:2026-11-30", date: "2026-11-30", dir: "desk",
+    session: { open: "2026-11-30T14:30:00Z", close: "2026-11-30T21:00:00Z", early: false },
+  };
+  const out = await deskBuiltins({ quotes, root: fx.root, home: fx.home, now }).brief(input, new AbortController().signal);
+  assert.ok(out.text !== undefined, "the output carries the brief");
+  const brief = JSON.parse(out.text) as Brief;
+  assert.equal(brief.date, "2026-11-30", "the firing's date");
+  assert.equal(brief.takenAt, "15:30:05 ET", "the brief reads the schedule's clock");
+  assert.equal(brief.alerts.since, "2026-11-27 00:00 ET", "its since is three ET dates before the clock's date, not the real date's");
+  assert.deepEqual([brief.alerts.sent, brief.alerts.suppressed, brief.alerts.items.map((i) => [i.at, i.symbol, i.label])], [1, 0, [["10:21 ET", "NVDA", "stop 170"]]],
+    "the alert dated before the clock is counted");
 });
 
 /* ---------- P4 Task 4: the cut-off at start, held lines across a restart ---------- */
