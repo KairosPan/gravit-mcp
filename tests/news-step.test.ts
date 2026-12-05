@@ -1153,38 +1153,90 @@ test("the step reads no clock and sets no timer of its own; a tick that throws i
   assert.deepEqual(r.fails, ["news tick: the book is torn"]);
 });
 
-test("a batch that throws records its candidates unjudged with the error, says one line, and the next poll goes on", async () => {
-  let throwing = true;
-  const WHY = `the judge's input could not be built\n${"x".repeat(300)}`;
+test("a judge call that throws or rejects is a failed call: the fallback, a news-judge line, one fail line; three say so once", async () => {
+  const WHY = `the model's socket closed\n${"x".repeat(300)}`;
+  const reason = Array.from(WHY.replace("\n", " ")).slice(0, 200).join("");
+  for (const mode of ["throws", "rejects"] as const) {
+    const r = await makeRig({
+      expectFails: true,
+      more: {
+        judge: () => {
+          if (mode === "throws") throw new Error(WHY);
+          return Promise.reject(new Error(WHY));
+        },
+      },
+    });
+    await r.pollAt("2026-11-20T19:00:00Z");
+    r.bus.add(
+      item({ id: "cls:300", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }),
+      item({ id: "cls:301", title: "英伟达发布新款游戏显卡", time: "2026-11-20T19:00:20Z" }),
+    );
+    await r.pollAt("2026-11-20T19:00:30Z");
+    assert.deepEqual(r.out.texts, [["NVDA · 未经 gravit 判断", "英伟达遭SEC调查", "来源：财联社 14:00 (ET)", PRICE].join("\n")], `${mode}: the hard-word title, word for word`);
+    assert.deepEqual((await r.items()).map((i) => [i.id, i.decision, i.reason]), [["cls:301", "unjudged", reason], ["cls:300", "push", undefined]]);
+    assert.equal(triggerOf(r.hits()[0]!).judged, false);
+    const judged = (await readEvents(r.home)).events.filter((e) => e.kind === "news-judge");
+    assert.deepEqual(judged.map((e) => [e.items, e.tokens, e.outcome]), [[2, 0, "failed"]]);
+    assert.deepEqual(r.fails, [`news judge: ${WHY}`]);
+    assert.equal(r.says.length, 0);
+
+    for (const [n, at] of ["2026-11-20T19:01:00Z", "2026-11-20T19:01:30Z", "2026-11-20T19:02:00Z"].entries()) {
+      r.bus.add(item({ id: `cls:${303 + n}`, title: `英伟达第${n}场发布会`, time: `${at.slice(0, 17)}10Z` }));
+      await r.pollAt(at);
+    }
+    assert.deepEqual(r.says.map((s) => [s.key, s.text]), [["news-judge:2026-11-20", NEWS_LINES.judgeFailing(reason)]], `${mode}: the third says so, the fourth nothing`);
+    assert.equal(r.fails.length, 4, "one line a call");
+  }
+});
+
+test("a batch that throws after the judge's call records its candidates unjudged with the error, says one line, and the next poll goes on", async () => {
+  let broken = true;
   let r!: Rig;
   r = await makeRig({
     expectFails: true,
-    more: {
-      judge: (req) => {
-        if (throwing) throw new Error(WHY);
-        return r.judge.call(req);
-      },
-    },
+    more: { judge: (req) => (broken ? Promise.resolve(undefined as unknown as JudgeCallResult) : r.judge.call(req)) },
   });
   await r.pollAt("2026-11-20T19:00:00Z");
   r.bus.add(
-    item({ id: "cls:300", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }),
-    item({ id: "cls:301", title: "英伟达发布新款游戏显卡", time: "2026-11-20T19:00:20Z" }),
+    item({ id: "cls:310", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }),
+    item({ id: "cls:311", title: "英伟达发布新款游戏显卡", time: "2026-11-20T19:00:20Z" }),
   );
   await r.pollAt("2026-11-20T19:00:30Z");
-  const reason = Array.from(WHY.replace("\n", " ")).slice(0, 200).join("");
-  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision, i.reason]), [["cls:300", "unjudged", reason], ["cls:301", "unjudged", reason]]);
-  assert.deepEqual(r.fails, [`news batch: ${WHY}`]);
+  assert.equal(r.fails.length, 1);
+  assert.match(r.fails[0]!, /^news batch: .*undefined/);
+  const reason = r.fails[0]!.slice("news batch: ".length);
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision, i.reason]), [["cls:310", "unjudged", reason], ["cls:311", "unjudged", reason]], "no fallback after the call");
   assert.deepEqual(r.out.texts, []);
 
-  throwing = false;
-  r.bus.add(item({ id: "cls:302", title: "英伟达CFO辞职", time: "2026-11-20T19:00:40Z" }));
-  r.judge.verdicts.set("cls:302", push("L", { category: "高管变动" }));
+  broken = false;
+  r.bus.add(item({ id: "cls:312", title: "英伟达CFO辞职", time: "2026-11-20T19:00:40Z" }));
+  r.judge.verdicts.set("cls:312", push("L", { category: "高管变动" }));
   await r.pollAt("2026-11-20T19:01:00Z");
-  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:302"]], "the next poll goes on; what was recorded is held");
+  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:312"]], "the next poll goes on; what was recorded is held");
   assert.equal(r.out.texts.length, 1);
   assert.deepEqual(JSON.parse(await readFile(join(deskDir(r.home), NEWS_CURSOR_FILE), "utf8")), { epoch: "e1", next: 3 });
   assert.equal(r.fails.length, 1);
+});
+
+test("a send whose job or preparation throws records its candidate unjudged with the error, one line, no text and no alert", async () => {
+  const broken: { step: string; more: Partial<NewsStepDeps> }[] = [
+    { step: "news send", more: { flags: async () => undefined as unknown as { off: boolean; muted: boolean } } },
+    { step: "news send", more: { quotes: { snapshot: async () => ({}) as MarketQuotePayload } } },
+  ];
+  for (const { step, more } of broken) {
+    const r = await makeRig({ expectFails: true, more });
+    await r.pollAt("2026-11-20T19:00:00Z");
+    r.bus.add(item({ id: "cls:320", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }));
+    r.judge.verdicts.set("cls:320", push("L"));
+    await r.pollAt("2026-11-20T19:00:30Z");
+    assert.equal(r.fails.length, 1);
+    assert.ok(r.fails[0]!.startsWith(`${step}: `), r.fails[0]);
+    const reason = r.fails[0]!.slice(`${step}: `.length);
+    assert.deepEqual((await r.items()).map((i) => [i.id, i.decision, i.reason]), [["cls:320", "unjudged", reason]]);
+    assert.deepEqual(r.out.texts, []);
+    assert.deepEqual(r.alerts, []);
+    assert.deepEqual((await r.news()).filter((x) => x.kind === "story"), [], "no story left without its item");
+  }
 });
 
 test("a macro item re-read long after it was published is no second signal", async () => {

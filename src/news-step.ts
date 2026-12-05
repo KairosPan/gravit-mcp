@@ -45,12 +45,13 @@
  * `NEWS_LINES.budgetSpent` is said once an ET date. A call is `judge({ system, user: judgeInput(…), signal })`, given the
  * stories of 72 hours on the batch's names (a market-wide batch: the ET day's market-wide stories) and the day's price
  * and filing alerts on them; its answer read only when it was answered, and one `news-judge` line goes to
- * `events.jsonl`. A batch without a judgment - no judge, a failed, timed-out or malformed call, or the budget spent -
+ * `events.jsonl`. A batch without a judgment - no judge, a failed, timed-out or malformed call (one that throws or
+ * rejects is a failed call, its message the error, and one line), or the budget spent -
  * pushes each name candidate matched by tag or name whose title holds a hard word, verbatim (a story `judged: false`, of
  * `其他重大` and `媒体报道`), and records the rest `unjudged`; {@link JUDGE_FAILS_LINE} such batches in a row, the budget's
- * aside, say `NEWS_LINES.judgeFailing` once an ET date. A batch or a send that throws once its candidates have left the
- * queue (a judge that throws among them) records each one with no record yet `unjudged`, the error's message on one
- * line its reason, and one `fail` line; the poll goes on.
+ * aside, say `NEWS_LINES.judgeFailing` once an ET date. A batch or a send that throws anywhere else once its
+ * candidates have left the queue records each one with no record yet `unjudged`, the error's message on one line its
+ * reason, and one `fail` line; the poll goes on.
  *
  * A VERDICT whose `about` does not fit its candidate (a name candidate's must be a key it matched, a market-wide one's
  * `market`; `none` fits both), or that the answer leaves out, is `skip`, `judge-missing`. `skip` and `same` are
@@ -317,6 +318,9 @@ const reasonOf = (err: unknown): string => {
   return typeof code === "string" ? code : errText(err);
 };
 const outletOf = (source: NewsSourceId, outlet: string): string => (outlet === "" ? source : outlet);
+/** A thrown error's message as a record's reason: each run of control and separator characters one space, cut at
+ * {@link THROWN_REASON_MAX} code points. */
+const thrownReason = (err: unknown): string => Array.from(errText(err).replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ")).slice(0, THROWN_REASON_MAX).join("");
 
 /* ---------- the step ---------- */
 
@@ -721,7 +725,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   function abandon(step: string, cands: readonly Candidate[], err: unknown, at: number): void {
     deps.fail(step, err);
     if (stopped) return;
-    const reason = Array.from(errText(err).replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ")).slice(0, THROWN_REASON_MAX).join("");
+    const reason = thrownReason(err);
     for (const c of cands) if (!records.some((r) => r.kind === "item" && r.id === c.item.id)) write(itemRecord(c, "unjudged", { reason }, at));
   }
 
@@ -780,9 +784,15 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
       deps.fail("news day alerts", err);
     }
     const user = judgeInput({ candidates: batch.map(({ item, matches, market }) => ({ item, matches, market })), names, stories: given, dayAlerts, now: at });
-    /* the call reads the signal, so dispose ends it: its tokens are still counted below. It never throws by its
-     * contract; one that does throws the batch ({@link guardBatch}). */
-    const result: JudgeCallResult = await judge({ system: NEWS_JUDGE_SYSTEM, user, signal: abort.signal });
+    /* the call reads the signal, so dispose ends it: its tokens are still counted below. One that throws or rejects,
+     * against its contract, is a failed call (spec §5.6, §5.15): the batch gets the whole fallback, and one line */
+    let result: JudgeCallResult;
+    try {
+      result = await judge({ system: NEWS_JUDGE_SYSTEM, user, signal: abort.signal });
+    } catch (err) {
+      deps.fail("news judge", err);
+      result = { outcome: "failed", text: "", tokens: 0, model: "unknown", error: thrownReason(err) };
+    }
     let outcome: Extract<DeskEvent, { kind: "news-judge" }>["outcome"];
     let got: { verdicts: Map<string, JudgeVerdict> } | { reason: string };
     if (result.outcome === "answered") {
