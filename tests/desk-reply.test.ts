@@ -97,6 +97,19 @@ test("a basis is a short label, never a fact, a source or another symbol's line"
   assert.deepEqual(s.sources, splitSources("来源：CNBC 10:20 ET").sources);
 });
 
+// the Feed drill (2026-11-26): a reply whose first line was bold kept its ** on the card, and its symbol's prefix with it
+test("markdown's bold markers leave the headline and the basis, and a bold first line still loses its symbol's prefix", () => {
+  const r = readReply("**CRWV 盘中 -8.3% · 随AI云与算力板块回吐，没有公司自身公告**\n**媒体解读 · 公司没发公告**\n· 一条事实", ["CRWV"]);
+  assert.equal(r.headline, "随AI云与算力板块回吐，没有公司自身公告");
+  assert.equal(r.basis, "媒体解读 · 公司没发公告");
+  assert.equal(r.text, "· 一条事实");
+  assert.equal(readReply("**4 candidates**: none actionable", ["NVDA"]).headline, "4 candidates: none actionable");
+  const s = readReply("NVDA 盘中 -5.1% · x\n**来源**：CNBC 10:20 ET", ["NVDA"]);
+  assert.equal(s.basis, null, "a bold 来源 line is no basis");
+  assert.deepEqual(s.sources, splitSources("**来源**：CNBC 10:20 ET").sources);
+  assert.equal(causeOf("两个标的一起看。\n\n**CRWV 盘中 +27.1% · Q3 营收超预期**", "CRWV"), "CRWV 盘中 +27.1% · Q3 营收超预期", "a ticker's bold line is its cause");
+});
+
 test("texts pass through byte for byte", () => {
   const r = readReply("<script>x</script> & more", ["NVDA"]);
   assert.equal(r.headline, "<script>x</script> & more");
