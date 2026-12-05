@@ -1,8 +1,9 @@
 /** THE NEWS BUS'S TEXT: what every news reader (news-bus.ts) makes of a source's raw words before the bus takes them — a title, a summary
  * and an outlet as plain text of a bounded length (markup out, the five XML entities and numeric references decoded, control and format
  * characters out, whitespace folded); a stand-in title where a source writes none (新浪's flash items); a link kept only when it is https
- * on the default port with no user; and the two ways a reader names an item when its source gives no id field: the id in its link, or a
- * short hash of its words (spec 2026-12-04-followed-company-news-design.md §5.2). Node built-ins only. */
+ * on the default port with no user; the two ways a reader names an item when its source gives no id field: the id in its link, or a
+ * short hash of its words; the two clocks the flash feeds write (epoch seconds, and Beijing's wall clock), read as instants and never in
+ * the process's zone; and 富途's ticker tags (spec 2026-12-04-followed-company-news-design.md §5.2). Node built-ins only. */
 import { createHash } from "node:crypto";
 
 export const TITLE_MAX = 200,
@@ -81,4 +82,31 @@ export function linkId(raw: unknown): string | null {
   if (last === undefined) return null;
   const id = last.replace(/\.[^.]*$/, "");
   return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : null;
+}
+
+/** whole seconds since the epoch — a number, or a string of 9 to 11 digits — as ISO UTC; else null */
+export function epochIso(v: unknown): string | null {
+  const n = typeof v === "number" ? v : typeof v === "string" && /^\d{9,11}$/.test(v) ? Number(v) : NaN;
+  return Number.isInteger(n) && n >= 1e8 && n < 1e11 ? new Date(n * 1000).toISOString() : null;
+}
+
+const BEIJING_MS = 8 * 3_600_000;
+/** "YYYY-MM-DD HH:MM:SS" in Beijing time (UTC+8, no daylight saving) as ISO UTC; an impossible date (2026-13-45 99:00:00) null.
+ * Never the process's zone */
+export function beijingIso(v: unknown): string | null {
+  const m = typeof v === "string" ? /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(v) : null;
+  if (!m) return null;
+  const [y, mo, d, h, mi, s] = m.slice(1).map(Number) as [number, number, number, number, number, number];
+  const t = Date.UTC(y, mo - 1, d, h, mi, s) - BEIJING_MS;
+  // Date.UTC rolls an impossible date over (2026-02-30 is 2 March) and reads a year below 100 as 19xx; the round trip refuses both
+  return new Date(t + BEIJING_MS).toISOString().slice(0, 19) === `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}` ? new Date(t).toISOString() : null;
+}
+
+/** 富途's tags: (XXX.O) or (XXX.N), ASCII or full-width brackets, the ticker a US_TICKER (BRK.B from (BRK.B.N)), each once, in order.
+ * US_TICKER's shape (us-quotes.ts) is written out here, not imported: entered first under Node's ESM, us-quotes.ts's import cycle with
+ * public-stocks.ts throws, and this module stays a leaf */
+export function tickerTags(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/[(（]([A-Z]{1,5}(?:\.[A-Z])?)\.[ON][)）]/g)) if (!out.includes(m[1]!)) out.push(m[1]!);
+  return out;
 }
