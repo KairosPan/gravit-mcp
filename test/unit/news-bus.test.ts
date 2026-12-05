@@ -366,7 +366,7 @@ describe("the news bus", () => {
     }
   });
 
-  it("logs a state when its word changes, never a poll", () => {
+  it("logs a state when its word changes, never a poll, each line starting with its time", () => {
     const lines: string[] = [];
     const r = fakeReader("cls");
     const bus = createNewsBus({ readers: [r], log: (line) => lines.push(line) });
@@ -376,11 +376,86 @@ describe("the news bus", () => {
     r.push([item(2)]);
     bus.read(0, []);
     expect(lines).toEqual([]);
+    vi.advanceTimersByTime(48_750);
     r.set({ id: "cls", state: "unavailable", reason: "HTTP 429" });
     bus.read(0, []);
-    expect(lines).toEqual(["news cls: ok -> unavailable (HTTP 429)"]);
+    expect(lines).toEqual(["2026-11-22T01:05:48.750Z news cls: ok -> unavailable (HTTP 429)"]);
     bus.read(0, []);
     expect(lines).toHaveLength(1);
+  });
+
+  it("a polling source reads delayed where its items come late", () => {
+    const r = fakeReader("benzinga");
+    r.set({ id: "benzinga", state: "polling" });
+    const bus = quietBus(r);
+    bus.read(0, []);
+    const story = (n: number, late: number): BusItemIn => ({ ...item(n), id: `benzinga:${n}`, source: "benzinga", lang: "en", time: ago(late) });
+    r.push([story(1, 2 * HOUR)]);
+    expect(stateOf(bus, "benzinga").state).toBe("polling");
+    for (let k = 1; k <= 5; k++) {
+      vi.advanceTimersByTime(MIN);
+      r.push([story(1 + k, 15 * MIN)]);
+      expect(stateOf(bus, "benzinga").state, `after late item ${k}`).toBe(k < 5 ? "polling" : "delayed");
+    }
+  });
+
+  it("a reader's reason is one line of at most 200 characters, in the answer and the log; an empty one is left out", () => {
+    const lines: string[] = [];
+    const r = fakeReader("cls");
+    const bus = createNewsBus({ readers: [r], log: (line) => lines.push(line) });
+    bus.read(0, []);
+    r.set({ id: "cls", state: "unavailable", reason: `the host said\nno <b>more</b> &amp; ${"字".repeat(300)}` });
+    const reason = `the host said no more & ${"字".repeat(176)}`;
+    expect(Array.from(reason)).toHaveLength(200);
+    expect(stateOf(bus, "cls")).toEqual({ id: "cls", state: "unavailable", reason });
+    expect(lines).toEqual([`${iso(NOW)} news cls: ok -> unavailable (${reason})`]);
+    r.set({ id: "cls", state: "ok", reason: " \n\t " });
+    expect(stateOf(bus, "cls")).toEqual({ id: "cls", state: "ok" });
+    r.set({ id: "cls", state: "ok", reason: "" });
+    expect(stateOf(bus, "cls")).toEqual({ id: "cls", state: "ok" });
+    expect(lines).toEqual([`${iso(NOW)} news cls: ok -> unavailable (${reason})`, `${iso(NOW)} news cls: unavailable -> ok`]);
+  });
+
+  it("a set of symbols is one mark whatever their order", () => {
+    const r = fakeReader("nasdaq");
+    const bus = quietBus(r);
+    bus.read(0, []);
+    let n = 0;
+    const both = (order: string[], late: number): BusItemIn => ({ ...story("NVDA", ++n, late), symbols: order });
+    r.push([both(["NVDA", "INTC"], 2 * HOUR)]);
+    // each later item names the two the other way round: still the same set, so each is a sample, and the fifth makes it late
+    for (let k = 1; k <= 5; k++) {
+      vi.advanceTimersByTime(MIN);
+      r.push([both(["INTC", "NVDA"], 15 * MIN)]);
+      expect(stateOf(bus, "nasdaq").state, `after late item ${k}`).toBe(k < 5 ? "ok" : "delayed");
+    }
+  });
+
+  it("a lateness sample older than an hour is not counted", () => {
+    const r = fakeReader("cls");
+    const bus = quietBus(r);
+    bus.read(0, []);
+    let n = 0;
+    r.push([item(++n, { time: ago(2 * HOUR) })]);
+    for (let k = 1; k <= 5; k++) {
+      vi.advanceTimersByTime(MIN);
+      r.push([item(++n, { time: ago(15 * MIN) })]);
+    }
+    expect(stateOf(bus, "cls").state).toBe("delayed");
+    // the bus read every five minutes and nothing new comes: the first sample, taken a minute after the mark, is an hour old 61 minutes
+    // after the mark and still counted; past that it is not, and four samples say nothing
+    for (let k = 1; k <= 11; k++) {
+      vi.advanceTimersByTime(5 * MIN);
+      expect(stateOf(bus, "cls").state, `${5 + 5 * k} minutes on`).toBe("delayed");
+    }
+    vi.advanceTimersByTime(MIN);
+    expect(stateOf(bus, "cls").state).toBe("delayed");
+    vi.advanceTimersByTime(1);
+    expect(stateOf(bus, "cls").state).toBe("ok");
+    // once all five have aged out, one more late item is one sample counted: not enough to say delayed again
+    vi.advanceTimersByTime(5 * MIN);
+    r.push([item(++n, { time: ago(15 * MIN) })]);
+    expect(stateOf(bus, "cls").state).toBe("ok");
   });
 
   it("health's words: all eight, no reasons; a bus not running says unavailable; no bus says off", () => {
@@ -405,7 +480,7 @@ describe("the news bus", () => {
     expect(() => vi.advanceTimersByTime(BUS_IDLE_MS)).not.toThrow();
     expect(futu.stops).toBe(1);
     expect(bus.running()).toBe(false);
-    expect(lines).toEqual(["news cls: stop failed: stop broke"]);
+    expect(lines).toEqual([`${iso(NOW + BUS_IDLE_MS)} news cls: stop failed: stop broke`]);
   });
 
   it("a reader whose start throws is unavailable with its message until the next start; the others start and the read is answered", () => {
@@ -418,7 +493,7 @@ describe("the news bus", () => {
     const a = bus.read(0, []);
     expect(futu.starts).toBe(1);
     expect(a.sources.find((s) => s.id === "cls")).toEqual({ id: "cls", state: "unavailable", reason: "start broke" });
-    expect(lines).toEqual(["news cls: start failed: start broke", "news cls: ok -> unavailable (start broke)"]);
+    expect(lines).toEqual([`${iso(NOW)} news cls: start failed: start broke`, `${iso(NOW)} news cls: ok -> unavailable (start broke)`]);
     futu.push([{ ...item(1), id: "futu:1", source: "futu" }]);
     expect(bus.read(0, []).items.map((i) => i.id)).toEqual(["futu:1"]);
 
@@ -437,7 +512,7 @@ describe("the news bus", () => {
     expect(stateOf(bus, "cls")).toEqual({ id: "cls", state: "unavailable", reason: "state broke" });
     bus.read(0, []);
     expect(healthWords(bus).cls).toBe("unavailable");
-    expect(lines).toEqual(["news cls: state failed: state broke", "news cls: ok -> unavailable (state broke)"]);
+    expect(lines).toEqual([`${iso(NOW)} news cls: state failed: state broke`, `${iso(NOW)} news cls: ok -> unavailable (state broke)`]);
   });
 });
 

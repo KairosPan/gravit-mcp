@@ -7,12 +7,14 @@
  * A reader (one a source) hands the bus its items through the sink of its start; the bus makes each one safe (normalizeItem: plain text of a
  * bounded length, an https link or none, US tickers only, an instant that says its offset, no later than now and within the day kept),
  * takes an id it does not hold yet, and drops one it holds — within a source an id seen again is the first copy. The symbols asked in the
- * last FOLLOW_WINDOW_MS are what a per-symbol reader follows. A source's word is its reader's own, but `delayed` where its items come late:
- * the median of its last DELAYED_OVER samples, a sample being an item later than its mark — the latest time the bus has taken from that
- * source under the same symbols since the start. The first items of a set of symbols since a start only set its mark: they are a backlog
- * (a start's first read, a newly followed symbol's first read), not a measure of how late the source runs. A source no reader reads is
- * `off`, with the key it waits for. A reader's start, stop or state that throws is logged and contained: one source failing stops no other.
- * The bus logs one line when a source's word changes, never a poll. */
+ * last FOLLOW_WINDOW_MS are what a per-symbol reader follows. A source's word is its reader's own, but an `ok` or `polling` one is `delayed`
+ * where its items come late: the median of its last DELAYED_OVER samples, those taken within DELAYED_AGE_MS, a sample being an item later
+ * than its mark — the latest time the bus has taken from that source under the same set of symbols since the start. The first items of a
+ * set of symbols since a start only set its mark: they are a backlog (a start's first read, a newly followed symbol's first read), not a
+ * measure of how late the source runs. A reader's reason is bounded here: one line of plain text, at most FAILURE_MAX characters, an empty
+ * one left out. A source no reader reads is `off`, with the key it waits for. A reader's start, stop or state that throws is logged and
+ * contained: one source failing stops no other; its sink is the bus's own, and the reader contains a throw of it. The bus logs one line,
+ * starting with its ISO time, when a source's word changes, never a poll. */
 import { randomBytes } from "node:crypto";
 import { httpsUrl, NEWS_US_TICKER, plainText, SUMMARY_MAX, TITLE_MAX } from "./news-text.ts";
 
@@ -52,10 +54,11 @@ export const BUS_KEEP_MS = 86_400_000,
 export const FOLLOW_WINDOW_MS = 600_000,
   FOLLOW_MOST = 30;
 /** a source is `delayed` when the median of `seenAt − time` over its last DELAYED_OVER sampled items exceeds DELAYED_MS, with at least
- * DELAYED_LEAST samples */
+ * DELAYED_LEAST samples; a sample taken more than DELAYED_AGE_MS ago is not counted */
 export const DELAYED_MS = 600_000,
   DELAYED_OVER = 20,
-  DELAYED_LEAST = 5;
+  DELAYED_LEAST = 5,
+  DELAYED_AGE_MS = 3_600_000;
 /** the most marks kept a source (one a set of symbols), the least recently marked dropped first */
 export const MARKS_MOST = 2_000;
 /** what a keyed source waits for while it has no reader */
@@ -137,11 +140,11 @@ function median(values: readonly number[]): number {
   return s.length % 2 === 1 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
 }
 
-/** what the bus keeps of each source it reads: the lateness of its last samples, the newest time it took, and — for the run since the
- * last start only — each set of symbols' mark (its symbols joined by a comma, "" for none: the latest time taken under it), the least
- * recently marked first */
+/** what the bus keeps of each source it reads: its last samples (when each was taken, and how late), the newest time it took, and — for
+ * the run since the last start only — each set of symbols' mark (its symbols sorted and joined by a comma, "" for none: the latest time
+ * taken under it), the least recently marked first */
 interface Taken {
-  lags: number[];
+  samples: Array<{ at: number; lag: number }>;
   newest: number | undefined;
   marks: Map<string, number>;
 }
@@ -155,7 +158,9 @@ export function createNewsBus(o: NewsBusOptions): NewsBus {
   const log = o.log ?? ((line: string) => console.log(line));
   const epoch = randomBytes(6).toString("hex");
   const readers = new Map(o.readers.map((r) => [r.id, r] as const));
-  const taken = new Map<NewsSourceId, Taken>([...readers.keys()].map((id) => [id, { lags: [], newest: undefined, marks: new Map() }]));
+  const taken = new Map<NewsSourceId, Taken>([...readers.keys()].map((id) => [id, { samples: [], newest: undefined, marks: new Map() }]));
+  /** a log line, starting with its time */
+  const say = (line: string): void => log(`${new Date(clock()).toISOString()} ${line}`);
 
   /** the items, in seq order, and the ids they hold */
   const buffer: BusItem[] = [];
@@ -197,7 +202,7 @@ export function createNewsBus(o: NewsBusOptions): NewsBus {
       const message = plainText(err instanceof Error ? err.message || err.name : String(err), FAILURE_MAX) || "an error";
       if (failed.get(key) !== message) {
         failed.set(key, message);
-        log(`news ${r.id}: ${name} failed: ${message}`);
+        say(`news ${r.id}: ${name} failed: ${message}`);
       }
       return { ok: false, message };
     }
@@ -213,11 +218,15 @@ export function createNewsBus(o: NewsBusOptions): NewsBus {
     const said: Called<SourceState> = broken === undefined ? call(r, "state", () => r.state()) : { ok: false, message: broken };
     const own: SourceState = said.ok ? said.value : { id, state: "unavailable", reason: said.message };
     const t = taken.get(id)!;
-    const late = own.state === "ok" && t.lags.length >= DELAYED_LEAST && median(t.lags) > DELAYED_MS;
+    const now = clock();
+    const lags = t.samples.filter((s) => now - s.at <= DELAYED_AGE_MS).map((s) => s.lag);
+    const late = (own.state === "ok" || own.state === "polling") && lags.length >= DELAYED_LEAST && median(lags) > DELAYED_MS;
+    // a reader's reason is bounded here, whatever the reader: one line of at most FAILURE_MAX characters, an empty one left out
+    const reason = plainText(own.reason, FAILURE_MAX);
     return {
       id,
       state: late ? "delayed" : own.state,
-      ...(own.reason !== undefined ? { reason: own.reason } : {}),
+      ...(reason !== "" ? { reason } : {}),
       ...(own.lastOkAt !== undefined ? { lastOkAt: own.lastOkAt } : {}),
       ...(t.newest !== undefined ? { lastItemAt: new Date(t.newest).toISOString() } : {}),
     };
@@ -230,7 +239,7 @@ export function createNewsBus(o: NewsBusOptions): NewsBus {
       const was = seen.get(s.id);
       if (was === s.state) continue;
       seen.set(s.id, s.state);
-      log(`news ${s.id}: ${was} -> ${s.state}${s.reason ? ` (${s.reason})` : ""}`);
+      say(`news ${s.id}: ${was} -> ${s.state}${s.reason ? ` (${s.reason})` : ""}`);
     }
   };
 
@@ -249,13 +258,14 @@ export function createNewsBus(o: NewsBusOptions): NewsBus {
       held.add(item.id);
       const time = Date.parse(item.time);
       if (t.newest === undefined || time > t.newest) t.newest = time;
-      const key = item.symbols.join(",");
+      // one set of symbols, whatever order the source wrote them in
+      const key = [...item.symbols].sort().join(",");
       const mark = t.marks.get(key);
       if (!before.has(key)) before.set(key, mark);
       const was = before.get(key);
       if (was !== undefined && time > was) {
-        t.lags.push(now - time);
-        if (t.lags.length > DELAYED_OVER) t.lags.shift();
+        t.samples.push({ at: now, lag: now - time });
+        if (t.samples.length > DELAYED_OVER) t.samples.shift();
       }
       t.marks.delete(key);
       t.marks.set(key, mark === undefined || time > mark ? time : mark);

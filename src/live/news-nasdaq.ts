@@ -77,10 +77,13 @@ function pauseOf(r: Refusal, now: number): { until: number; words: string } | un
 }
 
 /** THE READER, over `o.headlines` (nasdaqNews().headlines). Its start says NOT_READ_YET (NO_SYMBOL while nothing is followed)
- * and ticks every `tickMs`; a tick that finds a read still out, nothing due, or every read held (paused or slowed) asks nothing. A read's
- * headlines go to the sink, then the state is ok, `lastOkAt` the read's end; a refusal, or a `headlines` that rejects, leaves the state
- * unavailable, with the last `lastOkAt`. A read of an earlier start (one that ends after a stop) changes nothing but a hold it is answered
- * with. A start reads every followed symbol afresh; `lastOkAt`, a hold and the count of reads not ok outlive a stop and a start. */
+ * and ticks every `tickMs`; a tick that finds a read still out, nothing due, or every read held (paused or slowed) asks nothing, and one
+ * held before any read of its start has ended says what holds it. A read's headlines go to the sink, then that symbol's read ended ok,
+ * `lastOkAt` its end; a refusal, or a `headlines` that rejects, ends it in its words. The state is the last read of each followed symbol
+ * read in this start: unavailable, in the latest failure's words, only when every one of them failed; else ok, and while some failed its
+ * reason counts them ("2 of 9 symbols not read: …"), so one symbol failing among others never makes the word flap; `lastOkAt` throughout.
+ * A read of an earlier start (one that ends after a stop) changes nothing but a hold it is answered with. A start reads every followed
+ * symbol afresh; `lastOkAt`, a hold and the count of reads not ok outlive a stop and a start. */
 export function nasdaqReader(o: {
   headlines: (symbol: string) => Promise<Headline[] | Refusal>;
   clock?: () => number;
@@ -95,10 +98,12 @@ export function nasdaqReader(o: {
   let lastOkAt: string | undefined;
   const since = (): { lastOkAt?: string } => (lastOkAt !== undefined ? { lastOkAt } : {});
   const unavailable = (reason: string): SourceState => ({ id, state: "unavailable", reason, ...since() });
-  /** how the last read of this start ended; none before its first */
-  let outcome: SourceState | undefined;
   /** each followed symbol read in this start, with when its last read was asked */
   const lastRead = new Map<string, number>();
+  /** how the last read of each followed symbol ended in this start, null for ok or the words it failed in; the latest read last */
+  const ended = new Map<string, string | null>();
+  /** what a tick of this start that found every read held said, while no read of this start has ended */
+  let held: string | undefined;
   /** every read waits until then, after a refusal that pauses or gives a time (pauseOf), or while slowed, with these words */
   let pausedUntil = 0;
   let pausedFor = "";
@@ -106,15 +111,21 @@ export function nasdaqReader(o: {
   let failures = 0;
   /** a failure's words as the state says them: slowed, they say so */
   const said = (words: string): string => (failures >= SLOW_AFTER ? slowedWords(words, PAUSE_MS) : words);
+  /** how a read of this start ended: `symbol`'s outcome now, the latest */
+  const end = (symbol: string, words: string | null): void => {
+    ended.delete(symbol);
+    ended.set(symbol, words);
+    held = undefined;
+  };
   /** a read of this start that did not end ok, in these words: counted, and after SLOW_AFTER in a row every read waits PAUSE_MS */
-  const failed = (words: string): void => {
+  const failed = (symbol: string, words: string): void => {
     failures++;
     const slowTo = clock() + PAUSE_MS;
     if (failures >= SLOW_AFTER && slowTo > pausedUntil) {
       pausedUntil = slowTo;
       pausedFor = words;
     }
-    outcome = unavailable(said(words));
+    end(symbol, words);
   };
   /** the followed symbols of the last start */
   let following: (() => readonly string[]) | undefined;
@@ -127,6 +138,7 @@ export function nasdaqReader(o: {
    * longer followed is forgotten */
   const due = (symbols: readonly string[], now: number): string | undefined => {
     for (const s of lastRead.keys()) if (!symbols.includes(s)) lastRead.delete(s);
+    for (const s of ended.keys()) if (!symbols.includes(s)) ended.delete(s);
     let pick: string | undefined;
     let pickAt = Infinity;
     for (const s of symbols) {
@@ -156,7 +168,7 @@ export function nasdaqReader(o: {
         if (mine === run && !Array.isArray(got) && threw(got)) got = await o.headlines(symbol);
       } catch (err) {
         // a `headlines` that rejects, against its contract, is this read's outcome, in its error's words
-        if (mine === run) failed(plainText(err instanceof Error ? err.message || err.name : String(err), FAILURE_MAX) || "an error");
+        if (mine === run) failed(symbol, plainText(err instanceof Error ? err.message || err.name : String(err), FAILURE_MAX) || "an error");
         return;
       }
       if (!Array.isArray(got)) {
@@ -166,14 +178,14 @@ export function nasdaqReader(o: {
           pausedUntil = pause.until;
           pausedFor = pause.words;
         }
-        if (mine === run) failed(pause ? pause.words : got.message);
+        if (mine === run) failed(symbol, pause ? pause.words : got.message);
         return;
       }
       if (mine !== run) return;
       sink(got.map((h) => busItemOf(h, symbol)));
       failures = 0;
       lastOkAt = new Date(clock()).toISOString();
-      outcome = { id, state: "ok", lastOkAt };
+      end(symbol, null);
     } catch {
       // only the bus's sink can throw here: the bus contains a reader's start, stop and state, not its sink, so the throw stops here (a
       // rejection left to a timer would end the Market), and the state does not say the items were taken
@@ -188,7 +200,7 @@ export function nasdaqReader(o: {
     const symbol = due(followed(), now);
     if (symbol === undefined) return;
     if (now < pausedUntil) {
-      outcome = unavailable(said(pausedFor));
+      held = pausedFor;
       return;
     }
     lastRead.set(symbol, now);
@@ -205,8 +217,9 @@ export function nasdaqReader(o: {
     start(sink, followed) {
       halt();
       const mine = ++run;
-      outcome = undefined;
       lastRead.clear();
+      ended.clear();
+      held = undefined;
       following = followed;
       every = setInterval(() => tick(mine, sink, followed), tickMs);
       every.unref?.();
@@ -215,6 +228,17 @@ export function nasdaqReader(o: {
       run++;
       halt();
     },
-    state: () => outcome ?? (following !== undefined && following().length === 0 ? { id, state: "ok", reason: NO_SYMBOL, ...since() } : unavailable(NOT_READ_YET)),
+    state() {
+      if (ended.size === 0) {
+        if (held !== undefined) return unavailable(said(held));
+        return following !== undefined && following().length === 0 ? { id, state: "ok", reason: NO_SYMBOL, ...since() } : unavailable(NOT_READ_YET);
+      }
+      // unavailable only when the last read of every followed symbol read has failed; ok otherwise, counting those that did
+      const failing = [...ended.values()].filter((w): w is string => w !== null);
+      const last = failing.at(-1);
+      if (last === undefined) return { id, state: "ok", ...since() };
+      if (failing.length === ended.size) return unavailable(said(last));
+      return { id, state: "ok", reason: `${failing.length} of ${ended.size} symbols not read: ${said(last)}`, ...since() };
+    },
   };
 }
