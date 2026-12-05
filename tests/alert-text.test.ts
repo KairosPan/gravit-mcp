@@ -369,6 +369,18 @@ test("a headline's title and outlet are one line each, cut at 300 characters", (
   assert.ok(post.text.indexOf(alertText(NVDA_STOP, NOW, "none")) < post.text.indexOf(WHY_OUTSIDE_LINE));
 });
 
+test("a headline with no link is written without one", () => {
+  const post = whyPost([NVDA_STOP], "p-aaaaaaaaaaaa", NOW, {
+    news: new Map<string, NewsAnswer>([["NVDA", { headlines: [{ time: "2026-11-30T15:10:00Z", outlet: "财联社", title: "英伟达盘中跳水", url: "" }, NVDA_NEWS[0]!] }]]),
+    filings: new Map(),
+  });
+  assert.ok(post.text.includes([
+    "Headlines for NVDA:",
+    "- 10:10 ET · 财联社 · 英伟达盘中跳水",
+    "- 10:05 ET · Reuters · Nvidia falls as US weighs new chip export curbs · https://www.nasdaq.com/articles/nvda-curbs",
+  ].join("\n")), post.text);
+});
+
 test("an unavailable headline or filing read is said, and the instructions still follow", () => {
   const post = whyPost([NVDA_STOP, SPY_MOVE], "p-aaaaaaaaaaaa", NOW, {
     news: new Map<string, NewsAnswer>([["NVDA", { unavailable: "the Market did not answer: timeout" }]]),

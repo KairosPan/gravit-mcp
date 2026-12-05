@@ -26,7 +26,8 @@
  * trigger, whatever the note.
  *
  * THE WHY POST (spec §5.3, §5.4). {@link whyPost} posts the desk a US price move's alerts with what may explain them:
- * each symbol's headlines from the Market (src/market-news.ts) and its EDGAR filings, then {@link WHY_INSTRUCTIONS},
+ * each symbol's headlines from the Market (src/news-headlines.ts: the news bus beside src/market-news.ts's per-symbol
+ * read) and its EDGAR filings, then {@link WHY_INSTRUCTIONS},
  * the reply's shape - cut to {@link WHY_POST_MAX} by its headlines alone. Given read-through symbols, its fifth
  * parameter, the instructions are {@link whyInstructions}'s: the reply capped at 3,000 characters, a trade advised in
  * the model's own words forbidden, and a last line asking for `read_through` on those companies ({@link whyReadThrough}).
@@ -320,9 +321,10 @@ function whenOf(time: string, at: Date): string {
   return Number.isNaN(ms) ? oneLine(time) : deskTime(new Date(ms), at);
 }
 
-/** A headline's line: `- <time> · <outlet> · <title> · <url>`, its outlet and title each one line cut at {@link WHY_FIELD_MAX}. */
+/** A headline's line: `- <time> · <outlet> · <title> · <url>`, its outlet and title each one line cut at {@link WHY_FIELD_MAX};
+ * a headline with no link (`url ""`, a bus item the wire gave none) is written without one. */
 const headlineLine = (h: Headline, at: Date): string =>
-  `- ${whenOf(h.time, at)} · ${cut(h.outlet, WHY_FIELD_MAX)} · ${cut(h.title, WHY_FIELD_MAX)} · ${oneLine(h.url)}`;
+  `- ${whenOf(h.time, at)} · ${cut(h.outlet, WHY_FIELD_MAX)} · ${cut(h.title, WHY_FIELD_MAX)}${h.url === "" ? "" : ` · ${oneLine(h.url)}`}`;
 
 /** A filing's line: `- <form>[ · items <a>, <b>] · accepted <time> · <url>`, `accepted time unknown` without one. */
 function filingLine(f: Filing, at: Date): string {

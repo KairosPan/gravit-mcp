@@ -223,12 +223,12 @@ test("desk_quotes renders one line per quote, its time as the desk quotes it: th
 /** A headline as the Market lists one. */
 const headline = (time: string, title: string, outlet = "Reuters"): Headline => ({ time, outlet, title, url: `https://example.com/${encodeURIComponent(title)}` });
 
-test("desk_headlines answers each symbol's last day of headlines from news, newest first, eight at most, one line each", async () => {
+test("desk_headlines answers each symbol's last day of headlines from news, newest first, twelve at most, one line each", async () => {
   /* 10:00 ET on Wednesday 2026-10-21 (EDT). */
   const now = Date.parse("2026-10-21T14:00:00.000Z");
   const asked: { symbols: readonly string[]; since: string }[] = [];
-  /* ten headlines an hour apart, the newest at 14:00 UTC */
-  const nvda = Array.from({ length: 10 }, (_, i) => headline(`2026-10-21T${String(14 - i).padStart(2, "0")}:00:00Z`, `NVDA story ${i}`));
+  /* fourteen headlines an hour apart, the newest at 14:00 UTC */
+  const nvda = Array.from({ length: 14 }, (_, i) => headline(`2026-10-21T${String(14 - i).padStart(2, "0")}:00:00Z`, `NVDA story ${i}`));
   const news = async (symbols: readonly string[], since: string): Promise<Map<string, NewsAnswer>> => {
     asked.push({ symbols, since });
     return new Map<string, NewsAnswer>([
@@ -248,12 +248,13 @@ test("desk_headlines answers each symbol's last day of headlines from news, newe
   const [text] = tool.output.render({ symbols }, value);
   const lines = text.text.split("\n");
   const nvdaLines = lines.filter((line) => line.startsWith("NVDA "));
-  assert.equal(nvdaLines.length, 8, "eight headlines a symbol at most");
+  assert.equal(nvdaLines.length, 12, "twelve headlines a symbol at most");
   assert.deepEqual(nvdaLines.slice(0, 2), [
     `NVDA 10:00 ET · Reuters · NVDA story 0 · ${nvda[0].url}`,
     `NVDA 09:00 ET · Reuters · NVDA story 1 · ${nvda[1].url}`,
   ], "newest first, whatever order the Market listed them in, on New York's clock");
-  assert.deepEqual(lines.slice(8), [
+  assert.equal(nvdaLines.at(-1), `NVDA 2026-10-20 23:00 ET · Reuters · NVDA story 11 · ${nvda[11].url}`, "the twelfth newest is the last");
+  assert.deepEqual(lines.slice(12), [
     "AAPL 2026-10-20 15:45 ET · Bloomberg · Apple says more · https://example.com/Apple%0Asays%20more",
     "MSFT no headlines in the last 24 hours",
     "ZZZ unavailable: the Market answered 503",
@@ -261,6 +262,24 @@ test("desk_headlines answers each symbol's last day of headlines from news, newe
   ], "a headline from before today is dated, a title is one line; a symbol with none, one unavailable and one the read did not answer say so");
   assert.deepEqual(tool.presentCall({ symbols: ["NVDA", "AAPL"] }), { card: "generic", title: "Headlines: NVDA, AAPL", kind: "read" });
   assert.deepEqual(tool.presentCall(null), { card: "generic", title: "Headlines", kind: "read" });
+});
+
+test("a headline with no link has none in its line", async () => {
+  const now = Date.parse("2026-10-21T14:00:00.000Z");
+  const news = async (): Promise<Map<string, NewsAnswer>> => new Map<string, NewsAnswer>([
+    ["NVDA", { headlines: [{ time: "2026-10-21T13:30:00Z", outlet: "财联社", title: "英伟达盘中跳水", url: "" }, headline("2026-10-21T13:00:00Z", "Nvidia slips")] }],
+  ]);
+  const tool = byName(deskToolDefinitions({ quotes: fakeHub().hub, readState: readStatus, news, now: () => now }), "desk_headlines");
+  const value = await tool.execute({ symbols: ["NVDA"] }, exec());
+  assert.deepEqual(value, { symbols: [{ symbol: "NVDA", headlines: [
+    { time: "2026-10-21T13:30:00Z", outlet: "财联社", title: "英伟达盘中跳水", url: "" }, headline("2026-10-21T13:00:00Z", "Nvidia slips"),
+  ] }] }, "the value keeps its four fields, the url empty");
+  assert.deepEqual(tool.output.render({ symbols: ["NVDA"] }, value), [{
+    type: "text",
+    text: ["NVDA 09:30 ET · 财联社 · 英伟达盘中跳水", "NVDA 09:00 ET · Reuters · Nvidia slips · https://example.com/Nvidia%20slips"].join("\n"),
+  }]);
+  assert.match(tool.description, /at most 12 a stock/);
+  assert.match(tool.description, /the article's URL when it has one/);
 });
 
 test("desk_headlines takes 1 to 10 US tickers, refuses an A share, and with no news says headlines are not connected", async () => {

@@ -105,6 +105,7 @@ import { DSH_PIN } from "./version.ts";
 import type { DeskCalendars } from "./market-clock.ts";
 import type { EdgarFetch } from "./edgar.ts";
 import type { NewsAnswer } from "./market-news.ts";
+import { createBusHeadlines } from "./news-headlines.ts";
 import type { NewsJudgeCall } from "./news-judge.ts";
 import type { NewsBusRead, NewsNamesRead } from "./news-read.ts";
 import type { NewsStatus } from "./news-step.ts";
@@ -1990,10 +1991,11 @@ async function readAlertsCached(home: string): Promise<{ records: (RailAlert | R
  *   schedule's), whether a pid lives, `edgar`, SEC's fetch and contact: `null` for none, absent for the face's
  *   own, the global `fetch` with `ALPHA_EDGAR_USER_AGENT` when that is set - the watch's filings poll and its why
  *   posts' filings read both use it - and `news`, a why post's headline read: `null` for none, absent for the
- *   Market's (src/market-news.ts `marketNews`, loaded with the watch or on the first `desk_headlines` call, which
- *   reads the Market's whatever this says) - and the news step's (src/news-step.ts, which the watch runs): `bus` and
- *   `newsNames`, the news bus and names reads, the Market's (src/news-read.ts, loaded with the watch) when absent, and
- *   no news step when either is `null`; `judge`, the news judge's call, `null` for none, and when absent
+ *   Market's (src/news-headlines.ts `createBusHeadlines`: the news bus beside src/market-news.ts `marketNews`, made
+ *   with the watch or on the first `desk_headlines` call, which reads the Market's whatever this says) - and the news
+ *   step's (src/news-step.ts, which the watch runs): `bus` and `newsNames`, the news bus and names reads, the Market's
+ *   (src/news-read.ts, the one pair the headline read uses too) when absent, and no news step when either is `null`;
+ *   `judge`, the news judge's call, `null` for none, and when absent
  *   src/news-judge.ts `newsJudgeCall` on the desk's `route` over `sessionCtx`'s `llm` when it streams, else none - the
  *   step's news budget is {@link readNewsBudget} on the standing orders' `budget.newsTokens`, its quiet window
  *   `identity`'s (src/quiet-hours.ts `quietOfIdentity`), none without it; the watch's posts wait on the annotation
@@ -2082,10 +2084,17 @@ export function installDesk(
   const recordFetch = ({ sessionId, url }: DeskFetch): Promise<void> =>
     appendEvent(home, { t: new Date(now()).toISOString(), kind: "desk-fetch", sessionId, url }, { log });
   const removeGuard = deps.ctx === undefined ? async () => {} : installDeskGuard(deps.ctx, deps.root, { log, recordFetch });
-  /* The Market's headline read (src/market-news.ts), loaded on its first use - a desk_headlines call or the watch's
-   * start - and shared by both, so a desk that never reads one never loads the module. */
+  /* The Market's news reads (src/news-read.ts): one bus read and one names read, made on their first use and shared by
+   * the headline read below and the watch's news step (`newsSeams`), so a desk that reads neither never loads the
+   * module. */
+  let newsReads: Promise<{ bus: NewsBusRead; names: NewsNamesRead }> | undefined;
+  const marketNewsReads = () => newsReads ??= import("./news-read.ts").then((module) => ({ bus: module.newsBusRead(), names: module.newsNamesRead() }));
+  /* The Market's headline read (src/news-headlines.ts): the bus over those reads beside the per-symbol read
+   * (src/market-news.ts), made on its first use - a desk_headlines call or the watch's start - and shared by both, its
+   * mirror with them, so a desk that never reads one loads neither module. */
   let newsRead: Promise<(symbols: readonly string[], since: string) => Promise<Map<string, NewsAnswer>>> | undefined;
-  const marketNewsRead = () => newsRead ??= import("./market-news.ts").then((module) => module.marketNews());
+  const marketNewsRead = () => newsRead ??= Promise.all([marketNewsReads(), import("./market-news.ts")])
+    .then(([reads, module]) => createBusHeadlines({ bus: reads.bus, names: reads.names, legacy: module.marketNews() }));
   const removeTools = deps.ctx === undefined || deps.quotes === undefined ? () => {} : installDeskTools(deps.ctx, deskToolDefinitions({
     quotes: deps.quotes,
     readState: () => deskStatus(status),
@@ -2249,15 +2258,16 @@ export function installDesk(
    * a module that cannot load is one line and `undefined`; one that arrives once dispose has begun starts nothing. */
   const watchRow = deps.watchRow;
   const quotes = deps.quotes;
-  /* The news step's seams for the watch (src/news-step.ts; see `watchRow` above): the reads and the judge, their
-   * modules loaded here, on the watch's chain; none when `bus` or `newsNames` is null. A module that cannot load is one
-   * line, and the watch runs without the step. */
+  /* The news step's seams for the watch (src/news-step.ts; see `watchRow` above): the reads - `watchRow`'s, else the
+   * Market's pair the headline read uses (`marketNewsReads`) - and the judge, their modules loaded here, on the watch's
+   * chain; none when `bus` or `newsNames` is null. A module that cannot load is one line, and the watch runs without the
+   * step. */
   const identity = deps.identity;
   const newsSeams = async (row: NonNullable<typeof watchRow>): Promise<Pick<WatchDeps, "newsRead" | "judge" | "newsBudget" | "quiet">> => {
     if (row.bus === null || row.newsNames === null) return {};
     try {
-      const reads = row.bus === undefined || row.newsNames === undefined ? await import("./news-read.ts") : undefined;
-      const newsRead = { bus: row.bus ?? reads!.newsBusRead(), names: row.newsNames ?? reads!.newsNamesRead() };
+      const reads = row.bus === undefined || row.newsNames === undefined ? await marketNewsReads() : undefined;
+      const newsRead = { bus: row.bus ?? reads!.bus, names: row.newsNames ?? reads!.names };
       let judge: NewsJudgeCall | undefined;
       if (row.judge !== null) {
         if (row.judge !== undefined) judge = row.judge;

@@ -56,3 +56,9 @@ test("the pause switch stays light: importing src/desk.ts and scripts/desk.ts lo
     assert.ok(clockRow.some((url) => url.includes(part)), `src/schedule.ts loads ${part}`);
   }
 });
+
+test("the bus read stays light", async () => {
+  const urls = await resolvedBy(["src/news-headlines.ts", "src/news-ledger.ts", "src/quiet-hours.ts"]);
+  assert.ok(urls.some((url) => url.endsWith("/src/news-headlines.ts")), "the probe saw the bus read load");
+  assert.deepEqual(heavyOf(urls), []);
+});
