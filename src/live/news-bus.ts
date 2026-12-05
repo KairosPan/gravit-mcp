@@ -14,8 +14,7 @@
  * `off`, with the key it waits for. A reader's start, stop or state that throws is logged and contained: one source failing stops no other.
  * The bus logs one line when a source's word changes, never a poll. */
 import { randomBytes } from "node:crypto";
-import { httpsUrl, plainText, SUMMARY_MAX, TITLE_MAX } from "./news-text.ts";
-import { US_TICKER } from "./us-quotes.ts";
+import { httpsUrl, NEWS_US_TICKER, plainText, SUMMARY_MAX, TITLE_MAX } from "./news-text.ts";
 
 export type NewsSourceId = "benzinga" | "finnhub" | "nasdaq" | "cls" | "futu" | "em" | "sina" | "ths";
 export type NewsSourceWord = "ok" | "polling" | "delayed" | "off" | "refused" | "unavailable";
@@ -111,7 +110,7 @@ export function normalizeItem(raw: BusItemIn, source: NewsSourceId, now: number)
     if (symbols.length >= SYMBOLS_MOST) break;
     if (typeof s !== "string") continue;
     const t = s.toUpperCase();
-    if (US_TICKER.test(t) && !symbols.includes(t)) symbols.push(t);
+    if (NEWS_US_TICKER.test(t) && !symbols.includes(t)) symbols.push(t);
   }
   return {
     id: r.id,

@@ -102,11 +102,18 @@ export function beijingIso(v: unknown): string | null {
   return new Date(t + BEIJING_MS).toISOString().slice(0, 19) === `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}` ? new Date(t).toISOString() : null;
 }
 
-/** 富途's tags: (XXX.O) or (XXX.N), ASCII or full-width brackets, the ticker a US_TICKER (BRK.B from (BRK.B.N)), each once, in order.
- * US_TICKER's shape (us-quotes.ts) is written out here, not imported: entered first under Node's ESM, us-quotes.ts's import cycle with
- * public-stocks.ts throws, and this module stays a leaf */
+/** a US ticker, as the news modules read one: us-quotes.ts's US_TICKER, copied (news-imports.test.ts ties the two) so that no news module
+ * imports us-quotes.ts. Under Node's ESM a graph that enters its import cycle (us-quotes.ts → public-markets.ts → public-stocks.ts →
+ * us-quotes.ts) at us-quotes.ts throws before public-stocks.ts can read FRESH_MS */
+export const NEWS_US_TICKER = /^[A-Z]{1,5}(\.[A-Z])?$/;
+
+/** 富途's tags: (XXX.O) or (XXX.N), ASCII or full-width brackets, the ticker a NEWS_US_TICKER (BRK.B from (BRK.B.N)), each once, in
+ * order */
 export function tickerTags(text: string): string[] {
   const out: string[] = [];
-  for (const m of text.matchAll(/[(（]([A-Z]{1,5}(?:\.[A-Z])?)\.[ON][)）]/g)) if (!out.includes(m[1]!)) out.push(m[1]!);
+  for (const m of text.matchAll(/[(（]([A-Z][A-Z.]{0,6})\.[ON][)）]/g)) {
+    const t = m[1]!;
+    if (NEWS_US_TICKER.test(t) && !out.includes(t)) out.push(t);
+  }
   return out;
 }
