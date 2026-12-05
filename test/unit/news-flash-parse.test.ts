@@ -86,6 +86,26 @@ describe("the five flash feeds' parsers", () => {
     for (const id of [672345678, "c672345678", "", "12 34"]) expect(first(parseThs({ data: { list: [{ ...row, id }] } })).id, String(id)).toBe("ths:c672345678");
   });
 
+  it("the fallback ids: a hash of the row's time and title where it gives no id of its own", () => {
+    // 富途 with no /flash/<n> in its link, or no link
+    const futu = FUTU.data.data.news[0]!;
+    const futuHash = "futu:" + hashId("1795309445", "特斯拉向用户推送FSD v15");
+    for (const detailUrl of ["https://news.futunn.com/news/abc", "https://news.futunn.com/flash/abc", "not a link", undefined]) {
+      expect(first(parseFutu({ data: { data: { news: [{ ...futu, detailUrl }] } } })).id, String(detailUrl)).toBe(futuHash);
+    }
+    // 东方财富 with a code that is not 1–40 of [A-Za-z0-9]: no link either
+    const em = EM.data.fastNewsList[0]!;
+    for (const code of ["2026/1122", "a".repeat(41), "", 202611223571234567, undefined]) {
+      const it = first(parseEm({ data: { fastNewsList: [{ ...em, code }] } }));
+      expect([it.id, it.url], String(code)).toEqual(["em:" + hashId("2026-11-22 09:04:17", "特斯拉向用户推送FSD v 15"), null]);
+    }
+    // 同花顺 with neither an id of its own nor one in its link
+    const ths = THS.data.list[0]!;
+    for (const url of ["https://news.10jqka.com.cn/", "https://news.10jqka.com.cn/2026/a.b.c.shtml", "not a link"]) {
+      expect(first(parseThs({ data: { list: [{ ...ths, url }] } })).id, url).toBe("ths:" + hashId("1795309353", "特斯拉向用户推送FSDv15"));
+    }
+  });
+
   describe("in any zone", () => {
     const tz = process.env.TZ;
     afterEach(() => {

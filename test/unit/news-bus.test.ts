@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BUS_IDLE_MS,
   BUS_KEEP_MS,
+  BUS_MOST,
+  BUS_PAGE_MOST,
   createNewsBus,
+  DELAYED_OVER,
+  FOLLOW_WINDOW_MS,
   healthWords,
   MARKS_MOST,
   NEWS_SOURCE_IDS,
@@ -246,6 +250,60 @@ describe("the news bus", () => {
     expect([...got.keys()]).toEqual(["cls:1", "cls:2", "cls:3", "cls:4", "cls:5", "cls:6", "cls:7", "cls:12", "cls:15"]);
   });
 
+  it("its bounds by value: a day kept, 5,000 items, 500 a read, ten minutes to its idle stop and of following, twenty samples", () => {
+    expect([BUS_KEEP_MS, BUS_MOST, BUS_PAGE_MOST, BUS_IDLE_MS, FOLLOW_WINDOW_MS, DELAYED_OVER]).toEqual([86_400_000, 5_000, 500, 600_000, 600_000, 20]);
+  });
+
+  it("the gate: another source's field under this source's prefix, the id's 600 characters, high or nothing, twenty symbols, the outlet's bound", () => {
+    const r = fakeReader("cls");
+    const bus = quietBus(r);
+    bus.read(0, []);
+    const tickers = Array.from({ length: 25 }, (_, i) => `T${String.fromCharCode(65 + i)}`);
+    const longest = `cls:${"9".repeat(596)}`;
+    expect(longest).toHaveLength(600);
+    r.push([
+      item(1, wrong({ source: "futu" })),
+      { ...item(2), id: longest },
+      { ...item(3), id: `${longest}9` },
+      item(4, { importance: "high" }),
+      item(5, wrong({ importance: "HIGH" })),
+      item(6, wrong({ importance: true })),
+      item(7, wrong({ importance: "low" })),
+      item(8, { symbols: tickers }),
+      item(9, { outlet: "Reuters".repeat(20) }),
+      item(10, { outlet: "<b>Reuters</b> &amp; AP" }),
+    ]);
+    const got = new Map(bus.read(0, []).items.map((i) => [i.id, i]));
+    // an id under cls's prefix whose source field is futu's is no cls item; an id of 601 characters is no source's
+    expect(got.has("cls:1")).toBe(false);
+    expect(got.has(longest)).toBe(true);
+    expect(got.has(`${longest}9`)).toBe(false);
+    expect([4, 5, 6, 7].map((n) => got.get(`cls:${n}`)!.importance)).toEqual(["high", null, null, null]);
+    expect(got.get("cls:8")!.symbols).toEqual(tickers.slice(0, 20));
+    expect(got.get("cls:9")!.outlet).toBe("Reuters".repeat(20).slice(0, 60));
+    expect(got.get("cls:10")!.outlet).toBe("Reuters & AP");
+  });
+
+  it("the median is over the last twenty samples: a twenty-first on time can end a delay", () => {
+    const r = fakeReader("cls");
+    const bus = quietBus(r);
+    bus.read(0, []);
+    let n = 0;
+    r.push([item(++n, { time: ago(2 * HOUR) })]);
+    /** one item a minute on, `late` old as it is handed: one sample; the word after it */
+    const sample = (late: number) => {
+      vi.advanceTimersByTime(MIN);
+      r.push([item(++n, { time: ago(late) })]);
+      return stateOf(bus, "cls").state;
+    };
+    // eleven samples eleven minutes late, then nine on time: the twenty's median is a late one's
+    for (let k = 0; k < 11; k++) sample(11 * MIN);
+    for (let k = 0; k < 9; k++) sample(MIN);
+    expect(stateOf(bus, "cls").state).toBe("delayed");
+    // a twenty-first on time drops the first late one: ten and ten, and the median between them is six minutes
+    expect(sample(MIN)).toBe("ok");
+  });
+
   it("follows the symbols asked in the last ten minutes, at most thirty, the latest first", () => {
     const r = fakeReader("cls");
     const bus = quietBus(r);
@@ -456,6 +514,30 @@ describe("the news bus", () => {
     vi.advanceTimersByTime(5 * MIN);
     r.push([item(++n, { time: ago(15 * MIN) })]);
     expect(stateOf(bus, "cls").state).toBe("ok");
+  });
+
+  it("a change of word seen as a reader hands its items is logged then, with no read", () => {
+    const lines: string[] = [];
+    const r = fakeReader("cls");
+    const bus = createNewsBus({ readers: [r], log: (line) => lines.push(line) });
+    bus.read(0, []);
+    vi.advanceTimersByTime(MIN);
+    r.set({ id: "cls", state: "unavailable", reason: "HTTP 503" });
+    r.push([item(1)]);
+    expect(lines).toEqual([`${iso(NOW + MIN)} news cls: ok -> unavailable (HTTP 503)`]);
+    bus.read(0, []);
+    expect(lines).toHaveLength(1);
+  });
+
+  it("health's words after an idle stop: unavailable for each source read, off for the rest, and asking starts nothing", () => {
+    const r = fakeReader("cls");
+    const bus = quietBus(r);
+    bus.read(0, []);
+    expect(bus.states().cls).toBe("ok");
+    vi.advanceTimersByTime(BUS_IDLE_MS);
+    expect(bus.running()).toBe(false);
+    expect(bus.states()).toEqual({ benzinga: "off", finnhub: "off", nasdaq: "off", cls: "unavailable", futu: "off", em: "off", sina: "off", ths: "off" });
+    expect([r.starts, r.stops, bus.running()]).toEqual([1, 1, false]);
   });
 
   it("health's words: all eight, no reasons; a bus not running says unavailable; no bus says off", () => {

@@ -144,6 +144,10 @@ describe("Tencent's US quote", () => {
 });
 
 describe("newsNames", () => {
+  it("keeps an answer a day or ten minutes, waits six seconds for the US line, and names thirty shares an ask at most", () => {
+    expect([NAMES_KEEP_MS, NAMES_RETRY_MS, NAMES_WAIT_MS, NAMES_MOST]).toEqual([86_400_000, 600_000, 6_000, 30]);
+  });
+
   it("answers each symbol's English and Chinese names", async () => {
     const e = fakeEnglish();
     const h = fakeHttp();

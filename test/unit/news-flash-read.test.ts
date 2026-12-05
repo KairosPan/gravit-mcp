@@ -47,7 +47,7 @@ const reply = (status: number, body = ""): CnReply => ({ status, bytes: new Text
 const CHROME_114 = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36";
 const CHROME_111 = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/111.0.0.0 Safari/537.36";
 
-interface Ask { url: string; host: string; headers: Record<string, string> | undefined; body: string | undefined; at: number }
+interface Ask { url: string; host: string; headers: Record<string, string> | undefined; body: string | undefined; timeoutMs: number; maxBytes: number; at: number }
 /** a network that keeps every ask it is sent and answers it by its host: the answer a test set for the feed (called with how many asks
  * of that host came before), else 200 and the feed's recorded bytes; a host that is no feed's, 404 */
 function fakeNet() {
@@ -56,7 +56,7 @@ function fakeNet() {
   const http: CnHttp = async (url, init) => {
     const host = new URL(url).hostname;
     const n = asks.filter((a) => a.host === host).length;
-    asks.push({ url, host, headers: init.headers, body: init.body, at: Date.now() });
+    asks.push({ url, host, headers: init.headers, body: init.body, timeoutMs: init.timeoutMs, maxBytes: init.maxBytes, at: Date.now() });
     const id = IDS.find((k) => HOST[k] === host);
     if (id === undefined) return reply(404);
     const set = answer[id];
@@ -118,6 +118,8 @@ describe("the flash readers", () => {
       expect(a.headers, a.host).toEqual({ accept: "*/*", "user-agent": a.host === HOST.futu ? CHROME_111 : CHROME_114 });
       expect(FLASH_HOSTS).toContain(new URL(a.url).hostname);
       expect(a.body).toBeUndefined();
+      // eight seconds to answer, in at most 2 MiB
+      expect([a.timeoutMs, a.maxBytes], a.host).toEqual([8_000, 2_097_152]);
     }
     // 财联社's request is signed for the time it is sent; the others' are fixed
     const cls = net.of("cls");
