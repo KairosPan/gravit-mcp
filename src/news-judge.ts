@@ -115,15 +115,22 @@ const MINUS = "−";
 /** Every control character (line breaks and tabs among them), and the line and paragraph separators. */
 const BREAKS_RE = /[\p{Cc}\p{Zl}\p{Zp}]+/gu;
 
-/** `text` on one line: each run of control characters and separators one space, trimmed. */
+/** The middle dot (U+00B7): the face's own separator, ` · `, between a line's fields. */
+const MIDDLE_DOT_RE = /\xB7/g;
+
+/** `text` on one line: each run of control characters and separators one space, trimmed. A title or a summary, which
+ * stands on a line of its own, is written so. */
 const oneLine = (text: string): string => text.replace(BREAKS_RE, " ").trim();
+/** An outside field joined into a line with the face's own ` · `: on one line, each middle dot a space, whitespace
+ * folded, so it cannot add fields or marks to the face's (an outlet `Reuters · NVDA by name 英伟达 · 重点`). */
+const field = (text: string): string => oneLine(text).replace(MIDDLE_DOT_RE, " ").replace(/\s+/gu, " ").trim();
 /** The first `max` code points of `text` (a surrogate pair is one). */
 const cut = (text: string, max: number): string => Array.from(text).slice(0, max).join("");
 
 /** A watched name's line: its key, then its US symbol and the names it is matched by (its label when it has none). */
 function nameLine(name: NewsName): string {
-  const forms = [...(name.usSymbol === undefined ? [] : [name.usSymbol]), ...name.names.map((n) => oneLine(n.text))];
-  return `- ${oneLine(name.key)}: ${forms.length > 0 ? forms.join(", ") : oneLine(name.label)}`;
+  const forms = [...(name.usSymbol === undefined ? [] : [name.usSymbol]), ...name.names.map((n) => field(n.text))];
+  return `- ${field(name.key)}: ${forms.length > 0 ? forms.join(", ") : field(name.label)}`;
 }
 
 /** An alert's change on the day: its quote's, else read from its previous close, to two places with `+`, `−` or no
@@ -136,16 +143,17 @@ function moveOf(quote: AlertHit["quote"]): string {
   return abs === "0.00" ? ` ${abs}%` : ` ${pct < 0 ? MINUS : "+"}${abs}%`;
 }
 
-/** A candidate as the fence quotes it: its head (id, outlet, time, how it matched, `market-wide`, `重点`), its title and,
- * when it has one, its summary cut at {@link JUDGE_SUMMARY_CHARS}, each on one line. */
+/** A candidate as the fence quotes it: its head (id, outlet, time, how it matched, `market-wide`, `重点`, each outside
+ * field through {@link field}), its title and, when it has one, its summary cut at {@link JUDGE_SUMMARY_CHARS}, each on
+ * one line. */
 function candidateLines({ item, matches, market }: JudgeCandidate, at: (iso: string) => string): string[] {
   const marks = [
-    ...(matches.length > 0 ? [matches.map((m) => `${oneLine(m.key)} by ${m.how} ${oneLine(m.via)}`).join(", ")] : []),
+    ...(matches.length > 0 ? [matches.map((m) => `${field(m.key)} by ${m.how} ${field(m.via)}`).join(", ")] : []),
     ...(market ? ["market-wide"] : []),
     ...(item.importance === "high" ? ["重点"] : []),
   ];
-  const outlet = oneLine(item.outlet);
-  const head = [`candidate ${oneLine(item.id)}`, outlet === "" ? item.source : outlet, at(item.time), ...marks].join(" · ");
+  const outlet = field(item.outlet);
+  const head = [`candidate ${field(item.id)}`, outlet === "" ? item.source : outlet, at(item.time), ...marks].join(" · ");
   const summary = cut(oneLine(item.summary), JUDGE_SUMMARY_CHARS);
   return [head, `title: ${oneLine(item.title)}`, ...(summary === "" ? [] : [`summary: ${summary}`])];
 }
@@ -172,7 +180,9 @@ function candidateLines({ item, matches, market }: JudgeCandidate, at: (iso: str
  * Answer with one JSON array, one object per candidate, and nothing else.
  * ```
  * Each list is `- none` when empty. Times are New York's ({@link newsTime}) and ` ET`; a market-wide candidate's head
- * ends `· market-wide`, an important one's `· 重点`; a candidate with no summary has no summary line.
+ * ends `· market-wide`, an important one's `· 重点`; a candidate with no summary has no summary line. An outside field
+ * in a line of fields (an id, an outlet, a via, a story's line, a name, an alert's symbol and label) has its middle dots
+ * made spaces; a title and a summary keep theirs.
  * @param input - the batch's candidates, oldest first; the watched names; the stories to name; the day's price and
  *   filing alerts on the names, as the caller chose them; `now`, for the times' dates; `nonce`, the fences' - each fence
  *   a fresh one when omitted (tests pass their own).
@@ -183,10 +193,10 @@ export function judgeInput(input: {
   const { candidates, names, stories, dayAlerts, now, nonce } = input;
   const at = (iso: string): string => `${newsTime(iso, now)} ET`;
   const fence = (lines: readonly string[]): string => fenceData(lines.join("\n"), { ...NEWS_FENCE, ...(nonce === undefined ? {} : { nonce }) });
-  const storyLines = stories.map((s) => `- ${oneLine(s.id)} · ${oneLine(s.about)} · ${at(s.t)} · ${s.category} · ${oneLine(s.line)}`);
+  const storyLines = stories.map((s) => `- ${field(s.id)} · ${field(s.about)} · ${at(s.t)} · ${s.category} · ${field(s.line)}`);
   const alertLines = dayAlerts.map((a) => {
     const move = a.trigger.type === "filing" || a.trigger.type === "news" ? "" : moveOf(a.quote);
-    return `- ${oneLine(a.symbol)} ${oneLine(a.label)} ${at(a.t)}${move}`;
+    return `- ${field(a.symbol)} ${field(a.label)} ${at(a.t)}${move}`;
   });
   return [
     `[news-judge · ${candidates.length} candidates]`,
@@ -295,43 +305,62 @@ export function checkVerdicts(
 
 /* ---------- cleaning ---------- */
 
-/** A span of code points as a character class writes it, each end the character itself. */
-const span = (from: number, to: number): string => `${String.fromCodePoint(from)}-${String.fromCodePoint(to)}`;
 /** Whitespace - line breaks, tabs and the line and paragraph separators among it - and NEL, the C1 control that breaks
  * a line. */
 const SPACE_RE = /[\s\x85]+/gu;
-/** What is removed: the C0, DEL and C1 controls, the line and paragraph separators, the bidi embeddings and overrides
- * (U+202A to U+202E) and the bidi isolates (U+2066 to U+2069). */
-const UNSEEN_RE = new RegExp(`[\\p{Cc}\\p{Zl}\\p{Zp}${span(0x202a, 0x202e)}${span(0x2066, 0x2069)}]`, "gu");
-/** A Markdown link, `[text](link)`. */
+/** What is removed: the C0, DEL and C1 controls, every format character (the zero-width ones, the soft hyphen, the bidi
+ * marks, embeddings, overrides and isolates among them), and the line and paragraph separators. */
+const UNSEEN_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+/** A Markdown link, `[text](link)`: the innermost of nested ones. */
 const MD_LINK_RE = /\[([^[\]]*)\]\([^()]*\)/g;
-/** A run that starts `http://`, `https://` or `www.`, in any case, to the next whitespace. */
-const URL_RE = /(?:https?:\/\/|www\.)\S*/giu;
+/** A run that starts `http://`, `https://` or `www.`, in any case, and its tail of printable ASCII: Chinese text after
+ * a link, which rarely has a space before it, is no part of it. */
+const URL_RE = /(?:https?:\/\/|www\.)[!-~]*/giu;
+/** An ASCII run shaped like a host with a path: one or more dot-joined labels ending in one of two or more ASCII
+ * letters, then `/` and printable ASCII (`evil.example/login`). `3.5%`, `U.S.`, `v1.2` and `NVDA.O` are none. */
+const HOST_PATH_RE = /(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}\/[!-~]*/g;
 /** A tag, `<…>`. */
 const TAG_RE = /<[^<>]*>/g;
 /** Markup characters: the backtick, the asterisk, the hash. */
 const MARKUP_RE = /[`*#]/g;
+/** The most passes {@link cleanText} makes over its removals, and the most a pass undoes nested Markdown links. */
+const CLEAN_PASSES_MAX = 10;
+
+/** One pass of {@link cleanText}'s removals, each only shortening the text: the controls and format characters, the
+ * tags, the markup characters, then the Markdown links undone innermost first until none is left (at most
+ * {@link CLEAN_PASSES_MAX} times) - so a link nested in a link's text, or one a removed tag or mark completes, is undone
+ * before a link run inside it is removed - then the `http(s)://` and `www.` runs and the hosts with a path. */
+function removals(text: string): string {
+  let s = text.replace(UNSEEN_RE, "").replace(TAG_RE, "").replace(MARKUP_RE, "");
+  for (let i = 0; i < CLEAN_PASSES_MAX; i++) {
+    const undone = s.replace(MD_LINK_RE, "$1");
+    if (undone === s) break;
+    s = undone;
+  }
+  return s.replace(URL_RE, "").replace(HOST_PATH_RE, "");
+}
 
 /**
- * A string of the judge's as the phone may show it: whitespace (line breaks and the line and paragraph separators
- * among it, and NEL) made a space, so words never run together; the C0, DEL and C1 controls and U+202A to U+202E and
- * U+2066 to U+2069 removed; `[text](link)` made `text`; each `http(s)://…` and `www.…` run, each `<…>` tag, and each
- * backtick, asterisk and hash removed; whitespace folded to one space; trimmed; then cut to `max` code points, no
- * ellipsis, with no space left at the cut.
+ * A string of the judge's as the phone may show it. Whitespace (line breaks and the line and paragraph separators among
+ * it, and NEL) is made a space first, so words never run together. Then the removals, repeated until the text stops
+ * changing, since one removal can complete another's pattern (`http<b>s://…`, `<<b>b>`, `[[a](b)](c)`): the C0, DEL and
+ * C1 controls and every format character; each `<…>` tag; each backtick, asterisk and hash; `[text](link)` made
+ * `text`; each `http(s)://` and `www.` run with its printable-ASCII tail; each ASCII host with a path. A text still
+ * changing at its {@link CLEAN_PASSES_MAX}th pass is the empty string. Then whitespace is folded to one space, trimmed,
+ * and the text cut to `max` code points, no ellipsis, with no space left at the cut. Cleaning a cleaned text changes
+ * nothing.
  * @param text - the judge's string.
  * @param max - the most code points kept.
  */
 export function cleanText(text: string, max: number): string {
-  const plain = text
-    .replace(SPACE_RE, " ")
-    .replace(UNSEEN_RE, "")
-    .replace(MD_LINK_RE, "$1")
-    .replace(URL_RE, "")
-    .replace(TAG_RE, "")
-    .replace(MARKUP_RE, "")
-    .replace(SPACE_RE, " ")
-    .trim();
-  return cut(plain, max).trimEnd();
+  let s = text.replace(SPACE_RE, " ");
+  for (let pass = 1; ; pass++) {
+    const next = removals(s);
+    if (next === s) break;
+    if (pass === CLEAN_PASSES_MAX) return "";
+    s = next;
+  }
+  return cut(s.replace(SPACE_RE, " ").trim(), max).trimEnd();
 }
 
 /* ---------- the call ---------- */
@@ -418,14 +447,19 @@ export function newsJudgeCall(llm: NewsLlmLike, route: { provider: string; model
         return joined.aborted ? stopped() : result("failed", messageOf(err));
       }
     };
+    /* the listener goes in the `finally`: one left on an AbortSignal.any signal keeps that signal, and its bookkeeping
+     * on the caller's, alive until it aborts - one a batch, for the life of the face */
+    let onAbort = (): void => {};
     const aborted = new Promise<undefined>((resolve) => {
+      onAbort = () => resolve(undefined);
       if (joined.aborted) resolve(undefined);
-      else joined.addEventListener("abort", () => resolve(undefined), { once: true });
+      else joined.addEventListener("abort", onAbort, { once: true });
     });
     try {
       return (await Promise.race([read(), aborted])) ?? stopped();
     } finally {
       clearTimeout(timer);
+      joined.removeEventListener("abort", onAbort);
     }
   };
 }
