@@ -4412,8 +4412,9 @@ Each line is at most 500 characters, cut with `…`.
 #### The news rule (src/news-*.ts + src/quiet-hours.ts)
 
 Since the followed-news plan 2 (spec `docs/superpowers/specs/2026-12-04-followed-company-news-design.md`
-§5): the watch also reads the Market's news bus (`GET /api/news/bus`, the Market's eight sources in
-one stream) and sends the phone one judged headline per story about the names you watch, and, with
+§5): the watch also reads the Market's news bus (`GET /api/news/bus`, the Market's sources in one
+stream: six read today, while Benzinga and Finnhub answer `off` until their keyed readers are
+built) and sends the phone one judged headline per story about the names you watch, and, with
 `market: true`, the market-wide breaking news. It informs and never orders: no message says buy or
 sell, and a push opens no turn — it is noted in gravit's conversation as an `alert` line, as every
 alert is.
@@ -4421,11 +4422,14 @@ alert is.
 **The shipped `desk/rules.yml` holds a news rule** (`symbols: [holdings, levels, NVDA, CRWV, INTC]`,
 `market: true`). So a face restarted on this code polls the bus every 30 seconds, judges what it
 finds on the desk's route under `budget.newsTokens` (5,000,000 tokens a New York day unless
-`standing.yml` says otherwise), and pushes to the phone. Its first poll seeds: whatever the bus
-already holds is recorded `seeded` and nothing is sent. A Market without the bus (one older than
-followed-news plan 1) answers 404: after ten minutes of failed reads the phone gets
+`standing.yml` says otherwise), and pushes to the phone. Its first poll with no `news.cursor` (or a
+torn or unreadable one) seeds: what the bus already holds that matches a name or passes the
+market-wide gate is recorded `seeded`, and nothing is sent. A Market without the bus (one older
+than followed-news plan 1) answers 404: after ten minutes of failed reads the phone gets
 `新闻总线不可用：the Market answered 404`, once a New York day, and the price watch goes on as
-before. Delete the rule to read no news at all.
+before. Deleting the rule pushes no news, and the news step then reads nothing; but the why post
+and `desk_headlines` still read the bus and the names for the symbols they are asked about, which
+keeps the Market's news readers awake for ten minutes after each such read.
 
 **The rule.** One at most, US names only:
 
@@ -4441,7 +4445,10 @@ before. Delete the rule to read no news at all.
 ```
 
 A news rule is something to watch on its own: a book with no level and no other rule still runs the
-watch for it. With no news rule the bus and the names are never asked and nothing is judged.
+watch for it. With no news rule nothing is pushed and the news step asks neither the bus nor the
+names and judges nothing; the why post and `desk_headlines` still read the bus and the names for
+the symbols they are asked about, which keeps the Market's news readers awake for ten minutes after
+each such read.
 
 **The names.** Each US symbol the rule brings is a name, in the order follows (plan 3), the rule's
 tickers, `holdings`, `levels`. Its names are its ticker and the Market's for it (`GET
@@ -4463,10 +4470,11 @@ or Finnhub's, or another source's copy of the same title was first seen within 1
 cursor and takes each item, oldest first: an id already held (48 hours) is passed over; one that
 matches nothing and fails the market-wide gate is not recorded; a copy of a title already held (24
 hours from its first sight; the title key drops case, spaces, punctuation, symbols and a leading
-dateline) is `dup` and joins its story; the first poll's items are `seeded`; one more than 30
-minutes old at first sight is `stale` (a face that was down, a Market restart's backfill, late
-copies); the rest wait for the judge. Each poll judges the 20 oldest name candidates in one call, the market-wide
-ones in a call of their own every 2 minutes.
+dateline) is `dup` and joins its story; the items of the first poll with no `news.cursor` (or a
+torn or unreadable one) are `seeded`; one more than 30 minutes old at first sight is `stale` (a
+face that was down, a Market restart's backfill, late copies); the rest wait for the judge. Each
+poll judges the 20 oldest name candidates in one call, the market-wide ones in a call of their own
+every 2 minutes.
 
 **The judge** (src/news-judge.ts) is one tool-less call on the desk's route a batch, at most 2,000
 output tokens and 45 s, its prompt a constant of the face's (`GRAVIT.md` and the profiles gain
@@ -4519,10 +4527,12 @@ was more than 10 minutes old at first sight; a time of another New York date is 
 
 **Quiet hours** are the Account's (Account › Identity), read in process from its identity answer
 (src/quiet-hours.ts, tied by a test to the Account's own rule); a window that cannot be read holds
-nothing. Inside it a push is recorded `suppressed: quiet` and its item `held`; so is a send the
-Account answers `{ undelivered: "quiet hours" }`. At the first check after the window ends (checked
-at most once a minute while stories wait), one catch-up lists them oldest first, at most ten lines,
-then `另有 <n> 条，见 Desk`:
+nothing. Inside it a push is recorded `suppressed: quiet` and its item `held`. A send the Account
+answers `{ undelivered: "quiet hours" }` is recorded otherwise: its alert stays `decision: "send"`,
+its item `push`, and only its `delivered` record carries the answer — it waits for the catch-up
+all the same. At the first check after the window ends (checked at most once a minute while
+stories wait), one catch-up lists the held stories oldest first, at most ten lines, then
+`另有 <n> 条，见 Desk`:
 
 ```
 静默时段的新闻 · 1 条
@@ -4552,7 +4562,7 @@ said once.
 each name (`key`, `label`, `from`, `matchedBy`, `noChineseName`, its `last` story sent), `bus` (`ok`,
 `not read yet` before the first read, or why it cannot be read), the sources' states,
 `perSymbolLeftOut`, `lastPollAt`, `queued`, the judge's `budget` and any `ledgerError`. With no news
-rule it says `rule: false` and reads nothing.
+rule it says `rule: false`, and the step reads nothing.
 
 **What the why post and `desk_headlines` read.** Both read the same headlines (src/news-headlines.ts):
 the bus, mirrored in memory for a day and refreshed at most every 15 s, its items matched to the
@@ -4575,11 +4585,13 @@ be made a link by the phone's own app. The Desk's Feed shows no news card until 
 4 (a news alert is in `alerts.jsonl` all the same). A market-wide update's first line reads `大盘 ·
 更新 · 大盘`.
 
-**Module weight** (tests/desk-weight.test.ts). Only the watch loads the step and what it alone uses —
-`news-step`, `news-judge`, `news-text` and `news-gate` are heavy; `news-wire`, `news-read`,
+**Module weight** (tests/desk-weight.test.ts). `news-step`, `news-judge`, `news-text` and
+`news-gate` are heavy: none loads with `src/desk.ts` or `src/desk-tools.ts`. The watch imports the
+step dynamically once it runs (the text and the gate come with it), and `src/desk.ts` imports
+`news-judge` dynamically, on the watch's chain, to build the judge. `news-wire`, `news-read`,
 `news-match`, `news-names`, `news-ledger`, `news-headlines` and `quiet-hours` are light (no heavy
 import), so the desk's own modules may load them: `src/desk.ts` loads the headline read and the
-quiet window, and the bus and names reads on first use.
+quiet window at once, and the bus and names reads on first use.
 
 **Drills owed** (the operator's, spec §7): one live US session — every push with its delay from
 first sight to the phone, every false match, every story missed that you saw elsewhere; one night

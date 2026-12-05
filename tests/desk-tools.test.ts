@@ -367,7 +367,10 @@ test("desk_state carries the news step's status its status read gives, unchanged
     lastPollAt: "2026-12-01T16:01:00.000Z", queued: { names: 0, market: 0 }, budget: { newsTokens: 5_000_000, used: 80, narrowed: false, spent: false },
   };
   const status: DeskStatus = { ...STATUS, news };
-  const value = await byName(deskToolDefinitions({ quotes: fakeHub().hub, readState: async () => status }), "desk_state").execute({}, exec()) as Record<string, unknown>;
+  const tool = byName(deskToolDefinitions({ quotes: fakeHub().hub, readState: async () => status }), "desk_state");
+  assert.match(tool.description, /with a news rule, the news step \(news\): the names watched and what each is matched by, the bus and its sources, the judge's budget/,
+    "the description tells the model the news step is in it");
+  const value = await tool.execute({}, exec()) as Record<string, unknown>;
   assert.deepEqual(value, { ...STATUS, news, runsInLedger: 0 }, "the news block as the status read gave it");
   assert.deepEqual(value.news, structuredClone(news), "unchanged, field for field");
   assert.ok(!Object.hasOwn(await byName(deskToolDefinitions({ quotes: fakeHub().hub, readState: readStatus }), "desk_state").execute({}, exec()) as object, "news"),

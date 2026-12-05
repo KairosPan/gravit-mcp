@@ -478,7 +478,8 @@ export function deskToolDefinitions(deps: DeskToolDeps): DeskToolDefinition[] {
       "and its directory; this run's sleep gaps; the last 10 runs in the ledger (a lost run ended without a clean shutdown) and " +
       "runsInLedger, how many it holds; the pause in force (off), if any; the desk conversation's session id; today's desk turns " +
       "and their tokens; and, while the watch runs, its state (watch): each market's session and today's alerts, the levels " +
-      "nearest their price (near) and the last alerts (recent).",
+      "nearest their price (near) and the last alerts (recent); with a news rule, the news step (news): the names watched and " +
+      "what each is matched by, the bus and its sources, the judge's budget.",
     parameters: { type: "object", properties: {}, additionalProperties: false },
     output: { schema: STATE_SCHEMA, render: asJson },
     timeoutMs: 5_000,

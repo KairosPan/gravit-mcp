@@ -555,7 +555,11 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
       return Object.fromEntries(Object.entries(structuredClone(NVDA_NAMES)).filter(([symbol]) => symbols.includes(symbol)));
     };
     let quiet: QuietWindow | null = null;
-    const identity = async (): Promise<UpstreamAnswer> => ({ status: 200, body: JSON.stringify({ ok: true, quiet }) });
+    let identityAsks = 0;
+    const identity = async (): Promise<UpstreamAnswer> => {
+      identityAsks += 1;
+      return { status: 200, body: JSON.stringify({ ok: true, quiet }) };
+    };
     /** One bus item: its id `<source>:<9000 + seq>`, first seen at its own time, no summary, no link, no tag. */
     const busItem = (seq: number, source: BusItem["source"], outlet: string, time: string, title: string, extra: Partial<BusItem> = {}): BusItem => ({
       seq, id: `${source}:${9000 + seq}`, source, outlet, time, seenAt: time, title, summary: "", url: null, symbols: [], lang: "zh", importance: null, ...extra,
@@ -1090,14 +1094,13 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     };
 
     /* a. the rule, NVDA flat over its stop, and one item on the bus: the first poll seeds it */
-    await writeFile(join(ROOT, "desk", "rules.yml"), `${RULES_YML}${NEWS_RULE_YML}`);
+    const newsRules = `${RULES_YML}${NEWS_RULE_YML}`;
+    await writeFile(join(ROOT, "desk", "rules.yml"), newsRules);
     print("us", "NVDA", 175, "2026-12-01T16:00:00Z");
     newsItems.push(busItem(1, "futu", "富途", "2026-12-01T15:00:00Z", "英伟达盘前小幅走高"));
     await newsTick("2026-12-01T16:00:00Z", 0);
     await phoneAt(expected.length + 1);
-    const [rulesLine] = phone.slice(expected.length);
-    assert.match(rulesLine.text, /^desk\/rules\.yml changed \(sha256 [0-9a-f]{8}\): 4 loaded$/, `the rules file's change, said once; saw ${JSON.stringify(rulesLine.text)}`);
-    heard([rulesLine], "the rules file's change line, and no news: the first poll seeds");
+    heard([{ text: `desk/rules.yml changed (sha256 ${sha(newsRules).slice(0, 8)}): 4 loaded` }], "the rules file's change line, its bytes' hash, and no news: the first poll seeds");
     assert.deepEqual(await itemDecisions(), [["futu:9001", "seeded"]], "one seeded line: the item the bus held");
     assert.deepEqual([busAsks, namesAsked], [[{ after: 0, symbols: ["NVDA"] }], [["NVDA"]]], "the bus read from 0 for NVDA, and NVDA's names asked");
     assert.equal((await hits()).length, 15, "NVDA at 175, over its stop and flat, makes no record");
@@ -1172,14 +1175,23 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     assert.deepEqual([quietHit.symbol, quietHit.label, quietHit.decision, quietHit.suppressed], ["NVDA", "news", "suppressed", "quiet"], "its alert, held by quiet hours");
     assert.deepEqual((await itemDecisions()).at(-1), ["cls:9008", "held", "quiet"], "and its item held, the hold its reason");
     heard([], "nothing sent inside quiet hours");
+    /* still inside the window: the catch-up check reads it, and waits */
+    const asksBefore = identityAsks;
+    await tickAt("2026-12-01T16:15:00Z");
+    assert.equal(newsWatch.newsStatus()?.lastPollAt, "2026-12-01T16:15:00.000Z", "the tick polled, finding nothing new");
+    await waitFor("the catch-up check's window read", () => identityAsks > asksBefore);
+    await wall.flush();
+    assert.equal((await newsRecords()).some((r) => r.kind === "catch-up"), false, "no catch-up inside the window");
+    heard([], "and nothing sent at 11:15 ET");
     await tickAt("2026-12-01T16:21:00Z");
     assert.equal(newsWatch.newsStatus()?.lastPollAt, "2026-12-01T16:21:00.000Z", "the tick polled, finding nothing new");
     await waitFor("the catch-up", async () => (await newsRecords()).some((r) => r.kind === "catch-up"));
     await phoneAt(expected.length + 1);
     heard([{ text: ["静默时段的新闻 · 1 条", `11:12 NVDA · ${LINE_QUIET}`].join("\n") }], "the catch-up once quiet hours end: the held story at its time");
     const catchUp = (await newsRecords()).find((r): r is Extract<NewsRecord, { kind: "catch-up" }> => r.kind === "catch-up");
-    assert.deepEqual([catchUp?.alerts, catchUp?.stories, catchUp?.delivery], [[quietHit.id], [(await storyOf("cls:9008")).id], { sent: [`telegram:${expected.length}`] }],
-      "its record: the held alert, its story, the outlet's answer");
+    assert.deepEqual([catchUp?.t, catchUp?.alerts, catchUp?.stories, catchUp?.delivery],
+      ["2026-12-01T16:21:00.000Z", [quietHit.id], [(await storyOf("cls:9008")).id], { sent: [`telegram:${expected.length}`] }],
+      "its record: made at 11:21 ET, the window's first check after it ended; the held alert, its story, the outlet's answer");
     await wall.flush();
 
     /* h. the judge down: a Benzinga title tagged NVDA and holding a hard word goes verbatim, unjudged */
