@@ -1,0 +1,226 @@
+// face/src/news-match.ts
+/**
+ * Which bus item names which of the names the news step judges (spec 2026-12-04-followed-company-news-design.md §5.4),
+ * the title key that makes a cross-feed copy one item (§5.5), and the words the step's two gates read: the macro words a
+ * market-wide candidate needs and the hard words that push a name's item when no judgment came (§5.6).
+ *
+ * {@link matchItem} gives a name one match at most, the first way found, over the item's title and summary together
+ * whatever its `lang`: a source's own tag (`tag`); `$TICKER` in any case or a dotted form (`NVDA.O`) in capitals
+ * (`name`); a listed name by its script, Chinese as a substring of two characters or more, English in any case with no
+ * letter or digit of any script beside it (`name`); the bare ticker in capitals, three characters or more (`ticker`).
+ * Around a ticker form a letter or digit is a Latin one: an ideograph beside `NVDA` is no part of a word. The judge
+ * decides whether the item is really about the name.
+ *
+ * The word lists are the spec's, in order, read as decision 5 of the plan reads them: an entry that holds an ideograph
+ * is a substring; any other is English, on a boundary where it starts (no Latin letter or digit before) - all capitals
+ * is case-sensitive and whole (`SEC` is not `SECOND`), a capital first is case-sensitive and may run on (`Fed` finds
+ * `Federal`, not `fed`), lowercase is case-insensitive and may run on (`probe` finds `probed`).
+ *
+ * MODULE WEIGHT. Imports types only.
+ * @module
+ */
+import type { BusItem, NewsSourceId } from "./news-wire.ts";
+
+/** What a follow must offer to be matched. Plan 3's `Follow` satisfies it. */
+export interface FollowName {
+  id: string; // "f_…"
+  name: string;
+  kind: "company" | "share" | "index" | "person";
+  listing: "US" | "HK" | "KR" | "TW" | "CN" | "index" | "unlisted" | null;
+  symbol?: string;
+  names: string[];
+  note?: string;
+}
+/** One name the news step judges. `key` is a US ticker, or a follow's id for anything else. */
+export interface NewsName {
+  key: string;
+  label: string; // what a message's first line calls it: "NVDA", "OpenAI"
+  from: "follow" | "rules" | "holdings" | "levels";
+  follow?: FollowName;
+  usSymbol?: string; // set when the per-symbol sources can be asked for it
+  names: { text: string; lang: "zh" | "en" }[]; // ticker forms are not in here
+}
+/** How an item names a name: `via` is the tag, the ticker form or the listed name that matched, as the name has it. */
+export interface NewsMatch {
+  key: string;
+  how: "tag" | "name" | "ticker";
+  via: string;
+}
+
+/** The market-wide index funds: a Benzinga or Finnhub item tagged with these alone is market-wide. */
+export const INDEX_ETFS: readonly string[] = ["SPY", "QQQ", "DIA", "IWM"];
+
+/** The macro words a market-wide candidate needs in its title (§5.4), Chinese and English. */
+export const MACRO_WORDS_ZH: readonly string[] = [
+  "美联储", "联储", "鲍威尔", "加息", "降息", "利率决议", "非农", "CPI", "通胀", "关税", "制裁", "出口管制", "战争", "袭击", "导弹", "空袭", "停火",
+  "霍尔木兹", "原油", "欧佩克", "国债", "违约", "债务上限", "政府停摆", "银行", "倒闭", "破产", "熔断", "暂停交易",
+];
+export const MACRO_WORDS_EN: readonly string[] = [
+  "Fed", "FOMC", "Powell", "rate hike", "rate cut", "tariff", "sanction", "export control", "missile", "strike", "ceasefire", "Hormuz", "OPEC",
+  "Treasury", "default", "debt ceiling", "shutdown", "bank failure", "circuit breaker", "halt",
+];
+/** The hard words that push a name's item with no judgment (§5.6), Chinese and English. */
+export const HARD_WORDS_ZH: readonly string[] = [
+  "证监会", "SEC", "司法部", "调查", "起诉", "诉讼", "传唤", "罚款", "停牌", "辞任", "辞职", "下台", "财报", "指引", "收购", "合并", "破产", "出口管制", "制裁",
+];
+export const HARD_WORDS_EN: readonly string[] = [
+  "SEC", "DOJ", "FTC", "probe", "investigation", "subpoena", "lawsuit", "sued", "indicted", "fined", "halted", "resigns", "steps down",
+  "guidance", "earnings", "acquire", "merger", "bankruptcy", "export control", "sanction",
+];
+
+/** The five flash feeds: every item of theirs is market-wide. */
+const FLASH_SOURCES: readonly NewsSourceId[] = ["cls", "futu", "em", "sina", "ths"];
+/** A CJK ideograph. */
+const IDEOGRAPH = /\p{Script=Han}/u;
+/** A Latin letter or a digit: what may not touch a ticker form or an English word-list entry. */
+const LATIN = "[A-Za-z0-9]";
+/** What may not come before a dotted form or a bare ticker: a Latin letter, a digit, a dot or a dollar sign. */
+const BEFORE_TICKER = "[A-Za-z0-9.$]";
+/** A letter or a digit of any script: what may not touch an English name. */
+const ANY_LETTER = "[\\p{L}\\p{N}]";
+/** The shortest ticker matched bare, and the shortest Chinese name matched, in characters. */
+const BARE_TICKER_MIN = 3,
+  ZH_NAME_MIN = 2;
+/** The dotted forms of a ticker, after it. */
+const DOTTED = [".O", ".OQ", ".N", ".US"] as const;
+/** A leading dateline (`财联社11月22日电，`): two to eight letters or ideographs, a month and a day, 电 or 讯, and the
+ * punctuation after; read after NFKC and lower-casing. */
+const DATELINE = /^[\s\p{P}]*\p{L}{2,8}\s*\d{1,2}月\d{1,2}日\s*[电讯][\s\p{P}]*/u;
+/** Whitespace and punctuation, 【】 among it. */
+const SPACE_OR_PUNCT = /[\s\p{P}]/gu;
+
+/** `text` with every character a pattern reads as syntax escaped. */
+const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** `zh` when `text` holds a CJK ideograph, else `en`. */
+export function langOf(text: string): "zh" | "en" {
+  return IDEOGRAPH.test(text) ? "zh" : "en";
+}
+
+/** A ticker's forms: itself, `$` before it, and its four dotted forms. */
+export function tickerForms(symbol: string): string[] {
+  return [symbol, `$${symbol}`, ...DOTTED.map((dot) => `${symbol}${dot}`)];
+}
+
+/**
+ * The title key two copies of one item share (§5.5 step 2): NFKC, lower-case, a leading dateline removed, then every
+ * whitespace and punctuation character.
+ * @param title - an item's title.
+ */
+export function titleKey(title: string): string {
+  return title.normalize("NFKC").toLowerCase().replace(DATELINE, "").replace(SPACE_OR_PUNCT, "");
+}
+
+/** An item's title and summary as one text (a line break between, so nothing is found across the two), and lower-cased.
+ * Each check below makes a literal check before its pattern: a first poll matches thousands of items, and a pattern
+ * costs a scan. */
+interface ItemText {
+  text: string;
+  lower: string;
+}
+
+/** The ticker form of `symbol` the text holds, as the name has it: `$SYMBOL` in any case, then a dotted form in
+ * capitals, the shorter dotted forms first; none with a Latin letter or digit after it, a dotted form with none of
+ * {@link BEFORE_TICKER} before it. */
+function formIn({ text }: ItemText, symbol: string): string | undefined {
+  if (text.includes("$") && new RegExp(`\\$${escaped(symbol)}(?!${LATIN})`, "i").test(text)) return `$${symbol}`;
+  if (!text.includes(`${symbol}.`)) return undefined;
+  for (const dot of DOTTED) {
+    const form = `${symbol}${dot}`;
+    if (new RegExp(`(?<!${BEFORE_TICKER})${escaped(form)}(?!${LATIN})`).test(text)) return form;
+  }
+  return undefined;
+}
+
+/** Whether the text holds the listed name: a Chinese one as a substring of {@link ZH_NAME_MIN} characters or more, an
+ * English one in any case (the two lower-cased) with no letter or digit of any script on either side. */
+function nameIn({ text, lower }: ItemText, name: NewsName["names"][number]): boolean {
+  if (name.text.trim() === "") return false;
+  if (name.lang === "zh") return Array.from(name.text).length >= ZH_NAME_MIN && text.includes(name.text);
+  const en = name.text.toLowerCase();
+  return lower.includes(en) && new RegExp(`(?<!${ANY_LETTER})${escaped(en)}(?!${ANY_LETTER})`, "u").test(lower);
+}
+
+/** Whether the text holds the bare ticker: in capitals, {@link BARE_TICKER_MIN} characters or more, none of
+ * {@link BEFORE_TICKER} before it and no Latin letter or digit after. */
+function bareTickerIn({ text }: ItemText, symbol: string): boolean {
+  return symbol.length >= BARE_TICKER_MIN && text.includes(symbol) && new RegExp(`(?<!${BEFORE_TICKER})${escaped(symbol)}(?!${LATIN})`).test(text);
+}
+
+/** The first way `item` names `name`, in the order {@link matchItem} reads them. */
+function matchOf(item: BusItem, read: ItemText, name: NewsName): Omit<NewsMatch, "key"> | undefined {
+  const symbol = name.usSymbol;
+  if (symbol !== undefined && item.symbols.includes(symbol)) return { how: "tag", via: symbol };
+  const form = symbol === undefined ? undefined : formIn(read, symbol);
+  if (form !== undefined) return { how: "name", via: form };
+  const listed = name.names.find((n) => nameIn(read, n));
+  if (listed !== undefined) return { how: "name", via: listed.text };
+  if (symbol !== undefined && bareTickerIn(read, symbol)) return { how: "ticker", via: symbol };
+  return undefined;
+}
+
+/**
+ * The names `item` names, one match a name, in the names' order.
+ * @param item - a bus item; its title and summary are read together (never one text across the two), whatever its
+ * `lang`.
+ * @param names - the names the step judges ({@link NewsName}).
+ * @returns each name's first match: `tag` when the source tagged its US symbol; `name` for `$SYMBOL` in any case, a
+ * dotted form in capitals, or a listed name; `ticker` for the bare symbol in capitals, three characters or more.
+ */
+export function matchItem(item: BusItem, names: readonly NewsName[]): NewsMatch[] {
+  const text = `${item.title}\n${item.summary}`;
+  const read: ItemText = { text, lower: text.toLowerCase() };
+  const out: NewsMatch[] = [];
+  for (const name of names) {
+    const found = matchOf(item, read, name);
+    if (found !== undefined) out.push({ key: name.key, ...found });
+  }
+  return out;
+}
+
+/**
+ * Whether an item is from a market-wide source (§5.4): a flash feed (财联社, 富途, 东方财富, 新浪, 同花顺), or Finnhub or
+ * Benzinga with no symbols or only {@link INDEX_ETFS}; never Nasdaq, which is asked per symbol.
+ * @param item - a bus item.
+ */
+export function isMarketWideSource(item: BusItem): boolean {
+  if (FLASH_SOURCES.includes(item.source)) return true;
+  if (item.source === "finnhub" || item.source === "benzinga") return item.symbols.every((symbol) => INDEX_ETFS.includes(symbol));
+  return false;
+}
+
+/** A word-list entry's test, as decision 5 reads it (see the module's header). */
+function finderOf(entry: string): (title: string) => boolean {
+  if (langOf(entry) === "zh") return (title) => title.includes(entry);
+  const start = `(?<!${LATIN})${escaped(entry)}`;
+  const pattern =
+    entry === entry.toUpperCase() ? new RegExp(`${start}(?!${LATIN})`) : /^[A-Z]/.test(entry) ? new RegExp(start) : new RegExp(start, "i");
+  return (title) => pattern.test(title);
+}
+
+/** A word list's finder: the Chinese list's entries, then the English list's, each in its order. */
+function wordFinder(zh: readonly string[], en: readonly string[]): (title: string) => string | undefined {
+  const entries = [...zh, ...en].map((entry) => ({ entry, holds: finderOf(entry) }));
+  return (title) => entries.find(({ holds }) => holds(title))?.entry;
+}
+
+const macroWord = wordFinder(MACRO_WORDS_ZH, MACRO_WORDS_EN);
+const hardWord = wordFinder(HARD_WORDS_ZH, HARD_WORDS_EN);
+
+/**
+ * The macro word `title` holds: the first entry found, the Chinese list's then the English list's, each in its order.
+ * @param title - an item's title.
+ * @returns the entry as the list has it, or `undefined`.
+ */
+export function macroWordOf(title: string): string | undefined {
+  return macroWord(title);
+}
+
+/**
+ * The hard word `title` holds: the first entry found, the Chinese list's then the English list's, each in its order.
+ * @param title - an item's title.
+ * @returns the entry as the list has it, or `undefined`.
+ */
+export function hardWordOf(title: string): string | undefined {
+  return hardWord(title);
+}

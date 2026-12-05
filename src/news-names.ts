@@ -1,0 +1,136 @@
+// face/src/news-names.ts
+/**
+ * The names the news step judges (spec 2026-12-04-followed-company-news-design.md §5.3, §5.4), built from the news rule,
+ * the book, the follows, what the Account holds and the Market's names answer - and the US symbols the bus is asked for.
+ *
+ * {@link buildNewsNames} takes them in this order, each key once (a later source adds its names to the row already
+ * there, which keeps its `from`): the follows; the rule's own tickers (`rules`); what the rule's `holdings` brings, the
+ * book's holdings then the Account's (`holdings`, §5.3: the file joined with the Account); the book's levels' symbols
+ * when the rule says `levels` (`levels`). The rule's three are resolveSymbols' union (desk-book.ts, pinned by
+ * tests/news-names.test.ts), written here so this module stays light. Only a US ticker is a symbol's row: an A share is
+ * no name. With no rule there are the follows alone.
+ *
+ * A US row's names ({@link nameOfSymbol}): the Market's English name with its legal suffix stripped, its Chinese names,
+ * then the rule's aliases for the symbol; a US-listed follow's row has its own `name` and `names` before them. Each is
+ * tagged by its script, kept once (English in any case) and never a ticker form, which the matcher finds by itself.
+ *
+ * MODULE WEIGHT. Light: types from desk-book.ts and news-wire.ts, values from news-match.ts and symbols.ts, both light.
+ * @module
+ */
+import type { Book, NewsRule } from "./desk-book.ts";
+import { langOf, tickerForms, type FollowName, type NewsName } from "./news-match.ts";
+import type { NamesAnswer } from "./news-wire.ts";
+import { marketOf } from "./symbols.ts";
+
+/** The most US symbols the bus is asked for (the Market refuses a 31st). */
+export const NEWS_SYMBOLS_MAX = 30;
+
+/** What the names are built from. */
+export interface NewsNamesInput {
+  rule: NewsRule | null; // desk-book.ts
+  book: Book; // desk-book.ts
+  follows: readonly FollowName[]; // [] until plan 3
+  accountSymbols: readonly string[]; // US tickers the Account holds; [] until plan 3
+  marketNames: Readonly<Record<string, { en: string; zh: string[] }>>;
+}
+
+/** A legal suffix at the end of an English name, with the comma or spaces before it and an optional period. */
+const COMPANY_SUFFIX = /[,\s]+(?:Inc|Corp|Corporation|Ltd|Holdings)\.?$/i;
+
+/**
+ * An English company name without its trailing legal suffixes: `Inc`, `Corp`, `Corporation`, `Ltd` and `Holdings`, each
+ * with an optional period and the comma or spaces before it, removed again while one ends the name.
+ * @param en - the Market's English name ("CoreWeave, Inc.").
+ * @returns the name stripped ("CoreWeave"), trimmed; a name that would be left empty stays as it was.
+ */
+export function stripCompanySuffix(en: string): string {
+  let name = en.trim();
+  for (;;) {
+    const next = name.replace(COMPANY_SUFFIX, "").trim();
+    if (next === name || next === "") return name;
+    name = next;
+  }
+}
+
+/** `texts` added to `names`, each trimmed and tagged by its script; one left out when empty, already there (English in
+ * any case) or a ticker form of `usSymbol` in any case. */
+function addNames(names: NewsName["names"], texts: readonly string[], usSymbol: string | undefined): void {
+  const forms = usSymbol === undefined ? [] : tickerForms(usSymbol);
+  const sameOf = (text: string): string => (langOf(text) === "en" ? text.toLowerCase() : text);
+  const held = new Set(names.map((n) => sameOf(n.text)));
+  for (const raw of texts) {
+    const text = raw.trim();
+    if (text === "" || forms.includes(text.toUpperCase()) || held.has(sameOf(text))) continue;
+    held.add(sameOf(text));
+    names.push({ text, lang: langOf(text) });
+  }
+}
+
+/** A US symbol's names from the Market's answer: its English name stripped, then its Chinese names. */
+function marketTexts(symbol: string, market: Readonly<NamesAnswer>): string[] {
+  const named = Object.hasOwn(market, symbol) ? market[symbol] : undefined;
+  return named === undefined ? [] : [stripCompanySuffix(named.en), ...named.zh];
+}
+
+/**
+ * A US symbol's row.
+ * @param symbol - a US ticker.
+ * @param from - where it came from.
+ * @param market - the Market's names answer; a symbol it does not name has its aliases alone.
+ * @param aliases - the rule's aliases for it.
+ * @returns `key`, `label` and `usSymbol` the symbol; its names the Market's English name stripped (when not empty), its
+ * Chinese names, then the aliases, each tagged by its script, once (English in any case), none a ticker form.
+ */
+export function nameOfSymbol(symbol: string, from: NewsName["from"], market: NamesAnswer, aliases: readonly string[] = []): NewsName {
+  const names: NewsName["names"] = [];
+  addNames(names, [...marketTexts(symbol, market), ...aliases], symbol);
+  return { key: symbol, label: symbol, from, usSymbol: symbol, names };
+}
+
+/**
+ * The names the news step judges.
+ * @param input - the rule (`null`: none), the book, the follows, the Account's US symbols and the Market's names.
+ * @returns the rows in order - the follows, the rule's tickers, its holdings, its levels' - each key once; `[]` when
+ * there is no rule and no follow.
+ */
+export function buildNewsNames(input: NewsNamesInput): NewsName[] {
+  const { rule, book, follows, accountSymbols, marketNames } = input;
+  const rows = new Map<string, NewsName>();
+  const aliasesOf = (symbol: string): readonly string[] => (rule !== null && Object.hasOwn(rule.aliases, symbol) ? rule.aliases[symbol]! : []);
+  const addSymbol = (symbol: string, from: NewsName["from"]): void => {
+    if (marketOf(symbol) !== "us") return;
+    const made = nameOfSymbol(symbol, from, marketNames, aliasesOf(symbol));
+    const row = rows.get(symbol);
+    if (row === undefined) rows.set(symbol, made);
+    else addNames(row.names, made.names.map((n) => n.text), row.usSymbol);
+  };
+
+  for (const follow of follows) {
+    const us = follow.listing === "US" && follow.symbol !== undefined && marketOf(follow.symbol) === "us" ? follow.symbol : undefined;
+    const key = us ?? follow.id;
+    let row = rows.get(key);
+    if (row === undefined) {
+      row = { key, label: us ?? follow.name, from: "follow", follow, ...(us !== undefined ? { usSymbol: us } : {}), names: [] };
+      rows.set(key, row);
+    }
+    addNames(row.names, [follow.name, ...follow.names], row.usSymbol);
+    if (us !== undefined) addSymbol(us, "follow");
+  }
+  if (rule !== null) {
+    for (const symbol of rule.symbols.symbols) addSymbol(symbol, "rules");
+    if (rule.symbols.holdings) for (const symbol of [...book.holdings, ...accountSymbols]) addSymbol(symbol, "holdings");
+    if (rule.symbols.levels) for (const symbol of book.levels) addSymbol(symbol, "levels");
+  }
+  return [...rows.values()];
+}
+
+/**
+ * The US symbols the bus is asked for.
+ * @param names - the names the step judges.
+ * @returns each name's US symbol in the names' order, once, at most {@link NEWS_SYMBOLS_MAX}.
+ */
+export function busSymbols(names: readonly NewsName[]): string[] {
+  const symbols = new Set<string>();
+  for (const name of names) if (name.usSymbol !== undefined) symbols.add(name.usSymbol);
+  return [...symbols].slice(0, NEWS_SYMBOLS_MAX);
+}
