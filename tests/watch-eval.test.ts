@@ -86,6 +86,14 @@ test("priceKeys: one key per level and per resolved rule symbol, with the market
   assert.equal(keys[2].plan, null, "a rule with no plan has none");
 });
 
+test("priceKeys: a news rule makes no price key", () => {
+  const news: Rule = {
+    file: "desk/rules.yml", index: 0, id: "news", symbols: { holdings: false, levels: false, symbols: ["NVDA"] }, annotate: false, urgent: false,
+    kind: "news", market: true, aliases: {}, brief: true,
+  };
+  assert.deepEqual(keysOf({ rules: [news, moveRule("watch-nvda", ["NVDA"], 5)] }).map((k) => k.key), ["rule:watch-nvda:NVDA"]);
+});
+
 test("pastOf: the three level readings, the change rules, and no reading without a price or a previous close", () => {
   const [down, up, enter] = keysOf({ levels: [level("NVDA", "stop", 170, "cross_down"), level("NVDA", "target", 210, "cross_up"), level("NVDA", "buy_zone", [218, 222], "enter")] });
   const [move] = keysOf({ rules: [moveRule("m", ["NVDA"], 4)] });

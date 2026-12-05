@@ -237,14 +237,15 @@ export interface WatchMark {
   distancePct: number | null;
 }
 
-/** One rule as the status lists it: `pct` a move rule's `move_pct` or a gap rule's `gap_pct`, `forms` a filing rule's;
- * `symbols` the names its own list gives, at most {@link RULE_SYMBOLS_MAX}, and `holdings` and `levels` whether it
- * also follows those files. */
+/** One rule as the status lists it: `pct` a move rule's `move_pct` or a gap rule's `gap_pct`, `forms` a filing rule's,
+ * `market` a news rule's; `symbols` the names its own list gives, at most {@link RULE_SYMBOLS_MAX}, and `holdings` and
+ * `levels` whether it also follows those files. */
 export interface RuleStatus {
   id: string;
-  kind: "move_pct" | "gap" | "filing";
+  kind: "move_pct" | "gap" | "filing" | "news";
   pct?: number;
   forms?: string[];
+  market?: boolean;
   symbols: string[];
   holdings: boolean;
   levels: boolean;
@@ -376,7 +377,7 @@ export function rulesStatus(rules: readonly Rule[]): RuleStatus[] {
   return rules.map((r) => ({
     id: r.id,
     kind: r.kind,
-    ...(r.kind === "move_pct" ? { pct: r.movePct } : r.kind === "gap" ? { pct: r.gapPct } : { forms: [...r.forms] }),
+    ...(r.kind === "move_pct" ? { pct: r.movePct } : r.kind === "gap" ? { pct: r.gapPct } : r.kind === "filing" ? { forms: [...r.forms] } : { market: r.market }),
     symbols: r.symbols.symbols.slice(0, RULE_SYMBOLS_MAX),
     holdings: r.symbols.holdings,
     levels: r.symbols.levels,

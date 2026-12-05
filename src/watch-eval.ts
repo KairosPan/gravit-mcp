@@ -204,7 +204,7 @@ export interface PriceKey {
 /**
  * The book's price keys: one per level, `level:<file>:<symbol>:<kind>:<price or low-high>:<when>`, labelled by its
  * kind; and one per `move_pct` or `gap` rule and resolved symbol, `rule:<id>:<symbol>`, labelled by the rule id. A
- * `gap` key's cooldown is 0; a filing rule makes no price key; a repeated key keeps its first.
+ * `gap` key's cooldown is 0; a filing or news rule makes no price key; a repeated key keeps its first.
  * @param book - the loaded levels, rules and holdings.
  */
 export function priceKeys(book: { levels: readonly Level[]; rules: readonly Rule[]; holdings: readonly Holding[] }): PriceKey[] {
@@ -225,7 +225,7 @@ export function priceKeys(book: { levels: readonly Level[]; rules: readonly Rule
   }
   const scope = { holdings: book.holdings.map((h) => h.symbol), levels: book.levels.map((l) => l.symbol) };
   for (const r of book.rules) {
-    if (r.kind === "filing") continue;
+    if (r.kind === "filing" || r.kind === "news") continue;
     const trigger: KeyTrigger = r.kind === "gap" ? { type: "gap", rule: r.id, pct: r.gapPct } : { type: "move", rule: r.id, pct: r.movePct };
     for (const symbol of resolveSymbols(r.symbols, scope)) {
       const market = marketOf(symbol);

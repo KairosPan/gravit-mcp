@@ -57,20 +57,29 @@
  * whole file was read: loaded, or refused as not UTF-8, not YAML or not a list.
  *
  * A RULE (`desk/rules.yml`, tracked: it holds no position and no price). `id`, spelled like a standing order's
- * (`^[a-z][a-z0-9-]{0,39}$`); `kind`, move_pct, gap or filing - a halt rule is refused, since the
+ * (`^[a-z][a-z0-9-]{0,39}$`); `kind`, move_pct, gap, filing or news - a halt rule is refused, since the
  * Market's read carries no trading status; `symbols`, the word `holdings`, the word `levels`, or a non-empty list
- * of tickers, A shares and those two words, never `on:`; `move_pct` or `gap_pct`, above 0 and at most
+ * of tickers, A shares and those two words, never `on:` - a news rule's may be left out or `[]`, naming nothing;
+ * `move_pct` or `gap_pct`, above 0 and at most
  * {@link RULE_PCT_MAX}, each only on its own kind; `sessions`, only on a move_pct rule, `regular` to judge the
  * regular session alone, all three sessions (pre-market, regular, after-hours) when left out; `forms`, only on a
- * filing rule, a list of 8-K, 8-K/A and 4, all three by default; `cooldown`, the level's grammar, 30m by default, on
- * any kind but gap - a kind's own key left empty on another kind counts as absent, as any empty optional key does;
+ * filing rule, a list of 8-K, 8-K/A and 4, all three by default; `market`, `aliases` and `brief`, only on a news
+ * rule; `cooldown`, the level's grammar, 30m by default, on a move_pct or filing rule - a kind's own key left empty
+ * on another kind counts as absent, as any empty optional key does;
  * `annotate`, true by default on a move_pct or gap rule and needing no plan there (the alert gets gravit's reason; a
  * plan, when given, is checked too), false by default on a filing rule and true there only with a `plan`; a `plan`
  * is one line of at most 300 characters; `urgent`, false by default - true sends the rule's alerts
  * `urgent`, through the account's quiet hours (src/phone.ts); a level is never urgent. An id is defined once: a second rule with it is refused
  * `<id> is defined twice; the first stands`, or `...; neither entry loads` when the first was refused, as a held
  * symbol is. A filing rule lists no A share -
- * filings are SEC's - but `holdings` or `levels` may hold one, and filings.ts skips it. At most {@link RULES_MAX}.
+ * filings are SEC's - but `holdings` or `levels` may hold one, and filings.ts skips it. A news rule is one at most:
+ * any after the file's first, whatever that one's verdict, is refused `one news rule only`. It lists no A share
+ * either, `news is US only for now`; `market`, false by default, adds market-wide breaking news; `brief`, true by
+ * default, gives a pushed company story its brief; `aliases` maps a US ticker to 1 to {@link NEWS_ALIASES_MAX} more
+ * names it goes by, each one line of {@link NEWS_ALIAS_MIN_CHARS} to {@link NEWS_ALIAS_MAX_CHARS} characters, kept
+ * trimmed and once, in order - a ticker the rule never resolves to is kept, unused. It never annotates (`a news rule
+ * says brief, not annotate`, whatever the value), takes no `plan` (`plan is not a key of a news rule`) and no
+ * `cooldown` - a story, not a clock, decides repeats. At most {@link RULES_MAX}.
  *
  * TWO READS FOR P4. {@link readDeskFile} reads any one desk file - a strategy's `status.yaml`, the `levels.yml` a
  * firing verifies against its pin - on producer.ts's descriptor read (no link followed, no FIFO waited on, the size
@@ -108,13 +117,18 @@ export const SOURCE_MAX_CHARS = 200;
 export const DEFAULT_LEVEL_COOLDOWN_MS = 1_800_000;
 
 /** The kinds a rule may be. */
-export const RULE_KINDS = ["move_pct", "gap", "filing"] as const;
+export const RULE_KINDS = ["move_pct", "gap", "filing", "news"] as const;
 /** The forms a filing rule may ask for; all three when it names none. */
 export const FILING_FORMS = ["8-K", "8-K/A", "4"] as const;
 /** The most rules `rules.yml` loads; the entries past them are one refusal. */
 export const RULES_MAX = 20;
 /** The most a rule's `move_pct` or `gap_pct` may be. */
 export const RULE_PCT_MAX = 50;
+/** The most names a news rule's `aliases` gives one symbol. */
+export const NEWS_ALIASES_MAX = 10;
+/** A news alias's bounds, in characters (code points). */
+export const NEWS_ALIAS_MIN_CHARS = 2;
+export const NEWS_ALIAS_MAX_CHARS = 40;
 
 /** The most characters a holding's broker may hold. */
 const BROKER_MAX_CHARS = 40;
@@ -199,12 +213,23 @@ export interface SymbolSet {
  * the default, or `regular`, the session alone. */
 export type RuleSessions = "all" | "regular";
 
-/** One urgent-event rule, with the file and the place it came from. */
+/** One urgent-event rule, with the file and the place it came from. A news rule's `annotate` is always false, and it
+ * has no `plan`; its `aliases` map a US ticker to the more names it goes by. */
 export type Rule = { file: string; index: number; id: string; symbols: SymbolSet; annotate: boolean; urgent: boolean; plan?: string } & (
   | { kind: "move_pct"; movePct: number; cooldownMs: number; sessions: RuleSessions }
   | { kind: "gap"; gapPct: number }
   | { kind: "filing"; forms: FilingForm[]; cooldownMs: number }
+  | { kind: "news"; market: boolean; aliases: Record<string, string[]>; brief: boolean }
 );
+
+/** The news rule, the one a file may hold. */
+export type NewsRule = Extract<Rule, { kind: "news" }>;
+
+/** What a rule's `holdings` and `levels` name: the symbols the book holds and the symbols its levels name. */
+export interface Book {
+  holdings: string[];
+  levels: string[];
+}
 
 /** A holding's keys. */
 const HOLDING_KEYS: ReadonlySet<string> = new Set(["symbol", "qty", "avg_cost", "opened", "broker"]);
@@ -213,13 +238,16 @@ const LEVEL_KEYS: ReadonlySet<string> = new Set(["symbol", "kind", "price", "ran
 const LEVEL_KINDS: ReadonlySet<string> = new Set<LevelKind>(["buy_zone", "stop", "target", "watch"]);
 
 /** A rule's keys. */
-const RULE_KEYS: ReadonlySet<string> = new Set(["id", "kind", "symbols", "move_pct", "gap_pct", "sessions", "forms", "cooldown", "annotate", "urgent", "plan"]);
+const RULE_KEYS: ReadonlySet<string> = new Set([
+  "id", "kind", "symbols", "move_pct", "gap_pct", "sessions", "forms", "market", "aliases", "cooldown", "annotate", "urgent", "brief", "plan",
+]);
 /** The keys only some kinds take, and the keys each kind takes of them. */
-const KIND_ONLY_KEYS = ["move_pct", "gap_pct", "sessions", "forms", "cooldown"] as const;
+const KIND_ONLY_KEYS = ["move_pct", "gap_pct", "sessions", "forms", "market", "aliases", "cooldown", "brief"] as const;
 const KIND_KEYS: Readonly<Record<RuleKind, ReadonlySet<string>>> = {
   move_pct: new Set(["move_pct", "sessions", "cooldown"]),
   gap: new Set(["gap_pct"]),
   filing: new Set(["forms", "cooldown"]),
+  news: new Set(["market", "aliases", "brief"]),
 };
 const BAD_RULE_SYMBOLS = "symbols must be holdings, levels or a list of tickers, holdings and levels";
 
@@ -458,20 +486,56 @@ function filingForms(value: unknown): FilingForm[] | undefined {
   return FILING_FORMS.filter((form) => named.includes(form));
 }
 
-/** One rule, judged, at `index` in `file`. `seen` maps each id an earlier rule spelled well to whether that first
- * rule loaded, and takes this rule's id when it is the first to name it - whatever its verdict. */
-function judgeRule(raw: unknown, index: number, file: string, seen: Map<string, boolean>): Verdict<Rule> {
+/** A news rule's `aliases`: a mapping from a US ticker to 1 to {@link NEWS_ALIASES_MAX} names, each one line of
+ * {@link NEWS_ALIAS_MIN_CHARS} to {@link NEWS_ALIAS_MAX_CHARS} characters, kept trimmed and once, in order; none when
+ * absent - or why `value` is refused. */
+function newsAliases(value: unknown): { aliases: Record<string, string[]> } | { reason: string } {
+  const aliases: Record<string, string[]> = {};
+  if (value === undefined || value === null) return { aliases };
+  if (!isRecord(value)) return { reason: `aliases must be a mapping of a US ticker to 1 to ${NEWS_ALIASES_MAX} names` };
+  for (const [symbol, names] of Object.entries(value)) {
+    if (marketOf(symbol) !== "us") return { reason: `aliases: ${shown(symbol)} is not a US ticker` };
+    if (!Array.isArray(names) || names.length === 0 || names.length > NEWS_ALIASES_MAX) {
+      return { reason: `aliases.${symbol} must be a list of 1 to ${NEWS_ALIASES_MAX} names` };
+    }
+    const kept: string[] = [];
+    for (const name of names) {
+      const line = oneLine(`aliases.${symbol}`, name, NEWS_ALIAS_MAX_CHARS);
+      if ("reason" in line || [...line.text].length < NEWS_ALIAS_MIN_CHARS) {
+        return { reason: `aliases.${symbol}: each name is ${NEWS_ALIAS_MIN_CHARS} to ${NEWS_ALIAS_MAX_CHARS} characters on one line (got ${shown(name)})` };
+      }
+      if (!kept.includes(line.text)) kept.push(line.text);
+    }
+    aliases[symbol] = kept;
+  }
+  return { aliases };
+}
+
+/** What one file's rules have shown so far: each id an earlier rule spelled well, with whether that first rule
+ * loaded, and whether an earlier rule was a news rule. */
+interface RulesSeen {
+  ids: Map<string, boolean>;
+  news: boolean;
+}
+
+/** One rule, judged, at `index` in `file`. `seen.ids` maps each id an earlier rule spelled well to whether that first
+ * rule loaded, and takes this rule's id when it is the first to name it; `seen.news` turns true at the first rule
+ * that says `kind: news` - each whatever the rule's verdict. */
+function judgeRule(raw: unknown, index: number, file: string, seen: RulesSeen): Verdict<Rule> {
   const id = isRecord(raw) && isOrderId(raw.id) ? raw.id : undefined;
-  const first = id === undefined ? undefined : seen.get(id);
-  const verdict = ruleVerdict(raw, index, file, first);
-  if (id !== undefined && first === undefined) seen.set(id, "entry" in verdict);
+  const first = id === undefined ? undefined : seen.ids.get(id);
+  const verdict = ruleVerdict(raw, index, file, first, seen.news);
+  if (id !== undefined && first === undefined) seen.ids.set(id, "entry" in verdict);
+  if (isRecord(raw) && raw.kind === "news") seen.news = true;
   return verdict;
 }
 
 /** One rule's verdict. `first` is whether the first rule with its id loaded; `undefined` when it is that first
- * rule. */
-function ruleVerdict(raw: unknown, index: number, file: string, first: boolean | undefined): Verdict<Rule> {
-  if (!isRecord(raw)) return { reason: "a rule must be a mapping: id, kind, symbols, move_pct, gap_pct, sessions, forms, cooldown, annotate, urgent, plan" };
+ * rule. `newsBefore` is whether an earlier rule of the file was a news rule. */
+function ruleVerdict(raw: unknown, index: number, file: string, first: boolean | undefined, newsBefore: boolean): Verdict<Rule> {
+  if (!isRecord(raw)) {
+    return { reason: "a rule must be a mapping: id, kind, symbols, move_pct, gap_pct, sessions, forms, market, aliases, cooldown, annotate, urgent, brief, plan" };
+  }
   if ("on" in raw) return { reason: 'unknown key "on": a rule names its symbols under symbols:' };
   const unknown = unknownKey(raw, RULE_KEYS);
   if (unknown !== undefined) return { reason: unknown };
@@ -483,25 +547,45 @@ function ruleVerdict(raw: unknown, index: number, file: string, first: boolean |
 
   const kind = raw.kind;
   if (kind === "halt") return { reason: "halts need a trading-status feed; the Market's read carries none" };
-  if (kind === undefined || kind === null) return { reason: "a rule needs kind: move_pct, gap or filing" };
-  if (typeof kind !== "string" || !(RULE_KINDS as readonly string[]).includes(kind)) return { reason: "kind must be move_pct, gap or filing" };
+  if (kind === undefined || kind === null) return { reason: "a rule needs kind: move_pct, gap, filing or news" };
+  if (typeof kind !== "string" || !(RULE_KINDS as readonly string[]).includes(kind)) return { reason: "kind must be move_pct, gap, filing or news" };
   const ruleKind = kind as RuleKind;
+  if (ruleKind === "news" && newsBefore) return { reason: "one news rule only" };
   /* A key left empty is as if it were not there, here as everywhere in the book. */
   const foreign = KIND_ONLY_KEYS.find((key) => raw[key] !== undefined && raw[key] !== null && !KIND_KEYS[ruleKind].has(key));
   if (foreign !== undefined) return { reason: `${foreign} is not a key of a ${ruleKind} rule` };
-
-  const symbols = symbolSet(raw.symbols);
-  if (symbols === undefined) return { reason: BAD_RULE_SYMBOLS };
-  if (ruleKind === "filing") {
-    const aShare = symbols.symbols.find((symbol) => marketOf(symbol) === "cn");
-    if (aShare !== undefined) return { reason: `filings are SEC's: ${aShare} is an A share` };
+  if (ruleKind === "news") {
+    /* A pushed story gets a brief, never a plan-check turn. */
+    if (raw.annotate !== undefined && raw.annotate !== null) return { reason: "a news rule says brief, not annotate" };
+    if (!isBlank(raw.plan)) return { reason: "plan is not a key of a news rule" };
   }
 
-  let body: { kind: "move_pct"; movePct: number; sessions: RuleSessions } | { kind: "gap"; gapPct: number } | { kind: "filing"; forms: FilingForm[] };
+  /* A news rule may name nothing: every follow is judged whatever it says (spec §5.3). */
+  const noName = ruleKind === "news" && (raw.symbols === undefined || raw.symbols === null || (Array.isArray(raw.symbols) && raw.symbols.length === 0));
+  const symbols = noName ? { holdings: false, levels: false, symbols: [] } : symbolSet(raw.symbols);
+  if (symbols === undefined) return { reason: BAD_RULE_SYMBOLS };
+  if (ruleKind === "filing" || ruleKind === "news") {
+    const aShare = symbols.symbols.find((symbol) => marketOf(symbol) === "cn");
+    if (aShare !== undefined) return { reason: ruleKind === "filing" ? `filings are SEC's: ${aShare} is an A share` : "news is US only for now" };
+  }
+
+  let body:
+    | { kind: "move_pct"; movePct: number; sessions: RuleSessions }
+    | { kind: "gap"; gapPct: number }
+    | { kind: "filing"; forms: FilingForm[] }
+    | { kind: "news"; market: boolean; aliases: Record<string, string[]>; brief: boolean };
   if (ruleKind === "filing") {
     const forms = filingForms(raw.forms);
     if (forms === undefined) return { reason: "forms must be a list of 8-K, 8-K/A and 4" };
     body = { kind: "filing", forms };
+  } else if (ruleKind === "news") {
+    const market = raw.market === undefined || raw.market === null ? false : raw.market;
+    if (typeof market !== "boolean") return { reason: `market must be true or false (got ${shown(raw.market)})` };
+    const brief = raw.brief === undefined || raw.brief === null ? true : raw.brief;
+    if (typeof brief !== "boolean") return { reason: `brief must be true or false (got ${shown(raw.brief)})` };
+    const aliases = newsAliases(raw.aliases);
+    if ("reason" in aliases) return aliases;
+    body = { kind: "news", market, aliases: aliases.aliases, brief };
   } else {
     const key = ruleKind === "move_pct" ? "move_pct" : "gap_pct";
     const pct = raw[key];
@@ -517,15 +601,16 @@ function ruleVerdict(raw: unknown, index: number, file: string, first: boolean |
   }
 
   let cooldown: number | undefined;
-  if (ruleKind !== "gap") {
+  if (ruleKind === "move_pct" || ruleKind === "filing") {
     cooldown = raw.cooldown === undefined || raw.cooldown === null ? DEFAULT_LEVEL_COOLDOWN_MS : cooldownMs(raw.cooldown);
     if (cooldown === undefined) {
       return cooldownFault(raw.cooldown);
     }
   }
 
-  /* A move or gap rule's alert gets gravit's reason by default (ruling 2); a filing rule's check stays opt-in. */
-  const annotate = raw.annotate === undefined || raw.annotate === null ? ruleKind !== "filing" : raw.annotate;
+  /* A move or gap rule's alert gets gravit's reason by default (ruling 2); a filing rule's check stays opt-in; a news
+   * rule's annotate was refused above, so it is false. */
+  const annotate = raw.annotate === undefined || raw.annotate === null ? ruleKind === "move_pct" || ruleKind === "gap" : raw.annotate;
   if (typeof annotate !== "boolean") return annotateFault(raw.annotate);
 
   const urgent = raw.urgent === undefined || raw.urgent === null ? false : raw.urgent;
@@ -560,11 +645,20 @@ function ruleVerdict(raw: unknown, index: number, file: string, first: boolean |
  * @param set - the rule's symbols.
  * @param book - the symbols the book holds and the symbols its levels name.
  */
-export function resolveSymbols(set: SymbolSet, book: { holdings: string[]; levels: string[] }): string[] {
+export function resolveSymbols(set: SymbolSet, book: Book): string[] {
   const all = new Set(set.symbols);
   if (set.holdings) for (const symbol of book.holdings) all.add(symbol);
   if (set.levels) for (const symbol of book.levels) all.add(symbol);
   return [...all].sort();
+}
+
+/**
+ * The news rule among `rules`: the first, since a file loads one at most.
+ * @param rules - the rules a file loaded.
+ * @returns it, or `null` when there is none.
+ */
+export function newsRuleOf(rules: readonly Rule[]): NewsRule | null {
+  return rules.find((rule): rule is NewsRule => rule.kind === "news") ?? null;
 }
 
 /**
@@ -796,7 +890,7 @@ export function parseLevels(text: string, file: string, today: string, sha256: s
  * @returns the rules that load, in file order, with every refusal.
  */
 export async function loadRules(path: string, file: string): Promise<LoadResult<Rule>> {
-  const seen = new Map<string, boolean>();
+  const seen: RulesSeen = { ids: new Map(), news: false };
   return loadBook(path, file, { max: RULES_MAX, capNoun: "rules", judge: (raw, index) => judgeRule(raw, index, file, seen) });
 }
 

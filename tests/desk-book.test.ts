@@ -5,8 +5,8 @@
  * an `error` with no entries. A link - symbolic or hard - is refused unopened, so nothing of another file is
  * ever echoed; what a refusal does echo is one line, bounded, with no raw control or direction character, and a
  * plan, a source or a broker holding one is refused. The tracked examples load with no refusal. `rules.yml` is
- * read the same way: each bad rule refused by index, a halt refused, an A share refused from a filing rule, and
- * the tracked `desk/rules.yml` loads clean. Offline; the
+ * read the same way: each bad rule refused by index, a halt refused, an A share refused from a filing rule or a
+ * news rule, a second news rule refused, and the tracked `desk/rules.yml` loads clean. Offline; the
  * fixtures sit under tests/tmp/desk-book-<pid>/ and are removed afterwards. */
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
@@ -16,9 +16,10 @@ import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  DEFAULT_LEVEL_COOLDOWN_MS, DESK_FILE_MAX_BYTES, FILING_FORMS, HOLDINGS_MAX, LEVELS_PER_FILE, PLAN_MAX_CHARS, RULE_KINDS, RULE_PCT_MAX,
-  RULES_MAX, SOURCE_MAX_CHARS, SYMBOL_RE,
-  levelDistancePct, loadHoldings, loadLevels, loadRules, parseLevels, readDeskFile, resolveSymbols, type Holding, type Level, type LoadRefusal, type Rule,
+  DEFAULT_LEVEL_COOLDOWN_MS, DESK_FILE_MAX_BYTES, FILING_FORMS, HOLDINGS_MAX, LEVELS_PER_FILE, NEWS_ALIAS_MAX_CHARS, NEWS_ALIAS_MIN_CHARS, NEWS_ALIASES_MAX,
+  PLAN_MAX_CHARS, RULE_KINDS, RULE_PCT_MAX, RULES_MAX, SOURCE_MAX_CHARS, SYMBOL_RE,
+  levelDistancePct, loadHoldings, loadLevels, loadRules, newsRuleOf, parseLevels, readDeskFile, resolveSymbols, type Holding, type Level, type LoadRefusal,
+  type Rule,
 } from "../src/desk-book.ts";
 import { readDeskYaml, sha256Hex } from "../src/standing.ts";
 
@@ -602,10 +603,13 @@ test("the shipped levels.example.yml loads with no refusal and one A share", asy
 const RULES = "desk/rules.yml";
 
 test("the rules' limits and vocabulary", () => {
-  assert.deepEqual(RULE_KINDS, ["move_pct", "gap", "filing"]);
+  assert.deepEqual(RULE_KINDS, ["move_pct", "gap", "filing", "news"]);
   assert.deepEqual(FILING_FORMS, ["8-K", "8-K/A", "4"]);
   assert.equal(RULES_MAX, 20);
   assert.equal(RULE_PCT_MAX, 50);
+  assert.equal(NEWS_ALIASES_MAX, 10);
+  assert.equal(NEWS_ALIAS_MIN_CHARS, 2);
+  assert.equal(NEWS_ALIAS_MAX_CHARS, 40);
 });
 
 test("the shipped desk/rules.yml loads with no refusal", async () => {
@@ -615,6 +619,7 @@ test("the shipped desk/rules.yml loads with no refusal", async () => {
   assert.deepEqual(r.refusals, []);
   assert.deepEqual(r.entries.map((e) => [e.id, e.kind]), [
     ["holding-move", "move_pct"], ["index-move", "move_pct"], ["filing", "filing"], ["watch-crwv", "move_pct"], ["watch-intc", "move_pct"], ["watch-nvda", "move_pct"],
+    ["news", "news"],
   ]);
   assert.deepEqual(r.entries[2].symbols, { holdings: true, levels: true, symbols: [] });
   assert.equal(r.entries[0].annotate, true);
@@ -626,8 +631,101 @@ test("the shipped desk/rules.yml loads with no refusal", async () => {
     { file: RULES, index: 3, id: "watch-crwv", symbols: { holdings: false, levels: false, symbols: ["CRWV"] }, annotate: true, urgent: false, kind: "move_pct", movePct: 8, sessions: "all", cooldownMs: 1_800_000 },
     { file: RULES, index: 4, id: "watch-intc", symbols: { holdings: false, levels: false, symbols: ["INTC"] }, annotate: true, urgent: false, kind: "move_pct", movePct: 5, sessions: "all", cooldownMs: 1_800_000 },
     { file: RULES, index: 5, id: "watch-nvda", symbols: { holdings: false, levels: false, symbols: ["NVDA"] }, annotate: true, urgent: false, kind: "move_pct", movePct: 5, sessions: "all", cooldownMs: 1_800_000 },
+    {
+      file: RULES, index: 6, id: "news", symbols: { holdings: true, levels: true, symbols: ["NVDA", "CRWV", "INTC"] }, annotate: false, urgent: false,
+      kind: "news", market: true, aliases: {}, brief: true,
+    },
   ];
   assert.deepEqual(r.entries, want);
+});
+
+test("a news rule: symbols absent or empty, market false and brief true by default, aliases by ticker", async () => {
+  const none = { holdings: false, levels: false, symbols: [] };
+  const news = { file: RULES, index: 0, id: "news", annotate: false, urgent: false, kind: "news" } as const;
+  const load = async (text: string): Promise<Rule[]> => {
+    const r = await loadRules(await fixture(text), RULES);
+    assert.deepEqual(r.refusals, [], text);
+    return r.entries;
+  };
+  assert.deepEqual(await load("- id: news\n  kind: news\n"), [{ ...news, symbols: none, market: false, aliases: {}, brief: true }]);
+  assert.deepEqual(await load("- id: news\n  kind: news\n  symbols: []\n"), [{ ...news, symbols: none, market: false, aliases: {}, brief: true }]);
+  /* an empty key is as if it were not there */
+  assert.deepEqual(
+    await load("- id: news\n  kind: news\n  symbols:\n  market:\n  aliases:\n  urgent:\n  brief:\n"),
+    [{ ...news, symbols: none, market: false, aliases: {}, brief: true }],
+  );
+  assert.deepEqual(
+    await load("- id: news\n  kind: news\n  symbols: [holdings, NVDA]\n  market: true\n  aliases: { NVDA: [黄仁勋, Jensen Huang, 黄仁勋] }\n"),
+    [{ ...news, symbols: { holdings: true, levels: false, symbols: ["NVDA"] }, market: true, aliases: { NVDA: ["黄仁勋", "Jensen Huang"] }, brief: true }],
+  );
+  /* names kept trimmed, each once, in order; a key the rule never resolves to is kept */
+  assert.deepEqual(
+    await load('- id: news\n  kind: news\n  symbols: [NVDA]\n  aliases:\n    NVDA: [" Jensen Huang ", 黄仁勋, Jensen Huang]\n    BRK.B: [Berkshire]\n'),
+    [{ ...news, symbols: { holdings: false, levels: false, symbols: ["NVDA"] }, market: false, aliases: { NVDA: ["Jensen Huang", "黄仁勋"], "BRK.B": ["Berkshire"] }, brief: true }],
+  );
+  assert.deepEqual(
+    await load("- id: news\n  kind: news\n  symbols: levels\n  urgent: true\n  brief: false\n"),
+    [{ ...news, symbols: { holdings: false, levels: true, symbols: [] }, urgent: true, market: false, aliases: {}, brief: false }],
+  );
+});
+
+test("one news rule only, whatever the first one's verdict", async () => {
+  const r = await loadRules(await fixture(`- id: news
+  kind: news
+  symbols: [NVDA]
+- id: move
+  kind: move_pct
+  symbols: holdings
+  move_pct: 4
+- id: more-news
+  kind: news
+  symbols: [INTC]
+`), RULES);
+  assert.deepEqual(r.refusals, [{ file: RULES, index: 2, reason: "one news rule only" }]);
+  assert.deepEqual(r.entries.map((e) => e.id), ["news", "move"]);
+  assert.equal(newsRuleOf(r.entries), r.entries[0]);
+  assert.equal(newsRuleOf(r.entries.slice(1)), null);
+
+  const refused = await loadRules(await fixture(`- id: news
+  kind: news
+  annotate: true
+- id: news-again
+  kind: news
+`), RULES);
+  assert.deepEqual(refused.refusals, [
+    { file: RULES, index: 0, reason: "a news rule says brief, not annotate" },
+    { file: RULES, index: 1, reason: "one news rule only" },
+  ]);
+  assert.deepEqual(refused.entries, []);
+  assert.equal(newsRuleOf(refused.entries), null);
+});
+
+test("a news rule's refusals, word for word", async () => {
+  const news = (extra: string): string => `- id: news\n  kind: news\n${extra}`;
+  const eleven = Array.from({ length: 11 }, (_, i) => `name ${i + 1}`).join(", ");
+  const cases: [string, string][] = [
+    [news("  annotate: true\n"), "a news rule says brief, not annotate"],
+    [news("  annotate: false\n"), "a news rule says brief, not annotate"],
+    [news("  plan: x\n"), "plan is not a key of a news rule"],
+    [news("  cooldown: 30m\n"), "cooldown is not a key of a news rule"],
+    [news('  symbols: ["600519"]\n'), "news is US only for now"],
+    [news('  market: "yes"\n'), 'market must be true or false (got "yes")'],
+    [news("  brief: 1\n"), "brief must be true or false (got 1)"],
+    [news("  aliases: [NVDA]\n"), "aliases must be a mapping of a US ticker to 1 to 10 names"],
+    [news('  aliases: { "600519": [茅台] }\n'), 'aliases: "600519" is not a US ticker'],
+    [news("  aliases: { NVDA: [] }\n"), "aliases.NVDA must be a list of 1 to 10 names"],
+    [news(`  aliases: { NVDA: [${eleven}] }\n`), "aliases.NVDA must be a list of 1 to 10 names"],
+    [news("  aliases: { NVDA: [A] }\n"), 'aliases.NVDA: each name is 2 to 40 characters on one line (got "A")'],
+    [news(`  aliases: { NVDA: [${"N".repeat(41)}] }\n`), `aliases.NVDA: each name is 2 to 40 characters on one line (got "${"N".repeat(41)}")`],
+    [news("  aliases: { NVDA: [42] }\n"), "aliases.NVDA: each name is 2 to 40 characters on one line (got 42)"],
+    ["- id: move\n  kind: move_pct\n  symbols: [NVDA]\n  move_pct: 5\n  market: true\n", "market is not a key of a move_pct rule"],
+    ["- id: filing\n  kind: filing\n  symbols: [NVDA]\n  brief: false\n", "brief is not a key of a filing rule"],
+  ];
+  for (const [text, reason] of cases) {
+    const r = await loadRules(await fixture(text), RULES);
+    assert.deepEqual(r.entries, [], text);
+    assert.deepEqual(r.refusals, [{ file: RULES, index: 0, reason }], text);
+  }
 });
 
 test("a move_pct rule takes sessions: regular, defaults to all, and refuses any other value", async () => {
@@ -862,14 +960,14 @@ test("each bad rule is refused by index with its reason, and the rest load", asy
   const refusal = (index: number, reason: string): LoadRefusal => ({ file: RULES, index, reason });
   assert.deepEqual(r.refusals, [
     refusal(1, "halts need a trading-status feed; the Market's read carries none"),
-    refusal(2, "a rule needs kind: move_pct, gap or filing"),
-    refusal(3, "kind must be move_pct, gap or filing"),
+    refusal(2, "a rule needs kind: move_pct, gap, filing or news"),
+    refusal(3, "kind must be move_pct, gap, filing or news"),
     refusal(4, 'unknown key "on": a rule names its symbols under symbols:'),
     refusal(5, 'unknown key "window"'),
     refusal(6, "gap_pct is not a key of a move_pct rule"),
     refusal(7, "cooldown is not a key of a gap rule"),
     refusal(8, "symbols must be holdings, levels or a list of tickers, holdings and levels"),
-    refusal(9, "a rule must be a mapping: id, kind, symbols, move_pct, gap_pct, sessions, forms, cooldown, annotate, urgent, plan"),
+    refusal(9, "a rule must be a mapping: id, kind, symbols, move_pct, gap_pct, sessions, forms, market, aliases, cooldown, annotate, urgent, brief, plan"),
     refusal(10, "move_pct must be a number above 0 and at most 50"),
     refusal(11, "move_pct must be a number above 0 and at most 50"),
     refusal(12, "gap_pct must be a number above 0 and at most 50"),
