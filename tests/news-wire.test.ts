@@ -181,6 +181,32 @@ test("the link, the id, the outlet and a source's reason are bounded as text", (
   });
 });
 
+test("every text the reader keeps is cleaned one way: format characters out, on one line, trimmed, then cut", () => {
+  const [cls, futu, em, nasdaq, sina] = FIXTURE.items as [BusItem, BusItem, BusItem, BusItem, BusItem];
+  const zwsp = String.fromCodePoint(0x200b); // ZERO WIDTH SPACE, a format character
+  const rlo = String.fromCodePoint(0x202e); // RIGHT-TO-LEFT OVERRIDE, a format character
+  const got = readBusAnswer({
+    ...FIXTURE,
+    items: [
+      { ...nasdaq, title: `Example${zwsp} Corp\nannounces  quarterly results `, summary: `\tExample Corp\r\nreported${rlo} its quarterly results.`, outlet: `Globe${zwsp}Newswire` },
+      { ...em, url: `https://example.com/a${rlo}b` },
+      // a title with nothing left once cleaned drops its item, as an id holding a format character does
+      { ...cls, title: `${zwsp}\n${zwsp} \t` },
+      { ...futu, id: `futu:55${zwsp}03002` },
+      // trimmed before the cut: the leading spaces cost no code point of the 200
+      { ...sina, title: `   ${"x".repeat(205)}` },
+    ],
+    sources: FIXTURE.sources.map((s) => (s.id === "finnhub" ? { ...s, reason: `set${zwsp} NEWS_FINNHUB_KEY\nin${rlo} .env.news` } : s)),
+  });
+  assert.deepEqual(got, {
+    answer: {
+      ...FIXTURE,
+      items: [{ ...nasdaq, title: "Example Corp announces quarterly results" }, { ...em, url: null }, { ...sina, title: "x".repeat(200) }],
+    },
+    dropped: 2,
+  });
+});
+
 test("newsBusRead asks after a seq for the symbols, and says why not", async () => {
   const ok = stub(() => market(FIXTURE));
   const read = newsBusRead({ fetch: ok.fetch, baseUrl: BASE });
