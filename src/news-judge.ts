@@ -46,6 +46,9 @@ export const JUDGE_DEADLINE_MS = 45_000;
 export const JUDGE_SUMMARY_CHARS = 300;
 /** A verdict's `line`, `why` and `fact` are cut at this many characters (code points). */
 export const JUDGE_LINE_MAX = 60;
+/** {@link cleanText} reads at most this many UTF-16 units of its input: no field it cleans is kept past 60 code points,
+ * and every removal then runs on a bounded text, whatever the model answered. */
+export const CLEAN_RAW_MAX = 2_000;
 
 /** One candidate of a batch: the bus item, the names it matched, and whether it is a market-wide candidate. */
 export interface JudgeCandidate {
@@ -115,15 +118,21 @@ const MINUS = "−";
 /** Every control character (line breaks and tabs among them), and the line and paragraph separators. */
 const BREAKS_RE = /[\p{Cc}\p{Zl}\p{Zp}]+/gu;
 
-/** The middle dot (U+00B7): the face's own separator, ` · `, between a line's fields. */
-const MIDDLE_DOT_RE = /\xB7/g;
+/** The dot-like separators an outside field could forge the face's own ` · ` (U+00B7) with: the middle dot, the Greek
+ * ano teleia, the bullet, the hyphenation point, the bullet operator, the dot operator, the katakana middle dot and the
+ * halfwidth katakana middle dot, each built from its code point. */
+const SEPARATOR_DOTS_RE = new RegExp(
+  `[${[0xb7, 0x387, 0x2022, 0x2027, 0x2219, 0x22c5, 0x30fb, 0xff65].map((cp) => String.fromCodePoint(cp)).join("")}]`,
+  "gu",
+);
 
 /** `text` on one line: each run of control characters and separators one space, trimmed. A title or a summary, which
  * stands on a line of its own, is written so. */
 const oneLine = (text: string): string => text.replace(BREAKS_RE, " ").trim();
-/** An outside field joined into a line with the face's own ` · `: on one line, each middle dot a space, whitespace
- * folded, so it cannot add fields or marks to the face's (an outlet `Reuters · NVDA by name 英伟达 · 重点`). */
-const field = (text: string): string => oneLine(text).replace(MIDDLE_DOT_RE, " ").replace(/\s+/gu, " ").trim();
+/** An outside field joined into a line with the face's own ` · `: read in its NFKC form (a full-width letter is its
+ * ASCII self), on one line, each dot-like separator a space, whitespace folded, so it cannot add fields or marks to the
+ * face's (an outlet `Reuters · NVDA by name 英伟达 · 重点`). */
+const field = (text: string): string => oneLine(text.normalize("NFKC")).replace(SEPARATOR_DOTS_RE, " ").replace(/\s+/gu, " ").trim();
 /** The first `max` code points of `text` (a surrogate pair is one). */
 const cut = (text: string, max: number): string => Array.from(text).slice(0, max).join("");
 
@@ -181,8 +190,8 @@ function candidateLines({ item, matches, market }: JudgeCandidate, at: (iso: str
  * ```
  * Each list is `- none` when empty. Times are New York's ({@link newsTime}) and ` ET`; a market-wide candidate's head
  * ends `· market-wide`, an important one's `· 重点`; a candidate with no summary has no summary line. An outside field
- * in a line of fields (an id, an outlet, a via, a story's line, a name, an alert's symbol and label) has its middle dots
- * made spaces; a title and a summary keep theirs.
+ * in a line of fields (an id, an outlet, a via, a story's line, a name, an alert's symbol and label) is read in its NFKC
+ * form with its dot-like separators made spaces; a title and a summary keep theirs.
  * @param input - the batch's candidates, oldest first; the watched names; the stories to name; the day's price and
  *   filing alerts on the names, as the caller chose them; `now`, for the times' dates; `nonce`, the fences' - each fence
  *   a fresh one when omitted (tests pass their own).
@@ -309,16 +318,21 @@ export function checkVerdicts(
  * a line. */
 const SPACE_RE = /[\s\x85]+/gu;
 /** What is removed: the C0, DEL and C1 controls, every format character (the zero-width ones, the soft hyphen, the bidi
- * marks, embeddings, overrides and isolates among them), and the line and paragraph separators. */
-const UNSEEN_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+ * marks, embeddings, overrides and isolates among them), the line and paragraph separators, and a lone half of a
+ * surrogate pair (the raw cut can split a pair; a JSON escape in the model's answer can carry one). */
+const UNSEEN_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu;
 /** A Markdown link, `[text](link)`: the innermost of nested ones. */
 const MD_LINK_RE = /\[([^[\]]*)\]\([^()]*\)/g;
-/** A run that starts `http://`, `https://` or `www.`, in any case, and its tail of printable ASCII: Chinese text after
- * a link, which rarely has a space before it, is no part of it. */
-const URL_RE = /(?:https?:\/\/|www\.)[!-~]*/giu;
-/** An ASCII run shaped like a host with a path: one or more dot-joined labels ending in one of two or more ASCII
- * letters, then `/` and printable ASCII (`evil.example/login`). `3.5%`, `U.S.`, `v1.2` and `NVDA.O` are none. */
-const HOST_PATH_RE = /(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}\/[!-~]*/g;
+/** A link run: a scheme (`http://`, `https://`, `ftp://`: ASCII letters then `://`, the letters from the start of their
+ * run, so the pattern starts once a run) or `www.`, in any case, and its tail of printable ASCII - Chinese text after a
+ * link, which rarely has a space before it, is no part of it. */
+const URL_RE = /(?:(?<![A-Za-z])[A-Za-z]+:\/\/|www\.)[!-~]*/giu;
+/** A separator directly after a host-shaped run - dot-joined ASCII labels ending in one of two or more ASCII letters: a
+ * `/`, or a `?`, `#` or `:` with an ASCII letter or digit after it. It becomes a space, so no path stays joined to a host
+ * and every word stays: `0700.HK/9988.HK` is `0700.HK 9988.HK`. The separator is matched first and the run looked at
+ * behind it, so the pattern costs nothing where there is no separator. A bare host stays: a ticker with its exchange
+ * (`0700.HK`) has that shape. */
+const HOST_SEPARATOR_RE = /(?:\/|[?#:](?=[A-Za-z0-9]))(?<=[A-Za-z0-9-]\.[A-Za-z]{2,}[\/?#:])/g;
 /** A tag, `<…>`. */
 const TAG_RE = /<[^<>]*>/g;
 /** Markup characters: the backtick, the asterisk, the hash. */
@@ -326,10 +340,11 @@ const MARKUP_RE = /[`*#]/g;
 /** The most passes {@link cleanText} makes over its removals, and the most a pass undoes nested Markdown links. */
 const CLEAN_PASSES_MAX = 10;
 
-/** One pass of {@link cleanText}'s removals, each only shortening the text: the controls and format characters, the
- * tags, the markup characters, then the Markdown links undone innermost first until none is left (at most
- * {@link CLEAN_PASSES_MAX} times) - so a link nested in a link's text, or one a removed tag or mark completes, is undone
- * before a link run inside it is removed - then the `http(s)://` and `www.` runs and the hosts with a path. */
+/** One pass of {@link cleanText}'s removals, each only shortening the text or making a separator a space: the controls,
+ * format characters and lone surrogates, the tags, the markup characters, then the Markdown links undone innermost
+ * first until none is left (at most {@link CLEAN_PASSES_MAX} times) - so a link nested in a link's text, or one a
+ * removed tag or mark completes, is undone before a link run inside it is removed - then the link runs, then each
+ * separator after a host-shaped run. */
 function removals(text: string): string {
   let s = text.replace(UNSEEN_RE, "").replace(TAG_RE, "").replace(MARKUP_RE, "");
   for (let i = 0; i < CLEAN_PASSES_MAX; i++) {
@@ -337,22 +352,12 @@ function removals(text: string): string {
     if (undone === s) break;
     s = undone;
   }
-  return s.replace(URL_RE, "").replace(HOST_PATH_RE, "");
+  return s.replace(URL_RE, "").replace(HOST_SEPARATOR_RE, " ");
 }
 
-/**
- * A string of the judge's as the phone may show it. Whitespace (line breaks and the line and paragraph separators among
- * it, and NEL) is made a space first, so words never run together. Then the removals, repeated until the text stops
- * changing, since one removal can complete another's pattern (`http<b>s://…`, `<<b>b>`, `[[a](b)](c)`): the C0, DEL and
- * C1 controls and every format character; each `<…>` tag; each backtick, asterisk and hash; `[text](link)` made
- * `text`; each `http(s)://` and `www.` run with its printable-ASCII tail; each ASCII host with a path. A text still
- * changing at its {@link CLEAN_PASSES_MAX}th pass is the empty string. Then whitespace is folded to one space, trimmed,
- * and the text cut to `max` code points, no ellipsis, with no space left at the cut. Cleaning a cleaned text changes
- * nothing.
- * @param text - the judge's string.
- * @param max - the most code points kept.
- */
-export function cleanText(text: string, max: number): string {
+/** `text` with whitespace made a space, then {@link removals} repeated until it stops changing - the empty string when
+ * it still changes at its {@link CLEAN_PASSES_MAX}th pass - then whitespace folded and trimmed. */
+function cleaned(text: string): string {
   let s = text.replace(SPACE_RE, " ");
   for (let pass = 1; ; pass++) {
     const next = removals(s);
@@ -360,7 +365,38 @@ export function cleanText(text: string, max: number): string {
     if (pass === CLEAN_PASSES_MAX) return "";
     s = next;
   }
-  return cut(s.replace(SPACE_RE, " ").trim(), max).trimEnd();
+  return s.replace(SPACE_RE, " ").trim();
+}
+
+/** The NFKC form of `text`, cut again at {@link CLEAN_RAW_MAX} UTF-16 units (NFKC can lengthen a text: `⒈` is `1.`). */
+const nfkcOf = (text: string): string => text.normalize("NFKC").slice(0, CLEAN_RAW_MAX);
+
+/**
+ * A string of the judge's as the phone may show it.
+ *
+ * Its first {@link CLEAN_RAW_MAX} UTF-16 units are read, no more, so every removal runs on a bounded text; a pair the
+ * cut splits leaves its high half, which the removals drop as a lone surrogate. Whitespace (line breaks and the line and
+ * paragraph separators among it, and NEL) is made a space first, so words never run together. Then the removals,
+ * repeated until the text stops changing, since one removal can complete another's pattern (`http<b>s://…`, `<<b>b>`,
+ * `[[a](b)](c)`): the C0, DEL and C1 controls, every format character and a lone surrogate; each `<…>` tag; each
+ * backtick, asterisk and hash; `[text](link)` made `text`; each link run (a scheme's or `www.`) with its printable-ASCII
+ * tail; and each separator after a host-shaped run made a space. A text still changing at its
+ * {@link CLEAN_PASSES_MAX}th pass is the empty string. Then whitespace is folded to one space and trimmed.
+ *
+ * The NFKC form decides, so a full-width dot, slash, colon or letter counts as its ASCII self: when the NFKC form of the
+ * result still holds anything the removals take (`ｈｔｔｐｓ：／／…`), the answer is the NFKC form of the cut input,
+ * cleaned; else the result stands with its own forms, so a Chinese line keeps its full-width punctuation (`，`, `：`),
+ * which NFKC would make ASCII. Last, the text is cut to `max` code points, no ellipsis, with no space left at the cut.
+ * Cleaning a cleaned text changes nothing.
+ * @param text - the judge's string.
+ * @param max - the most code points kept.
+ */
+export function cleanText(text: string, max: number): string {
+  const raw = text.slice(0, CLEAN_RAW_MAX);
+  const plain = cleaned(raw);
+  const form = nfkcOf(plain);
+  const hides = cleaned(form) !== form.replace(SPACE_RE, " ").trim();
+  return cut(hides ? cleaned(nfkcOf(raw)) : plain, max).trimEnd();
 }
 
 /* ---------- the call ---------- */

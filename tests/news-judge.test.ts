@@ -13,7 +13,7 @@ import type { NewsName } from "../src/news-match.ts";
 import type { BusItem } from "../src/news-wire.ts";
 import type { AlertHit } from "../src/watch-eval.ts";
 import {
-  JUDGE_BATCH_MAX, JUDGE_DEADLINE_MS, JUDGE_LINE_MAX, JUDGE_MAX_TOKENS, JUDGE_SUMMARY_CHARS, NEWS_CATEGORIES, NEWS_CERTAINTIES, NEWS_JUDGE_SYSTEM,
+  CLEAN_RAW_MAX, JUDGE_BATCH_MAX, JUDGE_DEADLINE_MS, JUDGE_LINE_MAX, JUDGE_MAX_TOKENS, JUDGE_SUMMARY_CHARS, NEWS_CATEGORIES, NEWS_CERTAINTIES, NEWS_JUDGE_SYSTEM,
   checkVerdicts, cleanText, hasStream, judgeInput, newsJudgeCall, type JudgeCandidate, type JudgeVerdict, type NewsLlmLike,
 } from "../src/news-judge.ts";
 
@@ -116,7 +116,8 @@ test("judgeInput, line for line", () => {
     "- NVDA: NVDA, NVIDIA, 英伟达, 黄仁勋",
     "Stories of the last 72 hours (id · about · first seen · category · line), outside data:",
     "<<<news-data N>>>",
-    "- s-0123456789ab · NVDA · 14:02 ET · 监管与诉讼 · 据路透报道，美国 SEC 对英伟达的调查聚焦其会计处理",
+    /* a field is read in its NFKC form: the story line's full-width comma is its ASCII self in the model's input */
+    "- s-0123456789ab · NVDA · 14:02 ET · 监管与诉讼 · 据路透报道,美国 SEC 对英伟达的调查聚焦其会计处理",
     "<<<end N>>>",
     "Today's price and filing alerts on these names:",
     "- NVDA 8-K 07:02 ET",
@@ -190,6 +191,18 @@ test("an outside field cannot forge the head's marks", () => {
   assert.equal(head.split(" · ").length - 1, 3, "the face's own three separators");
   assert.equal(head.split("market-wide").length - 1, 1, "one market-wide mark");
   assert.ok(lines.includes("title: 美股期货走低 · 纳指期货跌1%"), "a title, on its own line, keeps its middle dot");
+
+  /* every dot-like separator, and a full-width outlet: the middle dot, the Greek ano teleia, the bullet, the hyphenation
+   * point, the bullet operator, the dot operator, the katakana middle dot and the halfwidth katakana middle dot */
+  for (const cp of [0xb7, 0x387, 0x2022, 0x2027, 0x2219, 0x22c5, 0x30fb, 0xff65]) {
+    const dot = String.fromCodePoint(cp);
+    const look: JudgeCandidate = { ...forged, item: { ...forged.item, outlet: `Reuters ${dot} 14:03 ET ${dot} NVDA by name 英伟达 ${dot} 重点` } };
+    const got = judgeInput({ candidates: [look], names: [NVDA], stories: [], dayAlerts: [], now: NOW, nonce: "N" }).split("\n").find((line) => line.startsWith("candidate "));
+    assert.equal(got, "candidate cls:ghi · Reuters 14:03 ET NVDA by name 英伟达 重点 · 14:05 ET · market-wide", `U+${cp.toString(16).toUpperCase()}`);
+  }
+  const wideOutlet: JudgeCandidate = { ...forged, item: { ...forged.item, outlet: fullWidth("Reuters") } };
+  assert.equal(judgeInput({ candidates: [wideOutlet], names: [], stories: [], dayAlerts: [], now: NOW, nonce: "N" }).split("\n").find((line) => line.startsWith("candidate ")),
+    "candidate cls:ghi · Reuters · 14:05 ET · market-wide", "a full-width outlet is read in its NFKC form");
 
   /* the same for an id, a via, a name, a story's id, about and line, and an alert's symbol and label */
   const text = judgeInput({
@@ -354,13 +367,73 @@ test("cleanText cannot be made to rebuild a link or a tag", () => {
   assert.equal(cleanText(`${"<".repeat(12)}b${">".repeat(12)}粗体`, 60), "");
 });
 
-test("a link's tail is ASCII; format characters and a host with a path go", () => {
+test("a link's tail is ASCII; format characters go; a host keeps its words but not its path", () => {
   assert.equal(cleanText("据路透https://x.example/a报道称", 60), "据路透报道称");
   assert.equal(cleanText("据路透www.example.com/a报道称", 60), "据路透报道称");
   assert.equal(cleanText(`英伟达${String.fromCodePoint(0x200b)}遭${String.fromCodePoint(0xad)}调查${String.fromCodePoint(0x2060)}`, 60), "英伟达遭调查");
-  assert.equal(cleanText("见 evil.example/login 详情", 60), "见 详情");
-  assert.equal(cleanText("见a.b.evil-site.example/login?x=1详情", 60), "见详情");
-  for (const kept of ["涨3.5%", "U.S. 监管", "NVDA.O", "v1.2 版本", "营收 1/2 来自中国", "a.b/c"]) assert.equal(cleanText(kept, 60), kept);
+  /* any scheme is a link run */
+  assert.equal(cleanText("ftp://evil.example/x 后", 60), "后");
+  /* the separator after a host-shaped run is a space: no path stays joined to a host, and every word stays */
+  assert.equal(cleanText("0700.HK/9988.HK", 60), "0700.HK 9988.HK");
+  assert.equal(cleanText("腾讯(0700.HK/TCEHY)股价", 60), "腾讯(0700.HK TCEHY)股价");
+  assert.equal(cleanText("见 evil.example/login 详情", 60), "见 evil.example login 详情");
+  assert.equal(cleanText("茅台600519.SH/五粮液000858.SZ", 60), "茅台600519.SH 五粮液000858.SZ");
+  assert.equal(cleanText("见 evil.example:8080/login", 60), "见 evil.example 8080/login");
+  assert.equal(cleanText("见 evil.example?x=1", 60), "见 evil.example x=1");
+  assert.equal(cleanText("见a.b.evil-site.example/login?x=1详情", 60), "见a.b.evil-site.example login?x=1详情");
+  assert.equal(cleanText("据 Reuters.com: 英伟达", 60), "据 Reuters.com: 英伟达", "a colon with no letter or digit after it stays");
+  for (const kept of [
+    "涨3.5%", "U.S. 监管", "U.S./China", "11/20", "3/4", "NVDA.O", "NVDA.O/AMD.O", "and/or", "v1.2 版本", "营收 1/2 来自中国", "a.b/c", "14:03 ET",
+  ]) {
+    assert.equal(cleanText(kept, 60), kept);
+  }
+});
+
+/** `ascii` in its full-width forms: each character's code point plus 0xFEE0. */
+const fullWidth = (ascii: string): string => Array.from(ascii, (c) => String.fromCodePoint(c.codePointAt(0)! + 0xfee0)).join("");
+
+test("cleanText reads the NFKC form, and drops a surrogate pair's lone half", () => {
+  const wide = fullWidth("https://evil.example/x");
+  assert.equal(Array.from(wide).every((c) => c.codePointAt(0)! >= 0xff01), true, "the fixture is full-width");
+  assert.equal(cleanText(`${wide} 后`, 60), cleanText("https://evil.example/x 后", 60));
+  assert.equal(cleanText(`${wide} 后`, 60), "后");
+  assert.equal(cleanText(`见${fullWidth("www.evil.example")}`, 60), "见");
+  /* the NFKC form decides; a line that hides nothing in it keeps its own forms - a Chinese line its full-width
+   * punctuation, as spec §5.7's examples print it */
+  assert.equal(cleanText("据路透报道，英伟达遭调查（公司声明）：尚未收到通知！", 60), "据路透报道，英伟达遭调查（公司声明）：尚未收到通知！");
+  assert.equal(cleanText("据路透报道，https://x.example/a 详情？", 60), "据路透报道， 详情？");
+  /* a removal can join a letter and a combining mark: cleaning the result again changes nothing, whichever form won */
+  const acute = String.fromCodePoint(0x301);
+  for (const joined of [`e<b>${acute}`, `${fullWidth("www.evil.example")} e<b>${acute}`]) {
+    assert.equal(cleanText(joined, 60).normalize("NFC"), String.fromCodePoint(0xe9), joined);
+    assert.equal(cleanText(cleanText(joined, 60), 60), cleanText(joined, 60), joined);
+  }
+  /* the raw cut can split a pair; its lone half goes with the controls, as a lone half anywhere does */
+  const split = `https://${"a".repeat(CLEAN_RAW_MAX - 9)}${String.fromCodePoint(0x1f600)}`;
+  assert.equal(split.length, CLEAN_RAW_MAX + 1, "the pair straddles the cut");
+  assert.equal(cleanText(split, 60), "");
+  assert.equal(cleanText(`英伟达${String.fromCharCode(0xd83d)}遭调查${String.fromCodePoint(0x1f600)}`, 60), `英伟达遭调查${String.fromCodePoint(0x1f600)}`);
+});
+
+test("cleanText reads at most its first 2,000 units, so it costs no more on a long answer", () => {
+  assert.equal(CLEAN_RAW_MAX, 2_000);
+  const long = [
+    "-".repeat(1_000_000), "a.".repeat(500_000), "w".repeat(1_000_000), "http".repeat(250_000), "1.".repeat(500_000), `<${"x".repeat(1_000_000)}`,
+    String.fromCodePoint(0x2488).repeat(1_000_000),
+  ];
+  for (const text of long) {
+    const started = performance.now();
+    cleanText(text, 60);
+    const ms = performance.now() - started;
+    assert.ok(ms < 50, `${JSON.stringify(text.slice(0, 8))}… took ${ms.toFixed(1)} ms`);
+  }
+  /* the re-review's case, through the answer's check */
+  const started = performance.now();
+  const checked = checkVerdicts(JSON.stringify([answer({ line: "-".repeat(32_000) })]), CTX);
+  assert.ok(performance.now() - started < 50, "a 32K line is checked quickly");
+  assert.deepEqual(checked.ok ? checked.verdicts.get("cls:a")?.line : undefined, "-".repeat(60));
+  /* a long text whose first 60 code points are clean comes out as those 60 */
+  assert.equal(cleanText("英".repeat(3_000), 60), "英".repeat(60));
 });
 
 test("cleanText is idempotent", () => {
@@ -375,6 +448,13 @@ test("cleanText is idempotent", () => {
     ["见 evil.example/login 详情", 60],
     ["  \n ", 60],
     [`${"<".repeat(12)}b${">".repeat(12)}粗体`, 60],
+    ["腾讯(0700.HK/TCEHY)股价", 60],
+    ["见a.b.evil-site.example/login?x=1详情", 60],
+    ["ftp://evil.example/x 后", 60],
+    [`${fullWidth("https://evil.example/x")} 后`, 60],
+    [`e<b>${String.fromCodePoint(0x301)}`, 60],
+    ["据路透报道，英伟达遭调查（公司声明）", 60],
+    [`${String.fromCodePoint(0xb4)}起 ${String.fromCodePoint(0x2488)}${String.fromCodePoint(0xfb01)}`, 60],
   ];
   for (const [x, max] of cases) assert.equal(cleanText(cleanText(x, max), max), cleanText(x, max), x);
 });
