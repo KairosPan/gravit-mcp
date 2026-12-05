@@ -1,0 +1,1203 @@
+// face/src/news-step.ts
+/**
+ * The news step (spec 2026-12-04-followed-company-news-design.md §5.5-§5.12; plan 2's decisions): the one module that
+ * polls the Market's news bus, matches its items to the names the news rule follows, dedupes them, has the judge read
+ * them, and sends one push a story. src/watch.ts drives it from its tick and lends it its own seams: the send chain, the
+ * alert records, the phone lines (`say`, once a key) and the failure lines (`fail`, once a distinct failure).
+ *
+ * THE TICK. With no news rule nothing is read and the status says `rule: false`. Nothing is read either before the
+ * watch hands the alert ledger's first read ({@link NewsStep.rebuild}): the cap, the updates and the catch-up rest on
+ * it. Else a tick starts a poll when none is in flight and {@link NEWS_POLL_MS} have passed since the last began; the
+ * cap's line when src/news-gate.ts `newsBatchDue`; and the catch-up check, at most every {@link CATCH_UP_CHECK_MS}
+ * while some story waits for it (`heldForCatchUp`).
+ *
+ * THE FIRST POLL OF A RUN reads `news.jsonl` and `news.cursor`, keeps the records of the last 72 hours (and every one it
+ * writes since, old ones dropped), and makes its `NewsDay` with `rebuildNewsDay` over the `news:` alerts `rebuild`
+ * handed it - kept, with each alert and delivered record the step makes since, for `heldForCatchUp`. The catch-up's last
+ * try is the newest `catch-up` record's time, so a restart adds no try. An unreadable `news.jsonl` is
+ * `NEWS_LINES.ledgerUnreadable`, said once in the run; nothing is read from the bus or judged until it reads. No cursor,
+ * a torn one or one that cannot be read makes the poll a seeding one: it reads the bus from 0, records `seeded` each
+ * item that matches or passes the prefilter and is no copy (a copy is still `dup`), and sends nothing.
+ *
+ * THE NAMES are `buildNewsNames` over the rule, the book, the follows and the Account's symbols (a hook that rejects is
+ * none, and one line) and the Market's names - asked again (`names(busSymbols(…))`, never with an empty list) when the US
+ * symbols or the ET date change, or {@link NEWS_NAMES_RETRY_MS} after a failed read, which keeps the last answer.
+ *
+ * THE POLL asks the bus after the last answer's `next` (the cursor's at a run's first poll), and again after 0 when the
+ * answer is of another epoch (a Market restart). One that cannot be read leaves the status's `bus` its reason; after
+ * {@link NEWS_BUS_DOWN_MS} of failures the phone hears `NEWS_LINES.busDown` once an ET date. Each item, in `seq` order,
+ * against the memory `newsMemoryOf` rebuilds from the records at each poll and this poll's own sightings: (1) an id the
+ * memory or the queue holds is passed over, unrecorded; (2) an item that matches no name passes only the market-wide
+ * prefilter - the rule's `market`, a market-wide source, a macro word in its title, and a second signal: `importance
+ * "high"`, a Finnhub or Benzinga source, or another source's item of the same title key first seen within
+ * {@link NEWS_SECOND_SIGNAL_MS} (every market-wide item with a macro word is remembered for it, and the copies that
+ * failed it alone are then recorded `dup` of the key's first) - else it is unrecorded; (3) an item whose title key is
+ * held (never the empty key) is `dup`, `of` the key's first item and in its story; (4) a seeding poll's is `seeded`; (5)
+ * one more than {@link NEWS_STALE_MS} old at the poll's first sight is `stale`; (6) the rest are queued, the id and the
+ * title key held at once.
+ *
+ * THE BATCHES. Each poll judges the 20 oldest name candidates; the market-wide ones the first poll, then every
+ * {@link NEWS_MARKET_BATCH_MS}; an empty batch makes no call. The news budget is read once a poll that judges: past 80%,
+ * every queued market-wide candidate but 财联社's `importance "high"` ones is `unjudged`; spent, no call is made and
+ * `NEWS_LINES.budgetSpent` is said once an ET date. A call is `judge({ system, user: judgeInput(…), signal })`, given the
+ * stories of 72 hours on the batch's names (a market-wide batch: the ET day's market-wide stories) and the day's price
+ * and filing alerts on them; its answer read only when it was answered, and one `news-judge` line goes to
+ * `events.jsonl`. A batch without a judgment - no judge, a failed, timed-out or malformed call, or the budget spent -
+ * pushes each name candidate matched by tag or name whose title holds a hard word, verbatim (a story `judged: false`, of
+ * `其他重大` and `媒体报道`), and records the rest `unjudged`; {@link JUDGE_FAILS_LINE} such batches in a row, the budget's
+ * aside, say `NEWS_LINES.judgeFailing` once an ET date.
+ *
+ * A VERDICT whose `about` does not fit its candidate (a name candidate's must be a key it matched, a market-wide one's
+ * `market`; `none` fits both), or that the answer leaves out, is `skip`, `judge-missing`. `skip` and `same` are
+ * recorded; `push` opens a story and sends; `update` sends on its story, its line the fact when the judge gave no line,
+ * unless the story had {@link NEWS_UPDATES_PER_DAY} updates this ET date: then it is `held`, `past 3 updates today`, with
+ * no alert. A `same` that names a story a candidate of the batch opens is recorded with that story's push.
+ *
+ * A SEND is prepared off the send chain - the price (the name's quote, or SPY and QQQ, or `休市` on a closed US day, each
+ * read cut at {@link NEWS_QUOTE_WAIT_MS}), the quiet window (read once a poll that sends), the sources (the candidate, the
+ * batch's candidates in its story, and their copies recorded `dup`) - then one job on the chain: the flags (OFF, then
+ * MUTE), the window (not for an urgent rule), the cap (`newsGate`), an update's `noteUpdate` whatever its hold; the story
+ * record; `briefWord` for a company's push or update (told its hold); `newsText`; the alert through `record` (`key
+ * "news:<story>"`, `label "news"`, `symbol` the message's label); the items' records (`push` or `update`, or `held` with
+ * the hold as its reason); then a send is delivered (an update as a reply to its story's first push's first message),
+ * its `delivered` recorded and, unless refused, noted in gravit's conversation; last, `onPushed`. A job that dispose
+ * reaches before its records writes none, so a restart reads its candidate again.
+ *
+ * THE CATCH-UP, when `catchUpDue`, is one job: under OFF or MUTE a dropped `catch-up` record; with the cap's hour full it
+ * waits for the next check; else `catchUpText` as `alert`, counted (`countSend`) unless refused, and its `catch-up`
+ * record in the same job, right after the answer - a crash between the two sends it once more after the restart.
+ * THE CAP'S LINE, when due: `newsBatchLine` as `alert` (`urgent` when any held alert was), or dropped under OFF or MUTE,
+ * and a `news-batch` record.
+ *
+ * THE CURSOR is one job after the poll's jobs, written once `news.jsonl` has its records, held back to before the
+ * oldest candidate still queued (to 0 for one of an earlier epoch), so a restart reads that candidate again.
+ *
+ * Every `now` is the tick's `at` or the clock's; no timer but the clock's. `tick` never rejects; every piece of work it
+ * starts - the poll, the catch-up check, the cap's line, their jobs on the send chain and the ledgers' appends - is
+ * awaited by `settled`. `dispose` aborts the judge's call and every read in flight: no job runs after it, and a poll
+ * stops at its next step.
+ *
+ * MODULE WEIGHT. Heavy: only src/watch.ts loads it (tests/desk-weight.test.ts lists it).
+ * @module
+ */
+import { join } from "node:path";
+import type { DeskLine } from "./conversation.ts";
+import { appendChain, deskDir, EVENTS_FILE, readRecords, type DeskEvent, type NewsBudgetState } from "./desk.ts";
+import type { Book, NewsRule } from "./desk-book.ts";
+import type { DeliverResult, DeskConversation } from "./desk-conversation.ts";
+import type { DeskClock } from "./desk-session.ts";
+import { etDate } from "./et.ts";
+import type { MarketCalendar } from "./market-clock.ts";
+import { NO_QUOTES, type MarketQuotePayload, type MarketQuoteSource } from "./market-quotes.ts";
+import {
+  catchUpDue, countSend, emptyNewsDay, heldForCatchUp, NEWS_PER_HOUR, NEWS_UPDATES_PER_DAY, newsBatchDue, newsGate, noteUpdate, rebuildNewsDay, takeNewsBatch,
+  updatesToday, type NewsDay,
+} from "./news-gate.ts";
+import { checkVerdicts, JUDGE_BATCH_MAX, judgeInput, NEWS_JUDGE_SYSTEM, type JudgeCallResult, type JudgeVerdict, type NewsJudgeCall } from "./news-judge.ts";
+import {
+  catchUpId, isNewsRecord, NEWS_FILE, NEWS_STORY_WINDOW_MS, newsBatchId, newsMemoryOf, readCursor, storiesOf, storyId, writeCursor,
+  type NewsCursor, type NewsItemRecord, type NewsRecord, type NewsStory, type NewsStoryRecord,
+} from "./news-ledger.ts";
+import { hardWordOf, isMarketWideSource, macroWordOf, matchItem, titleKey, type FollowName, type NewsMatch, type NewsName } from "./news-match.ts";
+import { buildNewsNames, busSymbols, NEWS_SYMBOLS_MAX } from "./news-names.ts";
+import type { NewsBusRead, NewsNamesRead } from "./news-read.ts";
+import { catchUpText, marketPriceLine, NEWS_LINES, NEWS_MARKET_LABEL, newsBatchLine, newsText, priceLine, type NewsMessage, type NewsStamp, type PriceRead } from "./news-text.ts";
+import type { BusAnswer, BusItem, NamesAnswer, NewsSourceId, SourceState } from "./news-wire.ts";
+import { quietHolds, type QuietRead } from "./quiet-hours.ts";
+import { idOf } from "./symbols.ts";
+import { alertId, HOUR_MS, isAlertRecord, passId, snapOf, watchQuoteOf, type AlertDelivered, type AlertHit, type NewsTrigger, type QuoteSnap } from "./watch-eval.ts";
+
+/** How often the bus is polled. */
+export const NEWS_POLL_MS = 30_000;
+/** How often the market-wide candidates are judged, in a batch of their own. */
+export const NEWS_MARKET_BATCH_MS = 120_000;
+/** An item older than this at the poll's first sight of it is `stale`, never judged (plan 2's decision 3). */
+export const NEWS_STALE_MS = 1_800_000;
+/** The age past which a message says how old its item was at first sight; src/news-text.ts `sourcesLine` says it, given
+ * the age in whole minutes. */
+export const NEWS_AGE_NOTE_MS = 600_000;
+/** How recently another source's copy of a market-wide macro headline must have been first seen to be its second
+ * signal. */
+export const NEWS_SECOND_SIGNAL_MS = 900_000;
+/** How long the bus may fail before the phone hears of it, once an ET date. */
+export const NEWS_BUS_DOWN_MS = 600_000;
+/** How long a message's price read may take before the message says the price is unavailable. */
+export const NEWS_QUOTE_WAIT_MS = 3_000;
+/** How long after a failed names read the names are asked again. */
+export const NEWS_NAMES_RETRY_MS = 600_000;
+/** How often, at most, the catch-up is checked while stories wait for it. */
+export const CATCH_UP_CHECK_MS = 60_000;
+/** How many batches in a row without a judgment, the budget's aside, put one line on the phone, once an ET date. */
+export const JUDGE_FAILS_LINE = 3;
+
+/** A story's push or update as it was sent or held. Plan 4's brief starts from one. */
+export interface NewsPush {
+  story: NewsStory;
+  decision: "push" | "update";
+  judged: boolean; // false for the fallback push made without a judgment
+  alertId: string; // the alert record's id in alerts.jsonl; its key is "news:<story id>"
+  text: string; // the message as sent
+  delivered: { id: string; network: string } | null; // null when held, muted, off or capped
+  held?: "quiet" | "cap" | "muted" | "off";
+  summaries: { outlet: string; summary: string }[];
+}
+
+/** What the step needs; the watch hands it its own seams (see the module header). */
+export interface NewsStepDeps {
+  home: string;
+  clock: DeskClock;
+  rule: () => NewsRule | null;
+  book: () => Book;
+  bus: NewsBusRead;
+  names: NewsNamesRead;
+  /** None: every batch goes without a judgment. */
+  judge?: NewsJudgeCall;
+  /** None: never spent. */
+  budget?: () => Promise<NewsBudgetState>;
+  quotes?: Pick<MarketQuoteSource, "snapshot">;
+  /** The US one: a closed day prints `SPY / QQQ 休市`. */
+  calendar?: Pick<MarketCalendar, "today">;
+  /** None: the window is unknown, and a push goes. */
+  quiet?: () => Promise<QuietRead>;
+  flags: (at: number) => Promise<{ off: boolean; muted: boolean }>;
+  deliver: DeskConversation["deliver"];
+  note?: (line: DeskLine) => void;
+  /** The watch keeps it and appends it to alerts.jsonl. */
+  record: (r: AlertHit | AlertDelivered) => void;
+  /** The watch's send chain. */
+  onSendChain: (job: () => Promise<void>) => void;
+  /** The ET day's price and filing alerts on `symbols`. */
+  dayAlerts: (symbols: readonly string[], at: number) => AlertHit[];
+  /** The watch's sayOnce. */
+  say: (key: string, text: string, at: number) => void;
+  /** The watch's one line per distinct failure. */
+  fail: (step: string, err: unknown) => void;
+  follows?: () => Promise<readonly FollowName[]>; // plan 3; absent means none
+  accountSymbols?: () => Promise<readonly string[]>; // plan 3; absent means none
+  briefWord?: (push: Omit<NewsPush, "text" | "delivered" | "alertId">) => "简报随后" | "今日简报已满" | null; // plan 4; absent means null
+  onPushed?: (push: NewsPush) => void; // plan 4; called after the alert and its delivered record are written
+}
+
+/** The step as the Desk's status reads it. */
+export interface NewsStatus {
+  rule: boolean;
+  marketWide: boolean;
+  brief: boolean;
+  names: { key: string; label: string; from: NewsName["from"]; matchedBy: string[]; noChineseName: boolean; last?: { t: string; line: string } }[];
+  bus: "ok" | string; // "ok", or the reason it cannot be read
+  sources: SourceState[];
+  /** How many names with a US symbol lie past the bus read's {@link NEWS_SYMBOLS_MAX}: matched by name, not asked per symbol. */
+  perSymbolLeftOut: number;
+  lastPollAt?: string;
+  queued?: { names: number; market: number };
+  budget?: NewsBudgetState;
+  ledgerError?: string;
+  holdings?: "ok" | string; // plan 3
+  follows?: "ok" | string; // plan 3: the store's state
+}
+
+/** The running step (see the module header). */
+export interface NewsStep {
+  /** Never rejects; its work is tracked for {@link settled}. */
+  tick(at: number): void;
+  /** The alert ledger's first read, from the watch: its `news:` alerts and their delivered records are kept. */
+  rebuild(alerts: readonly unknown[], at: number): void;
+  status(): NewsStatus;
+  /** Aborts the judge's call and the reads in flight; no job runs after it. */
+  dispose(): void;
+  settled(): Promise<void>;
+}
+
+/* ---------- the status ---------- */
+
+/**
+ * The step's status.
+ * @param input - the rule, the names, each name's last story sent (`t` and line, by key), the bus's state and the
+ *   sources', and the optional fields as the step has them.
+ * @returns each name with its label, where it came from, what it is matched by (its US symbol, then its names), whether
+ *   it has no Chinese name and its last story; `perSymbolLeftOut`, the US symbols past {@link NEWS_SYMBOLS_MAX} in the
+ *   names' order; each optional field only when given.
+ */
+export function newsStatusOf(input: {
+  rule: NewsRule | null; names: readonly NewsName[]; last: ReadonlyMap<string, { t: string; line: string }>; bus: string; sources: readonly SourceState[];
+  lastPollAt?: string; queued?: { names: number; market: number }; budget?: NewsBudgetState; ledgerError?: string;
+}): NewsStatus {
+  const { rule, names, last } = input;
+  const symbols = new Set<string>();
+  for (const n of names) if (n.usSymbol !== undefined) symbols.add(n.usSymbol);
+  return {
+    rule: rule !== null,
+    marketWide: rule?.market === true,
+    brief: rule?.brief === true,
+    names: names.map((n) => {
+      const story = last.get(n.key);
+      return {
+        key: n.key, label: n.label, from: n.from, matchedBy: [...(n.usSymbol === undefined ? [] : [n.usSymbol]), ...n.names.map((x) => x.text)],
+        noChineseName: !n.names.some((x) => x.lang === "zh"), ...(story === undefined ? {} : { last: { t: story.t, line: story.line } }),
+      };
+    }),
+    bus: input.bus,
+    sources: [...input.sources],
+    perSymbolLeftOut: Math.max(0, symbols.size - NEWS_SYMBOLS_MAX),
+    ...(input.lastPollAt === undefined ? {} : { lastPollAt: input.lastPollAt }),
+    ...(input.queued === undefined ? {} : { queued: { ...input.queued } }),
+    ...(input.budget === undefined ? {} : { budget: input.budget }),
+    ...(input.ledgerError === undefined ? {} : { ledgerError: input.ledgerError }),
+  };
+}
+
+/* ---------- the shapes the step keeps ---------- */
+
+/** A candidate waiting for its batch: the item, the names it matched (none: market-wide), its title key, the poll's
+ * first sight of it (ms) and the epoch it came in. */
+interface Candidate {
+  item: BusItem;
+  matches: NewsMatch[];
+  market: boolean;
+  key: string;
+  seen: number;
+  epoch: string;
+}
+
+/** A market-wide item with a macro word, remembered for the second signal: first seen at `seen`, and whether it was
+ * recorded (or queued) then. */
+interface MacroSighting { item: BusItem; key: string; seen: number; recorded: boolean }
+
+/** A send a batch decided: a story it opens - judged (`push`, `market`) or not (`unjudged`) - with the batch's
+ * candidates the judge put in it; or an update of a story. */
+type OpenSend = { kind: "open"; c: Candidate; story: NewsStoryRecord; shape: "push" | "market" | "unjudged"; why?: string; mates: Candidate[] };
+type UpdateSend = { kind: "update"; c: Candidate; story: string; about: string; line: string; fact: string };
+type Send = OpenSend | UpdateSend;
+
+/** One poll's context: its time, its rule, the epoch of its answer and the window, read once when it sends. */
+interface PollCtx { at: number; rule: NewsRule; quiet?: QuietRead }
+
+/** A send's price: the line, and the quote's snap for the alert. */
+interface Price { line: string; snap: QuoteSnap | null }
+
+/** Why a hold kept a push from the phone. */
+type Hold = NonNullable<NewsPush["held"]>;
+
+const JUDGE_MISSING = "judge-missing";
+const PAST_UPDATES = "past 3 updates today";
+const NARROWED = "the news budget is past 80%";
+const SPENT = "the news budget is spent";
+const NO_JUDGE = "no judge is wired";
+/** What a read stopped by dispose answers. */
+const STOPPED: unique symbol = Symbol("stopped");
+/** What a quote read cut at {@link NEWS_QUOTE_WAIT_MS} answers. */
+const LATE: unique symbol = Symbol("late");
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+/** A failure as a line names it: its code when it has one, else its message. */
+const reasonOf = (err: unknown): string => {
+  const code = (err as { code?: unknown } | null | undefined)?.code;
+  return typeof code === "string" ? code : errText(err);
+};
+const outletOf = (source: NewsSourceId, outlet: string): string => (outlet === "" ? source : outlet);
+
+/* ---------- the step ---------- */
+
+/**
+ * The news step (see the module header).
+ * @param deps - see {@link NewsStepDeps}.
+ */
+export function createNewsStep(deps: NewsStepDeps): NewsStep {
+  const { home, clock } = deps;
+  const ledgerLog = (step: string) => (line: string): void => { deps.fail(step, line); };
+  const newsFile = appendChain(home, NEWS_FILE, { log: ledgerLog("news ledger") });
+  const events = appendChain(home, EVENTS_FILE, { log: ledgerLog("news events") });
+  const abort = new AbortController();
+  let stopped = false;
+  const flights = new Set<Promise<void>>();
+
+  /* ---- what the step knows ---- */
+  /** The `news:` alerts and their delivered records: the watch's first read, then this run's, the last 72 hours. */
+  let alertRecords: (AlertHit | AlertDelivered)[] = [];
+  let alertsKnown = false;
+  /** `news.jsonl`'s records of the last 72 hours: the first read's, then every one written since. */
+  let records: NewsRecord[] = [];
+  let ledgerRead = false;
+  let ledgerError: string | undefined;
+  let ledgerSaid = false;
+  let day: NewsDay = emptyNewsDay();
+  /** Where the next poll reads from: the last answer's epoch and `next` (the cursor's at a run's first poll). */
+  let readFrom: NewsCursor | undefined;
+  let seeding = false;
+  /** The cursor last written, as `<epoch>:<next>`. */
+  let cursorWritten: string | undefined;
+  let names: NewsName[] = [];
+  let marketNames: NamesAnswer = {};
+  let namesAsked: { symbols: string; date: string; failedAt?: number } | undefined;
+  const queue: { names: Candidate[]; market: Candidate[] } = { names: [], market: [] };
+  let macroSeen: MacroSighting[] = [];
+  let polling = false;
+  let lastPollStart: number | undefined;
+  let lastPollAt: string | undefined;
+  let lastMarketBatch: number | undefined;
+  let bus = "ok";
+  let busDownSince: number | undefined;
+  let sources: SourceState[] = [];
+  let budget: NewsBudgetState | undefined;
+  let judgeFails = 0;
+  let checking = false;
+  let lastCatchUpCheck: number | undefined;
+  let lastTry: { at: number } | undefined;
+  /** The phone lines said, by key: each once. */
+  const said = new Set<string>();
+
+  /* ---- small seams ---- */
+
+  const track = (work: Promise<unknown>): void => {
+    const flight = work.then(() => undefined, (err: unknown) => { deps.fail("news", err); });
+    flights.add(flight);
+    void flight.finally(() => { flights.delete(flight); });
+  };
+  /** `text` said once for `key`. */
+  const sayOnce = (key: string, text: string, at: number): void => {
+    if (said.has(key)) return;
+    said.add(key);
+    try {
+      deps.say(key, text, at);
+    } catch (err) {
+      deps.fail("news say", err);
+    }
+  };
+  /** A record on `news.jsonl`, kept in memory too. */
+  const write = (r: NewsRecord): void => {
+    records.push(r);
+    newsFile.append(r);
+  };
+  /** An alert or delivered record, kept and handed to the watch. */
+  const recordAlert = (r: AlertHit | AlertDelivered): void => {
+    alertRecords.push(r);
+    try {
+      deps.record(r);
+    } catch (err) {
+      deps.fail("news record", err);
+    }
+  };
+  const noteLine = (line: DeskLine): void => {
+    if (deps.note === undefined) return;
+    try {
+      deps.note(line);
+    } catch (err) {
+      deps.fail("news note", err);
+    }
+  };
+  /** `p`, or {@link STOPPED} as soon as dispose begins. */
+  function untilStopped<T>(p: Promise<T>): Promise<T | typeof STOPPED> {
+    if (abort.signal.aborted) {
+      p.catch(() => undefined);
+      return Promise.resolve(STOPPED);
+    }
+    return new Promise((resolve, reject) => {
+      const onAbort = (): void => { resolve(STOPPED); };
+      abort.signal.addEventListener("abort", onAbort, { once: true });
+      p.then(
+        (v) => { abort.signal.removeEventListener("abort", onAbort); resolve(v); },
+        (e: unknown) => { abort.signal.removeEventListener("abort", onAbort); reject(e); },
+      );
+    });
+  }
+  /** `p`, or {@link LATE} at `ms` on the clock, or {@link STOPPED} at dispose. */
+  function cut<T>(p: Promise<T>, ms: number): Promise<T | typeof LATE | typeof STOPPED> {
+    let timer: unknown;
+    const late = new Promise<typeof LATE>((resolve) => { timer = clock.setTimeout(() => { resolve(LATE); }, ms); });
+    return untilStopped(Promise.race([p, late])).finally(() => { clock.clearTimeout(timer); });
+  }
+  /** One job on the watch's send chain, tracked for {@link NewsStep.settled}; resolves when it has run, never rejects. */
+  function onChain(job: () => Promise<void>): Promise<void> {
+    const ran = new Promise<void>((resolve) => {
+      try {
+        deps.onSendChain(async () => {
+          try {
+            await job();
+          } catch (err) {
+            deps.fail("news send", err);
+          } finally {
+            resolve();
+          }
+        });
+      } catch (err) {
+        deps.fail("news send", err);
+        resolve();
+      }
+    });
+    track(ran);
+    return ran;
+  }
+  async function flagsOf(at: number): Promise<{ off: boolean; muted: boolean }> {
+    try {
+      return await deps.flags(at);
+    } catch (err) {
+      deps.fail("news flags", err);
+      return { off: false, muted: false };
+    }
+  }
+  async function readQuiet(): Promise<QuietRead> {
+    if (deps.quiet === undefined) return { ok: false, reason: "no quiet window is wired" };
+    try {
+      const read = await untilStopped(deps.quiet());
+      return read === STOPPED ? { ok: false, reason: "the face shut down" } : read;
+    } catch (err) {
+      deps.fail("news quiet", err);
+      return { ok: false, reason: errText(err) };
+    }
+  }
+  async function hookList<T>(step: string, hook: (() => Promise<readonly T[]>) | undefined): Promise<readonly T[]> {
+    if (hook === undefined) return [];
+    try {
+      const got = await untilStopped(hook());
+      return got === STOPPED ? [] : got;
+    } catch (err) {
+      deps.fail(step, err);
+      return [];
+    }
+  }
+  const labelOf = (about: string): string => (about === "market" ? NEWS_MARKET_LABEL : names.find((n) => n.key === about)?.label ?? about);
+  const storyRecordOf = (id: string): NewsStoryRecord | undefined => records.find((r): r is NewsStoryRecord => r.kind === "story" && r.id === id);
+  /** Story `id` as the records leave it with `extra` written too. */
+  const storyNow = (id: string, extra: readonly NewsRecord[], at: number): NewsStory | undefined =>
+    storiesOf([...records, ...extra], NEWS_STORY_WINDOW_MS, at).find((s) => s.id === id);
+
+  /* ---------- the ledger ---------- */
+
+  /** The first read: `news.jsonl`, `news.cursor`, the day, the catch-up's last try. Whether `news.jsonl` read. */
+  async function readLedger(at: number): Promise<boolean> {
+    let read: NewsRecord[];
+    try {
+      read = (await readRecords(home, NEWS_FILE, isNewsRecord)).records;
+    } catch (err) {
+      ledgerError = reasonOf(err);
+      if (!ledgerSaid) {
+        ledgerSaid = true;
+        sayOnce("news-ledger", NEWS_LINES.ledgerUnreadable(join(deskDir(home), NEWS_FILE), ledgerError), at);
+      }
+      return false;
+    }
+    if (stopped) return false;
+    ledgerError = undefined;
+    let cursor: NewsCursor | undefined | { torn: string };
+    try {
+      cursor = await readCursor(home);
+    } catch (err) {
+      deps.fail("news cursor", err);
+      cursor = { torn: reasonOf(err) };
+    }
+    if (cursor === undefined || "torn" in cursor) seeding = true;
+    else {
+      readFrom = cursor;
+      cursorWritten = `${cursor.epoch}:${cursor.next}`;
+    }
+    records = [...read, ...records];
+    prune(at);
+    day = rebuildNewsDay(alertRecords, records, at);
+    for (const r of records) if (r.kind === "catch-up" && (lastTry === undefined || Date.parse(r.t) > lastTry.at)) lastTry = { at: Date.parse(r.t) };
+    ledgerRead = true;
+    return true;
+  }
+
+  /** The records and the alerts kept cut to the last 72 hours. */
+  function prune(at: number): void {
+    records = records.filter((r) => at - Date.parse(r.t) <= NEWS_STORY_WINDOW_MS);
+    alertRecords = alertRecords.filter((r) => at - Date.parse(r.t) <= NEWS_STORY_WINDOW_MS);
+  }
+
+  /* ---------- the names and the bus ---------- */
+
+  /** The names for this poll, the Market's names asked when due; `undefined` once dispose has begun. */
+  async function namesFor(at: number, rule: NewsRule): Promise<NewsName[] | undefined> {
+    const follows = await hookList("news follows", deps.follows);
+    const accountSymbols = await hookList("news holdings", deps.accountSymbols);
+    const input = { rule, book: deps.book(), follows, accountSymbols };
+    const symbols = busSymbols(buildNewsNames({ ...input, marketNames: {} }));
+    const date = etDate(new Date(at));
+    const asked = namesAsked;
+    const changed = asked === undefined || asked.symbols !== symbols.join(",") || asked.date !== date;
+    const retry = asked?.failedAt !== undefined && at - asked.failedAt >= NEWS_NAMES_RETRY_MS;
+    if (symbols.length > 0 && (changed || retry)) {
+      let answer: NamesAnswer | { unreachable: string };
+      try {
+        const got = await untilStopped(deps.names(symbols));
+        if (got === STOPPED) return undefined;
+        answer = got;
+      } catch (err) {
+        answer = { unreachable: errText(err) };
+      }
+      const why = (answer as { unreachable?: unknown }).unreachable;
+      if (typeof why === "string") {
+        namesAsked = { symbols: symbols.join(","), date, failedAt: at };
+        deps.fail("news names", why);
+      } else {
+        marketNames = answer as NamesAnswer;
+        namesAsked = { symbols: symbols.join(","), date };
+      }
+    }
+    return buildNewsNames({ ...input, marketNames });
+  }
+
+  /** One read of the bus; `undefined` at dispose. */
+  async function ask(after: number, symbols: readonly string[]): Promise<BusAnswer | { unreachable: string } | undefined> {
+    try {
+      const got = await untilStopped(deps.bus(after, symbols));
+      return got === STOPPED ? undefined : got;
+    } catch (err) {
+      return { unreachable: errText(err) };
+    }
+  }
+
+  /** The bus's answer after where the last one left off - from 0 again under a new epoch - or `undefined` when it
+   * could not be read (the status says why, and the phone after ten minutes) or dispose began. */
+  async function readBus(at: number, symbols: readonly string[]): Promise<BusAnswer | undefined> {
+    const from = readFrom;
+    let got = await ask(from?.next ?? 0, symbols);
+    if (got !== undefined && !("unreachable" in got) && from !== undefined && got.epoch !== from.epoch && from.next !== 0) got = await ask(0, symbols);
+    if (got === undefined) return undefined;
+    if ("unreachable" in got) {
+      bus = got.unreachable;
+      busDownSince ??= at;
+      if (at - busDownSince >= NEWS_BUS_DOWN_MS) sayOnce(`news-bus:${etDate(new Date(at))}`, NEWS_LINES.busDown(got.unreachable), at);
+      return undefined;
+    }
+    bus = "ok";
+    busDownSince = undefined;
+    sources = got.sources;
+    return got;
+  }
+
+  /* ---------- an item's checks ---------- */
+
+  /** An item's record. */
+  function itemRecord(c: Pick<Candidate, "item" | "matches" | "key" | "seen">, decision: NewsItemRecord["decision"], extra: Partial<Pick<NewsItemRecord, "story" | "reason" | "of" | "fact">>, at: number): NewsItemRecord {
+    const { item } = c;
+    return {
+      t: iso(at), kind: "item", id: item.id, source: item.source, outlet: item.outlet, time: item.time, seenAt: iso(c.seen), title: item.title, url: item.url,
+      titleKey: c.key, matches: c.matches, decision, ...extra,
+    };
+  }
+
+  /** Each item of `answer`, in `seq` order, through its checks (see the module header). */
+  function sightItems(answer: BusAnswer, rule: NewsRule, at: number): void {
+    const memory = newsMemoryOf(records, at);
+    /* what is held beside the memory: the ids and the title keys of the candidates still queued, and of this poll's
+     * sightings as they are recorded or queued - the empty key never */
+    const idsNow = new Set<string>();
+    const keysNow = new Map<string, string>();
+    for (const c of [...queue.names, ...queue.market]) {
+      idsNow.add(c.item.id);
+      if (c.key !== "" && !keysNow.has(c.key)) keysNow.set(c.key, c.item.id);
+    }
+    const idHeld = (id: string): boolean => memory.ids.has(id) || idsNow.has(id);
+    /** The first item of a held key, and its story when it has one. */
+    const keyHolder = (key: string): { item: string; story?: string } | undefined => {
+      if (key === "") return undefined;
+      const now = keysNow.get(key);
+      if (now !== undefined) return { item: now };
+      const first = memory.titleKeys.get(key);
+      return first === undefined ? undefined : { item: first.item, ...(first.story === undefined ? {} : { story: first.story }) };
+    };
+    macroSeen = macroSeen.filter((m) => at - m.seen <= NEWS_SECOND_SIGNAL_MS);
+
+    for (const item of [...answer.items].sort((a, b) => a.seq - b.seq)) {
+      if (idHeld(item.id)) continue;
+      const matches = matchItem(item, names);
+      const key = titleKey(item.title);
+      let copies: MacroSighting[] = [];
+      if (matches.length === 0) {
+        if (!rule.market || !isMarketWideSource(item) || macroWordOf(item.title) === undefined) continue;
+        const earlier = key === "" ? [] : macroSeen.filter((m) => m.key === key && m.item.source !== item.source);
+        const signal = item.importance === "high" || item.source === "finnhub" || item.source === "benzinga" || earlier.length > 0;
+        if (!macroSeen.some((m) => m.item.id === item.id)) macroSeen.push({ item, key, seen: at, recorded: signal });
+        if (!signal) continue;
+        copies = earlier.filter((m) => !m.recorded && !idHeld(m.item.id));
+      }
+      const c = { item, matches, key, seen: at };
+      const holder = keyHolder(key);
+      idsNow.add(item.id);
+      if (holder !== undefined) write(itemRecord(c, "dup", { of: holder.item, ...(holder.story === undefined ? {} : { story: holder.story }) }, at));
+      else {
+        if (key !== "") keysNow.set(key, item.id);
+        if (seeding) write(itemRecord(c, "seeded", {}, at));
+        else if (at - Date.parse(item.time) > NEWS_STALE_MS) write(itemRecord(c, "stale", {}, at));
+        else (matches.length === 0 ? queue.market : queue.names).push({ ...c, market: matches.length === 0, epoch: answer.epoch });
+      }
+      /* the copies that failed the prefilter alone, recorded now as copies of the key's first */
+      const first = holder ?? { item: item.id };
+      for (const copy of copies) {
+        copy.recorded = true;
+        idsNow.add(copy.item.id);
+        write(itemRecord({ item: copy.item, matches: [], key: copy.key, seen: copy.seen }, "dup", { of: first.item, ...(first.story === undefined ? {} : { story: first.story }) }, at));
+      }
+    }
+  }
+
+  /* ---------- the batches ---------- */
+
+  /** The `JUDGE_BATCH_MAX` oldest of `list`, by their own time, taken out of it. */
+  function takeOldest(list: Candidate[]): Candidate[] {
+    const batch = [...list].sort((a, b) => Date.parse(a.item.time) - Date.parse(b.item.time)).slice(0, JUDGE_BATCH_MAX);
+    const taken = new Set(batch);
+    const rest = list.filter((c) => !taken.has(c));
+    list.splice(0, list.length, ...rest);
+    return batch;
+  }
+
+  async function readBudget(): Promise<NewsBudgetState | undefined> {
+    if (deps.budget === undefined) return undefined;
+    try {
+      const got = await untilStopped(deps.budget());
+      if (got === STOPPED) return undefined;
+      budget = got;
+      return got;
+    } catch (err) {
+      deps.fail("news budget", err);
+      return undefined;
+    }
+  }
+
+  /** The poll's batches: the name candidates', and the market-wide ones' when due; the sends they decided. */
+  async function judgeBatches(ctx: PollCtx): Promise<Send[]> {
+    const { at } = ctx;
+    const marketDue = lastMarketBatch === undefined || at - lastMarketBatch >= NEWS_MARKET_BATCH_MS;
+    if (marketDue) lastMarketBatch = at;
+    const namesBatch = takeOldest(queue.names);
+    const market = marketDue && queue.market.length > 0;
+    if (namesBatch.length === 0 && !market) return [];
+    const b = await readBudget();
+    if (stopped) return [];
+    const sends: Send[] = [];
+    if (namesBatch.length > 0) sends.push(...(await judgeBatch(namesBatch, ctx, b)));
+    if (market && !stopped) {
+      if (b?.narrowed === true && !b.spent) narrow(at);
+      const marketBatch = takeOldest(queue.market);
+      if (marketBatch.length > 0) sends.push(...(await judgeBatch(marketBatch, ctx, b)));
+    }
+    return stopped ? [] : sends;
+  }
+
+  /** Past 80%: every queued market-wide candidate but 财联社's important ones, `unjudged`. */
+  function narrow(at: number): void {
+    const kept = queue.market.filter((c) => c.item.source === "cls" && c.item.importance === "high");
+    for (const c of queue.market) if (!kept.includes(c)) write(itemRecord(c, "unjudged", { reason: NARROWED }, at));
+    queue.market.splice(0, queue.market.length, ...kept);
+  }
+
+  /** One batch judged - or not, when the budget is spent or the call gives no judgment - into its records and sends. */
+  async function judgeBatch(batch: Candidate[], ctx: PollCtx, b: NewsBudgetState | undefined): Promise<Send[]> {
+    const { at } = ctx;
+    const date = etDate(new Date(at));
+    if (b?.spent === true) {
+      sayOnce(`news-budget:${date}`, NEWS_LINES.budgetSpent(b.used, b.newsTokens), at);
+      return withoutJudgment(batch, SPENT, at);
+    }
+    const given = storiesFor(batch, at);
+    const got = await callJudge(batch, given, at);
+    if (got === undefined) return [];
+    if ("verdicts" in got) {
+      judgeFails = 0;
+      return fromVerdicts(batch, got.verdicts, given, at);
+    }
+    judgeFails += 1;
+    if (judgeFails >= JUDGE_FAILS_LINE) sayOnce(`news-judge:${date}`, NEWS_LINES.judgeFailing(got.reason), at);
+    return withoutJudgment(batch, got.reason, at);
+  }
+
+  /** The stories the judge is given: those of 72 hours on the batch's names; a market-wide batch's, the ET day's
+   * market-wide ones. */
+  function storiesFor(batch: readonly Candidate[], at: number): NewsStory[] {
+    const all = [...newsMemoryOf(records, at).stories.values()];
+    if (batch[0]?.market === true) {
+      const today = etDate(new Date(at));
+      return all.filter((s) => s.about === "market" && etDate(new Date(Date.parse(s.t))) === today);
+    }
+    const keys = new Set(batch.flatMap((c) => c.matches.map((m) => m.key)));
+    return all.filter((s) => keys.has(s.about));
+  }
+
+  /** The judge's call on a batch and its `news-judge` line: the verdicts, or why there are none; `undefined` once
+   * dispose has begun. */
+  async function callJudge(batch: readonly Candidate[], given: readonly NewsStory[], at: number): Promise<{ verdicts: Map<string, JudgeVerdict> } | { reason: string } | undefined> {
+    const judge = deps.judge;
+    if (judge === undefined) return { reason: NO_JUDGE };
+    const symbols = [...new Set(batch.flatMap((c) => c.matches.flatMap((m) => {
+      const symbol = names.find((n) => n.key === m.key)?.usSymbol;
+      return symbol === undefined ? [] : [symbol];
+    })))];
+    let dayAlerts: AlertHit[] = [];
+    try {
+      if (symbols.length > 0) dayAlerts = deps.dayAlerts(symbols, at);
+    } catch (err) {
+      deps.fail("news day alerts", err);
+    }
+    const user = judgeInput({ candidates: batch.map(({ item, matches, market }) => ({ item, matches, market })), names, stories: given, dayAlerts, now: at });
+    let result: JudgeCallResult;
+    try {
+      /* the call reads the signal, so dispose ends it: its tokens are still counted below */
+      result = await judge({ system: NEWS_JUDGE_SYSTEM, user, signal: abort.signal });
+    } catch (err) {
+      result = { outcome: "failed", text: "", tokens: 0, model: "unknown", error: errText(err) };
+    }
+    let outcome: Extract<DeskEvent, { kind: "news-judge" }>["outcome"];
+    let got: { verdicts: Map<string, JudgeVerdict> } | { reason: string };
+    if (result.outcome === "answered") {
+      const checked = checkVerdicts(result.text, { candidates: batch.map((c) => c.item.id), keys: names.map((n) => n.key), stories: given.map((s) => s.id) });
+      outcome = checked.ok ? "judged" : "malformed";
+      got = checked.ok ? { verdicts: checked.verdicts } : { reason: checked.reason };
+    } else {
+      outcome = result.outcome;
+      got = { reason: result.outcome === "timed-out" ? "the call timed out" : result.error ?? "the call failed" };
+    }
+    events.append({ t: iso(at), kind: "news-judge", items: batch.length, tokens: result.tokens, model: result.model, outcome } satisfies DeskEvent);
+    return stopped ? undefined : got;
+  }
+
+  /** Whether a verdict's `about` fits its candidate: `none` always; a market-wide candidate's `market`; a name
+   * candidate's a key it matched. */
+  const aboutFits = (c: Candidate, about: string): boolean => about === "none" || (c.market ? about === "market" : c.matches.some((m) => m.key === about));
+
+  /** A judged batch's records and sends (see the module header's A VERDICT). */
+  function fromVerdicts(batch: readonly Candidate[], verdicts: ReadonlyMap<string, JudgeVerdict>, given: readonly NewsStory[], at: number): Send[] {
+    const sends: Send[] = [];
+    const opened = new Map<string, OpenSend>();
+    const givenAbout = new Map(given.map((s) => [s.id, s.about]));
+    for (const c of batch) {
+      const v = verdicts.get(c.item.id);
+      if (v === undefined || !aboutFits(c, v.about)) {
+        write(itemRecord(c, "skip", { reason: JUDGE_MISSING }, at));
+        continue;
+      }
+      if (v.decision === "skip") {
+        write(itemRecord(c, "skip", {}, at));
+        continue;
+      }
+      if (v.decision === "push") {
+        const story: NewsStoryRecord = {
+          t: iso(at), kind: "story", id: storyId(), about: v.about, label: labelOf(v.about), category: v.category, certainty: v.certainty, line: v.line, firstItem: c.item.id,
+        };
+        const send: OpenSend = { kind: "open", c, story, shape: v.about === "market" ? "market" : "push", ...(v.why === undefined ? {} : { why: v.why }), mates: [] };
+        opened.set(c.item.id, send);
+        sends.push(send);
+        continue;
+      }
+      /* a same or an update names a given story, or a candidate of the batch that opened one */
+      const mate = opened.get(v.story);
+      const story = mate?.story.id ?? (givenAbout.has(v.story) ? v.story : undefined);
+      if (story === undefined) write(itemRecord(c, "skip", { reason: JUDGE_MISSING }, at));
+      else if (v.decision === "same") {
+        if (mate !== undefined) mate.mates.push(c);
+        else write(itemRecord(c, "same", { story }, at));
+      } else {
+        const fact = v.fact ?? "";
+        sends.push({ kind: "update", c, story, about: mate?.story.about ?? givenAbout.get(story)!, line: v.line === "" ? fact : v.line, fact });
+      }
+    }
+    return sends;
+  }
+
+  /** A batch without a judgment: each name candidate matched by tag or name whose title holds a hard word, a push of its
+   * title verbatim; the rest `unjudged`, `reason` why. */
+  function withoutJudgment(batch: readonly Candidate[], reason: string, at: number): Send[] {
+    const sends: Send[] = [];
+    for (const c of batch) {
+      const via = c.market ? undefined : c.matches.find((m) => m.how === "tag" || m.how === "name");
+      if (via === undefined || hardWordOf(c.item.title) === undefined) {
+        write(itemRecord(c, "unjudged", { reason }, at));
+        continue;
+      }
+      const story: NewsStoryRecord = {
+        t: iso(at), kind: "story", id: storyId(), about: via.key, label: labelOf(via.key), category: "其他重大", certainty: "媒体报道", line: c.item.title,
+        firstItem: c.item.id, judged: false,
+      };
+      sends.push({ kind: "open", c, story, shape: "unjudged", mates: [] });
+    }
+    return sends;
+  }
+
+  /* ---------- a send ---------- */
+
+  /** One snapshot of `symbols`, cut at {@link NEWS_QUOTE_WAIT_MS}: each one's read. */
+  async function readQuotes(symbols: readonly string[]): Promise<Map<string, PriceRead>> {
+    const each = (read: PriceRead): Map<string, PriceRead> => new Map(symbols.map((s) => [s, read]));
+    const source = deps.quotes;
+    if (source === undefined) return each({ unavailable: NO_QUOTES });
+    let got: MarketQuotePayload | typeof LATE | typeof STOPPED;
+    try {
+      got = await cut(source.snapshot(symbols.map((symbol) => ({ id: idOf("us", symbol), market: "us" as const, symbol }))), NEWS_QUOTE_WAIT_MS);
+    } catch (err) {
+      return each({ unavailable: errText(err) });
+    }
+    if (got === LATE) return each({ unavailable: `it did not answer in ${NEWS_QUOTE_WAIT_MS / 1_000} s` });
+    if (got === STOPPED) return each({ unavailable: "the face shut down" });
+    const payload = got;
+    return new Map(symbols.map((s): [string, PriceRead] => {
+      const q = payload.quotes.find((x) => x.market === "us" && x.symbol === s);
+      return [s, q === undefined ? { unavailable: "the Market named no quote for it" } : { quote: q }];
+    }));
+  }
+
+  /** The price a message about `about` prints: the market's SPY and QQQ (`休市` on a closed US day), or the name's US
+   * symbol's quote. */
+  async function priceOf(about: string, at: number): Promise<Price> {
+    if (about === "market") {
+      let closed = false;
+      if (deps.calendar !== undefined) {
+        try {
+          const answer = await untilStopped(deps.calendar.today(at));
+          closed = answer !== STOPPED && answer.ok && answer.session === "closed";
+        } catch (err) {
+          deps.fail("news calendar", err);
+        }
+      }
+      if (closed) return { line: marketPriceLine({ unavailable: "closed" }, { unavailable: "closed" }, true, at), snap: null };
+      const reads = await readQuotes(["SPY", "QQQ"]);
+      return { line: marketPriceLine(reads.get("SPY")!, reads.get("QQQ")!, false, at), snap: null };
+    }
+    const name = names.find((n) => n.key === about);
+    const symbol = name?.usSymbol;
+    if (symbol === undefined) return { line: priceLine(name?.label ?? about, { unavailable: "it has no US listing" }, at), snap: null };
+    const read = (await readQuotes([symbol])).get(symbol)!;
+    return { line: priceLine(symbol, read, at), snap: "quote" in read ? snapOf(watchQuoteOf(read.quote)) : null };
+  }
+
+  /** The sources of `cands`, oldest first by the item's own time: each candidate, and each copy recorded `dup` of one. */
+  function sourcesOf(cands: readonly Candidate[]): { stamps: NewsStamp[]; items: string[] } {
+    const ids = new Set(cands.map((c) => c.item.id));
+    const rows = [
+      ...cands.map((c) => ({ id: c.item.id, outlet: outletOf(c.item.source, c.item.outlet), time: c.item.time })),
+      ...records.flatMap((r) => (r.kind === "item" && r.decision === "dup" && r.of !== undefined && ids.has(r.of) ? [{ id: r.id, outlet: outletOf(r.source, r.outlet), time: r.time }] : [])),
+    ].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+    return { stamps: rows.map(({ outlet, time }) => ({ outlet, time })), items: rows.map((r) => r.id) };
+  }
+
+  const summariesOf = (cands: readonly Candidate[]): NewsPush["summaries"] =>
+    cands.flatMap((c) => (c.item.summary === "" ? [] : [{ outlet: outletOf(c.item.source, c.item.outlet), summary: c.item.summary }]));
+  /** The item's age at the poll's first sight, in whole minutes; 0 for one dated ahead. */
+  const ageOf = (c: Candidate): number => Math.max(0, Math.floor((c.seen - Date.parse(c.item.time)) / 60_000));
+
+  /** What holds a send back: OFF, then MUTE, then the window (not for an urgent rule), then the cap. */
+  function holdOf(flags: { off: boolean; muted: boolean }, ctx: PollCtx, id: string, market: boolean): Hold | undefined {
+    if (flags.off) return "off";
+    if (flags.muted) return "muted";
+    if (!ctx.rule.urgent && ctx.quiet?.ok === true && quietHolds("alert", ctx.at, ctx.quiet.quiet)) return "quiet";
+    return newsGate(day, ctx.at, id, market).send ? undefined : "cap";
+  }
+
+  /** The first message id the first push of `story` went out as, for an update's reply. */
+  function firstMessageOf(story: string): string | undefined {
+    const first = alertRecords.find((r): r is AlertHit => r.kind === "alert" && r.key === `news:${story}` && r.decision === "send" && (r.trigger as NewsTrigger).decision === "push");
+    if (first === undefined) return undefined;
+    const d = alertRecords.find((r): r is AlertDelivered => r.kind === "delivered" && r.id === first.id);
+    const id = d !== undefined && "sent" in d.delivery ? d.delivery.sent[0] : undefined;
+    return typeof id === "string" ? id : undefined;
+  }
+
+  /** The last line `story` sent and when: its latest push or update recorded; its own record when none was sent. */
+  function lastSentOf(story: NewsStoryRecord): { t: string; line: string } {
+    for (let i = records.length - 1; i >= 0; i--) {
+      const r = records[i]!;
+      if (r.kind === "item" && r.story === story.id && (r.decision === "push" || r.decision === "update")) return { t: r.t, line: r.decision === "update" && r.fact !== undefined ? r.fact : story.line };
+    }
+    return { t: story.t, line: story.line };
+  }
+
+  const briefWordOf = (push: Omit<NewsPush, "text" | "delivered" | "alertId">): string | null => {
+    if (deps.briefWord === undefined) return null;
+    try {
+      return deps.briefWord(push);
+    } catch (err) {
+      deps.fail("news brief word", err);
+      return null;
+    }
+  };
+
+  /** The end of a send's job: the alert, the items' records, the delivery and its record and note, then `onPushed`. */
+  async function finish(p: {
+    ctx: PollCtx; story: NewsStoryRecord; view: NewsStory; decision: "push" | "update"; judged: boolean; id: string; held: Hold | undefined; text: string;
+    line: string; items: string[]; price: Price; itemRecords: NewsItemRecord[]; summaries: NewsPush["summaries"]; replyTo?: string;
+  }): Promise<void> {
+    const { ctx, story, held, text } = p;
+    const urgent = ctx.rule.urgent;
+    const trigger: NewsTrigger = {
+      type: "news", story: story.id, items: p.items, category: story.category, certainty: story.certainty, about: story.about, decision: p.decision, judged: p.judged,
+      label: story.label, line: p.line, text,
+    };
+    recordAlert({
+      t: iso(ctx.at), kind: "alert", id: p.id, pass: passId(), date: etDate(new Date(ctx.at)), key: `news:${story.id}`, market: "us", symbol: story.label, label: "news",
+      trigger, gap: false, quote: p.price.snap, holding: null, plan: null, source: { file: ctx.rule.file, index: ctx.rule.index },
+      decision: held === undefined ? "send" : "suppressed", ...(held === undefined ? {} : { suppressed: held }), annotate: false, ...(urgent ? { urgent: true as const } : {}),
+    });
+    for (const r of p.itemRecords) write(r);
+    let delivered: NewsPush["delivered"] = null;
+    if (held === undefined) {
+      let delivery: DeliverResult;
+      try {
+        delivery = await deps.deliver(text, { kind: urgent ? "urgent" : "alert", ...(p.replyTo === undefined ? {} : { replyTo: p.replyTo }) });
+      } catch (err) {
+        delivery = { undelivered: `send failed: ${errText(err)}` };
+      }
+      recordAlert({ t: iso(clock.now()), kind: "delivered", id: p.id, delivery, latency: { tradeMs: null, receivedMs: null } });
+      if (!("undelivered" in delivery)) noteLine({ kind: "alert", alert: p.id, symbol: story.label, label: "news", text });
+      const first = "sent" in delivery ? delivery.sent[0] : undefined;
+      if (typeof first === "string") delivered = { id: first, network: first.includes(":") ? first.slice(0, first.indexOf(":")) : first };
+    }
+    const pushed: NewsPush = { story: p.view, decision: p.decision, judged: p.judged, alertId: p.id, text, delivered, ...(held === undefined ? {} : { held }), summaries: p.summaries };
+    try {
+      deps.onPushed?.(pushed);
+    } catch (err) {
+      deps.fail("news pushed", err);
+    }
+  }
+
+  /** The job of a story opened: its story record, its push (or its hold), and the batch's candidates in it. */
+  async function openJob(send: OpenSend, price: Price, ctx: PollCtx): Promise<void> {
+    if (stopped) return;
+    const flags = await flagsOf(ctx.at);
+    if (stopped) return;
+    const { c, story, shape, mates } = send;
+    const id = alertId();
+    const held = holdOf(flags, ctx, id, story.about === "market");
+    write(story);
+    const itemRecords = [
+      itemRecord(c, held === undefined ? "push" : "held", { story: story.id, ...(held === undefined ? {} : { reason: held }) }, ctx.at),
+      ...mates.map((m) => itemRecord(m, "same", { story: story.id }, ctx.at)),
+    ];
+    const view = storyNow(story.id, itemRecords, ctx.at)!;
+    const cands = [c, ...mates];
+    const { stamps, items } = sourcesOf(cands);
+    const summaries = summariesOf(cands);
+    const judged = story.judged !== false;
+    const base = { sources: stamps, age: ageOf(c), price: price.line };
+    let message: NewsMessage;
+    if (shape === "push") {
+      const briefWord = briefWordOf({ story: view, decision: "push", judged, ...(held === undefined ? {} : { held }), summaries });
+      message = { kind: "push", label: story.label, category: story.category, certainty: story.certainty, line: story.line, ...base, briefWord };
+    } else if (shape === "market") message = { kind: "market", certainty: story.certainty, line: story.line, ...(send.why === undefined ? {} : { why: send.why }), ...base };
+    else message = { kind: "unjudged", label: story.label, title: c.item.title, ...base };
+    const text = newsText(message, ctx.at);
+    await finish({ ctx, story, view, decision: "push", judged, id, held, text, line: story.line, items, price, itemRecords, summaries });
+  }
+
+  /** The job of an update: held past three a story an ET date, else its update (or its hold) as a reply to the
+   * story's first push. */
+  async function updateJob(send: UpdateSend, price: Price, ctx: PollCtx): Promise<void> {
+    if (stopped) return;
+    const { c, fact } = send;
+    const story = storyRecordOf(send.story);
+    if (story === undefined) {
+      deps.fail("news update", `story ${send.story} is not in news.jsonl`);
+      write(itemRecord(c, "skip", { reason: JUDGE_MISSING }, ctx.at));
+      return;
+    }
+    const date = etDate(new Date(ctx.at));
+    if (updatesToday(day, story.id, date) >= NEWS_UPDATES_PER_DAY) {
+      write(itemRecord(c, "held", { story: story.id, reason: PAST_UPDATES, fact }, ctx.at));
+      return;
+    }
+    const flags = await flagsOf(ctx.at);
+    if (stopped) return;
+    noteUpdate(day, story.id, date);
+    const id = alertId();
+    const held = holdOf(flags, ctx, id, story.about === "market");
+    const previous = lastSentOf(story);
+    const itemRecords = [itemRecord(c, held === undefined ? "update" : "held", { story: story.id, ...(held === undefined ? {} : { reason: held }), fact }, ctx.at)];
+    const view = storyNow(story.id, itemRecords, ctx.at)!;
+    const { stamps, items } = sourcesOf([c]);
+    const summaries = summariesOf([c]);
+    const briefWord = story.about === "market" ? null : briefWordOf({ story: view, decision: "update", judged: true, ...(held === undefined ? {} : { held }), summaries });
+    const text = newsText(
+      { kind: "update", label: story.label, category: story.category, line: send.line, previous, sources: stamps, age: ageOf(c), price: price.line, briefWord },
+      ctx.at,
+    );
+    const replyTo = firstMessageOf(story.id);
+    await finish({ ctx, story, view, decision: "update", judged: true, id, held, text, line: send.line, items, price, itemRecords, summaries, ...(replyTo === undefined ? {} : { replyTo }) });
+  }
+
+  /** A send prepared off the chain - its price, the poll's window - then its job on it. */
+  async function queueSend(send: Send, ctx: PollCtx): Promise<void> {
+    const price = await priceOf(send.kind === "open" ? send.story.about : send.about, ctx.at);
+    if (stopped) return;
+    ctx.quiet ??= await readQuiet();
+    if (stopped) return;
+    void onChain(() => (send.kind === "open" ? openJob(send, price, ctx) : updateJob(send, price, ctx)));
+  }
+
+  /* ---------- the cursor ---------- */
+
+  /** The cursor after `answer`, held back to before the oldest candidate still queued (to 0 for one of an earlier
+   * epoch), written once `news.jsonl` has the poll's records: one job after the poll's jobs. */
+  function queueCursor(answer: BusAnswer): Promise<void> {
+    let next = answer.next;
+    for (const c of [...queue.names, ...queue.market]) next = Math.min(next, c.epoch === answer.epoch ? c.item.seq - 1 : 0);
+    const cursor: NewsCursor = { epoch: answer.epoch, next: Math.max(0, next) };
+    return onChain(async () => {
+      if (stopped) return;
+      await newsFile.settled();
+      const text = `${cursor.epoch}:${cursor.next}`;
+      if (text === cursorWritten) return;
+      try {
+        await writeCursor(home, cursor);
+        cursorWritten = text;
+      } catch (err) {
+        deps.fail("news cursor", err);
+      }
+    });
+  }
+
+  /* ---------- the poll ---------- */
+
+  async function poll(at: number, rule: NewsRule): Promise<void> {
+    if (!ledgerRead && !(await readLedger(at))) return;
+    if (stopped) return;
+    prune(at);
+    lastPollAt = iso(at);
+    const built = await namesFor(at, rule);
+    if (built === undefined || stopped) return;
+    names = built;
+    const answer = await readBus(at, busSymbols(built));
+    if (answer === undefined || stopped) return;
+    sightItems(answer, rule, at);
+    readFrom = { epoch: answer.epoch, next: answer.next };
+    seeding = false;
+    const ctx: PollCtx = { at, rule };
+    for (const send of await judgeBatches(ctx)) {
+      if (stopped) return;
+      await queueSend(send, ctx);
+    }
+    if (stopped) return;
+    await untilStopped(queueCursor(answer));
+    await events.settled();
+  }
+
+  /* ---------- the catch-up and the cap's line ---------- */
+
+  const sendsInHour = (at: number): number => day.sends.filter((s) => at - s.t < HOUR_MS).length;
+
+  /** The catch-up check: the window read, and when the catch-up is due, its job. */
+  async function catchUpCheck(at: number): Promise<void> {
+    const quiet = await readQuiet();
+    if (stopped) return;
+    const held = heldForCatchUp(alertRecords, records, at);
+    if (!catchUpDue({ held: held.length, quiet, now: at, ...(lastTry === undefined ? {} : { lastTry }) })) return;
+    await untilStopped(onChain(() => catchUpJob(at)));
+  }
+
+  /** The catch-up: dropped under OFF or MUTE; waiting while the cap's hour is full; else sent and recorded. */
+  async function catchUpJob(at: number): Promise<void> {
+    if (stopped) return;
+    const flags = await flagsOf(at);
+    if (stopped) return;
+    const held = heldForCatchUp(alertRecords, records, at);
+    if (held.length === 0) return;
+    const base = { t: iso(at), kind: "catch-up" as const, id: catchUpId(), alerts: held.flatMap((h) => h.alerts), stories: held.map((h) => h.story) };
+    if (flags.off || flags.muted) {
+      write({ ...base, dropped: flags.off ? "off" : "muted" });
+      return;
+    }
+    if (sendsInHour(at) >= NEWS_PER_HOUR) return;
+    lastTry = { at };
+    let delivery: DeliverResult;
+    try {
+      delivery = await deps.deliver(catchUpText(held, at), { kind: "alert" });
+    } catch (err) {
+      delivery = { undelivered: `send failed: ${errText(err)}` };
+    }
+    if (!("undelivered" in delivery)) countSend(day, at);
+    write({ ...base, delivery });
+  }
+
+  /** The cap's line: the held alerts as one line, or dropped under OFF or MUTE. */
+  function capLine(at: number): void {
+    const ids = takeNewsBatch(day);
+    if (ids.length === 0) return;
+    track(untilStopped(onChain(async () => {
+      if (stopped) return;
+      const flags = await flagsOf(at);
+      if (stopped) return;
+      const base = { t: iso(at), kind: "news-batch" as const, id: newsBatchId(), alerts: ids };
+      if (flags.off || flags.muted) {
+        write({ ...base, dropped: flags.off ? "off" : "muted" });
+        return;
+      }
+      const urgent = alertRecords.some((r) => r.kind === "alert" && ids.includes(r.id) && r.urgent === true);
+      let delivery: DeliverResult;
+      try {
+        delivery = await deps.deliver(newsBatchLine(ids.length), { kind: urgent ? "urgent" : "alert" });
+      } catch (err) {
+        delivery = { undelivered: `send failed: ${errText(err)}` };
+      }
+      write({ ...base, delivery });
+    })));
+  }
+
+  /* ---------- the step ---------- */
+
+  /** Each name's last story sent, by its key: the latest of its stories' last push or update. */
+  function lastByName(now: number): Map<string, { t: string; line: string }> {
+    const memory = newsMemoryOf(records, now);
+    const last = new Map<string, { t: string; line: string }>();
+    for (const [id, sent] of memory.lastSent) {
+      const about = memory.stories.get(id)?.about;
+      if (about === undefined) continue;
+      const had = last.get(about);
+      if (had === undefined || Date.parse(sent.t) >= Date.parse(had.t)) last.set(about, sent);
+    }
+    return last;
+  }
+
+  return {
+    tick(at) {
+      if (stopped) return;
+      try {
+        const rule = deps.rule();
+        if (rule === null || !alertsKnown) return;
+        if (!polling && (lastPollStart === undefined || at - lastPollStart >= NEWS_POLL_MS)) {
+          polling = true;
+          lastPollStart = at;
+          track(poll(at, rule).finally(() => { polling = false; }));
+        }
+        if (newsBatchDue(day, at)) capLine(at);
+        if (ledgerRead && !checking && (lastCatchUpCheck === undefined || at - lastCatchUpCheck >= CATCH_UP_CHECK_MS) && heldForCatchUp(alertRecords, records, at).length > 0) {
+          checking = true;
+          lastCatchUpCheck = at;
+          track(catchUpCheck(at).finally(() => { checking = false; }));
+        }
+      } catch (err) {
+        deps.fail("news tick", err);
+      }
+    },
+    rebuild(read, at) {
+      const news = new Set<string>();
+      for (const r of read) if (isAlertRecord(r) && r.kind === "alert" && r.key.startsWith("news:")) news.add(r.id);
+      alertRecords = read.filter((r): r is AlertHit | AlertDelivered => isAlertRecord(r) && (r.kind === "alert" || r.kind === "delivered") && news.has(r.id));
+      alertsKnown = true;
+      if (ledgerRead) day = rebuildNewsDay(alertRecords, records, at);
+    },
+    status() {
+      let rule: NewsRule | null = null;
+      try {
+        rule = deps.rule();
+      } catch (err) {
+        deps.fail("news rule", err);
+      }
+      return newsStatusOf({
+        rule, names: rule === null ? [] : names, last: lastByName(clock.now()), bus, sources,
+        ...(lastPollAt === undefined ? {} : { lastPollAt }),
+        queued: { names: queue.names.length, market: queue.market.length },
+        ...(budget === undefined ? {} : { budget }),
+        ...(ledgerError === undefined ? {} : { ledgerError }),
+      });
+    },
+    dispose() {
+      if (stopped) return;
+      stopped = true;
+      abort.abort(new Error("the face shut down"));
+    },
+    async settled() {
+      while (flights.size > 0) await Promise.allSettled([...flights]);
+      await newsFile.settled();
+      await events.settled();
+    },
+  };
+}

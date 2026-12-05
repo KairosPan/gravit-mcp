@@ -1,0 +1,1131 @@
+// face/tests/news-step.test.ts
+/** The news step (src/news-step.ts; spec 2026-12-04 §5.5-§5.12, plan 2's decisions): one poll of the bus, its items
+ * matched, deduped, judged and sent one push a story, held through quiet hours and caught up after them, capped, and
+ * said on the phone when the bus, the judge, the budget or the ledger fails. Every outside read is a fake: a scripted
+ * bus, a names answer, a judge that answers a map of verdicts by candidate id, a quote table, a US calendar, the window,
+ * the flags and the phone (`recordingDeliver`); no test reaches the network, a model, an Account or a memory. The homes
+ * sit under tests/tmp/news-step-<pid>/ and are removed afterwards. Times are Friday 2026-11-20 ET (EST, UTC-5) unless
+ * said. */
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { DeskLine } from "../src/conversation.ts";
+import { deskDir, readEvents, readRecords, type NewsBudgetState } from "../src/desk.ts";
+import type { NewsRule } from "../src/desk-book.ts";
+import type { DeliverResult } from "../src/desk-conversation.ts";
+import type { MarketQuote, MarketQuotePayload } from "../src/market-quotes.ts";
+import { judgeInput, type JudgeCallResult, type NewsJudgeCall } from "../src/news-judge.ts";
+import { isNewsRecord, NEWS_CURSOR_FILE, NEWS_FILE, readStories, type NewsItemRecord, type NewsRecord } from "../src/news-ledger.ts";
+import type { NewsName } from "../src/news-match.ts";
+import { nameOfSymbol } from "../src/news-names.ts";
+import type { NewsBusRead, NewsNamesRead } from "../src/news-read.ts";
+import { NEWS_LINES } from "../src/news-text.ts";
+import type { BusItem, NamesAnswer, NewsSourceId, SourceState } from "../src/news-wire.ts";
+import type { QuietRead } from "../src/quiet-hours.ts";
+import type { AlertDelivered, AlertHit, NewsTrigger } from "../src/watch-eval.ts";
+import {
+  CATCH_UP_CHECK_MS, createNewsStep, JUDGE_FAILS_LINE, NEWS_AGE_NOTE_MS, NEWS_BUS_DOWN_MS, NEWS_MARKET_BATCH_MS, NEWS_NAMES_RETRY_MS, NEWS_POLL_MS,
+  NEWS_QUOTE_WAIT_MS, NEWS_SECOND_SIGNAL_MS, NEWS_STALE_MS, newsStatusOf, type NewsPush, type NewsStep, type NewsStepDeps,
+} from "../src/news-step.ts";
+import { fakeCalendar, recordingDeliver, WallClock } from "./desk-fakes.ts";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const TEST_DIR = join(HERE, "tmp", `news-step-${process.pid}`);
+const rigs: Rig[] = [];
+after(async () => {
+  for (const r of rigs) {
+    r.step.dispose();
+    await r.step.settled();
+  }
+  await rm(TEST_DIR, { recursive: true, force: true });
+});
+
+/** U+2212 MINUS SIGN, as a price line prints a fall. */
+const MINUS = String.fromCodePoint(0x2212);
+/** NVDA's price line from the quote table's NVDA quote. */
+const PRICE = `NVDA 132.61 ${MINUS}9.16% · NASDAQ 14:13 ET`;
+const MINUTE = 60_000;
+
+/* ---------- the fakes ---------- */
+
+const OUTLETS: Record<NewsSourceId, string> = {
+  cls: "财联社", em: "东方财富", futu: "富途", sina: "新浪", ths: "同花顺", benzinga: "Benzinga", finnhub: "Finnhub", nasdaq: "Nasdaq",
+};
+
+/** A bus item: its source from its id, its outlet the source's, its first sight at the Market its own time. */
+function item(over: Partial<BusItem> & Pick<BusItem, "id" | "title" | "time">): BusItem {
+  const source = over.id.split(":")[0] as NewsSourceId;
+  return { seq: 0, source, outlet: OUTLETS[source], seenAt: over.time, summary: "", url: null, symbols: [], lang: "zh", importance: null, ...over };
+}
+
+const SOURCES: SourceState[] = [{ id: "cls", state: "ok" }, { id: "benzinga", state: "polling" }];
+
+/** The Market's news bus, scripted: its items (each given the next `seq` as it is added), its epoch, `next` the last
+ * `seq`, and a switch that answers it unreachable. Every read is kept. */
+class ScriptedBus {
+  epoch = "e1";
+  items: BusItem[] = [];
+  down: string | undefined;
+  readonly asks: { after: number; symbols: string[] }[] = [];
+
+  /** `items` added with the next seqs; the items as added. */
+  add(...items: BusItem[]): BusItem[] {
+    const added = items.map((i, n) => ({ ...i, seq: this.items.length + n + 1 }));
+    this.items.push(...added);
+    return added;
+  }
+
+  /** A Market restart: a new epoch, nothing held. */
+  restart(epoch: string): void {
+    this.epoch = epoch;
+    this.items = [];
+  }
+
+  readonly read: NewsBusRead = async (after, symbols) => {
+    this.asks.push({ after, symbols: [...symbols] });
+    if (this.down !== undefined) return { unreachable: this.down };
+    return { epoch: this.epoch, next: this.items.at(-1)?.seq ?? 0, items: this.items.filter((i) => i.seq > after), sources: SOURCES };
+  };
+}
+
+/** A verdict as the judge writes one, but for its id; or one made from the story ids the input names. */
+type Verdict = Record<string, string>;
+type VerdictOf = Verdict | ((stories: string[]) => Verdict);
+
+/** A push about NVDA, 监管与诉讼, 媒体报道, its line `line`. */
+const push = (line: string, over: Verdict = {}): Verdict => ({
+  about: "NVDA", decision: "push", story: "new", category: "监管与诉讼", certainty: "媒体报道", line, why: "", fact: "", ...over,
+});
+
+/** The judge: it reads the candidate ids and the story ids out of its input and answers the verdict mapped to each
+ * candidate id (a candidate with none is left out); or fails, or answers what is no JSON. Every call is kept. */
+class FakeJudge {
+  readonly verdicts = new Map<string, VerdictOf>();
+  failing: { outcome: "failed" | "timed-out"; error?: string; text?: string } | undefined;
+  malformed = false;
+  readonly calls: { user: string; ids: string[]; stories: string[]; signal: AbortSignal }[] = [];
+
+  readonly call: NewsJudgeCall = async ({ user, signal }) => {
+    const ids = [...user.matchAll(/^candidate (\S+) · /gm)].map((m) => m[1]!);
+    const stories = [...user.matchAll(/^- (s-[0-9a-f]{12}) · /gm)].map((m) => m[1]!);
+    this.calls.push({ user, ids, stories, signal });
+    const result = (over: Partial<JudgeCallResult>): JudgeCallResult => ({ outcome: "answered", text: "", tokens: 1_000, model: "fake/judge", ...over });
+    if (this.failing !== undefined) return result({ outcome: this.failing.outcome, text: this.failing.text ?? "", ...(this.failing.error === undefined ? {} : { error: this.failing.error }) });
+    if (this.malformed) return result({ text: "I cannot answer that." });
+    const answer = ids.flatMap((id) => {
+      const v = this.verdicts.get(id);
+      return v === undefined ? [] : [{ id, ...(typeof v === "function" ? v(stories) : v) }];
+    });
+    return result({ text: JSON.stringify(answer) });
+  };
+}
+
+/** A quote of `symbol` as the Market reads it: NVDA's by default, priced at 14:13 ET. */
+function quote(symbol: string, over: Partial<MarketQuote> = {}): MarketQuote {
+  return {
+    id: `us:${symbol}`, market: "us", symbol, price: 132.61, prev_close: 145.98, change: -13.37, change_pct: -9.16, volume: null,
+    as_of: "2026-11-20T19:13:00Z", received_at: "2026-11-20T19:13:01Z", volume_as_of: null, source: "market", feed: "nasdaq",
+    basis: "previous_close", quote_status: "live", market_status: "open", message: "", ...over,
+  };
+}
+
+/** The news rule over NVDA, market-wide news on. */
+const RULE: NewsRule = {
+  file: "desk/rules.yml", index: 2, id: "news", kind: "news", symbols: { holdings: false, levels: false, symbols: ["NVDA"] }, annotate: false,
+  urgent: false, market: true, aliases: {}, brief: true,
+};
+
+/** The Market's names for NVDA. */
+const NAMES: NamesAnswer = { NVDA: { en: "NVIDIA Corporation", zh: ["英伟达"] } };
+/** NVDA's row as the step builds it from {@link NAMES}. */
+const NVDA: NewsName = nameOfSymbol("NVDA", "rules", NAMES);
+
+/** The US calendar: Friday 2026-11-20 a session, the weekend closed. */
+const CALENDAR = fakeCalendar({
+  "2026-11-20": { date: "2026-11-20", open: "2026-11-20T14:30:00Z", close: "2026-11-20T21:00:00Z", early: false },
+  "2026-11-21": "closed",
+  "2026-11-22": "closed",
+});
+
+interface RigOpts {
+  /** A home to reuse - a restart; a fresh one by default. */
+  home?: string;
+  /** A bus to share - a restart; a fresh one by default. */
+  bus?: ScriptedBus;
+  rule?: NewsRule | null;
+  start?: string;
+  deliver?: DeliverResult | ((text: string, n: number) => DeliverResult);
+  /** `false`: no judge wired. */
+  judge?: false;
+  /** `false`: no window wired; else the window as read. */
+  quiet?: QuietRead | false;
+  budget?: NewsBudgetState;
+  /** What `rebuild` is handed: the alert ledger's first read; none by default. */
+  ledger?: readonly unknown[];
+  more?: Partial<NewsStepDeps>;
+}
+
+interface Rig {
+  home: string;
+  clock: WallClock;
+  bus: ScriptedBus;
+  judge: FakeJudge;
+  out: ReturnType<typeof recordingDeliver>;
+  step: NewsStep;
+  /** What the step handed `record`, in order. */
+  alerts: (AlertHit | AlertDelivered)[];
+  notes: DeskLine[];
+  says: { key: string; text: string; at: number }[];
+  fails: string[];
+  pushes: NewsPush[];
+  namesAsked: string[][];
+  dayAsks: string[][];
+  set: {
+    rule: NewsRule | null;
+    flags: { off: boolean; muted: boolean };
+    quiet: QuietRead;
+    quotes: Map<string, MarketQuote>;
+    /** When set, a snapshot never answers and this is called as it is asked. */
+    hang?: () => void;
+    budget?: NewsBudgetState;
+    /** When set, the names read answers it unreachable. */
+    namesDown?: string;
+    book: { holdings: string[]; levels: string[] };
+  };
+  /** Set the clock to `iso`, tick, and wait for the work the tick began. */
+  pollAt(iso: string): Promise<void>;
+  /** `news.jsonl`'s records. */
+  news(): Promise<NewsRecord[]>;
+  /** Its item records. */
+  items(): Promise<NewsItemRecord[]>;
+  /** The alert records handed to `record`. */
+  hits(): AlertHit[];
+}
+
+let homes = 0;
+async function makeRig(opts: RigOpts = {}): Promise<Rig> {
+  homes += 1;
+  const home = opts.home ?? join(TEST_DIR, `home-${homes}`);
+  await mkdir(home, { recursive: true });
+  const clock = new WallClock(opts.start ?? "2026-11-20T19:00:00Z");
+  const bus = opts.bus ?? new ScriptedBus();
+  const judge = new FakeJudge();
+  const out = recordingDeliver(opts.deliver);
+  const alerts: Rig["alerts"] = [];
+  const notes: DeskLine[] = [];
+  const says: Rig["says"] = [];
+  const fails: string[] = [];
+  const pushes: NewsPush[] = [];
+  const namesAsked: string[][] = [];
+  const dayAsks: string[][] = [];
+  const set: Rig["set"] = {
+    rule: opts.rule === undefined ? RULE : opts.rule,
+    flags: { off: false, muted: false },
+    quiet: opts.quiet === undefined || opts.quiet === false ? { ok: true, quiet: null } : opts.quiet,
+    quotes: new Map([["NVDA", quote("NVDA")]]),
+    ...(opts.budget === undefined ? {} : { budget: opts.budget }),
+    book: { holdings: [], levels: [] },
+  };
+  let chain: Promise<void> = Promise.resolve();
+  const names: NewsNamesRead = async (symbols) => {
+    namesAsked.push([...symbols]);
+    if (set.namesDown !== undefined) return { unreachable: set.namesDown };
+    return Object.fromEntries(symbols.flatMap((s) => (Object.hasOwn(NAMES, s) ? [[s, NAMES[s]!]] : [])));
+  };
+  const deps: NewsStepDeps = {
+    home,
+    clock,
+    rule: () => set.rule,
+    book: () => set.book,
+    bus: bus.read,
+    names,
+    ...(opts.judge === false ? {} : { judge: judge.call }),
+    ...(opts.budget === undefined ? {} : { budget: async () => set.budget! }),
+    quotes: {
+      snapshot: (assets) => {
+        if (set.hang !== undefined) {
+          set.hang();
+          return new Promise<MarketQuotePayload>(() => {});
+        }
+        const quotes = assets.flatMap((a) => (set.quotes.has(a.symbol) ? [set.quotes.get(a.symbol)!] : []));
+        return Promise.resolve({ ok: true, generated_at: new Date(clock.now()).toISOString(), quotes, providers: [] });
+      },
+    },
+    calendar: CALENDAR,
+    ...(opts.quiet === false ? {} : { quiet: async () => set.quiet }),
+    flags: async () => ({ ...set.flags }),
+    deliver: out.deliver,
+    note: (line) => { notes.push(line); },
+    record: (r) => { alerts.push(r); },
+    onSendChain: (job) => {
+      chain = chain.then(job).catch((err: unknown) => { fails.push(`send chain: ${String(err)}`); });
+    },
+    dayAlerts: (symbols) => {
+      dayAsks.push([...symbols]);
+      return [];
+    },
+    say: (key, text, at) => { says.push({ key, text, at }); },
+    fail: (step, err) => { fails.push(`${step}: ${err instanceof Error ? err.message : String(err)}`); },
+    onPushed: (p) => { pushes.push(p); },
+    ...opts.more,
+  };
+  const step = createNewsStep(deps);
+  step.rebuild(opts.ledger ?? [], clock.now());
+  const rig: Rig = {
+    home, clock, bus, judge, out, step, alerts, notes, says, fails, pushes, namesAsked, dayAsks, set,
+    async pollAt(iso) {
+      clock.set(iso);
+      step.tick(clock.now());
+      await step.settled();
+    },
+    async news() {
+      return (await readRecords(home, NEWS_FILE, isNewsRecord)).records;
+    },
+    async items() {
+      return (await rig.news()).filter((r): r is NewsItemRecord => r.kind === "item");
+    },
+    hits: () => alerts.filter((r): r is AlertHit => r.kind === "alert"),
+  };
+  rigs.push(rig);
+  return rig;
+}
+
+/** The news trigger of an alert. */
+const triggerOf = (a: AlertHit): NewsTrigger => a.trigger as NewsTrigger;
+/** `user` with each fence's nonce made `N`. */
+const nonceless = (user: string): string => user.replace(/<<<(news-data|end) [0-9a-f]{16}>>>/g, "<<<$1 N>>>");
+
+/* ---------- the tests ---------- */
+
+test("the step's values are the spec's", () => {
+  assert.equal(NEWS_POLL_MS, 30_000);
+  assert.equal(NEWS_MARKET_BATCH_MS, 120_000);
+  assert.equal(NEWS_STALE_MS, 1_800_000);
+  assert.equal(NEWS_AGE_NOTE_MS, 600_000);
+  assert.equal(NEWS_SECOND_SIGNAL_MS, 900_000);
+  assert.equal(NEWS_BUS_DOWN_MS, 600_000);
+  assert.equal(NEWS_QUOTE_WAIT_MS, 3_000);
+  assert.equal(NEWS_NAMES_RETRY_MS, 600_000);
+  assert.equal(CATCH_UP_CHECK_MS, 60_000);
+  assert.equal(JUDGE_FAILS_LINE, 3);
+});
+
+test("with no news rule nothing is read", async () => {
+  const r = await makeRig({ rule: null });
+  r.bus.add(item({ id: "cls:1", title: "英伟达遭SEC调查", time: "2026-11-20T18:59:00Z" }));
+  await r.pollAt("2026-11-20T19:00:00Z");
+  await r.pollAt("2026-11-20T19:00:30Z");
+  assert.equal(r.bus.asks.length, 0);
+  assert.equal(r.namesAsked.length, 0);
+  assert.equal(r.step.status().rule, false);
+  assert.deepEqual(await r.news(), []);
+});
+
+test("the first poll ever seeds what matches and sends nothing; the next poll's SEC story is one push", async () => {
+  const r = await makeRig();
+  r.bus.add(
+    item({ id: "cls:1", title: "英伟达发布新一代芯片", time: "2026-11-20T18:55:00Z" }),
+    item({ id: "cls:2", title: "某公司发布三季度业绩", time: "2026-11-20T18:56:00Z" }),
+  );
+  await r.pollAt("2026-11-20T19:00:00Z");
+  const seeded = await r.items();
+  assert.deepEqual(seeded.map((i) => [i.id, i.decision]), [["cls:1", "seeded"]]);
+  assert.equal(r.judge.calls.length, 0);
+  assert.deepEqual(r.out.texts, []);
+  assert.deepEqual(r.namesAsked, [["NVDA"]]);
+
+  const [sec] = r.bus.add(item({ id: "cls:3", title: "英伟达遭SEC调查", time: "2026-11-20T19:02:00Z", summary: "据知情人士透露，SEC 正调查英伟达的会计处理。" }));
+  r.judge.verdicts.set("cls:3", push("L"));
+  await r.pollAt("2026-11-20T19:02:30Z");
+
+  assert.equal(r.judge.calls.length, 1);
+  const expected = judgeInput({
+    candidates: [{ item: sec!, matches: [{ key: "NVDA", how: "name", via: "英伟达" }], market: false }], names: [NVDA], stories: [], dayAlerts: [],
+    now: Date.parse("2026-11-20T19:02:30Z"), nonce: "N",
+  });
+  assert.equal(nonceless(r.judge.calls[0]!.user), expected);
+  assert.deepEqual(r.dayAsks, [["NVDA"]]);
+  const judged = (await readEvents(r.home)).events.filter((e) => e.kind === "news-judge");
+  assert.deepEqual(judged, [{ t: "2026-11-20T19:02:30.000Z", kind: "news-judge", items: 1, tokens: 1_000, model: "fake/judge", outcome: "judged" }]);
+
+  const text = ["NVDA · 监管与诉讼 · 媒体报道", "L", "来源：财联社 14:02 (ET)", PRICE].join("\n");
+  assert.deepEqual(r.out.texts, [text]);
+  assert.deepEqual(r.out.opts, [{ kind: "alert" }]);
+  const [alert, delivered] = r.alerts;
+  assert.ok(alert !== undefined && alert.kind === "alert");
+  const story = triggerOf(alert).story;
+  assert.match(story, /^s-[0-9a-f]{12}$/);
+  assert.equal(alert.key, `news:${story}`);
+  assert.equal(alert.symbol, "NVDA");
+  assert.equal(alert.label, "news");
+  assert.equal(alert.market, "us");
+  assert.equal(alert.decision, "send");
+  assert.equal(alert.date, "2026-11-20");
+  assert.deepEqual(alert.source, { file: "desk/rules.yml", index: 2 });
+  assert.deepEqual(alert.quote, { market: "us", price: 132.61, asOf: "2026-11-20T19:13:00Z", feed: "nasdaq", status: "live", prevClose: 145.98, chgPct: -9.16, receivedAt: "2026-11-20T19:13:01Z" });
+  assert.equal(alert.annotate, false);
+  assert.equal(alert.gap, false);
+  assert.equal(alert.holding, null);
+  assert.equal(alert.plan, null);
+  assert.equal("urgent" in alert, false);
+  assert.deepEqual(triggerOf(alert), {
+    type: "news", story, items: ["cls:3"], category: "监管与诉讼", certainty: "媒体报道", about: "NVDA", decision: "push", judged: true, label: "NVDA",
+    line: "L", text,
+  });
+  assert.ok(delivered !== undefined && delivered.kind === "delivered");
+  assert.equal(delivered.id, alert.id);
+  assert.deepEqual(delivered.delivery, { sent: ["telegram:1"] });
+  assert.deepEqual(r.notes, [{ kind: "alert", alert: alert.id, symbol: "NVDA", label: "news", text }]);
+
+  const cursor = JSON.parse(await readFile(join(deskDir(r.home), NEWS_CURSOR_FILE), "utf8")) as unknown;
+  assert.deepEqual(cursor, { epoch: "e1", next: 3 });
+  const records = await r.items();
+  assert.deepEqual(records.map((i) => [i.id, i.decision, i.story]), [["cls:1", "seeded", undefined], ["cls:3", "push", story]]);
+  assert.deepEqual(r.fails, []);
+});
+
+test("one story from three sources is one push", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.bus.add(
+    item({ id: "cls:10", title: "英伟达遭SEC调查", time: "2026-11-20T19:02:00Z" }),
+    item({ id: "em:11", title: "【英伟达遭SEC调查】", time: "2026-11-20T19:02:20Z" }),
+  );
+  r.judge.verdicts.set("cls:10", push("L"));
+  r.judge.verdicts.set("em:11", push("a copy is never judged"));
+  await r.pollAt("2026-11-20T19:02:30Z");
+  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:10"]]);
+
+  r.bus.add(item({ id: "futu:12", title: "英伟达被曝遭美国SEC调查", time: "2026-11-20T19:02:50Z" }));
+  r.judge.verdicts.set("futu:12", (stories) => ({ ...push("L3"), decision: "same", story: stories[0]! }));
+  await r.pollAt("2026-11-20T19:03:00Z");
+  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:10"], ["futu:12"]]);
+  assert.equal(r.judge.calls[1]!.stories.length, 1, "the judge is given the story");
+
+  assert.deepEqual(r.out.texts, [["NVDA · 监管与诉讼 · 媒体报道", "L", "来源：财联社 14:02 · 东方财富 14:02 (ET)", PRICE].join("\n")]);
+  const story = triggerOf(r.hits()[0]!).story;
+  assert.deepEqual(triggerOf(r.hits()[0]!).items, ["cls:10", "em:11"]);
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision, i.of, i.story]), [
+    ["em:11", "dup", "cls:10", undefined], ["cls:10", "push", undefined, story], ["futu:12", "same", undefined, story],
+  ]);
+  const stories = await readStories(r.home, 259_200_000, r.clock.now());
+  assert.equal(stories.length, 1);
+  assert.deepEqual(stories[0]!.sources.map((s) => s.outlet), ["财联社", "东方财富", "富途"]);
+});
+
+test("the company's answer is one update, a reply under the first push", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.bus.add(item({ id: "cls:20", title: "英伟达遭SEC调查", time: "2026-11-20T19:02:00Z" }));
+  r.judge.verdicts.set("cls:20", push("L"));
+  await r.pollAt("2026-11-20T19:02:30Z");
+
+  const FACT = "公司称尚未收到 SEC 的正式通知";
+  const LINE = "英伟达回应：尚未收到 SEC 的正式通知（公司声明）";
+  r.bus.add(item({ id: "futu:21", title: "英伟达回应SEC调查", time: "2026-11-20T20:31:00Z" }));
+  r.judge.verdicts.set("futu:21", (stories) => ({ ...push(LINE), decision: "update", story: stories[0]!, certainty: "公司公告", fact: FACT }));
+  await r.pollAt("2026-11-20T20:31:30Z");
+  assert.equal(r.out.texts.length, 2);
+  assert.deepEqual(r.out.opts[1], { kind: "alert", replyTo: "telegram:1" });
+  assert.equal(r.out.texts[1], ["NVDA · 更新 · 监管与诉讼", LINE, "上一条 14:02：L", "来源：富途 15:31 (ET)", PRICE].join("\n"));
+  const [first, update] = r.hits();
+  assert.equal(update!.key, first!.key);
+  assert.deepEqual([triggerOf(update!).decision, triggerOf(update!).line, triggerOf(update!).judged], ["update", LINE, true]);
+  const [story] = await readStories(r.home, 259_200_000, r.clock.now());
+  assert.deepEqual(story!.updates, [{ t: "2026-11-20T20:31:30.000Z", fact: FACT }]);
+
+  /* an update the judge gave no line: its fact is the message's line */
+  r.bus.add(item({ id: "futu:22", title: "英伟达再次回应", time: "2026-11-20T20:40:00Z" }));
+  r.judge.verdicts.set("futu:22", (stories) => ({ ...push(""), decision: "update", story: stories[0]!, fact: "公司称将配合调查" }));
+  await r.pollAt("2026-11-20T20:40:30Z");
+  assert.deepEqual(r.out.texts[2]!.split("\n").slice(0, 3), ["NVDA · 更新 · 监管与诉讼", "公司称将配合调查", `上一条 15:31：${FACT}`]);
+  assert.deepEqual(r.out.opts[2], { kind: "alert", replyTo: "telegram:1" });
+});
+
+test("commentary is skipped; a candidate the answer leaves out is skipped judge-missing", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.bus.add(
+    item({ id: "cls:30", title: "英伟达财报前瞻：分析师普遍看好", time: "2026-11-20T19:01:00Z" }),
+    item({ id: "cls:31", title: "英伟达与某车企达成合作", time: "2026-11-20T19:01:10Z" }),
+    item({ id: "cls:32", title: "英伟达CEO将访问欧洲", time: "2026-11-20T19:01:20Z" }),
+  );
+  r.judge.verdicts.set("cls:30", { ...push("财报前瞻"), decision: "skip" });
+  /* cls:31 is left out; cls:32, a name's candidate, is answered about the market */
+  r.judge.verdicts.set("cls:32", push("市场", { about: "market", category: "大盘" }));
+  await r.pollAt("2026-11-20T19:01:30Z");
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision, i.reason]), [
+    ["cls:30", "skip", undefined], ["cls:31", "skip", "judge-missing"], ["cls:32", "skip", "judge-missing"],
+  ]);
+  assert.deepEqual(r.out.texts, []);
+  assert.deepEqual(r.alerts, []);
+});
+
+/** A market-wide push, its line `line`. */
+const marketPush = (line: string, why = ""): Verdict => ({ about: "market", decision: "push", story: "new", category: "大盘", certainty: "媒体报道", line, why, fact: "" });
+
+test("a market-wide strike is judged in its own batch and pushed once", async () => {
+  const r = await makeRig({ start: "2026-11-21T20:19:00Z" });
+  await r.pollAt("2026-11-21T20:19:00Z");
+  const TITLE = "伊朗方面称袭击了巴林境内美军基地";
+  r.bus.add(
+    item({ id: "cls:40", title: TITLE, time: "2026-11-21T20:21:00Z", importance: "high" }),
+    item({ id: "em:41", title: TITLE, time: "2026-11-21T20:21:00Z" }),
+  );
+  r.judge.verdicts.set("cls:40", marketPush("伊朗方面称，伊斯兰革命卫队打击了巴林境内的美军基地", "油价与霍尔木兹航运"));
+  await r.pollAt("2026-11-21T20:21:00Z");
+  assert.deepEqual(r.out.texts, [[
+    "大盘 · 媒体报道", "伊朗方面称，伊斯兰革命卫队打击了巴林境内的美军基地", "可能影响：油价与霍尔木兹航运", "来源：财联社 15:21 · 东方财富 15:21 (ET, 周六)", "SPY / QQQ 休市",
+  ].join("\n")]);
+  const [alert] = r.hits();
+  assert.deepEqual([alert!.symbol, alert!.label, alert!.quote, triggerOf(alert!).about, triggerOf(alert!).category], ["大盘", "news", null, "market", "大盘"]);
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision, i.of]), [["em:41", "dup", "cls:40"], ["cls:40", "push", undefined]]);
+
+  /* a market-wide candidate at the 30 s poll waits for the 120 s one; answered about a name, it is judge-missing */
+  r.bus.add(item({ id: "cls:42", title: "美联储宣布紧急降息", time: "2026-11-21T20:21:20Z", importance: "high" }));
+  r.judge.verdicts.set("cls:42", push("美联储降息", { category: "其他重大" }));
+  for (const at of ["2026-11-21T20:21:30Z", "2026-11-21T20:22:00Z", "2026-11-21T20:22:30Z"]) await r.pollAt(at);
+  assert.equal(r.judge.calls.length, 1);
+  assert.deepEqual(r.step.status().queued, { names: 0, market: 1 });
+  await r.pollAt("2026-11-21T20:23:00Z");
+  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:40"], ["cls:42"]]);
+  const last = (await r.items()).at(-1)!;
+  assert.deepEqual([last.id, last.decision, last.reason], ["cls:42", "skip", "judge-missing"]);
+  assert.equal(r.out.texts.length, 1);
+});
+
+test("a macro word alone is no candidate; another source's copy within 15 minutes is", async () => {
+  const r = await makeRig();
+  r.set.quotes.set("SPY", quote("SPY", { price: 600.12, change_pct: -1.2, as_of: "2026-11-20T19:04:00Z" }));
+  r.set.quotes.set("QQQ", quote("QQQ", { price: 510.3, change_pct: -1.8, as_of: "2026-11-20T19:04:00Z" }));
+  await r.pollAt("2026-11-20T19:00:00Z");
+  const TARIFF = "美国宣布对欧盟加征关税";
+  r.bus.add(item({ id: "sina:50", title: TARIFF, time: "2026-11-20T19:01:00Z" }));
+  await r.pollAt("2026-11-20T19:01:00Z");
+  assert.deepEqual(await r.items(), [], "one source's macro headline is no candidate");
+
+  r.bus.add(item({ id: "em:51", title: TARIFF, time: "2026-11-20T19:04:00Z" }));
+  r.judge.verdicts.set("em:51", marketPush(TARIFF, "欧洲股市与美元"));
+  await r.pollAt("2026-11-20T19:04:00Z");
+  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["em:51"]]);
+  assert.deepEqual(r.out.texts, [[
+    "大盘 · 媒体报道", TARIFF, "可能影响：欧洲股市与美元", "来源：新浪 14:01 · 东方财富 14:04 (ET)", `SPY 600.12 ${MINUS}1.20% · QQQ 510.3 ${MINUS}1.80% · NASDAQ 14:04 ET`,
+  ].join("\n")]);
+  const copy = (await r.items())[0]!;
+  assert.deepEqual([copy.id, copy.decision, copy.of, copy.seenAt], ["sina:50", "dup", "em:51", "2026-11-20T19:01:00.000Z"]);
+
+  /* a copy sixteen minutes later is no second signal */
+  const SANCTION = "美国宣布对伊朗实施新制裁";
+  r.bus.add(item({ id: "sina:52", title: SANCTION, time: "2026-11-20T19:10:00Z" }));
+  await r.pollAt("2026-11-20T19:10:00Z");
+  r.bus.add(item({ id: "ths:53", title: SANCTION, time: "2026-11-20T19:26:00Z" }));
+  await r.pollAt("2026-11-20T19:26:00Z");
+  assert.equal(r.judge.calls.length, 1);
+  assert.equal((await r.items()).length, 2);
+});
+
+test("stale, the age, and an item dated ahead", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.bus.add(
+    item({ id: "cls:60", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:00Z" }),
+    item({ id: "cls:61", title: "英伟达遭司法部调查", time: "2026-11-20T19:17:00Z" }),
+    item({ id: "cls:62", title: "英伟达CFO辞职", time: "2026-11-20T19:34:00Z" }),
+    item({ id: "em:63", title: "英伟达遭SEC调查", time: "2026-11-20T19:30:00Z" }),
+    item({ id: "em:64", title: "英伟达遭SEC调查!", time: "2026-11-20T18:00:00Z" }),
+  );
+  r.judge.verdicts.set("cls:61", push("L61"));
+  r.judge.verdicts.set("cls:62", push("L62", { category: "高管变动" }));
+  await r.pollAt("2026-11-20T19:31:00Z");
+  /* 31 minutes old: stale, never judged; its copies are dups, a stale copy too */
+  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:61", "cls:62"]]);
+  assert.deepEqual((await r.items()).slice(0, 3).map((i) => [i.id, i.decision, i.of]), [["cls:60", "stale", undefined], ["em:63", "dup", "cls:60"], ["em:64", "dup", "cls:60"]]);
+  /* 14 minutes old says so; 3 minutes ahead of the clock says no age */
+  assert.equal(r.out.texts[0]!.split("\n")[2], "来源：财联社 14:17 (ET) · 发布于 14 分钟前");
+  assert.equal(r.out.texts[1]!.split("\n")[2], "来源：财联社 14:34 (ET)");
+});
+
+test("a Market restart reads from 0, skips what news.jsonl holds, leaves the backlog stale", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.bus.add(item({ id: "cls:70", title: "英伟达遭SEC调查", time: "2026-11-20T19:01:00Z" }));
+  r.judge.verdicts.set("cls:70", push("L"));
+  await r.pollAt("2026-11-20T19:01:30Z");
+  assert.equal(r.out.texts.length, 1);
+
+  r.bus.restart("e2");
+  const backlog = Array.from({ length: 40 }, (_, n) => item({ id: `cls:${100 + n}`, title: `英伟达旧闻第${n}条`, time: "2026-11-20T15:00:00Z" }));
+  r.bus.add(item({ id: "cls:70", title: "英伟达遭SEC调查", time: "2026-11-20T19:01:00Z" }), ...backlog, item({ id: "cls:71", title: "英伟达CFO辞职", time: "2026-11-20T19:05:00Z" }));
+  r.judge.verdicts.set("cls:71", push("L71", { category: "高管变动" }));
+  const before = (await r.items()).length;
+  const asked = r.bus.asks.length;
+  await r.pollAt("2026-11-20T19:05:30Z");
+  assert.deepEqual(r.bus.asks.slice(asked).map((a) => a.after), [1, 0], "the old cursor, then from 0 under the new epoch");
+  const added = (await r.items()).slice(before);
+  assert.equal(added.filter((i) => i.id === "cls:70").length, 0, "the held id is passed over");
+  assert.equal(added.filter((i) => i.decision === "stale").length, 40);
+  assert.deepEqual(added.filter((i) => i.decision !== "stale").map((i) => [i.id, i.decision]), [["cls:71", "push"]]);
+  assert.deepEqual(r.judge.calls.at(-1)!.ids, ["cls:71"]);
+  assert.equal(r.judge.calls.length, 2);
+  assert.equal(r.out.texts.length, 2);
+  assert.deepEqual(JSON.parse(await readFile(join(deskDir(r.home), NEWS_CURSOR_FILE), "utf8")), { epoch: "e2", next: 42 });
+});
+
+test("a restart reads news.cursor and goes on after it; a torn cursor seeds again and sends nothing", async () => {
+  const bus = new ScriptedBus();
+  const first = await makeRig({ bus });
+  await first.pollAt("2026-11-20T19:00:00Z");
+  bus.add(item({ id: "cls:80", title: "英伟达遭SEC调查", time: "2026-11-20T19:01:00Z" }));
+  first.judge.verdicts.set("cls:80", push("L"));
+  await first.pollAt("2026-11-20T19:01:30Z");
+  first.step.dispose();
+  await first.step.settled();
+
+  const second = await makeRig({ home: first.home, bus, start: "2026-11-20T19:05:00Z" });
+  const asked = bus.asks.length;
+  await second.pollAt("2026-11-20T19:05:00Z");
+  assert.deepEqual(bus.asks.slice(asked).map((a) => a.after), [1]);
+  second.step.dispose();
+  await second.step.settled();
+
+  await writeFile(join(deskDir(first.home), NEWS_CURSOR_FILE), "{");
+  await appendFile(join(deskDir(first.home), NEWS_FILE), '{"t":"2026-11-20T19:0');
+  bus.add(
+    item({ id: "cls:81", title: "英伟达CFO辞职", time: "2026-11-20T19:06:00Z" }),
+    item({ id: "em:82", title: "英伟达CFO辞职", time: "2026-11-20T19:06:10Z" }),
+  );
+  const third = await makeRig({ home: first.home, bus, start: "2026-11-20T19:07:00Z" });
+  third.judge.verdicts.set("cls:81", push("L81"));
+  const before = (await third.items()).length;
+  await third.pollAt("2026-11-20T19:07:00Z");
+  assert.equal(bus.asks.at(-1)!.after, 0);
+  assert.deepEqual((await third.items()).slice(before).map((i) => [i.id, i.decision, i.of]), [["cls:81", "seeded", undefined], ["em:82", "dup", "cls:81"]]);
+  assert.equal(third.judge.calls.length, 0);
+  assert.deepEqual(third.out.texts, []);
+});
+
+test("the judge down: a name's hard-word title goes verbatim; the rest are unjudged; three in a row is one line", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  /* a failed call's text is never read, even when it holds verdicts */
+  r.judge.failing = { outcome: "failed", error: "the model is down", text: JSON.stringify([{ id: "cls:91", ...push("never read") }]) };
+  const TITLE = "Nvidia faces SEC probe over accounting, Reuters says";
+  r.bus.add(
+    item({ id: "benzinga:90", title: TITLE, time: "2026-11-20T19:02:00Z", symbols: ["NVDA"], lang: "en" }),
+    item({ id: "cls:91", title: "英伟达发布新款游戏显卡", time: "2026-11-20T19:03:00Z" }),
+    item({ id: "cls:92", title: "美联储主席鲍威尔发表讲话", time: "2026-11-20T19:04:00Z", importance: "high" }),
+  );
+  await r.pollAt("2026-11-20T19:05:00Z");
+  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["benzinga:90", "cls:91"], ["cls:92"]]);
+  assert.deepEqual(r.out.texts, [["NVDA · 未经 gravit 判断", TITLE, "来源：Benzinga 14:02 (ET)", PRICE].join("\n")]);
+  const [alert] = r.hits();
+  assert.deepEqual([triggerOf(alert!).judged, triggerOf(alert!).line, triggerOf(alert!).category, triggerOf(alert!).certainty], [false, TITLE, "其他重大", "媒体报道"]);
+  const [story] = await readStories(r.home, 259_200_000, r.clock.now());
+  assert.deepEqual([story!.judged, story!.line, story!.category, story!.about], [false, TITLE, "其他重大", "NVDA"]);
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision, i.reason]), [
+    ["cls:91", "unjudged", "the model is down"], ["cls:92", "unjudged", "the model is down"], ["benzinga:90", "push", undefined],
+  ]);
+  assert.equal(r.says.length, 0, "two failed batches say nothing yet");
+
+  r.bus.add(item({ id: "cls:93", title: "英伟达新品发布会将于下周举行", time: "2026-11-20T19:05:30Z" }));
+  await r.pollAt("2026-11-20T19:06:00Z");
+  assert.deepEqual(r.says.map((s) => [s.key, s.text]), [["news-judge:2026-11-20", NEWS_LINES.judgeFailing("the model is down")]]);
+
+  r.judge.failing = undefined;
+  r.judge.malformed = true;
+  r.bus.add(item({ id: "cls:94", title: "英伟达股东大会召开", time: "2026-11-20T19:06:10Z" }));
+  await r.pollAt("2026-11-20T19:06:30Z");
+  assert.equal(r.says.length, 1, "a fourth says nothing");
+  const outcomes = (await readEvents(r.home)).events.flatMap((e) => (e.kind === "news-judge" ? [e.outcome] : []));
+  assert.deepEqual(outcomes, ["failed", "failed", "failed", "malformed"]);
+  assert.deepEqual((await r.items()).at(-1)!.reason, "the answer is not JSON");
+  assert.equal(r.out.texts.length, 1);
+});
+
+test("the news budget: past 80% only 财联社's high items are judged market-wide; spent, no call and one line", async () => {
+  const narrowed: NewsBudgetState = { newsTokens: 5_000_000, used: 4_100_000, narrowed: true, spent: false };
+  const r = await makeRig({ budget: narrowed });
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.bus.add(
+    item({ id: "cls:110", title: "美联储宣布紧急降息50个基点", time: "2026-11-20T19:01:00Z", importance: "high" }),
+    item({ id: "finnhub:111", title: "Treasury announces new sanctions on Russian banks", time: "2026-11-20T19:01:10Z", lang: "en" }),
+  );
+  r.judge.verdicts.set("cls:110", { ...marketPush("美联储降息"), decision: "skip" });
+  await r.pollAt("2026-11-20T19:02:00Z");
+  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:110"]]);
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision, i.reason]), [["finnhub:111", "unjudged", "the news budget is past 80%"], ["cls:110", "skip", undefined]]);
+  assert.deepEqual(r.step.status().budget, narrowed);
+
+  r.set.budget = { newsTokens: 5_000_000, used: 5_000_000, narrowed: true, spent: true };
+  const titles = ["英伟达发布新款游戏显卡", "英伟达股东大会召开", "英伟达新品发布会将于下周举行"];
+  for (const [n, title] of titles.entries()) {
+    r.bus.add(item({ id: `cls:${112 + n}`, title, time: `2026-11-20T19:0${2 + n}:10Z` }));
+    await r.pollAt(`2026-11-20T19:0${2 + n}:30Z`);
+  }
+  assert.equal(r.judge.calls.length, 1, "a spent budget makes no call");
+  assert.deepEqual(r.says.map((s) => [s.key, s.text]), [["news-budget:2026-11-20", NEWS_LINES.budgetSpent(5_000_000, 5_000_000)]], "said once, and three spent batches are no failing judge");
+  assert.deepEqual((await r.items()).slice(2).map((i) => [i.id, i.decision, i.reason]), [
+    ["cls:112", "unjudged", "the news budget is spent"], ["cls:113", "unjudged", "the news budget is spent"], ["cls:114", "unjudged", "the news budget is spent"],
+  ]);
+});
+
+test("the cap: the seventh send of the hour is held for one line the next ET hour", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  const titles = ["英伟达遭SEC调查", "英伟达CFO辞职", "英伟达宣布收购某公司", "英伟达被罚款", "英伟达股票停牌", "英伟达遭起诉", "英伟达下调指引"];
+  r.bus.add(...titles.map((title, n) => item({ id: `cls:${120 + n}`, title, time: `2026-11-20T19:10:0${n}Z` })));
+  for (const n of titles.keys()) r.judge.verdicts.set(`cls:${120 + n}`, push(`L${n}`));
+  await r.pollAt("2026-11-20T19:10:30Z");
+  assert.equal(r.out.texts.length, 6);
+  const seventh = r.hits()[6]!;
+  assert.deepEqual([seventh.decision, seventh.suppressed], ["suppressed", "cap"]);
+  const held = (await r.items()).at(-1)!;
+  assert.deepEqual([held.id, held.decision, held.reason], ["cls:126", "held", "cap"]);
+  assert.equal(r.pushes.at(-1)!.held, "cap");
+
+  await r.pollAt("2026-11-20T19:59:30Z");
+  assert.equal(r.out.texts.length, 6, "not before the next ET hour");
+  await r.pollAt("2026-11-20T20:00:30Z");
+  assert.deepEqual(r.out.texts.slice(6), ["另有 1 条新闻，见 Desk"]);
+  assert.deepEqual(r.out.opts.slice(6), [{ kind: "alert" }]);
+  const batch = (await r.news()).filter((x) => x.kind === "news-batch");
+  assert.equal(batch.length, 1);
+  assert.deepEqual([batch[0]!.alerts, (batch[0] as { delivery?: unknown }).delivery], [[seventh.id], { sent: ["telegram:7"] }]);
+});
+
+test("the cap: the fourth market-wide send of the hour is held", async () => {
+  const r = await makeRig();
+  r.set.quotes.set("SPY", quote("SPY"));
+  r.set.quotes.set("QQQ", quote("QQQ"));
+  await r.pollAt("2026-11-20T19:00:00Z");
+  const titles = ["美联储宣布紧急降息", "美国宣布对中国加征关税", "霍尔木兹海峡发生袭击", "美国财政部宣布新制裁"];
+  r.bus.add(...titles.map((title, n) => item({ id: `cls:${140 + n}`, title, time: `2026-11-20T19:01:0${n}Z`, importance: "high" })));
+  for (const n of titles.keys()) r.judge.verdicts.set(`cls:${140 + n}`, marketPush(`M${n}`));
+  await r.pollAt("2026-11-20T19:02:00Z");
+  assert.equal(r.out.texts.length, 3);
+  assert.deepEqual(r.hits().map((h) => h.suppressed), [undefined, undefined, undefined, "cap"]);
+});
+
+const QUIET: QuietRead = { ok: true, quiet: { from: "21:00", to: "07:00" } };
+
+test("quiet hours: a push inside the window is held; the first check after it is one catch-up", async () => {
+  const r = await makeRig({ start: "2026-11-21T03:55:00Z", quiet: QUIET });
+  await r.pollAt("2026-11-21T03:55:00Z");
+  r.bus.add(item({ id: "cls:150", title: "英伟达遭SEC调查", time: "2026-11-21T04:00:00Z" }));
+  r.judge.verdicts.set("cls:150", push("L1"));
+  await r.pollAt("2026-11-21T04:00:00Z");
+  r.bus.add(item({ id: "cls:151", title: "英伟达CFO辞职", time: "2026-11-21T04:30:00Z" }));
+  r.judge.verdicts.set("cls:151", push("L2", { category: "高管变动" }));
+  await r.pollAt("2026-11-21T04:30:00Z");
+  assert.deepEqual(r.out.texts, []);
+  assert.deepEqual(r.hits().map((h) => h.suppressed), ["quiet", "quiet"]);
+  assert.deepEqual((await r.items()).map((i) => [i.decision, i.reason]), [["held", "quiet"], ["held", "quiet"]]);
+
+  await r.pollAt("2026-11-21T11:59:30Z");
+  assert.deepEqual(r.out.texts, [], "06:59:30 ET is still inside");
+  await r.pollAt("2026-11-21T12:00:30Z");
+  assert.deepEqual(r.out.texts, ["静默时段的新闻 · 2 条\n11-20 23:00 NVDA · L1\n11-20 23:30 NVDA · L2"]);
+  assert.deepEqual(r.out.opts, [{ kind: "alert" }]);
+  const [catchUp] = (await r.news()).filter((x) => x.kind === "catch-up");
+  const hits = r.hits();
+  assert.deepEqual(
+    [catchUp!.alerts, (catchUp as { stories?: unknown }).stories, (catchUp as { delivery?: unknown }).delivery],
+    [hits.map((h) => h.id), hits.map((h) => triggerOf(h).story), { sent: ["telegram:1"] }],
+  );
+  await r.pollAt("2026-11-21T12:01:30Z");
+  await r.pollAt("2026-11-21T12:20:30Z");
+  assert.equal(r.out.texts.length, 1);
+});
+
+test("a window that cannot be read: the push goes; the Account's quiet hours make a catch-up tried every 15 minutes", async () => {
+  const r = await makeRig({
+    quiet: { ok: false, reason: "the Account did not answer: ECONNREFUSED" },
+    deliver: (_text, n) => (n <= 2 ? { undelivered: "quiet hours" } : { sent: [`telegram:${n}`] }),
+  });
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.bus.add(item({ id: "cls:160", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }));
+  r.judge.verdicts.set("cls:160", push("L"));
+  await r.pollAt("2026-11-20T19:00:30Z");
+  assert.equal(r.out.texts.length, 1, "the push goes");
+  assert.deepEqual(r.notes, [], "refused: not noted");
+
+  await r.pollAt("2026-11-20T19:01:30Z");
+  assert.deepEqual(r.out.texts.slice(1), ["静默时段的新闻 · 1 条\n14:00 NVDA · L"]);
+  for (let at = Date.parse("2026-11-20T19:02:30Z"); at < Date.parse("2026-11-20T19:16:30Z"); at += MINUTE) await r.pollAt(new Date(at).toISOString());
+  assert.equal(r.out.texts.length, 2, "no try sooner than 15 minutes after the last");
+  await r.pollAt("2026-11-20T19:16:30Z");
+  assert.equal(r.out.texts.length, 3);
+  for (const at of ["2026-11-20T19:17:30Z", "2026-11-20T19:40:00Z"]) await r.pollAt(at);
+  assert.equal(r.out.texts.length, 3, "answered sent: no further try");
+  const tries = (await r.news()).flatMap((x) => (x.kind === "catch-up" ? [x.delivery] : []));
+  assert.deepEqual(tries, [{ undelivered: "quiet hours" }, { sent: ["telegram:3"] }]);
+});
+
+test("a restart takes the catch-up's last try from news.jsonl: the next is 15 minutes after it", async () => {
+  const unread: QuietRead = { ok: false, reason: "the Account did not answer: ECONNREFUSED" };
+  const first = await makeRig({ quiet: unread, deliver: { undelivered: "quiet hours" } });
+  await first.pollAt("2026-11-20T19:00:00Z");
+  first.bus.add(item({ id: "cls:170", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }));
+  first.judge.verdicts.set("cls:170", push("L"));
+  await first.pollAt("2026-11-20T19:00:30Z");
+  await first.pollAt("2026-11-20T19:01:30Z");
+  assert.equal(first.out.texts.length, 2, "the push and one try");
+  first.step.dispose();
+  await first.step.settled();
+
+  const second = await makeRig({ home: first.home, bus: first.bus, quiet: unread, start: "2026-11-20T19:05:30Z", ledger: first.alerts });
+  for (let at = Date.parse("2026-11-20T19:05:30Z"); at < Date.parse("2026-11-20T19:16:30Z"); at += MINUTE) await second.pollAt(new Date(at).toISOString());
+  assert.deepEqual(second.out.texts, []);
+  await second.pollAt("2026-11-20T19:16:30Z");
+  assert.deepEqual(second.out.texts, ["静默时段的新闻 · 1 条\n14:00 NVDA · L"]);
+});
+
+test("MUTE and OFF record muted and off, and get no catch-up", async () => {
+  const r = await makeRig({ quiet: QUIET });
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.set.flags = { off: false, muted: true };
+  r.bus.add(item({ id: "cls:180", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }));
+  r.judge.verdicts.set("cls:180", push("L1"));
+  await r.pollAt("2026-11-20T19:00:30Z");
+  r.set.flags = { off: true, muted: false };
+  r.bus.add(item({ id: "cls:181", title: "英伟达CFO辞职", time: "2026-11-20T19:00:40Z" }));
+  r.judge.verdicts.set("cls:181", push("L2"));
+  await r.pollAt("2026-11-20T19:01:00Z");
+  r.set.flags = { off: false, muted: false };
+  for (const at of ["2026-11-20T19:02:00Z", "2026-11-20T19:20:00Z", "2026-11-21T12:30:00Z"]) await r.pollAt(at);
+  assert.deepEqual(r.out.texts, []);
+  assert.deepEqual(r.hits().map((h) => h.suppressed), ["muted", "off"]);
+  assert.deepEqual((await r.items()).map((i) => [i.decision, i.reason]), [["held", "muted"], ["held", "off"]]);
+  assert.deepEqual(r.pushes.map((p) => [p.held, p.delivered]), [["muted", null], ["off", null]]);
+  assert.deepEqual((await r.news()).filter((x) => x.kind === "catch-up"), []);
+});
+
+test("an urgent rule's push goes urgent through the window", async () => {
+  const r = await makeRig({ rule: { ...RULE, urgent: true }, start: "2026-11-21T03:55:00Z", quiet: QUIET });
+  await r.pollAt("2026-11-21T03:55:00Z");
+  r.bus.add(item({ id: "cls:190", title: "英伟达遭SEC调查", time: "2026-11-21T04:00:00Z" }));
+  r.judge.verdicts.set("cls:190", push("L"));
+  await r.pollAt("2026-11-21T04:00:00Z");
+  assert.equal(r.out.texts.length, 1);
+  assert.deepEqual(r.out.opts, [{ kind: "urgent" }]);
+  assert.equal(r.hits()[0]!.urgent, true);
+});
+
+test("a story's fourth update of an ET day is held, never sent; a muted update counts", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.bus.add(item({ id: "cls:200", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }));
+  r.judge.verdicts.set("cls:200", push("L"));
+  await r.pollAt("2026-11-20T19:00:30Z");
+  for (let n = 1; n <= 4; n++) {
+    r.set.flags = { off: false, muted: n === 2 };
+    r.bus.add(item({ id: `futu:${200 + n}`, title: `英伟达第${n}次回应调查`, time: `2026-11-20T19:0${n}:00Z` }));
+    r.judge.verdicts.set(`futu:${200 + n}`, (stories) => ({ ...push(`U${n}`), decision: "update", story: stories[0]!, fact: `F${n}` }));
+    await r.pollAt(`2026-11-20T19:0${n}:30Z`);
+  }
+  assert.equal(r.out.texts.length, 3, "the push, the first update and the third");
+  assert.deepEqual(r.hits().map((h) => [triggerOf(h).decision, h.suppressed]), [["push", undefined], ["update", undefined], ["update", "muted"], ["update", undefined]]);
+  const fourth = (await r.items()).at(-1)!;
+  assert.deepEqual([fourth.id, fourth.decision, fourth.reason, fourth.fact], ["futu:204", "held", "past 3 updates today", "F4"]);
+  assert.equal(r.pushes.length, 4, "the held fourth has no alert and reaches no hook");
+});
+
+test("the hooks: briefWord's word is the last line; onPushed sees each push once, after its records", async () => {
+  const given: Omit<NewsPush, "text" | "delivered" | "alertId">[] = [];
+  const seen: { push: NewsPush; alert: boolean; delivered: boolean }[] = [];
+  const alerts: (AlertHit | AlertDelivered)[] = [];
+  const r = await makeRig({
+    quiet: QUIET,
+    more: {
+      record: (x) => { alerts.push(x); },
+      briefWord: (p) => {
+        given.push(p);
+        return "简报随后";
+      },
+      onPushed: (p) => {
+        seen.push({ push: p, alert: alerts.some((a) => a.kind === "alert" && a.id === p.alertId), delivered: alerts.some((a) => a.kind === "delivered" && a.id === p.alertId) });
+      },
+    },
+  });
+  await r.pollAt("2026-11-20T19:00:00Z");
+  const SUMMARY = "据知情人士透露，SEC 正调查英伟达的会计处理。";
+  r.bus.add(item({ id: "cls:210", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z", summary: SUMMARY }));
+  r.judge.verdicts.set("cls:210", push("L"));
+  await r.pollAt("2026-11-20T19:00:30Z");
+  assert.deepEqual(r.out.texts, [["NVDA · 监管与诉讼 · 媒体报道", "L", "来源：财联社 14:00 (ET)", PRICE, "简报随后"].join("\n")]);
+  assert.deepEqual(Object.keys(given[0]!).sort(), ["decision", "judged", "story", "summaries"]);
+  assert.equal(seen.length, 1);
+  const [{ push: first, alert, delivered }] = seen as [(typeof seen)[number]];
+  assert.ok(alert && delivered, "after the alert and its delivered record");
+  assert.deepEqual(first.delivered, { id: "telegram:1", network: "telegram" });
+  assert.deepEqual(first.summaries, [{ outlet: "财联社", summary: SUMMARY }]);
+  assert.equal(first.judged, true);
+  assert.equal(first.decision, "push");
+  assert.equal("held" in first, false);
+  assert.equal(first.text, r.out.texts[0]);
+  assert.equal(first.story.id, triggerOf(alerts[0] as AlertHit).story);
+  assert.deepEqual(first.story.sources.map((s) => s.outlet), ["财联社"]);
+
+  r.bus.add(item({ id: "cls:211", title: "英伟达CFO辞职", time: "2026-11-21T04:00:00Z" }));
+  r.judge.verdicts.set("cls:211", push("L2", { category: "高管变动" }));
+  await r.pollAt("2026-11-21T04:00:00Z");
+  assert.equal(seen.length, 2);
+  assert.deepEqual([seen[1]!.push.delivered, seen[1]!.push.held, given[1]!.held], [null, "quiet", "quiet"]);
+  assert.ok(seen[1]!.alert && !seen[1]!.delivered);
+});
+
+test("a quote read that hangs is cut at 3 s; the push says the price is unavailable", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  let asked!: () => void;
+  const hanging = new Promise<void>((resolve) => { asked = resolve; });
+  r.set.hang = () => { asked(); };
+  r.bus.add(item({ id: "cls:220", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }));
+  r.judge.verdicts.set("cls:220", push("L"));
+  r.clock.set("2026-11-20T19:00:30Z");
+  r.step.tick(r.clock.now());
+  await hanging;
+  await r.clock.advance(NEWS_QUOTE_WAIT_MS - 1);
+  assert.equal(r.out.texts.length, 0, "not cut before 3 s");
+  await r.clock.advance(1);
+  await r.step.settled();
+  assert.equal(r.out.texts[0]!.split("\n").at(-1), "NVDA 价格不可用：it did not answer in 3 s");
+  assert.equal(r.hits()[0]!.quote, null);
+});
+
+test("news.jsonl that cannot be read judges nothing, said once", async () => {
+  const r = await makeRig();
+  await mkdir(join(deskDir(r.home), NEWS_FILE), { recursive: true });
+  r.bus.add(item({ id: "cls:230", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }));
+  r.judge.verdicts.set("cls:230", push("L"));
+  await r.pollAt("2026-11-20T19:00:30Z");
+  await r.pollAt("2026-11-20T19:01:00Z");
+  assert.equal(r.judge.calls.length, 0);
+  assert.deepEqual(r.out.texts, []);
+  assert.equal(r.bus.asks.length, 0);
+  assert.deepEqual(r.says, [{ key: "news-ledger", text: NEWS_LINES.ledgerUnreadable(join(deskDir(r.home), NEWS_FILE), "EISDIR"), at: Date.parse("2026-11-20T19:00:30Z") }]);
+  assert.equal(r.step.status().ledgerError, "EISDIR");
+});
+
+test("the bus down ten minutes is one line an ET day", async () => {
+  const r = await makeRig();
+  const DOWN = "the Market did not answer: ECONNREFUSED";
+  r.bus.down = DOWN;
+  for (let at = Date.parse("2026-11-20T19:00:00Z"); at <= Date.parse("2026-11-20T19:09:30Z"); at += 30_000) await r.pollAt(new Date(at).toISOString());
+  assert.deepEqual(r.says, []);
+  assert.equal(r.step.status().bus, DOWN);
+  await r.pollAt("2026-11-20T19:10:00Z");
+  assert.deepEqual(r.says, [{ key: "news-bus:2026-11-20", text: `新闻总线不可用：${DOWN}`, at: Date.parse("2026-11-20T19:10:00Z") }]);
+  for (const at of ["2026-11-20T19:10:30Z", "2026-11-20T21:00:00Z", "2026-11-21T04:59:30Z"]) await r.pollAt(at);
+  assert.equal(r.says.length, 1, "nothing more that ET day");
+  r.bus.down = undefined;
+  await r.pollAt("2026-11-21T05:00:00Z");
+  assert.equal(r.step.status().bus, "ok");
+});
+
+test("the status names each name, what it is matched by, its last story, and the sources", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.bus.add(item({ id: "cls:240", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }));
+  r.judge.verdicts.set("cls:240", push("L"));
+  await r.pollAt("2026-11-20T19:00:30Z");
+  assert.deepEqual(r.step.status(), {
+    rule: true, marketWide: true, brief: true,
+    names: [{ key: "NVDA", label: "NVDA", from: "rules", matchedBy: ["NVDA", "NVIDIA", "英伟达"], noChineseName: false, last: { t: "2026-11-20T19:00:30.000Z", line: "L" } }],
+    bus: "ok", sources: SOURCES, perSymbolLeftOut: 0, lastPollAt: "2026-11-20T19:00:30.000Z", queued: { names: 0, market: 0 },
+  });
+});
+
+test("the names: asked when the US symbols or the ET date change, or ten minutes after a failed read; never with none", async () => {
+  let held: readonly string[] = ["AMD"];
+  const r = await makeRig({
+    rule: { ...RULE, symbols: { holdings: true, levels: false, symbols: ["NVDA"] } },
+    more: {
+      accountSymbols: async () => held,
+      follows: async () => { throw new Error("the store is torn"); },
+    },
+  });
+  await r.pollAt("2026-11-20T19:00:00Z");
+  await r.pollAt("2026-11-20T19:00:30Z");
+  assert.deepEqual(r.namesAsked, [["NVDA", "AMD"]]);
+  assert.deepEqual(r.bus.asks.map((a) => a.symbols), [["NVDA", "AMD"], ["NVDA", "AMD"]]);
+  assert.ok(r.fails.includes("news follows: the store is torn"), "a hook that rejects is none, and one line");
+
+  held = ["AMD", "TSLA"];
+  await r.pollAt("2026-11-20T19:01:00Z");
+  assert.deepEqual(r.namesAsked.at(-1), ["NVDA", "AMD", "TSLA"]);
+
+  r.set.namesDown = "the Market answered 503";
+  r.set.book = { holdings: ["META"], levels: [] };
+  await r.pollAt("2026-11-20T19:01:30Z");
+  assert.deepEqual(r.namesAsked.at(-1), ["NVDA", "META", "AMD", "TSLA"]);
+  assert.ok(r.fails.includes("news names: the Market answered 503"));
+  const asked = r.namesAsked.length;
+  await r.pollAt("2026-11-20T19:02:00Z");
+  await r.pollAt("2026-11-20T19:11:00Z");
+  assert.equal(r.namesAsked.length, asked, "not again before ten minutes");
+  assert.deepEqual(r.step.status().names[0]!.matchedBy, ["NVDA", "NVIDIA", "英伟达"], "the last answer is kept");
+  r.set.namesDown = undefined;
+  await r.pollAt("2026-11-20T19:11:30Z");
+  assert.equal(r.namesAsked.length, asked + 1);
+  await r.pollAt("2026-11-20T19:12:00Z");
+  await r.pollAt("2026-11-21T05:00:00Z");
+  assert.equal(r.namesAsked.length, asked + 2, "a new ET date asks again");
+
+  r.set.rule = { ...RULE, symbols: { holdings: false, levels: false, symbols: [] } };
+  await r.pollAt("2026-11-21T05:00:30Z");
+  assert.equal(r.namesAsked.length, asked + 2, "no US symbol: nothing asked");
+  assert.deepEqual(r.bus.asks.at(-1)!.symbols, []);
+});
+
+test("the bus is asked for 30 US symbols at most; the status counts the rest", async () => {
+  const symbols = Array.from({ length: 32 }, (_, n) => `S${n}`);
+  const r = await makeRig({ rule: { ...RULE, symbols: { holdings: false, levels: false, symbols } } });
+  await r.pollAt("2026-11-20T19:00:00Z");
+  assert.deepEqual(r.bus.asks[0]!.symbols, symbols.slice(0, 30));
+  assert.deepEqual(r.namesAsked, [symbols.slice(0, 30)]);
+  assert.equal(r.step.status().perSymbolLeftOut, 2);
+  assert.equal(r.step.status().names.length, 32);
+});
+
+test("an empty title key is never held: each such item is a candidate", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.bus.add(
+    item({ id: "cls:250", title: "——", summary: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }),
+    item({ id: "em:251", title: "——", summary: "英伟达CFO辞职", time: "2026-11-20T19:00:20Z" }),
+  );
+  await r.pollAt("2026-11-20T19:00:30Z");
+  r.bus.add(item({ id: "futu:252", title: "……", summary: "英伟达遭起诉", time: "2026-11-20T19:00:40Z" }));
+  await r.pollAt("2026-11-20T19:01:00Z");
+  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:250", "em:251"], ["futu:252"]]);
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.titleKey, i.decision]), [["cls:250", "", "skip"], ["em:251", "", "skip"], ["futu:252", "", "skip"]]);
+});
+
+test("a candidate the judge puts in a story its batch opens is recorded with that push", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.bus.add(
+    item({ id: "cls:270", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }),
+    item({ id: "futu:271", title: "英伟达被美国证监会调查", time: "2026-11-20T19:00:20Z" }),
+  );
+  r.judge.verdicts.set("cls:270", push("L"));
+  r.judge.verdicts.set("futu:271", { ...push("L2"), decision: "same", story: "cls:270" });
+  await r.pollAt("2026-11-20T19:00:30Z");
+  assert.deepEqual(r.out.texts, [["NVDA · 监管与诉讼 · 媒体报道", "L", "来源：财联社 14:00 · 富途 14:00 (ET)", PRICE].join("\n")]);
+  const story = triggerOf(r.hits()[0]!).story;
+  assert.deepEqual(triggerOf(r.hits()[0]!).items, ["cls:270", "futu:271"]);
+  const records = await r.news();
+  assert.deepEqual(records.flatMap((x) => (x.kind === "item" ? [[x.id, x.decision, x.story]] : [])), [["cls:270", "push", story], ["futu:271", "same", story]]);
+  const opened = records.find((x) => x.kind === "story")!;
+  assert.ok(records.every((x) => x.kind !== "item" || x.story === undefined || Date.parse(x.t) >= Date.parse(opened.t)), "no item stamped before its story");
+});
+
+test("the cursor stays behind a candidate still queued: a restart reads it again", async () => {
+  const first = await makeRig();
+  first.bus.add(item({ id: "cls:259", title: "英伟达发布新一代芯片", time: "2026-11-20T18:59:00Z" }));
+  await first.pollAt("2026-11-20T19:00:00Z");
+  first.bus.add(
+    item({ id: "cls:260", title: "美联储宣布紧急降息", time: "2026-11-20T19:00:10Z", importance: "high" }),
+    item({ id: "cls:261", title: "英伟达发布新款游戏显卡", time: "2026-11-20T19:00:20Z" }),
+  );
+  first.judge.verdicts.set("cls:261", { ...push("显卡"), decision: "skip" });
+  await first.pollAt("2026-11-20T19:00:30Z");
+  assert.deepEqual(first.step.status().queued, { names: 0, market: 1 });
+  const cursorFile = join(deskDir(first.home), NEWS_CURSOR_FILE);
+  assert.deepEqual(JSON.parse(await readFile(cursorFile, "utf8")), { epoch: "e1", next: 1 });
+  first.step.dispose();
+  await first.step.settled();
+
+  const second = await makeRig({ home: first.home, bus: first.bus, start: "2026-11-20T19:01:00Z" });
+  second.set.quotes.set("SPY", quote("SPY"));
+  second.set.quotes.set("QQQ", quote("QQQ"));
+  second.judge.verdicts.set("cls:260", marketPush("美联储紧急降息 50 个基点", "美股与美债收益率"));
+  await second.pollAt("2026-11-20T19:01:00Z");
+  assert.equal(first.bus.asks.at(-1)!.after, 1);
+  assert.deepEqual(second.judge.calls.map((c) => c.ids), [["cls:260"]], "the skipped one is held; the queued one is judged");
+  assert.equal(second.out.texts.length, 1);
+  assert.deepEqual(JSON.parse(await readFile(cursorFile, "utf8")), { epoch: "e1", next: 3 });
+});
+
+test("a restart counts the day's updates as the run did, held ones among them", async () => {
+  const first = await makeRig();
+  await first.pollAt("2026-11-20T19:00:00Z");
+  first.bus.add(item({ id: "cls:290", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }));
+  first.judge.verdicts.set("cls:290", push("L"));
+  await first.pollAt("2026-11-20T19:00:30Z");
+  const update = (n: number): VerdictOf => (stories) => ({ ...push(`U${n}`), decision: "update", story: stories[0]!, fact: `F${n}` });
+  for (let n = 1; n <= 3; n++) {
+    first.set.flags = { off: n === 3, muted: false };
+    first.bus.add(item({ id: `futu:${290 + n}`, title: `英伟达第${n}次回应调查`, time: `2026-11-20T19:0${n}:00Z` }));
+    first.judge.verdicts.set(`futu:${290 + n}`, update(n));
+    await first.pollAt(`2026-11-20T19:0${n}:30Z`);
+  }
+  first.step.dispose();
+  await first.step.settled();
+
+  const second = await makeRig({ home: first.home, bus: first.bus, start: "2026-11-20T19:05:00Z", ledger: first.alerts });
+  first.bus.add(item({ id: "futu:294", title: "英伟达第4次回应调查", time: "2026-11-20T19:05:10Z" }));
+  second.judge.verdicts.set("futu:294", update(4));
+  await second.pollAt("2026-11-20T19:05:30Z");
+  assert.equal(second.judge.calls.length, 1);
+  assert.deepEqual(second.out.texts, []);
+  const fourth = (await second.items()).at(-1)!;
+  assert.deepEqual([fourth.id, fourth.decision, fourth.reason], ["futu:294", "held", "past 3 updates today"]);
+});
+
+test("dispose aborts the judge's call: no job runs after it, settled waits for all, and the candidate is read again", async () => {
+  let called!: () => void;
+  const asked = new Promise<void>((resolve) => { called = resolve; });
+  const signals: AbortSignal[] = [];
+  const r = await makeRig({
+    more: {
+      judge: ({ signal }) => {
+        signals.push(signal);
+        called();
+        return new Promise<JudgeCallResult>((resolve) => {
+          signal.addEventListener("abort", () => { resolve({ outcome: "failed", text: "", tokens: 7, model: "fake/judge", error: "aborted" }); }, { once: true });
+        });
+      },
+    },
+  });
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.bus.add(item({ id: "cls:280", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }));
+  r.clock.set("2026-11-20T19:00:30Z");
+  r.step.tick(r.clock.now());
+  await asked;
+  r.step.dispose();
+  await r.step.settled();
+  assert.equal(signals[0]!.aborted, true);
+  assert.deepEqual(r.out.texts, []);
+  assert.deepEqual(await r.items(), [], "nothing recorded of the candidate");
+  assert.deepEqual(JSON.parse(await readFile(join(deskDir(r.home), NEWS_CURSOR_FILE), "utf8")), { epoch: "e1", next: 0 });
+  const judged = (await readEvents(r.home)).events.filter((e) => e.kind === "news-judge");
+  assert.deepEqual(judged.map((e) => [e.tokens, e.outcome]), [[7, "failed"]], "the call's tokens still count");
+  const asks = r.bus.asks.length;
+  r.step.tick(Date.parse("2026-11-20T19:01:00Z"));
+  await r.step.settled();
+  assert.equal(r.bus.asks.length, asks, "a tick after dispose reads nothing");
+});
+
+test("the step reads no clock and sets no timer of its own; a tick that throws inside never rejects", async () => {
+  const src = await readFile(join(HERE, "..", "src", "news-step.ts"), "utf8");
+  assert.doesNotMatch(src, /Date\.now\(/);
+  assert.doesNotMatch(src, /new Date\(\)/);
+  assert.doesNotMatch(src, /(?<!clock\.)setTimeout\(/);
+  const r = await makeRig({ more: { rule: () => { throw new Error("the book is torn"); } } });
+  assert.doesNotThrow(() => r.step.tick(Date.parse("2026-11-20T19:00:00Z")));
+  assert.deepEqual(r.fails, ["news tick: the book is torn"]);
+});
+
+test("newsStatusOf: a name with no Chinese name says so; the US names past 30 are counted", () => {
+  const names = Array.from({ length: 32 }, (_, n) => nameOfSymbol(`S${n}`, "rules", { S0: { en: "Some Corp", zh: [] } }));
+  const status = newsStatusOf({ rule: RULE, names, last: new Map(), bus: "ok", sources: [] });
+  assert.equal(status.perSymbolLeftOut, 2);
+  assert.deepEqual(status.names[0], { key: "S0", label: "S0", from: "rules", matchedBy: ["S0", "Some"], noChineseName: true });
+  assert.deepEqual(newsStatusOf({ rule: null, names: [], last: new Map(), bus: "ok", sources: [] }), {
+    rule: false, marketWide: false, brief: false, names: [], bus: "ok", sources: [], perSymbolLeftOut: 0,
+  });
+});
