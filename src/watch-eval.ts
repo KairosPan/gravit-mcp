@@ -37,6 +37,7 @@ import { resolveSymbols, type Holding, type Level, type LevelKind, type Rule } f
 import { nyInstant, type MarketSession } from "./market-clock.ts";
 import type { MarketQuote } from "./market-quotes.ts";
 import { bjClock, bjDate, etDate } from "./et.ts";
+import type { NewsCategory, NewsCertainty } from "./news-ledger.ts";
 import { marketOf, type Market } from "./symbols.ts";
 
 /** The most alerts sent in a rolling hour; the rest wait for the batch. */
@@ -181,6 +182,16 @@ export type KeyTrigger =
 /** What a filing alert carries: the rule and the filing as SEC lists it. */
 export type FilingTrigger = {
   type: "filing"; rule: string; form: string; accession: string; accepted: string | null; filingDate: string; items: string | null; url: string;
+};
+
+/** What a news alert carries (spec §5.12): its story and the items that made it, the story's category and certainty,
+ * what it is about (a symbol, a follow's id, or the market), a push or an update, whether a judgment made it (`false`
+ * for a headline pushed without one), its first line's label, its line (the judge's, or the title verbatim) and the
+ * message as sent (src/news-text.ts), so a reply's context and a late replay need no builder. Its alert's key is
+ * `news:<story>`. */
+export type NewsTrigger = {
+  type: "news"; story: string; items: string[]; category: NewsCategory; certainty: NewsCertainty;
+  about: string; decision: "push" | "update"; judged: boolean; label: string; line: string; text: string;
 };
 
 /** One thing the watch judges: a level, or a rule on one symbol. */
@@ -457,7 +468,8 @@ export function snapOf(q: WatchQuote): QuoteSnap | null {
   return { market: q.market, price: q.price, asOf: q.asOf, feed: q.feed, status: q.status, prevClose: q.prevClose, chgPct: q.changePct, receivedAt: q.receivedAt };
 }
 
-/** One alert: what fired, what it read, and what the gate decided. A filing's `label` is its form. */
+/** One alert: what fired, what it read, and what the gate decided. A filing's `label` is its form; a news alert's, its
+ * message's label. `quiet` is a news alert's alone: held in quiet hours for the catch-up. */
 export type AlertHit = {
   t: string;
   kind: "alert";
@@ -468,14 +480,14 @@ export type AlertHit = {
   market: Market;
   symbol: string;
   label: string;
-  trigger: KeyTrigger | FilingTrigger;
+  trigger: KeyTrigger | FilingTrigger | NewsTrigger;
   gap: boolean;
   quote: QuoteSnap | null;
   holding: { qty: number; avgCost: number } | null;
   plan: string | null;
   source: { file: string; index: number };
   decision: "send" | "suppressed";
-  suppressed?: "cooldown" | "cap" | "muted" | "off" | "window";
+  suppressed?: "cooldown" | "cap" | "muted" | "off" | "window" | "quiet";
   annotate: boolean;
   /** Its rule said `urgent: true`: sent `urgent`, through quiet hours (src/phone.ts). Absent otherwise. */
   urgent?: true;

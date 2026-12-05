@@ -749,6 +749,27 @@ test("an orphan younger than ten minutes is delivered once at the first read, re
   await h.watch.dispose();
 });
 
+test("a news alert is not counted in a market's today", async () => {
+  const delivered = {
+    t: "2026-11-30T15:10:01.000Z", kind: "delivered", id: "a-sent", delivery: { sent: ["telegram:90"] }, latency: { tradeMs: 1000, receivedMs: 1000 },
+  };
+  /* a news alert held in quiet hours, as the news step records one: key news:<story>, suppressed quiet */
+  const news = {
+    t: "2026-11-30T15:15:00.000Z", kind: "alert", id: "a-news", pass: "p-000000000002", date: "2026-11-30", key: "news:s-000000000001", market: "us",
+    symbol: "NVDA", label: "NVDA", gap: false, quote: null, holding: null, plan: null, source: { file: "desk/rules.yml", index: 0 },
+    decision: "suppressed", suppressed: "quiet", annotate: false,
+    trigger: {
+      type: "news", story: "s-000000000001", items: ["benzinga:1"], category: "监管与诉讼", certainty: "媒体报道", about: "NVDA",
+      decision: "push", judged: true, label: "NVDA", line: "l", text: "NVDA · 监管与诉讼 · 媒体报道\nl",
+    },
+  };
+  const h = await overLedger([orphan("a-sent", "2026-11-30T15:10:00.000Z"), delivered, news]);
+  await h.wall.advance(0);
+  await until("the first poll", () => h.source.calls.length === 1);
+  assert.deepEqual(h.watch.status().markets.us.today, { sent: 1, suppressed: { cooldown: 0, cap: 0, muted: 0, off: 0, window: 0 }, repeats: 0 });
+  await h.watch.dispose();
+});
+
 test("noteAnnotated appends the lane's annotated record to alerts.jsonl, and a later read takes it back with the rest", async () => {
   const note = {
     t: "2026-11-30T15:20:50.000Z", kind: "annotated" as const, pass: "p-000000000001", sessionId: "session-annotation-1",

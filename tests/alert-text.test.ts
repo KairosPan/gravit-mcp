@@ -11,7 +11,7 @@ import {
 } from "../src/alert-text.ts";
 import type { Filing } from "../src/edgar.ts";
 import type { Headline, NewsAnswer } from "../src/market-news.ts";
-import type { AlertHit, FilingTrigger, KeyTrigger, QuoteSnap } from "../src/watch-eval.ts";
+import type { AlertHit, FilingTrigger, KeyTrigger, NewsTrigger, QuoteSnap } from "../src/watch-eval.ts";
 
 const NOW = Date.parse("2026-11-30T15:21:04Z");
 
@@ -21,7 +21,7 @@ function us(price: number, asOf: string, feed: string, prevClose: number | null,
 }
 
 /** An alert record, its defaults a sent, unheld US level. */
-function hit(over: Partial<AlertHit> & { symbol: string; label: string; trigger: KeyTrigger | FilingTrigger }): AlertHit {
+function hit(over: Partial<AlertHit> & { symbol: string; label: string; trigger: KeyTrigger | FilingTrigger | NewsTrigger }): AlertHit {
   return {
     t: "2026-11-30T15:21:04.100Z", kind: "alert", id: "a-000000000001", pass: "p-000000000001", date: "2026-11-30",
     key: `k:${over.symbol}:${over.label}`, market: "us", gap: false, quote: null, holding: null, plan: null,
@@ -250,6 +250,20 @@ test("lateAlertText opens with the late line and keeps the alert's text", () => 
   assert.ok(!text.includes("annotation follows"), "a replay is never annotated");
   assert.equal(lateAlertText({ ...NVDA_STOP, t: "2026-11-27T20:41:00.000Z" }, later).split("\n")[0],
     "late: the face restarted before this alert was sent (raised 2026-11-27 15:41 ET)");
+});
+
+test("a news alert's text is the message it sent, and a late replay keeps it under the late line", () => {
+  const text = ["NVDA · 监管与诉讼 · 媒体报道", "据路透报道，美国 SEC 对英伟达的调查聚焦其会计处理", "来源：Benzinga 10:02 (ET)", "NVDA 132.61 · NASDAQ 10:13 ET"].join("\n");
+  const news = hit({
+    symbol: "NVDA", label: "NVDA", key: "news:s-000000000001", source: { file: "desk/rules.yml", index: 3 },
+    trigger: {
+      type: "news", story: "s-000000000001", items: ["benzinga:1"], category: "监管与诉讼", certainty: "媒体报道", about: "NVDA",
+      decision: "push", judged: true, label: "NVDA", line: "据路透报道，美国 SEC 对英伟达的调查聚焦其会计处理", text,
+    },
+    quote: us(132.61, "2026-11-30T15:13:00Z", "nasdaq", 146), holding: { qty: 100, avgCost: 120.5 }, plan: "a plan the message does not quote",
+  });
+  for (const note of ["why", "follows", "budget", "none"] as const) assert.equal(alertText(news, NOW, note), text, `whatever the note: ${note}`);
+  assert.equal(lateAlertText(news, NOW + 4 * 60_000), `late: the face restarted before this alert was sent (raised 10:21 ET)\n${text}`);
 });
 
 test("lostAlertsLine names five and counts the rest", () => {

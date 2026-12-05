@@ -22,6 +22,8 @@
  *   `items <a>, <b>` when it lists any; its URL; `<rule id> · <file> · <holding>`; and its plan, when it has one.
  * - **The note,** last: `reason follows` before a why turn, `annotation follows` before a plan check, the budget's
  *   `no annotation: …`, or nothing.
+ * A news alert is none of these: its text is the message the news step sent (src/news-text.ts), carried in its
+ * trigger, whatever the note.
  *
  * THE WHY POST (spec §5.3, §5.4). {@link whyPost} posts the desk a US price move's alerts with what may explain them:
  * each symbol's headlines from the Market (src/market-news.ts) and its EDGAR filings, then {@link WHY_INSTRUCTIONS},
@@ -123,7 +125,8 @@ function closeOf(hit: AlertHit): string {
   return "the previous close";
 }
 
-/** What a level or a price rule fired on: line 2 of its alert. */
+/** What a level or a price rule fired on: line 2 of its alert. A news alert's is its label: {@link alertText} sends its
+ * message whole, so the case only keeps the switch total. */
 function firedLine(hit: AlertHit): string {
   const t = hit.trigger;
   const gap = hit.gap ? " · gap" : "";
@@ -139,18 +142,21 @@ function firedLine(hit: AlertHit): string {
       return `${t.rule}: the first print is ${t.pct}% or more from the previous close · gap · ${file}`;
     case "filing":
       return `${t.rule} · ${file} · ${holdingLine(hit)}`;
+    case "news":
+      return t.label;
   }
 }
 
 /**
- * An alert as the phone shows it, in spec §5.9's order (see the module header).
+ * An alert as the phone shows it, in spec §5.9's order (see the module header); a news alert's is the message it sent.
  * @param hit - the alert's record.
  * @param now - the time it is sent at, for the stamp's date.
  * @param note - `why` when a why turn will reply, `follows` when a plan check will, `budget` when the day's tokens are
- *   spent, `none` for neither.
+ *   spent, `none` for neither; a news alert's text takes none.
  */
 export function alertText(hit: AlertHit, now: number, note: "why" | "follows" | "budget" | "none"): string {
   const t = hit.trigger;
+  if (t.type === "news") return t.text;
   const lines: string[] = [];
   if (t.type === "filing") {
     const at = t.accepted === null ? Number.NaN : Date.parse(t.accepted);

@@ -1726,13 +1726,15 @@ export function installWatch(deps: WatchDeps): WatchHandle {
 
   /* ---------- the status ---------- */
 
+  /** A market's alerts today, its price and filing alerts alone: a news alert (key `news:<story>`) is the news step's,
+   * and `quiet`, which it alone is held for, is no market's count. */
   function todayOf(m: Market, at: number): MarketWatchStatus["today"] {
     const date = marketDate(m, at);
     const today = emptyToday();
     for (const r of records) {
-      if (r.kind !== "alert" || r.market !== m || r.date !== date) continue;
+      if (r.kind !== "alert" || r.market !== m || r.date !== date || r.key.startsWith("news:")) continue;
       if (r.decision === "send") today.sent += 1;
-      else if (r.suppressed !== undefined) today.suppressed[r.suppressed] += 1;
+      else if (r.suppressed !== undefined && r.suppressed !== "quiet") today.suppressed[r.suppressed] += 1;
     }
     if (repeats[m].date === date) today.repeats = repeats[m].n;
     return today;
