@@ -200,13 +200,14 @@ describe("the news bus in the core", () => {
 
   it("a host paused by a 429 is still not asked after the bus has gone idle, stopped and been started again by a read", async () => {
     vi.useFakeTimers({ now: NOW });
-    // the flash hosts: 财联社's first ask is a 429, every other ask a 404
+    // the flash hosts: 财联社's first ask is a 429; 富途 answers its feed with no items; every other ask is a 404 (which holds its reader)
     const asks: Array<[string, number]> = [];
     const at = (host: string) => asks.filter(([h]) => h === host).map(([, ms]) => ms);
     const flashHttp: CnHttp = async (url) => {
       const host = new URL(url).hostname;
       const first = at(host).length === 0;
       asks.push([host, Date.now() - NOW]);
+      if (host === "news.futunn.com") return { status: 200, bytes: new TextEncoder().encode('{"data":{"data":{"news":[]}}}') };
       return { status: host === "www.cls.cn" && first ? 429 : 404, bytes: new Uint8Array() };
     };
     // Nasdaq's headlines: the first ask a 429, every other none

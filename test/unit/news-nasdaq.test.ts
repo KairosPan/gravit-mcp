@@ -290,6 +290,120 @@ describe("Nasdaq's feed as a bus reader", () => {
     for (const { feed } of runs) expect(feed.asks.at(-1)).toEqual(["INTC", 906 * SEC]);
   });
 
+  it("any other 4xx pauses every read a quarter of an hour", async () => {
+    const statuses = [401, 404, 456];
+    const runs = statuses.map((status) => {
+      const feed = fakeFeed({ NVDA: (n) => (n === 0 ? said(status) : []) });
+      return { feed, r: run(feed, ["NVDA", "INTC"]), status };
+    });
+    await vi.advanceTimersByTimeAsync(15 * MIN + 6 * SEC - 1);
+    for (const { feed, r, status } of runs) {
+      expect(r.reader.state(), String(status)).toEqual({ id: "nasdaq", state: "unavailable", reason: `paused for 15 minutes after HTTP ${status}` });
+      expect(feed.asks, String(status)).toEqual([["NVDA", 6 * SEC]]);
+    }
+    await vi.advanceTimersByTimeAsync(1);
+    for (const { feed } of runs) expect(feed.asks.at(-1)).toEqual(["INTC", 906 * SEC]);
+  });
+
+  it("a time the host gives on a refusal that does not pause is kept: a 503 with five minutes asks no symbol for five minutes", async () => {
+    const busy = () => publicNo("nasdaq-news", "Nasdaq's news feed", { status: 503, body: undefined, text: "", retryAfterMs: 5 * MIN });
+    const feed = fakeFeed({ NVDA: (n) => (n === 0 ? busy() : []) });
+    const r = run(feed, ["NVDA", "INTC"]);
+    await vi.advanceTimersByTimeAsync(6 * SEC);
+    const down = { id: "nasdaq", state: "unavailable", reason: "Nasdaq's news feed did not answer" };
+    expect(r.reader.state()).toEqual(down);
+    await vi.advanceTimersByTimeAsync(5 * MIN - 1);
+    expect(feed.asks).toEqual([["NVDA", 6 * SEC]]);
+    expect(r.reader.state()).toEqual(down);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(feed.asks).toEqual([
+      ["NVDA", 6 * SEC],
+      ["INTC", 306 * SEC],
+    ]);
+  });
+
+  it("five reads in a row that do not end ok slow it to one read a quarter of an hour, until one ends ok", async () => {
+    const symbols = ["NVDA", "INTC", "AMD", "TSLA", "AAPL"];
+    // each symbol's first read is a 500; NVDA's second too
+    const feed = fakeFeed(Object.fromEntries(symbols.map((s) => [s, (n: number) => (n === 0 || (s === "NVDA" && n === 1) ? said(500) : [headline(s, n, NOW)])])));
+    const r = run(feed, symbols);
+    const down = "Nasdaq's news feed did not answer";
+    await vi.advanceTimersByTimeAsync(24 * SEC);
+    expect(feed.asks).toHaveLength(4);
+    expect(r.reader.state()).toEqual({ id: "nasdaq", state: "unavailable", reason: down });
+    // the fifth slows it, and it says so
+    await vi.advanceTimersByTimeAsync(6 * SEC);
+    expect(feed.asks).toHaveLength(5);
+    const slowed = { id: "nasdaq", state: "unavailable", reason: `${down}; asking once every 15 minutes` };
+    expect(r.reader.state()).toEqual(slowed);
+    // a quarter of an hour after the fifth, one read: not ok again, another quarter of an hour
+    await vi.advanceTimersByTimeAsync(15 * MIN - 1);
+    expect(feed.asks).toHaveLength(5);
+    expect(r.reader.state()).toEqual(slowed);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(feed.asks.slice(5)).toEqual([["NVDA", 930 * SEC]]);
+    expect(r.reader.state()).toEqual(slowed);
+    await vi.advanceTimersByTimeAsync(15 * MIN);
+    expect(feed.asks.slice(5)).toEqual([
+      ["NVDA", 930 * SEC],
+      ["INTC", 1830 * SEC],
+    ]);
+    // that one ended ok: the pace is back, one symbol every six seconds
+    await vi.advanceTimersByTimeAsync(4 * NASDAQ_TICK_MS);
+    expect(feed.asks.slice(6)).toEqual([
+      ["INTC", 1830 * SEC],
+      ["AMD", 1836 * SEC],
+      ["TSLA", 1842 * SEC],
+      ["AAPL", 1848 * SEC],
+      ["NVDA", 1854 * SEC],
+    ]);
+    expect(r.reader.state()).toEqual({ id: "nasdaq", state: "ok", lastOkAt: iso(NOW + 1854 * SEC) });
+  });
+
+  it("the slow-down outlives a stop and a start, as a pause does", async () => {
+    const symbols = ["NVDA", "INTC", "AMD", "TSLA", "AAPL"];
+    const feed = fakeFeed(Object.fromEntries(symbols.map((s) => [s, (n: number) => (n === 0 ? said(500) : [])])));
+    const r = run(feed, symbols);
+    await vi.advanceTimersByTimeAsync(30 * SEC);
+    expect(feed.asks).toHaveLength(5);
+    r.reader.stop();
+    await vi.advanceTimersByTimeAsync(30 * SEC);
+    r.reader.start((items) => void r.sunk.push(items), () => r.follow.now);
+    expect(r.reader.state()).toEqual(notReadYet);
+    // the first turn after the start finds every read slowed, and says so
+    await vi.advanceTimersByTimeAsync(NASDAQ_TICK_MS);
+    expect(r.reader.state()).toEqual({ id: "nasdaq", state: "unavailable", reason: "Nasdaq's news feed did not answer; asking once every 15 minutes" });
+    await vi.advanceTimersByTimeAsync(930 * SEC - 66 * SEC - 1);
+    expect(feed.asks).toHaveLength(5);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(feed.asks.at(-1)).toEqual(["NVDA", 930 * SEC]);
+  });
+
+  it("no pause reaches further than a day: a ban for thirty hours holds a day, and its words name the day it ends", async () => {
+    const feed = fakeFeed({ NVDA: (n) => (n === 0 ? bannedNo("nasdaq-news", "Nasdaq's news feed", Date.now() + 30 * HOUR, { status: 418 }) : []) });
+    const r = run(feed, ["NVDA", "INTC"]);
+    await vi.advanceTimersByTimeAsync(6 * SEC);
+    // banned at 2026-11-22 01:05:06, held until 2026-11-23 01:05:06, a day on: another UTC day, so its date is named
+    const banned = { id: "nasdaq", state: "unavailable", reason: "paused until 2026-11-23 01:06 UTC: the host banned this address" };
+    expect(r.reader.state()).toEqual(banned);
+    await vi.advanceTimersByTimeAsync(24 * HOUR - 1);
+    expect(feed.asks).toEqual([["NVDA", 6 * SEC]]);
+    expect(r.reader.state()).toEqual(banned);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(feed.asks.at(-1)).toEqual(["INTC", 24 * HOUR + 6 * SEC]);
+    r.reader.stop();
+
+    // a 429 whose own wait is thirty hours: held a day too
+    const limited = fakeFeed({ NVDA: (n) => (n === 0 ? publicNo("nasdaq-news", "Nasdaq's news feed", { status: 429, body: undefined, text: "", retryAfterMs: 30 * HOUR }) : []) });
+    const l = run(limited, ["NVDA", "INTC"]);
+    await vi.advanceTimersByTimeAsync(NASDAQ_TICK_MS);
+    expect(l.reader.state()).toEqual({ id: "nasdaq", state: "unavailable", reason: "paused for 1440 minutes after HTTP 429" });
+    await vi.advanceTimersByTimeAsync(24 * HOUR - 1);
+    expect(limited.asks).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(limited.asks).toHaveLength(2);
+  });
+
   it("a ban the Market read pauses every read until the host's own time", async () => {
     // the Market's own ban refusal (publicNo's, on a 418 or a body's ban words): its native says ban and until
     const feed = fakeFeed({ NVDA: (n) => (n === 0 ? bannedNo("nasdaq-news", "Nasdaq's news feed", Date.now() + 40 * MIN, { status: 418 }) : []) });

@@ -6,13 +6,15 @@
  *
  * THE FIVE READERS that poll them for the bus (flashReaders): each feed once a minute, the five twelve seconds apart, each in a rate line
  * of its own (history.ts HOST_LIMITS), all five behind one guard of their own (flashHosts: FLASH_HOSTS only, a GET only, a host that
- * answers 403, 429 or a redirect left alone for a quarter of an hour). A poll is asked once more after a timeout or a network error, and
- * never after anything else; how it ended is its reader's state. A reader never logs: the bus logs a change of its word. */
+ * answers 403, 429 or a redirect left alone for a quarter of an hour). A reader holds itself a quarter of an hour after a redirect or any
+ * 4xx, and after five polls in a row that did not end ok asks once a quarter of an hour until one does. A poll is asked once more after a
+ * timeout or a network error, and never after anything else; how it ended is its reader's state. A reader never logs: the bus logs a
+ * change of its word. */
 import { createHash } from "node:crypto";
 import { realCnHttp, type CnHttp } from "./cn-http.ts";
 import { hostLane, type HistoryHost, type Pace } from "./history.ts";
 import { PAUSE_MS, politeHosts, retryOnce } from "./local-http.ts";
-import { NOT_READ_YET, type BusItemIn, type NewsReader, type SourceState } from "./news-bus.ts";
+import { NOT_READ_YET, SLOW_AFTER, slowedWords, type BusItemIn, type NewsReader, type SourceState } from "./news-bus.ts";
 import { beijingIso, epochIso, hashId, httpsUrl, linkId, plainText, standInTitle, SUMMARY_MAX, tickerTags, TITLE_MAX } from "./news-text.ts";
 
 export type FlashId = "cls" | "futu" | "em" | "sina" | "ths";
@@ -242,17 +244,31 @@ type Polled = { items: BusItemIn[] } | { reason: string };
 
 /** ONE FEED'S READER over `http` (the guard, flashHosts). Its start says NOT_READ_YET and polls `offsetMs` later, then every `everyMs`
  * from that first poll; its stop clears both timers. A poll waits its turn in the feed's line, asks (once more after a timeout or a
- * network error), parses a 200 as UTF-8 JSON in the feed's shape and hands the items on: then the state is ok, `lastOkAt` the poll's end.
- * Anything else leaves the state unavailable, with FLASH_WORDS' reason and the last `lastOkAt`. One poll at a time: a tick that finds the
- * last poll still out does nothing, and a poll of an earlier start (one that ends after a stop) changes nothing. Never throws, never
- * logs. */
+ * network error), parses a 200 as UTF-8 JSON in the feed's shape and hands the items on: once the sink has taken them the state is ok,
+ * `lastOkAt` the poll's end. Anything else leaves the state unavailable, with FLASH_WORDS' reason and the last `lastOkAt`. A redirect or
+ * any 4xx holds the reader PAUSE_MS, whichever start the poll was of; after SLOW_AFTER polls in a row that did not end ok it asks once
+ * every PAUSE_MS until one does. A tick held by either asks nothing and says the words of the poll that held it; the hold and the count
+ * outlive a stop and a start. One poll at a time: a tick that finds the last poll still out does nothing, and a poll of an earlier start
+ * (one that ends after a stop) changes nothing but a hold. Never throws, never logs. */
 export function flashReader(feed: FlashFeed, http: CnHttp, o: { pace: Pace; clock: () => number; everyMs: number; offsetMs: number }): NewsReader {
   const id = feed.id;
   /** the last poll that ended ok, kept for the reader's life: a later failure or start still says it */
   let lastOkAt: string | undefined;
   const unavailable = (reason: string): SourceState => ({ id, state: "unavailable", reason, ...(lastOkAt !== undefined ? { lastOkAt } : {}) });
   let state = unavailable(NOT_READ_YET);
-  /** the reason the feed's last 403, 429 or redirect gave: what a poll says while the guard holds the host */
+  /** how many polls in a row did not end ok */
+  let failures = 0;
+  /** a failure's words as the state says them: slowed, they say so */
+  const said = (words: string): string => (failures >= SLOW_AFTER ? slowedWords(words, PAUSE_MS) : words);
+  /** nothing is asked before `quietUntil`, held by a redirect's or a 4xx's pause or by the slow-down, with the words of the poll that held
+   * it */
+  let quietUntil = 0;
+  let quietFor = "";
+  const hold = (words: string): void => {
+    quietUntil = Math.max(quietUntil, o.clock() + PAUSE_MS);
+    quietFor = words;
+  };
+  /** the reason the feed's last redirect or 4xx gave: what a poll says should the guard still hold the host */
   let pausedFor: string | undefined;
   /** which start the timers and the poll out belong to: a stop or a start moves it on */
   let run = 0;
@@ -264,7 +280,12 @@ export function flashReader(feed: FlashFeed, http: CnHttp, o: { pace: Pace; cloc
     try {
       await o.pace(feed.lane);
       const reply = await retryOnce(() => http(feed.url(o.clock()), { timeoutMs: FLASH_TIMEOUT_MS, maxBytes: FLASH_MAX_BYTES, headers: feed.headers }));
-      if (reply.status === 403 || reply.status === 429 || (reply.status >= 300 && reply.status < 400)) return { reason: (pausedFor = FLASH_WORDS.paused(reply.status)) };
+      // a redirect or any 4xx holds the reader (the guard pauses the host too after a 403, a 429 or a redirect), whichever start asked
+      if (reply.status >= 300 && reply.status < 500) {
+        pausedFor = FLASH_WORDS.paused(reply.status);
+        hold(pausedFor);
+        return { reason: pausedFor };
+      }
       if (reply.status !== 200) return { reason: FLASH_WORDS.status(reply.status) };
       let items: BusItemIn[] | null;
       try {
@@ -284,19 +305,28 @@ export function flashReader(feed: FlashFeed, http: CnHttp, o: { pace: Pace; cloc
 
   const poll = async (mine: number, sink: (items: BusItemIn[]) => void): Promise<void> => {
     if (out) return;
+    // held: nothing is asked, and the state says what holds it (a start's first tick included)
+    if (o.clock() < quietUntil) {
+      state = unavailable(said(quietFor));
+      return;
+    }
     out = true;
     try {
       const polled = await ask();
       if (mine !== run) return;
       if ("reason" in polled) {
-        state = unavailable(polled.reason);
+        failures++;
+        if (failures >= SLOW_AFTER) hold(polled.reason);
+        state = unavailable(said(polled.reason));
         return;
       }
+      sink(polled.items);
+      failures = 0;
       lastOkAt = new Date(o.clock()).toISOString();
       state = { id, state: "ok", lastOkAt };
-      sink(polled.items);
     } catch {
-      // only the bus's sink can throw here, and the bus contains its own failures: a rejection left to a timer would end the Market
+      // only the bus's sink can throw here: the bus contains a reader's start, stop and state, not its sink, so the throw stops here (a
+      // rejection left to a timer would end the Market), and the state does not say the items were taken
     } finally {
       out = false;
     }

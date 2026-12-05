@@ -227,6 +227,111 @@ describe("the flash readers", () => {
     expect(r.state("cls")).toEqual({ id: "cls", state: "unavailable", reason: "HTTP 503", lastOkAt: iso(NOW) });
   });
 
+  it("any other 4xx holds its reader a quarter of an hour too: one ask, then none for fifteen minutes", async () => {
+    // none of these pauses the host in the guard (a 403, a 429 or a 3xx does): the reader holds itself
+    const statuses = [401, 418, 451, 456];
+    const nets = statuses.map((status) => {
+      const net = fakeNet();
+      net.answer.cls = (n) => (n === 0 ? reply(status, '{"errno":1}') : ok("cls"));
+      return { net, r: run(net), status };
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    for (const { net, r, status } of nets) {
+      expect(net.of("cls"), String(status)).toHaveLength(1);
+      expect(r.state("cls"), String(status)).toEqual({ id: "cls", state: "unavailable", reason: `paused for 15 minutes after HTTP ${status}` });
+    }
+    await vi.advanceTimersByTimeAsync(15 * MIN - 1);
+    for (const { net, r, status } of nets) {
+      expect(net.of("cls"), String(status)).toHaveLength(1);
+      expect(r.state("cls").reason, String(status)).toBe(`paused for 15 minutes after HTTP ${status}`);
+      // the other feeds go on at their pace
+      expect(net.of("futu"), String(status)).toHaveLength(15);
+    }
+    await vi.advanceTimersByTimeAsync(1);
+    for (const { net, r, status } of nets) {
+      expect(net.of("cls").map((a) => a.at - NOW), String(status)).toEqual([0, 15 * MIN]);
+      expect(r.state("cls"), String(status)).toEqual({ id: "cls", state: "ok", lastOkAt: iso(NOW + 15 * MIN) });
+    }
+  });
+
+  it("five polls in a row that do not end ok slow a reader to one ask a quarter of an hour, until one ends ok", async () => {
+    const net = fakeNet();
+    // 新浪 answers a page that is not its JSON six times, then its feed
+    net.answer.sina = (n) => (n < 6 ? reply(200, "<html>请验证</html>") : ok("sina"));
+    const r = run(net);
+    const unreadable = "answered in a way this could not read";
+    const slowed = `${unreadable}; asking once every 15 minutes`;
+    // its polls at 36 s, then every minute: the fourth not ok still keeps the pace
+    await vi.advanceTimersByTimeAsync(36 * SEC + 3 * MIN);
+    expect(net.of("sina").map((a) => a.at - NOW)).toEqual([36 * SEC, 96 * SEC, 156 * SEC, 216 * SEC]);
+    expect(r.state("sina")).toEqual({ id: "sina", state: "unavailable", reason: unreadable });
+    // the fifth slows it, and it says so
+    await vi.advanceTimersByTimeAsync(MIN);
+    expect(net.of("sina")).toHaveLength(5);
+    expect(r.state("sina")).toEqual({ id: "sina", state: "unavailable", reason: slowed });
+    // then it is asked once in the next fifteen minutes, at their end
+    await vi.advanceTimersByTimeAsync(15 * MIN - 1);
+    expect(net.of("sina")).toHaveLength(5);
+    expect(r.state("sina")).toEqual({ id: "sina", state: "unavailable", reason: slowed });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(net.of("sina").map((a) => a.at - NOW).slice(4)).toEqual([276 * SEC, 1176 * SEC]);
+    expect(r.state("sina")).toEqual({ id: "sina", state: "unavailable", reason: slowed });
+    // not ok again: another quarter of an hour; then ok, and the pace is back
+    await vi.advanceTimersByTimeAsync(15 * MIN);
+    expect(net.of("sina").map((a) => a.at - NOW).slice(5)).toEqual([1176 * SEC, 2076 * SEC]);
+    expect(r.state("sina")).toEqual({ id: "sina", state: "ok", lastOkAt: iso(NOW + 2076 * SEC) });
+    await vi.advanceTimersByTimeAsync(2 * MIN);
+    expect(net.of("sina").map((a) => a.at - NOW).slice(6)).toEqual([2076 * SEC, 2136 * SEC, 2196 * SEC]);
+    expect(r.sunk.sina).toHaveLength(3);
+    // the others kept their pace throughout
+    expect(r.state("futu").state).toBe("ok");
+  });
+
+  it("the slow-down outlives a stop and a start, as a pause does", async () => {
+    const net = fakeNet();
+    net.answer.sina = (n) => (n < 5 ? reply(503) : ok("sina"));
+    const r = run(net);
+    await vi.advanceTimersByTimeAsync(36 * SEC + 4 * MIN);
+    expect(net.of("sina")).toHaveLength(5);
+    const slowed = { id: "sina", state: "unavailable", reason: "HTTP 503; asking once every 15 minutes" };
+    expect(r.state("sina")).toEqual(slowed);
+    // stopped at 300 s and started again: its first poll, 36 s on, finds it still slowed and asks nothing
+    await vi.advanceTimersByTimeAsync(24 * SEC);
+    r.readers.find((x) => x.id === "sina")!.stop();
+    r.start("sina");
+    expect(r.state("sina")).toEqual({ id: "sina", state: "unavailable", reason: "not read yet" });
+    await vi.advanceTimersByTimeAsync(36 * SEC);
+    expect(net.of("sina")).toHaveLength(5);
+    expect(r.state("sina")).toEqual(slowed);
+    // a quarter of an hour after the fifth (276 s), it is asked
+    await vi.advanceTimersByTimeAsync(1176 * SEC - 336 * SEC - 1);
+    expect(net.of("sina")).toHaveLength(5);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(net.of("sina").map((a) => a.at - NOW).at(-1)).toBe(1176 * SEC);
+    expect(r.state("sina")).toEqual({ id: "sina", state: "ok", lastOkAt: iso(NOW + 1176 * SEC) });
+  });
+
+  it("the state is ok only once the sink has taken the items", async () => {
+    const net = fakeNet();
+    const readers = flashReaders({ http: net.http, pace: async () => undefined, clock: () => Date.now() });
+    started.push(...readers);
+    const cls = readers.find((x) => x.id === "cls")!;
+    const during: string[] = [];
+    let full = true;
+    cls.start(() => {
+      during.push(cls.state().state);
+      if (full) throw new Error("full");
+    }, () => []);
+    await vi.advanceTimersByTimeAsync(0);
+    // the sink threw: the items were not taken, and the state does not say they were
+    expect(during).toEqual(["unavailable"]);
+    expect(cls.state()).toEqual({ id: "cls", state: "unavailable", reason: "not read yet" });
+    full = false;
+    await vi.advanceTimersByTimeAsync(MIN);
+    expect(during).toEqual(["unavailable", "unavailable"]);
+    expect(cls.state()).toEqual({ id: "cls", state: "ok", lastOkAt: iso(NOW + MIN) });
+  });
+
   it("one flight: a poll still out is not doubled", async () => {
     const net = fakeNet();
     net.answer.ths = () => new Promise<CnReply>(() => {});

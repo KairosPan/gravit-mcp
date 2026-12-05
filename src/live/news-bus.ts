@@ -67,6 +67,10 @@ export const KEY_REASONS: Readonly<Record<"benzinga" | "finnhub", string>> = {
 export const NOT_READ = "not read by this market";
 /** a reader started whose first read has not ended */
 export const NOT_READ_YET = "not read yet";
+/** a reader whose last SLOW_AFTER polls or reads in a row did not end ok asks once every `everyMs` (local-http.ts PAUSE_MS) until one does
+ * (the count, as a pause, outlives a stop and a start), and its reason says so: the last failure's words, slowed */
+export const SLOW_AFTER = 5;
+export const slowedWords = (words: string, everyMs: number): string => `${words}; asking once every ${everyMs / 60_000} minutes`;
 
 /** an id longer than this is not a source's */
 const ID_MAX = 600;
