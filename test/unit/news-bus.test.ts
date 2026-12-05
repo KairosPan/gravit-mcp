@@ -15,7 +15,7 @@ import {
   type NewsSourceId,
   type SourceState,
 } from "../../src/live/news-bus.ts";
-import { hashId, httpsUrl, linkId, plainText, standInTitle, TITLE_MAX } from "../../src/live/news-text.ts";
+import { hashId, httpsUrl, linkId, plainText, standInTitle, SUMMARY_MAX, TITLE_MAX } from "../../src/live/news-text.ts";
 
 const NOW = Date.parse("2026-11-22T01:05:00Z");
 const MIN = 60_000;
@@ -459,5 +459,47 @@ describe("the bus's text (news-text.ts)", () => {
     expect(plainText("<p>Nvidia</p><p>Shares rose</p>", TITLE_MAX)).toBe("Nvidia Shares rose");
     expect(plainText("英伟达<br>遭调查", TITLE_MAX)).toBe("英伟达 遭调查");
     expect(plainText("a" + String.fromCodePoint(0xfeff) + "b", TITLE_MAX)).toBe("ab");
+  });
+
+  it("a comment is nothing, a tag a space; an unclosed comment runs to the end", () => {
+    expect(plainText("Nvi<!-- -->dia", TITLE_MAX)).toBe("Nvidia");
+    expect(plainText("<p>Nvi</p>dia", TITLE_MAX)).toBe("Nvi dia");
+    expect(plainText("Nvidia<!-- the rest is never closed", TITLE_MAX)).toBe("Nvidia");
+  });
+
+  it("the named entities a feed writes: &nbsp; a space, the dashes, the ellipsis, the quotes and the middle dot their characters", () => {
+    expect(plainText("Nvidia&nbsp;Corp", TITLE_MAX)).toBe("Nvidia Corp");
+    const named: Array<[string, number]> = [
+      ["mdash", 0x2014],
+      ["ndash", 0x2013],
+      ["hellip", 0x2026],
+      ["ldquo", 0x201c],
+      ["rdquo", 0x201d],
+      ["lsquo", 0x2018],
+      ["rsquo", 0x2019],
+      ["middot", 0xb7],
+    ];
+    for (const [name, point] of named) expect(plainText(`a&${name};b`, TITLE_MAX), name).toBe(`a${String.fromCodePoint(point)}b`);
+  });
+
+  it("nothing past the first 20,000 UTF-16 units of a raw text is read, and a pair cut there is dropped whole", () => {
+    // the tag's close lies past the cut: what is read holds no tag
+    expect(plainText("<b" + " ".repeat(30_000) + ">Nvidia", TITLE_MAX)).toBe("<b");
+    const smile = String.fromCodePoint(0x1f600);
+    expect(plainText("a".repeat(19_999) + smile + "b", 20_000)).toBe("a".repeat(19_999));
+  });
+
+  it("a text built to stall the patterns returns at once", () => {
+    // the real clock: the time it takes is what is measured
+    vi.useRealTimers();
+    const size = 2 * 1_048_576;
+    for (const unit of ["<!--", "<", "&"]) {
+      const raw = unit.repeat(size / unit.length);
+      const began = performance.now();
+      const text = plainText(raw, SUMMARY_MAX);
+      const took = performance.now() - began;
+      expect(took, `${unit} took ${took.toFixed(0)} ms`).toBeLessThan(200);
+      expect(text, unit).toBe(unit === "<!--" ? "" : unit.repeat(SUMMARY_MAX));
+    }
   });
 });

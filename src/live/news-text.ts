@@ -1,6 +1,6 @@
 /** THE NEWS BUS'S TEXT: what every news reader (news-bus.ts) makes of a source's raw words before the bus takes them — a title, a summary
- * and an outlet as plain text of a bounded length (markup out, the five XML entities and numeric references decoded, control and format
- * characters out, whitespace folded); a stand-in title where a source writes none (新浪's flash items); a link kept only when it is https
+ * and an outlet as plain text of a bounded length (a bounded head of the raw text read, markup out, the five XML entities, the named ones
+ * the feeds write and numeric references decoded, control and format characters out, whitespace folded); a stand-in title where a source writes none (新浪's flash items); a link kept only when it is https
  * on the default port with no user; the two ways a reader names an item when its source gives no id field: the id in its link, or a
  * short hash of its words; the two clocks the flash feeds write (epoch seconds, and Beijing's wall clock), read as instants and never in
  * the process's zone; and 富途's ticker tags (spec 2026-12-04-followed-company-news-design.md §5.2). Node built-ins only. */
@@ -11,21 +11,51 @@ export const TITLE_MAX = 200,
   URL_MAX = 500,
   STAND_IN_MAX = 60;
 
-const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+/** the most of a raw text plainText reads, in UTF-16 units: no kept text is longer than SUMMARY_MAX code points, and the longest raw
+ * text recorded is under 400 */
+export const RAW_MAX = 20_000;
+
+/** the five XML entities, and the named ones the feeds write: &nbsp; a plain space, the dashes, the ellipsis, the curly quotes and the
+ * middle dot as their characters */
+const ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  mdash: "—",
+  ndash: "–",
+  hellip: "…",
+  ldquo: "“",
+  rdquo: "”",
+  lsquo: "‘",
+  rsquo: "’",
+  middot: "·",
+};
 /** a character reference's character; a number that names no character leaves the reference as written */
 const refChar = (n: number, m: string): string => (Number.isInteger(n) && n > 0 && n <= 0x10ffff && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : m);
 /** the first `max` code points of `s` (a surrogate pair is one) */
 const cut = (s: string, max: number): string => Array.from(s).slice(0, max).join("");
 
-/** markup out (each tag a space); &amp; &lt; &gt; &quot; &apos; and numeric references decoded; \p{Cc} and \p{Cf} out; whitespace
- * folded to one space and trimmed; cut at `max` code points (never inside a surrogate pair). A non-string is "" */
+/** the first RAW_MAX UTF-16 units of `s`, a surrogate pair cut there dropped whole */
+const head = (s: string): string => {
+  if (s.length <= RAW_MAX) return s;
+  const last = s.charCodeAt(RAW_MAX - 1);
+  return s.slice(0, last >= 0xd800 && last <= 0xdbff ? RAW_MAX - 1 : RAW_MAX);
+};
+
+/** the first RAW_MAX units of a raw text only; markup out (a comment nothing, a tag a space); the five XML entities, the named ones of
+ * ENTITIES and numeric references decoded; \p{Cc} and \p{Cf} out; whitespace folded to one space and trimmed; cut at `max` code points
+ * (never inside a surrogate pair). A non-string is "". Every pattern is linear: none scans on from where an earlier try of it began */
 export function plainText(raw: unknown, max: number): string {
   if (typeof raw !== "string") return "";
-  const text = raw
-    // a tag or a comment parts the words on either side of it (</p><p>, <br>): one space, which the fold below cleans up
-    .replace(/<!--[\s\S]*?-->/g, " ")
+  const text = head(raw)
+    // a comment ends at its --> or, unclosed, at the end of the text (one match, never a rescan from each opener); it parts nothing
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
+    // a tag parts the words on either side of it (</p><p>, <br>): one space, which the fold below cleans up
     .replace(/<\/?[A-Za-z][^<>]*>/g, " ")
-    .replace(/&(amp|lt|gt|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi, (m, e: string) => {
+    .replace(/&(amp|lt|gt|quot|apos|nbsp|mdash|ndash|hellip|ldquo|rdquo|lsquo|rsquo|middot|#\d{1,7}|#x[0-9a-f]{1,6});/gi, (m, e: string) => {
       const k = e.toLowerCase();
       if (k.startsWith("#x")) return refChar(parseInt(k.slice(2), 16), m);
       if (k.startsWith("#")) return refChar(parseInt(k.slice(1), 10), m);
