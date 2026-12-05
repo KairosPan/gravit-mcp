@@ -38,10 +38,11 @@ export function tencentUsUrl(symbols: readonly string[]): string {
 }
 
 /** each `v_us<KEY>="…";` line's `~` fields, by ticker: KEY read back to a ticker, a class share's under either key (`BRK_B` or `BRK.B`,
- * an underscore as the class dot), a line whose KEY is no US ticker left out */
+ * an underscore as the class dot), a line whose KEY is no US ticker left out. KEY is at most 10 characters (a ticker with its class fits),
+ * so the pattern never rescans the text from each `v_us` */
 function tencentUsLines(text: string): Map<string, string[]> {
   const lines = new Map<string, string[]>();
-  for (const [, key, value] of text.matchAll(/v_us([\w.]+)="([^"]*)";/g)) {
+  for (const [, key, value] of text.matchAll(/v_us([\w.]{1,10})="([^"]*)";/g)) {
     const ticker = key!.replace(/_/g, ".");
     if (NEWS_US_TICKER.test(ticker)) lines.set(ticker, value!.split("~"));
   }

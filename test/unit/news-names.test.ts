@@ -141,6 +141,16 @@ describe("Tencent's US quote", () => {
     // a key that reads back to no US ticker is left out
     expect(parseTencentUsNames('v_usBRK.B.C="200~伯克希尔~x~1";').size).toBe(0);
   });
+
+  it("a text of repeated line keys reads at once", () => {
+    const text = "v_us".repeat(16_384);
+    expect(text).toHaveLength(65_536);
+    const began = performance.now();
+    expect(parseTencentUsNames(text).size).toBe(0);
+    expect(parseTencentUsEnglish(text).size).toBe(0);
+    const took = performance.now() - began;
+    expect(took, `took ${took.toFixed(0)} ms`).toBeLessThan(50);
+  });
 });
 
 describe("newsNames", () => {

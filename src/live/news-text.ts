@@ -70,13 +70,13 @@ export function plainText(raw: unknown, max: number): string {
   return cut(text, max).trimEnd();
 }
 
-/** a plain text's stand-in title: a leading 【…】's inside, else the text before the first 。 ！ ？ ! ? or line break; at most
- * STAND_IN_MAX code points */
+/** a plain text's stand-in title, read from its first RAW_MAX UTF-16 units only: a leading 【…】's inside, else the text before the first
+ * 。 ！ ？ ! ? or line break; at most STAND_IN_MAX code points */
 export function standInTitle(text: string): string {
-  const t = text.trim();
+  const t = head(text).trim();
   const inside = /^【([^】]*)】/.exec(t)?.[1]?.trim();
-  const head = inside ? inside : (t.split(/[。！？!?\r\n]/, 1)[0] ?? "").trim();
-  return cut(head, STAND_IN_MAX).trimEnd();
+  const lead = inside ? inside : (t.split(/[。！？!?\r\n]/, 1)[0] ?? "").trim();
+  return cut(lead, STAND_IN_MAX).trimEnd();
 }
 
 /** https, no user, no port, at most URL_MAX characters, as `new URL(…).toString()`; anything else null */

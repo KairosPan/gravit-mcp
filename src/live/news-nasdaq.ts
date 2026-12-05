@@ -5,10 +5,11 @@
  * the bus marks lateness per set of symbols, so a newly followed symbol's backlog is not counted as lateness.
  *
  * A request that threw (E_VENUE_UNREACHABLE with no HTTP status, no ban) is asked once more at once, never again that tick. A redirect,
- * any 4xx, a place rule or a ban the Market read (publicNo's bannedNo) pauses every read for PAUSE_MS, as politeHosts pauses a host, or
- * until the time the host gave when that is later: its own word is never cut short. Any other refusal is the source's `unavailable` in
- * its own words, and a time it gives (a 5xx's Retry-After) is kept: nothing is read before it. No hold reaches further than a day. After
- * SLOW_AFTER reads in a row that did not end ok, it reads once every PAUSE_MS until one does. Its `headlines` is to be nasdaqNews()'s own,
+ * any 4xx but a 404 or a 410 (those speak of one symbol: its read failed, nothing more), a place rule or a ban the Market read (publicNo's
+ * bannedNo) pauses every read for PAUSE_MS, as politeHosts pauses a host, or until the time the host gave when that is later: its own
+ * word is never cut short. Any other refusal is that symbol's failed read, in its own words, and a time it gives (a 5xx's Retry-After) is
+ * kept: nothing is read before it. No hold reaches further than a day. After SLOW_AFTER reads in a row that did not end ok, it reads once
+ * every PAUSE_MS until one does. Its `headlines` is to be nasdaqNews()'s own,
  * not the read cache's: a kept refusal would answer its one retry. news.ts is imported for its types only: it sits in us-quotes.ts's
  * import cycle (news-imports.test.ts). Never throws, never logs: the bus logs a change of its word. */
 import type { Refusal } from "../core/errors.ts";
@@ -63,11 +64,13 @@ function minuteWords(until: number, now: number): string {
   return at.slice(0, 10) === new Date(now).toISOString().slice(0, 10) ? at.slice(11, 16) : `${at.slice(0, 10)} ${at.slice(11, 16)}`;
 }
 
-/** the hold a refusal asks for as of `now`, with its words; none for a refusal that neither pauses nor gives a time. A redirect, any 4xx,
- * a place rule or a ban pauses for PAUSE_MS, or until the host's own time when that is later; any other refusal that gives a time holds
- * until then, in its own words. No hold reaches further than PAUSE_MOST_MS; a ban's words name the minute it has ended by */
+/** the hold a refusal asks for as of `now`, with its words; none for a refusal that neither pauses nor gives a time. A 404 or a 410 holds
+ * nothing: Nasdaq's address is per symbol, so it speaks of that symbol, not of this machine. Any other redirect or 4xx, a place rule or a
+ * ban pauses for PAUSE_MS, or until the host's own time when that is later; any other refusal that gives a time holds until then, in its
+ * own words. No hold reaches further than PAUSE_MOST_MS; a ban's words name the minute it has ended by */
 function pauseOf(r: Refusal, now: number): { until: number; words: string } | undefined {
   const { status, until: said, ban } = nativeOf(r);
+  if (status === 404 || status === 410) return undefined;
   const most = now + PAUSE_MOST_MS;
   const pauses = ban || r.code === "E_VENUE_GEOBLOCKED" || (status !== undefined && status >= 300 && status < 500);
   if (!pauses) return said !== undefined && said > now ? { until: Math.min(said, most), words: r.message } : undefined;
@@ -77,13 +80,14 @@ function pauseOf(r: Refusal, now: number): { until: number; words: string } | un
 }
 
 /** THE READER, over `o.headlines` (nasdaqNews().headlines). Its start says NOT_READ_YET (NO_SYMBOL while nothing is followed)
- * and ticks every `tickMs`; a tick that finds a read still out, nothing due, or every read held (paused or slowed) asks nothing, and one
- * held before any read of its start has ended says what holds it. A read's headlines go to the sink, then that symbol's read ended ok,
- * `lastOkAt` its end; a refusal, or a `headlines` that rejects, ends it in its words. The state is the last read of each followed symbol
- * read in this start: unavailable, in the latest failure's words, only when every one of them failed; else ok, and while some failed its
- * reason counts them ("2 of 9 symbols not read: …"), so one symbol failing among others never makes the word flap; `lastOkAt` throughout.
- * A read of an earlier start (one that ends after a stop) changes nothing but a hold it is answered with. A start reads every followed
- * symbol afresh; `lastOkAt`, a hold and the count of reads not ok outlive a stop and a start. */
+ * and ticks every `tickMs`; a tick that finds a read still out, nothing due, or every read held (paused or slowed) asks nothing. A read's
+ * headlines go to the sink, then that symbol's read ended ok, `lastOkAt` its end; a refusal, or a `headlines` that rejects, ends it in its
+ * words. The state: from the moment a hold begins (a pause, a kept time, the slow-down) until the first read after it ends ok, unavailable
+ * in the hold's words, so one hold is two changes of word; with nothing held, the last read of each followed symbol read in this start:
+ * unavailable, in the latest failure's words, only when every one of them failed; else ok, and while some failed its reason counts them
+ * ("2 of 9 symbols not read: …"), so one symbol failing among others never makes the word flap; `lastOkAt` throughout. A read of an
+ * earlier start (one that ends after a stop) changes nothing but a hold it is answered with. A start reads every followed symbol afresh;
+ * `lastOkAt`, a hold and the count of reads not ok outlive a stop and a start. */
 export function nasdaqReader(o: {
   headlines: (symbol: string) => Promise<Headline[] | Refusal>;
   clock?: () => number;
@@ -102,11 +106,11 @@ export function nasdaqReader(o: {
   const lastRead = new Map<string, number>();
   /** how the last read of each followed symbol ended in this start, null for ok or the words it failed in; the latest read last */
   const ended = new Map<string, string | null>();
-  /** what a tick of this start that found every read held said, while no read of this start has ended */
-  let held: string | undefined;
   /** every read waits until then, after a refusal that pauses or gives a time (pauseOf), or while slowed, with these words */
   let pausedUntil = 0;
   let pausedFor = "";
+  /** a hold began (a pause, a kept time, or the slow-down) and no read has ended ok since: the word is unavailable, in its words */
+  let holding = false;
   /** how many reads in a row, across symbols, did not end ok */
   let failures = 0;
   /** a failure's words as the state says them: slowed, they say so */
@@ -115,15 +119,17 @@ export function nasdaqReader(o: {
   const end = (symbol: string, words: string | null): void => {
     ended.delete(symbol);
     ended.set(symbol, words);
-    held = undefined;
   };
   /** a read of this start that did not end ok, in these words: counted, and after SLOW_AFTER in a row every read waits PAUSE_MS */
   const failed = (symbol: string, words: string): void => {
     failures++;
-    const slowTo = clock() + PAUSE_MS;
-    if (failures >= SLOW_AFTER && slowTo > pausedUntil) {
-      pausedUntil = slowTo;
-      pausedFor = words;
+    if (failures >= SLOW_AFTER) {
+      holding = true;
+      const slowTo = clock() + PAUSE_MS;
+      if (slowTo > pausedUntil) {
+        pausedUntil = slowTo;
+        pausedFor = words;
+      }
     }
     end(symbol, words);
   };
@@ -177,13 +183,16 @@ export function nasdaqReader(o: {
         if (pause) {
           pausedUntil = pause.until;
           pausedFor = pause.words;
+          holding = true;
         }
         if (mine === run) failed(symbol, pause ? pause.words : got.message);
         return;
       }
       if (mine !== run) return;
       sink(got.map((h) => busItemOf(h, symbol)));
+      // the first read that ends ok after a hold ends it, and the slow-down
       failures = 0;
+      holding = false;
       lastOkAt = new Date(clock()).toISOString();
       end(symbol, null);
     } catch {
@@ -198,11 +207,7 @@ export function nasdaqReader(o: {
     if (out) return;
     const now = clock();
     const symbol = due(followed(), now);
-    if (symbol === undefined) return;
-    if (now < pausedUntil) {
-      held = pausedFor;
-      return;
-    }
+    if (symbol === undefined || now < pausedUntil) return;
     lastRead.set(symbol, now);
     void read(mine, symbol, sink);
   };
@@ -219,7 +224,6 @@ export function nasdaqReader(o: {
       const mine = ++run;
       lastRead.clear();
       ended.clear();
-      held = undefined;
       following = followed;
       every = setInterval(() => tick(mine, sink, followed), tickMs);
       every.unref?.();
@@ -229,8 +233,10 @@ export function nasdaqReader(o: {
       halt();
     },
     state() {
+      // a hold over every read: unavailable in its words from its start until the first read after it ends ok, whatever each symbol's
+      // last read said
+      if (holding || clock() < pausedUntil) return unavailable(said(pausedFor));
       if (ended.size === 0) {
-        if (held !== undefined) return unavailable(said(held));
         return following !== undefined && following().length === 0 ? { id, state: "ok", reason: NO_SYMBOL, ...since() } : unavailable(NOT_READ_YET);
       }
       // unavailable only when the last read of every followed symbol read has failed; ok otherwise, counting those that did

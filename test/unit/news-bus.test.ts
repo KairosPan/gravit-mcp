@@ -646,6 +646,14 @@ describe("the bus's text (news-text.ts)", () => {
     expect(plainText("a".repeat(19_999) + smile + "b", 20_000)).toBe("a".repeat(19_999));
   });
 
+  it("a stand-in title reads the first 20,000 UTF-16 units of its text only", () => {
+    // a 【 whose 】 lies past the cut: what is read holds no closed 【…】
+    const text = ("【" + "x".repeat(25_000) + "】" + "y".repeat(2 * 1_048_576)).slice(0, 2 * 1_048_576);
+    expect(text).toHaveLength(2 * 1_048_576);
+    expect(standInTitle(text)).toBe(standInTitle(text.slice(0, 20_000)));
+    expect(standInTitle(text)).toBe("【" + "x".repeat(59));
+  });
+
   it("a text built to stall the patterns returns at once", () => {
     // the real clock: the time it takes is what is measured
     vi.useRealTimers();
