@@ -1,10 +1,18 @@
 /** THE FIVE FLASH FEEDS: 财联社's telegraph, 富途's, 东方财富's, 新浪's and 同花顺's flash news, each asked as AKShare 1.18.94 asks it
  * (`stock_info_global_*` in akshare/stock_feature/stock_info.py) — the request each sends, and the parser that turns its raw JSON answer
  * into the bus's items (spec 2026-12-04-followed-company-news-design.md §5.2). AKShare's tables drop what the raw answers keep: 财联社's and
- * 新浪's own row ids, and 财联社's `level` (A or B, its editors' 重点). Times are read from each answer's own epoch or Beijing field, never
- * the process's zone. Not ported: AKShare's ten tries for 财联社, with doubling sleeps, a 429 included. */
+ * 新浪's own row ids, and 财联社's `level` (A or B, its editors' 重点) and `shareurl` (its link). Times are read from each answer's own epoch
+ * or Beijing field, never the process's zone. Not ported: AKShare's ten tries for 财联社, with doubling sleeps, a 429 included.
+ *
+ * THE FIVE READERS that poll them for the bus (flashReaders): each feed once a minute, the five twelve seconds apart, each in a rate line
+ * of its own (history.ts HOST_LIMITS), all five behind one guard of their own (flashHosts: FLASH_HOSTS only, a GET only, a host that
+ * answers 403, 429 or a redirect left alone for a quarter of an hour). A poll is asked once more after a timeout or a network error, and
+ * never after anything else; how it ended is its reader's state. A reader never logs: the bus logs a change of its word. */
 import { createHash } from "node:crypto";
-import type { BusItemIn } from "./news-bus.ts";
+import { realCnHttp, type CnHttp } from "./cn-http.ts";
+import { hostLane, type HistoryHost, type Pace } from "./history.ts";
+import { PAUSE_MS, politeHosts, retryOnce } from "./local-http.ts";
+import { NOT_READ_YET, type BusItemIn, type NewsReader, type SourceState } from "./news-bus.ts";
 import { beijingIso, epochIso, hashId, httpsUrl, linkId, plainText, standInTitle, SUMMARY_MAX, tickerTags, TITLE_MAX } from "./news-text.ts";
 
 export type FlashId = "cls" | "futu" | "em" | "sina" | "ths";
@@ -100,7 +108,7 @@ function parse(json: unknown, path: readonly string[], read: (row: Row) => BusIt
   return out;
 }
 
-/** 财联社: `data.roll_data[]` — title, content, ctime (epoch s), level; its own id, else a hash of ctime and the title */
+/** 财联社: `data.roll_data[]` — title, content, ctime (epoch s), level, shareurl; its own id, else a hash of ctime and the title */
 export function parseCls(json: unknown): BusItemIn[] | null {
   return parse(json, ["data", "roll_data"], (row) =>
     item("cls", {
@@ -108,6 +116,7 @@ export function parseCls(json: unknown): BusItemIn[] | null {
       title: row.title,
       text: row.content,
       id: (title) => ownId(row.id) ?? hashId(String(row.ctime), title),
+      url: httpsUrl(row.shareurl),
       importance: row.level === "A" || row.level === "B" ? "high" : null,
     }),
   );
@@ -165,4 +174,172 @@ export function parseThs(json: unknown): BusItemIn[] | null {
       url: httpsUrl(row.url),
     }),
   );
+}
+
+// ---- the readers: each feed polled for the bus ------------------------------------------------------------------------------------
+
+/** the five feeds' hosts and no other: the readers' own guard (flashHosts), apart from PUBLIC_HOSTS and the local guard */
+export const FLASH_HOSTS: readonly string[] = ["www.cls.cn", "news.futunn.com", "np-weblist.eastmoney.com", "zhibo.sina.com.cn", "news.10jqka.com.cn"];
+/** a feed is polled every FLASH_EVERY_MS, the k-th first k × FLASH_STAGGER_MS after its start; an ask has FLASH_TIMEOUT_MS to answer, in
+ * at most FLASH_MAX_BYTES */
+export const FLASH_EVERY_MS = 60_000,
+  FLASH_STAGGER_MS = 12_000,
+  FLASH_TIMEOUT_MS = 8_000,
+  FLASH_MAX_BYTES = 2_097_152;
+
+/** a reader's reason when its last poll did not end ok */
+export const FLASH_WORDS: Readonly<{
+  paused(status: number): string;
+  status(status: number): string;
+  timeout: string;
+  tooLarge: string;
+  unreachable: string;
+  unreadable: string;
+}> = {
+  paused: (status) => `paused for ${PAUSE_MS / 60_000} minutes after HTTP ${status}`,
+  status: (status) => `HTTP ${status}`,
+  timeout: `no answer in ${FLASH_TIMEOUT_MS / 1_000} seconds`,
+  tooLarge: `answered more than ${FLASH_MAX_BYTES / 1_048_576} MiB`,
+  unreachable: "could not be reached",
+  unreadable: "answered in a way this could not read",
+};
+
+/** a feed as its reader asks it: its outlet, its rate line, its request as of a time, and its parser */
+export interface FlashFeed {
+  id: FlashId;
+  outlet: string;
+  lane: HistoryHost;
+  url(nowMs: number): string;
+  headers: Record<string, string>;
+  parse(json: unknown): BusItemIn[] | null;
+}
+
+// AKShare's request headers for a feed: its user-agent, and any type accepted
+const headersOf = (userAgent: string): Record<string, string> => ({ accept: "*/*", "user-agent": userAgent });
+
+/** the five feeds, in the order their readers are staggered */
+export const FLASH_FEEDS: readonly FlashFeed[] = [
+  { id: "cls", outlet: OUTLETS.cls, lane: "news-cls", url: clsUrl, headers: headersOf(FLASH_UA), parse: parseCls },
+  { id: "futu", outlet: OUTLETS.futu, lane: "news-futu", url: () => FUTU_URL, headers: headersOf(FUTU_UA), parse: parseFutu },
+  { id: "em", outlet: OUTLETS.em, lane: "news-em", url: () => EM_URL, headers: headersOf(FLASH_UA), parse: parseEm },
+  { id: "sina", outlet: OUTLETS.sina, lane: "news-sina", url: () => SINA_URL, headers: headersOf(FLASH_UA), parse: parseSina },
+  { id: "ths", outlet: OUTLETS.ths, lane: "news-ths", url: () => THS_URL, headers: headersOf(FLASH_UA), parse: parseThs },
+];
+
+/** `http` limited to FLASH_HOSTS (https, the default port, no user), a GET with no body (a body throws, and nothing is sent), and polite:
+ * a host that answers 403, 429 or a redirect is paused PAUSE_MS for every reader over this guard (politeHosts), an ask of it throwing
+ * "paused" meanwhile */
+export function flashHosts(http: CnHttp, o: { clock?: () => number } = {}): CnHttp {
+  const polite = politeHosts(http, FLASH_HOSTS, o);
+  return async (url, init) => {
+    if (init.body !== undefined) throw new Error("a request with a body is not sent: the flash feeds are read with a GET only");
+    return polite(url, init);
+  };
+}
+
+/** how a poll ended: the feed's items, or the reason it gave none */
+type Polled = { items: BusItemIn[] } | { reason: string };
+
+/** ONE FEED'S READER over `http` (the guard, flashHosts). Its start says NOT_READ_YET and polls `offsetMs` later, then every `everyMs`
+ * from that first poll; its stop clears both timers. A poll waits its turn in the feed's line, asks (once more after a timeout or a
+ * network error), parses a 200 as UTF-8 JSON in the feed's shape and hands the items on: then the state is ok, `lastOkAt` the poll's end.
+ * Anything else leaves the state unavailable, with FLASH_WORDS' reason and the last `lastOkAt`. One poll at a time: a tick that finds the
+ * last poll still out does nothing, and a poll of an earlier start (one that ends after a stop) changes nothing. Never throws, never
+ * logs. */
+export function flashReader(feed: FlashFeed, http: CnHttp, o: { pace: Pace; clock: () => number; everyMs: number; offsetMs: number }): NewsReader {
+  const id = feed.id;
+  /** the last poll that ended ok, kept for the reader's life: a later failure or start still says it */
+  let lastOkAt: string | undefined;
+  const unavailable = (reason: string): SourceState => ({ id, state: "unavailable", reason, ...(lastOkAt !== undefined ? { lastOkAt } : {}) });
+  let state = unavailable(NOT_READ_YET);
+  /** the reason the feed's last 403, 429 or redirect gave: what a poll says while the guard holds the host */
+  let pausedFor: string | undefined;
+  /** which start the timers and the poll out belong to: a stop or a start moves it on */
+  let run = 0;
+  let out = false;
+  let first: ReturnType<typeof setTimeout> | undefined;
+  let every: ReturnType<typeof setInterval> | undefined;
+
+  const ask = async (): Promise<Polled> => {
+    try {
+      await o.pace(feed.lane);
+      const reply = await retryOnce(() => http(feed.url(o.clock()), { timeoutMs: FLASH_TIMEOUT_MS, maxBytes: FLASH_MAX_BYTES, headers: feed.headers }));
+      if (reply.status === 403 || reply.status === 429 || (reply.status >= 300 && reply.status < 400)) return { reason: (pausedFor = FLASH_WORDS.paused(reply.status)) };
+      if (reply.status !== 200) return { reason: FLASH_WORDS.status(reply.status) };
+      let items: BusItemIn[] | null;
+      try {
+        items = feed.parse(JSON.parse(new TextDecoder("utf-8").decode(reply.bytes)));
+      } catch {
+        items = null;
+      }
+      return items === null ? { reason: FLASH_WORDS.unreadable } : { items };
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "";
+      if (message === "paused" && pausedFor !== undefined) return { reason: pausedFor };
+      if (message === "timeout") return { reason: FLASH_WORDS.timeout };
+      if (message === "too-large") return { reason: FLASH_WORDS.tooLarge };
+      return { reason: FLASH_WORDS.unreachable };
+    }
+  };
+
+  const poll = async (mine: number, sink: (items: BusItemIn[]) => void): Promise<void> => {
+    if (out) return;
+    out = true;
+    try {
+      const polled = await ask();
+      if (mine !== run) return;
+      if ("reason" in polled) {
+        state = unavailable(polled.reason);
+        return;
+      }
+      lastOkAt = new Date(o.clock()).toISOString();
+      state = { id, state: "ok", lastOkAt };
+      sink(polled.items);
+    } catch {
+      // only the bus's sink can throw here, and the bus contains its own failures: a rejection left to a timer would end the Market
+    } finally {
+      out = false;
+    }
+  };
+
+  const halt = (): void => {
+    if (first) clearTimeout(first);
+    if (every) clearInterval(every);
+    first = undefined;
+    every = undefined;
+  };
+
+  return {
+    id,
+    start(sink) {
+      halt();
+      const mine = ++run;
+      state = unavailable(NOT_READ_YET);
+      const tick = (): void => void poll(mine, sink);
+      first = setTimeout(() => {
+        first = undefined;
+        every = setInterval(tick, o.everyMs);
+        every.unref?.();
+        tick();
+      }, o.offsetMs);
+      first.unref?.();
+    },
+    stop() {
+      run++;
+      halt();
+    },
+    state: () => state,
+  };
+}
+
+export interface FlashDeps { http?: CnHttp; pace?: Pace; clock?: () => number; everyMs?: number; staggerMs?: number }
+/** the five readers over ONE flashHosts guard (deps.http, by default realCnHttp), each in its feed's line (deps.pace, by default the
+ * process's: hostLane), the k-th's first poll k × staggerMs after its start */
+export function flashReaders(deps: FlashDeps = {}): NewsReader[] {
+  const clock = deps.clock ?? (() => Date.now());
+  const http = flashHosts(deps.http ?? realCnHttp, { clock });
+  const pace = deps.pace ?? hostLane;
+  const everyMs = deps.everyMs ?? FLASH_EVERY_MS;
+  const staggerMs = deps.staggerMs ?? FLASH_STAGGER_MS;
+  return FLASH_FEEDS.map((feed, k) => flashReader(feed, http, { pace, clock, everyMs, offsetMs: k * staggerMs }));
 }

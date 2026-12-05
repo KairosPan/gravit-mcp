@@ -1,18 +1,27 @@
-/** THE NEWS MODULES' IMPORTS: news-text.ts, news-bus.ts and news-flash.ts stay out of us-quotes.ts's import cycle (us-quotes.ts →
- * public-markets.ts → public-stocks.ts → us-quotes.ts). Under Node's ESM, as tsx runs the Market, a graph that enters that cycle at
- * us-quotes.ts throws before public-stocks.ts can read FRESH_MS; vitest's module runner does not show it, so the sources are read as
- * text. The US ticker's pattern the news modules use is news-text.ts's copy of us-quotes.ts's, tied here so it cannot drift. */
-import { readFileSync } from "node:fs";
+/** THE NEWS MODULES' IMPORTS: every live/news-*.ts stays out of us-quotes.ts's import cycle (us-quotes.ts → public-markets.ts →
+ * public-stocks.ts → us-quotes.ts). Under Node's ESM, as tsx runs the Market, a graph that enters that cycle at us-quotes.ts throws before
+ * public-stocks.ts can read FRESH_MS; vitest's module runner does not show it, so the sources are read as text. The US ticker's pattern
+ * the news modules use is news-text.ts's copy of us-quotes.ts's, tied here so it cannot drift. */
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { NEWS_US_TICKER } from "../../src/live/news-text.ts";
 import { US_TICKER } from "../../src/live/us-quotes.ts";
 
-const read = (name: string): string => readFileSync(new URL(`../../src/live/${name}`, import.meta.url), "utf8");
+const LIVE = new URL("../../src/live/", import.meta.url);
+const read = (name: string): string => readFileSync(new URL(name, LIVE), "utf8");
+/** every news module: each live/news-*.ts, as the directory holds them now */
+const NEWS = readdirSync(LIVE)
+  .filter((name) => /^news-.+\.ts$/.test(name))
+  .sort();
 /** each static import or re-export of a source: its specifier, and whether the whole statement is type-only */
 const importsOf = (src: string) =>
   [...src.matchAll(/^\s*(?:import|export)\s+(type\s+)?(?:[^;"']*?\bfrom\s+)?["']([^"']+)["']/gm)].map((m) => ({ from: m[2]!, typeOnly: m[1] !== undefined }));
-/** the three modules of the cycle */
-const CYCLE = /(^|\/)(us-quotes|public-markets|public-stocks)\.ts$/;
+/** each dynamic import of a source: what is written between its parentheses */
+const dynamicImportsOf = (src: string) => [...src.matchAll(/\bimport\s*\(([^)]*)\)/g)].map((m) => m[1]!.trim());
+/** the three modules of the cycle, named with or without their extension */
+const CYCLE = /(^|\/)(us-quotes|public-markets|public-stocks)(\.[cm]?[jt]s)?$/;
+/** a dynamic import's argument that can be read as text: one quoted specifier */
+const LITERAL = /^(["'`])([^"'`$]+)\1$/;
 
 describe("the news modules stay out of us-quotes.ts's import cycle", () => {
   it("NEWS_US_TICKER is US_TICKER's pattern", () => {
@@ -36,8 +45,26 @@ describe("the news modules stay out of us-quotes.ts's import cycle", () => {
     expect(src).not.toMatch(/\bimport\s*\(/);
   });
 
-  it("none of the three ever imports us-quotes, public-markets or public-stocks", () => {
+  it("the checks below see what they look for", () => {
+    const src = 'import { a } from "./us-quotes.ts";\nexport * from "../live/public-markets";\nconst m = await import("./public-stocks.js");';
+    expect(importsOf(src).filter((i) => CYCLE.test(i.from)).map((i) => i.from)).toEqual(["./us-quotes.ts", "../live/public-markets"]);
+    expect(dynamicImportsOf(src)).toEqual(['"./public-stocks.js"']);
+    expect(CYCLE.test(LITERAL.exec('"./public-stocks.js"')![2]!)).toBe(true);
+    expect(LITERAL.test("name")).toBe(false);
+  });
+
+  it("no news module ever imports us-quotes, public-markets or public-stocks, statically or dynamically", () => {
+    expect(NEWS).toEqual(expect.arrayContaining(["news-bus.ts", "news-flash.ts", "news-text.ts"]));
     expect(importsOf(read("news-flash.ts")).map((i) => i.from)).toContain("./news-text.ts");
-    for (const name of ["news-text.ts", "news-bus.ts", "news-flash.ts"]) expect(importsOf(read(name)).filter((i) => CYCLE.test(i.from)), name).toEqual([]);
+    for (const name of NEWS) {
+      const src = read(name);
+      expect(importsOf(src).filter((i) => CYCLE.test(i.from)), name).toEqual([]);
+      // a dynamic import names its module in quotes, so that it can be read here, and never one of the cycle
+      for (const arg of dynamicImportsOf(src)) {
+        const literal = LITERAL.exec(arg);
+        expect(literal, `${name}: import(${arg})`).not.toBeNull();
+        expect(CYCLE.test(literal![2]!), `${name}: import(${arg})`).toBe(false);
+      }
+    }
   });
 });

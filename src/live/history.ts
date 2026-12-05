@@ -236,7 +236,7 @@ export function overnightGaps(from: number, to: number): Array<{ from: number; t
 export type Lane = (cost?: number) => Promise<void>;
 /** the line a source waits in before each request to `host` (PublicDeps.pace; absent: the process's own line for that host, hostLane) */
 export type Pace = (host: HistoryHost, cost?: number) => Promise<void>;
-export type HistoryHost = "coinbase" | "okx" | "hyperliquid" | "robinhood" | "nasdaq" | "nasdaq-www" | "nasdaqtrader";
+export type HistoryHost = "coinbase" | "okx" | "hyperliquid" | "robinhood" | "nasdaq" | "nasdaq-www" | "nasdaqtrader" | "news-cls" | "news-futu" | "news-em" | "news-sina" | "news-ths";
 
 /** A LINE: at most `max` of weight sent in any `perMs`, in the order asked; a turn that would go past it waits for the oldest to age out.
  * Real time by default (`now`, `sleep` are for tests): a stopped test clock never holds a line shut */
@@ -280,6 +280,12 @@ export const HOST_LIMITS: Readonly<Record<HistoryHost, { max: number; perMs: num
   "nasdaq-www": { max: 4, perMs: 2_000 },
   // Nasdaq Trader's symbol directory (us-directory.ts): two small files twice a day, one at a time, a second apart
   nasdaqtrader: { max: 1, perMs: 1_000 },
+  // the five flash feeds' hosts (news-flash.ts), a line each: a turn a poll, a poll a minute, two turns at most in ten seconds
+  "news-cls": { max: 2, perMs: 10_000 },
+  "news-futu": { max: 2, perMs: 10_000 },
+  "news-em": { max: 2, perMs: 10_000 },
+  "news-sina": { max: 2, perMs: 10_000 },
+  "news-ths": { max: 2, perMs: 10_000 },
 };
 const LANES = new Map<HistoryHost, Lane>();
 /** the process's own line for a host: every source asking it waits in the same one */

@@ -161,4 +161,15 @@ describe("the recorded answers", () => {
     // the tags 富途 wrote that day: (AAPL.O) and (TSM.N) in one item, (NVDA.O) in another
     expect(futu.flatMap((i) => i.symbols)).toEqual(["AAPL", "TSM", "NVDA"]);
   });
+
+  it("财联社's link is its row's shareurl, when that is https", () => {
+    const rows = (answer("cls") as { data: { roll_data: Array<{ shareurl: unknown }> } }).data.roll_data;
+    const items = parseCls(answer("cls"))!;
+    expect(items).toHaveLength(20);
+    for (const it of items) expect(it.url?.startsWith("https://api3.cls.cn/share/article/"), it.id).toBe(true);
+    expect(items.map((i) => i.url)).toEqual(rows.map((r) => r.shareurl));
+    // a link that is not https is no link
+    const row = { ...CLS.data.roll_data[0]!, shareurl: "http://api3.cls.cn/share/article/2212345" };
+    expect(first(parseCls({ data: { roll_data: [row] } })).url).toBeNull();
+  });
 });
