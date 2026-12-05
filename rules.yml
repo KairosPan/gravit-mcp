@@ -1,10 +1,11 @@
 # The operator's urgent-event rules: what the watch (face/src/watch.ts) sends besides price levels.
-# Tracked - it holds no position and no price, only names. Kinds: move_pct, gap, filing; a halt rule is refused.
+# Tracked - it holds no position and no price, only names. Kinds: move_pct, gap, filing, news; a halt rule is refused.
 # A symbol is a US ticker or six digits for an A share; filings are US only.
 # urgent: true lets a rule's alerts through quiet hours (Account › Identity); no rule is urgent unless it says so.
 # A US move_pct rule also judges pre-market from 04:00 and after-hours to 20:00 ET; sessions: regular keeps it to the session.
 # A move or gap rule's alert gets gravit's reason unless annotate: false; a plan, when given, is checked too.
 # A fall the desk finds to be the company's own event may also get a read-through: the rivals it points to (never an order).
+# A news rule (one at most) pushes one judged headline per story about its names, and market-wide breaking news with market: true; quiet hours hold it for one catch-up.
 # This file is public, and so are the names on it.
 - id: holding-move
   kind: move_pct           # the move from the previous close reaches move_pct, either way
@@ -35,3 +36,7 @@
 #   kind: gap
 #   symbols: holdings
 #   gap_pct: 2
+- id: news
+  kind: news               # one judged headline per story; market: true adds market-wide breaking news
+  symbols: [holdings, levels, NVDA, CRWV, INTC]
+  market: true
