@@ -3,8 +3,9 @@
  * and nothing else, a torn line skipped; a story read back as its record, every item that names it as a source (a dup
  * through its first item), oldest first, and its updates; only a window's stories, oldest first; a push without a
  * judgment `judged: false`; the memory the step keeps - the ids of 48 h, each title key's first item held 24 h from its
- * first sight (a copy never moves it), the stories of 72 h, each story's last sent line - the same from the records in
- * memory and from the file after a restart, under a wall clock set years back;
+ * first sight (a copy never moves it, and is never a first), the stories of 72 h, each story's last sent line - the same
+ * from the records in memory and from the file after a restart, under a wall clock set years back, and the same title
+ * keys from the last 72 h as from the whole ledger;
  * `news.cursor` round-tripped at 0600, none `undefined`, a torn one said so; an unreadable `news.jsonl` rejecting. Offline;
  * the homes sit under tests/tmp/news-ledger-<pid>/ and are removed afterwards. */
 import test, { after, mock } from "node:test";
@@ -294,6 +295,49 @@ test("a title key is held 24 h from its first sight; seen after that, its item i
   await write(nextHome, nextDay);
   const [first, next] = await Promise.all([firstHome, nextHome].map(async (home) => (await readRecords(home, NEWS_FILE, isNewsRecord)).records));
   check(first, next, "after a restart");
+});
+
+test("the title keys are the same from the last 72 h as from the whole ledger: a dup is never a key's first sight", () => {
+  const key = titleKey("英伟达股价大跌");
+  const START = NOW - 120 * HOUR;
+  /** The ledger the step writes for a key seen every 20 h for five days: each sighting a `dup` of the key's first item
+   * when the memory built from `slice` of the records so far holds the key, else judged (`skip`). */
+  const ledger = (slice: (records: readonly NewsRecord[], at: number) => readonly NewsRecord[]): NewsItemRecord[] => {
+    const records: NewsItemRecord[] = [];
+    for (let k = 0; k * 20 <= 120; k++) {
+      const at = START + k * 20 * HOUR;
+      const held = newsMemoryOf(slice(records, at), at).titleKeys.get(key);
+      records.push(item({
+        id: `cls:k${k}`,
+        t: new Date(at).toISOString(),
+        title: k % 2 === 0 ? "英伟达股价大跌" : "【英伟达股价大跌】",
+        decision: held === undefined ? "skip" : "dup",
+        ...(held === undefined ? {} : { of: held.item }),
+      }));
+    }
+    return records;
+  };
+  /** The records of the last 72 h at `at`, as the step reads them. */
+  const last72h = (records: readonly NewsRecord[], at: number): NewsRecord[] => records.filter((r) => at - Date.parse(r.t) <= NEWS_STORY_WINDOW_MS);
+
+  const whole = ledger((records) => records);
+  /* a sighting more than 24 h after its key's first is judged again: the key never stays dup */
+  assert.deepEqual(whole.map((r) => r.decision), ["skip", "dup", "skip", "dup", "skip", "dup", "skip"]);
+  assert.deepEqual(whole.map((r) => r.of), [undefined, "cls:k0", undefined, "cls:k2", undefined, "cls:k4", undefined]);
+  /* the step's way, the memory rebuilt from the last 72 h at each sighting, writes the same ledger */
+  assert.deepEqual(ledger(last72h), whole);
+  /* every 4 h over the five days and the day after, the last 72 h's title keys are the whole ledger's */
+  for (let at = START; at <= NOW + 24 * HOUR; at += 4 * HOUR) {
+    const sofar = whole.filter((r) => Date.parse(r.t) <= at);
+    assert.deepEqual(newsMemoryOf(last72h(sofar, at), at).titleKeys, newsMemoryOf(sofar, at).titleKeys, new Date(at).toISOString());
+  }
+});
+
+test("a slice that begins with a dup whose first lies before it: the dup does not hold the key", () => {
+  const slice = [item({ id: "em:2", t: ago(2 * HOUR), decision: "dup", of: "cls:1", title: "【英伟达遭美国司法部调查】" })];
+  const memory = newsMemoryOf(slice, NOW);
+  assert.deepEqual(memory.titleKeys, new Map(), "a copy holds nothing");
+  assert.deepEqual(memory.ids, new Set(["em:2"]), "its id is remembered");
 });
 
 test("the cursor round-trips at 0600; none is undefined; a torn one says so", async () => {

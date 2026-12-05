@@ -274,8 +274,8 @@ export interface NewsMemory {
   /** The ids recorded within {@link NEWS_ID_WINDOW_MS}. */
   ids: Set<string>;
   /** Each title key first seen within {@link NEWS_DUP_WINDOW_MS}: its first item, that item's story, and the item's
-   * time, ms since the epoch. A later sighting does not move it: a key is held for the window from its first sight, and
-   * once it has aged out the next item with the key is its first again. */
+   * time, ms since the epoch. A later sighting does not move it: a key is held for the window from its first sight, a
+   * `dup` is never a first, and once the key has aged out the next item with it that is no `dup` is its first again. */
   titleKeys: Map<string, { item: string; story?: string; t: number }>;
   /** The stories opened within {@link NEWS_STORY_WINDOW_MS}, oldest first. */
   stories: Map<string, NewsStory>;
@@ -287,23 +287,26 @@ export interface NewsMemory {
 /**
  * The memory `records` leave as of `now`: what a run keeps of the records it has written, and what a restart rebuilds
  * from the file alone.
- * @param records - `news.jsonl`'s records, in the ledger's order.
+ * @param records - `news.jsonl`'s records, in the ledger's order: the whole ledger, or any slice of it that reaches back
+ * {@link NEWS_STORY_WINDOW_MS} or more from `now`, which gives the same memory, since a `dup` is never a key's first
+ * sight and so no key's hold rests on a record before the slice.
  * @param now - the time the memory is built at, ms since the epoch.
  */
 export function newsMemoryOf(records: readonly NewsRecord[], now: number): NewsMemory {
   const index = indexOf(records);
   const ids = new Set<string>();
-  /* each key's first sight, replayed over the whole ledger as a run keeps it: a sighting within the window of the
-   * key's first moves nothing; one past it is the key's first again (a dup's `of` when it is a dup whose first item's
-   * record is not in the file) */
+  /* each key's first sight, replayed in the ledger's order as a run keeps it: a `dup` was held when it was recorded, so
+   * it is a copy and never a first; another sighting within the window of the key's first moves nothing; one past it
+   * is the key's first again */
   const firsts = new Map<string, { item: string; story?: string; t: number }>();
   for (const r of index.items) {
     if (within(r.t, NEWS_ID_WINDOW_MS, now)) ids.add(r.id);
+    if (r.decision === "dup") continue;
     const at = Date.parse(r.t);
     const held = firsts.get(r.titleKey);
     if (held !== undefined && at - held.t <= NEWS_DUP_WINDOW_MS) continue;
     const story = index.storyOf(r);
-    firsts.set(r.titleKey, { item: r.of ?? r.id, ...(story === undefined ? {} : { story }), t: at });
+    firsts.set(r.titleKey, { item: r.id, ...(story === undefined ? {} : { story }), t: at });
   }
   const titleKeys = new Map([...firsts].filter(([, first]) => now - first.t <= NEWS_DUP_WINDOW_MS));
   const stories = new Map(storiesIn(index, NEWS_STORY_WINDOW_MS, now).map((s) => [s.id, s]));
