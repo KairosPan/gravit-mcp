@@ -423,7 +423,8 @@ All three of its stages are built:
   stands before the page chip with the card's one line less its `> ` (`NVDA −5.11% · 09:58 ET · <headline>`;
   a report `<name> · <HH:MM> ET · <headline>`; one line, whitespace runs one space, at most 200 characters,
   cut to 199 and `…`; the same bytes in either language), a ×'d page chip comes back, and the box opens or
-  its composer is focused. The chip's × (`Remove the quote`), detaching the page chip, and leaving the Desk
+  its composer is focused. Beside the quote the page chip (or **Attach this page**) does not shrink, up to 40% of the
+  row; the quote takes the cut, ending in `…`. The chip's × (`Remove the quote`), detaching the page chip, and leaving the Desk
   drop the quote; on a send it goes after the tag line (a `/` line goes as it is, the quote kept), and it is
   cleared once the send succeeds. In the thread the quote is a quote block inside the operator's bubble,
   escaped and masked, under the caption `Asked from Desk`, the words after it the message; the rail strips a
@@ -3615,7 +3616,8 @@ visible tab; filters `All`,
 alert: its head (a dot while unseen, `Alert`, its time `HH:MM ET`, and where it went — `Sent to Telegram`, `Queued`,
 `Sending`, `Undelivered`, `Held back: cooldown` — one word when all its rows share it, else each row its own), a row per
 alert (the symbol linking to its Markets page, its move with the minus sign for a fall, the price, the session, a level's
-label and threshold or a filing's form in the move's place), then gravit's headline and basis, a read-through chip under an
+label and threshold or a filing's form in the move's place), then gravit's headline and basis (plain text: markdown's bold
+markers `**` are taken out, also before the ticker's prefix is looked for, and so are a stored report's), a read-through chip under an
 answer, the fold line (`3 more alerts that day, the last at 14:45 ET`), up to three source rows and **More sources (n)**,
 a **chart** link per symbol, **Ask gravit** and **More**. A check still running says `gravit is checking why`; a check that
 ended with no answer, timed out, was refused, cancelled or failed draws its own sentence where the headline goes. **More**
@@ -3675,7 +3677,7 @@ is read once, in the background, one at a time: `src/link-preview.ts` fetches th
 address checked before connecting and again at each redirect, at most three; no cookies; 1 MB of page in 10 s) and
 takes its `og:image`, else `twitter:image`, with `og:title` and `og:site_name`; `src/desk-pictures.ts` keeps the
 picture (at most 5 MB, JPEG, PNG, WebP or GIF bytes, never SVG). The reader never reads a host the Market or the
-watch reads, and it refuses every read in a test process. `$DSH_HOME/face/desk/pictures.jsonl` holds a line per
+watch reads, nor anywhere on nasdaq.com, nasdaqtrader.com or sec.gov, and it refuses every read in a test process. `$DSH_HOME/face/desk/pictures.jsonl` holds a line per
 link read, its outcome included (`ok: false` with the reason when no picture was kept), and a link the ledger holds
 is never read again; the pictures are `pictures/<id>.<ext>`, the id the first 32 hex characters of the link's sha256,
 and over 200 MB the oldest go first, their ledger lines kept. `GET /data/desk/media/<id>` serves one: the id is
@@ -3734,7 +3736,8 @@ confirmed, the face's rules — the first line a headline of at most 80 characte
 and time, ending with its sources under `来源：`, one a line, each with its link (none for
 `desk_quotes` or a desk file) — and the desk's state while the watch runs. Its message's source is `routine`, so its
 `desk-turn` in `events.jsonl` carries `source: "routine"`, which the cap counts. A one-line answer
-is the headline alone; a longer one is a report too — a `report` line in `routines.jsonl` (its
+is the headline alone (the first line, trimmed, with markdown's bold markers `**` taken out, cut at 80 characters); a
+longer one is a report too — a `report` line in `routines.jsonl` (its
 body cut at 8,000 characters, and its `sources` parsed from the whole body before the cut: outlet, time,
 title and link, at most twelve), as a report card in the Desk's Feed, and a line noted in the one conversation
 (`note-routine:<key>`, quoted as data, starting no turn). Nothing is sent to the phone.
@@ -4435,8 +4438,8 @@ whose line names the phone as its origin — and gravit's answer goes back to th
 while a turn runs waits for it and is answered once, after it; the bridge's retries never open a
 second turn (the message's id is the key). A task asked for from the phone reports to that phone as
 well as here. What the desk sent the phone — a firing's brief or report, an alert, an annotation — is
-a line here too, under a `Scheduled` (定时) or `Watch` (盯盘) chip, its first line as the summary and
-the rest folded under it: it starts no turn, it is quoted between `<<<desk-data …>>>` fences that
+a line here too, under a `Scheduled` (定时) or `Watch` (盯盘) chip, its first line as the summary (markdown's
+bold markers `**` dropped there, the body below as written) and the rest folded under it: it starts no turn, it is quoted between `<<<desk-data …>>>` fences that
 the conversation's contract reads as data, never as a request, and a line that arrives while
 gravit is busy waits for the conversation to go idle. The rail draws none of them: since the desk
 page's plan 1 it holds tasks and approvals only, and the alerts and the standing orders are on the
