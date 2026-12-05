@@ -33,6 +33,16 @@
  *     day; the phone gets the alert, then a reply under it that is src/memory-alert.ts `alertBlock`'s text for the one
  *     armed card, and the memory holds one recall of ORCL `by: "gravit-face"`. Every alert before it was asked too,
  *     and none of them sent anything more: the card is scoped to ORCL. No desk agent was offered a memory tool.
+ * 13. THE NEWS (src/news-step.ts, spec 2026-12-04 §5.5-§5.12): `desk/rules.yml` gains a news rule on NVDA with
+ *     `market: true`, and the first poll seeds the one item the bus holds, silently; then a 富途 story judged a push is
+ *     one message, a copy and a `same` nothing, the company's answer an update as a reply under the push, a commentary
+ *     piece a skip, a 财联社 attack flagged important with no name the market-wide message, a push inside quiet hours
+ *     held and sent in the catch-up once they end, and with the judge down a Benzinga title holding a hard word pushed
+ *     verbatim, unjudged. Seven calls of the judge, six judged and one failed, each a `news-judge` line; none of their
+ *     tokens is the day's budget's.
+ *
+ * Case 1 also reads `/data/desk/status`: installDesk's watch carries its news step's status there, with no news rule
+ * yet - nothing read.
  *
  * THE MEMORY. The owner's memory is the real gravit-memory package over a home made by its own `initHome` under the
  * system's temporary directory, the environment naming it for the boot as tests/memory-gate-smoke.test.ts does, and
@@ -44,14 +54,25 @@
  * WHAT STANDS IN. The model is a stub on `stub/echo`, the tree's default route, every reply reporting all four token
  * buckets as in tests/desk-smoke.test.ts; it answers by the bracketed first line of the message it is answering. The
  * Market's read is one fake `MarketQuoteSource` over two in-memory tables, one per market, the desk's `quotes` - the
- * watch's, the brief's and the desk state's. Both market calendars are fakes holding 2026-11-30 and 2026-12-01; the
- * watch and the clock row run on one WallClock (tests/desk-fakes.ts) that moves only when told, each with a day-long
- * tick, so only the test's own `tick()` calls tick. SEC is a fake `EdgarFetch` serving a ticker map and NVDA's
- * submissions. The read-through is wired as main.ts wires it, over the same source and the fixture's root, its
- * record under the harness home, and the re-installed watch of case 3 is given its lane as installDesk gives it. The
- * phone is a recorder set as the conversation's outlet. A long tool is `mcp__smoke__daily_bars`, a
- * global stand-in the desk's `mcp__*__daily_bars` admits, which answers nothing but its call's abort. AKShare is off,
- * the Account URL points at a closed port, `ALPHA_EDGAR_USER_AGENT` is unset. Nothing leaves the machine.
+ * watch's, the brief's and the desk state's. Both market calendars are fakes holding 2026-11-30 and 2026-12-01, the
+ * A shares' 2026-12-02 too (Beijing's date in case 13); the watch and the clock row run on one WallClock
+ * (tests/desk-fakes.ts) that moves only when told, each with a day-long tick, so only the test's own `tick()` calls
+ * tick. SEC is a fake `EdgarFetch` serving a ticker map and NVDA's submissions. The read-through is wired as main.ts
+ * wires it, over the same source and the fixture's root, its record under the harness home, and the re-installed
+ * watch of case 3 is given its lane as installDesk gives it. The phone is a recorder set as the conversation's outlet.
+ * A long tool is `mcp__smoke__daily_bars`, a global stand-in the desk's `mcp__*__daily_bars` admits, which answers
+ * nothing but its call's abort. AKShare is off, the Account URL points at a closed port, `ALPHA_EDGAR_USER_AGENT` is
+ * unset. Nothing leaves the machine.
+ *
+ * THE NEWS' STAND-INS. The Market's news bus is a fake over an array the test appends to (epoch `smoke-1`), its names
+ * read a fake that knows NVDA alone, and the Account's identity read a fake whose `quiet` is the test's; installDesk is
+ * handed all three, as main.ts hands it the Market's and the Account's. The judge is the desk's own call
+ * (src/news-judge.ts `newsJudgeCall`) on the stub route: the stub answers a request whose system prompt is the judge's
+ * from the test's verdicts, by the candidate ids the request's user text names, or with an error while the judge is
+ * down. From case 3 on, the news step under test is the re-made watch's - case 3 disposes installDesk's own watch, the
+ * one the desk's status reads, and case 13 comes after it on the one clock - so the re-made watch is handed the same
+ * news seams installDesk builds: the reads, the judge on the desk's route, the news budget (on the file's clock) and
+ * the quiet window over the identity fake.
  *
  * WHY CASE 7 IS TWO A SHARES. The cases run in order on one clock that only moves forward, and case 6 is at 09:30
  * Beijing on 2026-12-01 while case 9 is at 07:00 ET that day: between them only the A-share afternoon is in session,
@@ -83,8 +104,8 @@ import { initHome, openMemory } from "gravit-memory";
 import type { SeatEntryLike } from "../src/account-seat.ts";
 import { bootFace, type BootedFace } from "../src/boot.ts";
 import {
-  ALERTS_FILE, deskDir, FILINGS_FILE, FIRINGS_FILE, installDesk, MUTE_FILE, readBudget, readEvents, readRecords,
-  type DeskEvent, type DeskHandle,
+  ALERTS_FILE, deskDir, FILINGS_FILE, FIRINGS_FILE, installDesk, MUTE_FILE, readBudget, readEvents, readNewsBudget, readRecords,
+  type DeskEvent, type DeskHandle, type DeskStatus,
 } from "../src/desk.ts";
 import type { DeskConversationCtxLike } from "../src/desk-conversation.ts";
 import { deskJournalDir, type DeskSessionDeps } from "../src/desk-session.ts";
@@ -97,12 +118,18 @@ import { alertBlock, createAlertLessons } from "../src/memory-alert.ts";
 import { composedMemoryRow } from "../src/memory-row.ts";
 import { FACE_MEMORY_NAME, memoryOpener } from "../src/memory.ts";
 import type { MarketQuote, MarketQuoteIdentity, MarketQuoteSource } from "../src/market-quotes.ts";
+import { NEWS_JUDGE_SYSTEM, newsJudgeCall } from "../src/news-judge.ts";
+import { isNewsRecord, NEWS_FILE, readCursor, type NewsItemRecord, type NewsRecord } from "../src/news-ledger.ts";
+import type { NewsBusRead, NewsNamesRead } from "../src/news-read.ts";
+import type { BusItem } from "../src/news-wire.ts";
+import { quietOfIdentity, type QuietWindow } from "../src/quiet-hours.ts";
 import { setupFaceProfile } from "../src/setup.ts";
+import type { UpstreamAnswer } from "../src/upstream-proxy.ts";
 import { renderOrder, writeStanding, type ArmEntry } from "../src/standing.ts";
 import type { Market } from "../src/symbols.ts";
 import { readThroughLane, wireReadThrough } from "../src/readthrough.ts";
 import { installWatch, isAnnotatedRecord, type AnnotatedRecord, type WatchHandle } from "../src/watch.ts";
-import { isAlertRecord, type AlertDelivered, type AlertHit, type AlertRecord } from "../src/watch-eval.ts";
+import { isAlertRecord, type AlertDelivered, type AlertHit, type AlertRecord, type NewsTrigger } from "../src/watch-eval.ts";
 import { createRecord } from "../plugins/readthrough/lib/record.mjs";
 import { GRAVIT_PLUGIN_ABS, populateBotsRoot } from "./bots-fixture.ts";
 import { fakeCalendar, WallClock } from "./desk-fakes.ts";
@@ -128,7 +155,8 @@ const TICK_MS = 86_400_000;
 const ALERT_DEADLINE_MS = 1_500;
 const UA = "smoke@example.invalid";
 
-/** The two session days, each market's. */
+/** The two session days, each market's; and the A shares' third, 2026-12-02 - Beijing's date from 16:00Z on
+ *  2026-12-01, when case 13 runs. */
 const US_DAYS: Record<string, MarketSession> = {
   "2026-11-30": { date: "2026-11-30", open: "2026-11-30T14:30:00Z", close: "2026-11-30T21:00:00Z", early: false },
   "2026-12-01": { date: "2026-12-01", open: "2026-12-01T14:30:00Z", close: "2026-12-01T21:00:00Z", early: false },
@@ -136,6 +164,7 @@ const US_DAYS: Record<string, MarketSession> = {
 const CN_DAYS: Record<string, MarketSession> = {
   "2026-11-30": { date: "2026-11-30", open: "2026-11-30T01:30:00Z", close: "2026-11-30T07:00:00Z", early: false },
   "2026-12-01": { date: "2026-12-01", open: "2026-12-01T01:30:00Z", close: "2026-12-01T07:00:00Z", early: false },
+  "2026-12-02": { date: "2026-12-02", open: "2026-12-02T01:30:00Z", close: "2026-12-02T07:00:00Z", early: false },
 };
 
 const sha = (bytes: string | Buffer): string => createHash("sha256").update(bytes).digest("hex");
@@ -224,6 +253,23 @@ const RT_ARGS = {
   symbol: RT, basis: "company", event: "最大客户把定制芯片订单转走", sources: ["Broadcom 8-K 12-01"], logic: "订单外流 → 替代供应商受益",
   peers: [{ symbol: RIVAL, reason: "数据中心加速器的直接替代" }], counter: "转单可能只是一部分", certainty: "medium",
 };
+
+/* ---------- the news ---------- */
+
+/** Case 13's rule: NVDA by name, and the market-wide items. */
+const NEWS_RULE_YML = ["- id: news", "  kind: news", "  symbols: [NVDA]", "  market: true", ""].join("\n");
+/** The bus's epoch, and the Market's names for NVDA. */
+const NEWS_EPOCH = "smoke-1";
+const NVDA_NAMES = { NVDA: { en: "NVIDIA Corporation", zh: ["英伟达"] } };
+/** The judge's lines: the push, the update and its fact, the market-wide push and what it could move, the quiet-hours push. */
+const LINE_PUSH = "据富途报道，美国SEC就会计问题调查英伟达";
+const LINE_UPDATE = "英伟达回应：将配合调查，坚持会计处理合规";
+const FACT_UPDATE = "英伟达称将全力配合SEC调查";
+const LINE_MARKET = "据财联社报道，中东一处美军基地遭导弹袭击";
+const WHY_MARKET = "油价与美债收益率或大幅波动";
+const LINE_QUIET = "英伟达宣布收购一家以色列网络芯片公司";
+/** The title pushed verbatim while the judge is down: it holds a hard word (SEC). */
+const UNJUDGED_TITLE = "Nvidia faces SEC probe over accounting, Reuters says";
 
 /** The long tool: a global stand-in that the desk's `mcp__*__daily_bars` admits. */
 const BARS = "mcp__smoke__daily_bars";
@@ -378,7 +424,22 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     const requests = new Map<string, GenerateOptions[]>();
     const answered: string[] = [];
     const TELEGRAM_ANSWER = "NVDA is under its stop; the watch has the alert";
+    /* The news judge's answers (case 13): a verdict by candidate id, the ids each judge request named, and whether the
+     * judge is down. */
+    const verdicts = new Map<string, Record<string, string>>();
+    const judged: string[][] = [];
+    let judgeDown = false;
+    /** A judge request's answer: one JSON array, the verdict of each candidate its user text names, in its order. */
+    const judgeReply = (r: GenerateOptions): StubReply => {
+      const user = r.messages.filter((m) => m.role === "user").map(textOf).join("\n");
+      /* the candidates' ids as src/news-judge.ts judgeInput heads them */
+      const ids = [...user.matchAll(/^candidate (\S+) · /gm)].map((m) => m[1]!);
+      judged.push(ids);
+      if (judgeDown) return { kind: "error", message: "503 service unavailable" };
+      return { kind: "text", text: JSON.stringify(ids.flatMap((id) => (verdicts.has(id) ? [{ id, ...verdicts.get(id) }] : []))) };
+    };
     const script = (r: GenerateOptions): StubReply => {
+      if (r.system === NEWS_JUDGE_SYSTEM) return judgeReply(r);
       if (r.purpose !== undefined) return { kind: "text", text: "watch smoke" }; // titles, compaction
       const id = String(r.sessionId);
       const seen = requests.get(id) ?? [];
@@ -480,6 +541,26 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
       return new Response("not found", { status: 404 });
     };
 
+    /* The news: the Market's bus over an array the test appends to, every read recorded; its names read, which knows
+     * NVDA; the Account's identity read, its quiet window the test's. */
+    const newsItems: BusItem[] = [];
+    const busAsks: { after: number; symbols: string[] }[] = [];
+    const bus: NewsBusRead = async (after, symbols) => {
+      busAsks.push({ after, symbols: [...symbols] });
+      return { epoch: NEWS_EPOCH, next: newsItems.at(-1)?.seq ?? 0, items: newsItems.filter((i) => i.seq > after), sources: [] };
+    };
+    const namesAsked: string[][] = [];
+    const newsNames: NewsNamesRead = async (symbols) => {
+      namesAsked.push([...symbols]);
+      return Object.fromEntries(Object.entries(structuredClone(NVDA_NAMES)).filter(([symbol]) => symbols.includes(symbol)));
+    };
+    let quiet: QuietWindow | null = null;
+    const identity = async (): Promise<UpstreamAnswer> => ({ status: 200, body: JSON.stringify({ ok: true, quiet }) });
+    /** One bus item: its id `<source>:<9000 + seq>`, first seen at its own time, no summary, no link, no tag. */
+    const busItem = (seq: number, source: BusItem["source"], outlet: string, time: string, title: string, extra: Partial<BusItem> = {}): BusItem => ({
+      seq, id: `${source}:${9000 + seq}`, source, outlet, time, seenAt: time, title, summary: "", url: null, symbols: [], lang: "zh", importance: null, ...extra,
+    });
+
     /* The owner's lessons on a price alert, as main.ts builds them over the row the tree composed; the bars a stub. */
     const loader = ctx.get("loader") as { entries(): Iterable<SeatEntryLike> };
     const lessons = createAlertLessons({
@@ -495,8 +576,12 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
       home: HOME, enabled: true, root: ROOT, route: STUB, sessionCtx, installModelSelection: install, ctx, quotes,
       python: process.execPath, alertDeadlineMs: ALERT_DEADLINE_MS,
       schedule: { clock: wall, calendars, tickMs: TICK_MS },
-      /* a why post's headline read stands in here: no test reaches the Market */
-      watchRow: { calendars, clock: wall, tickMs: TICK_MS, edgar: { fetch: fakeEdgar, userAgent: UA }, news: async (symbols) => new Map(symbols.map((s) => [s, { headlines: [] }] as const)) },
+      /* a why post's headline read stands in here, and the news bus and names: no test reaches the Market */
+      watchRow: {
+        calendars, clock: wall, tickMs: TICK_MS, edgar: { fetch: fakeEdgar, userAgent: UA }, news: async (symbols) => new Map(symbols.map((s) => [s, { headlines: [] }] as const)),
+        bus, newsNames,
+      },
+      identity,
       log: (line) => { faceLog.push(line); },
       lessons,
     });
@@ -584,6 +669,14 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     assert.deepEqual(fetched.map((f) => f.url), [EDGAR_TICKERS_URL, EDGAR_SUBMISSIONS(NVDA_CIK)], "the ticker map, then NVDA's submissions alone");
     assert.ok(fetched.every((f) => f.userAgent === UA), "every SEC request names the contact");
     heard([], "the boot says nothing: a clean book's first read is the baseline, a seed is silent");
+    /* the desk's status: installDesk handed its watch the news reads, so its news step is made; the book has no news
+     * rule yet, so it reads nothing */
+    const statusRes = await fetch(`http://127.0.0.1:${ctx.webServer.port}/data/desk/status`);
+    assert.equal(statusRes.status, 200, "the face serves the desk's status");
+    const deskNews = ((await statusRes.json()) as DeskStatus).news;
+    assert.deepEqual([deskNews?.rule, deskNews?.names, deskNews?.bus], [false, [], "not read yet"],
+      `the status carries the watch's news step: no rule, no names, the bus not read yet; saw ${JSON.stringify(deskNews)}`);
+    assert.deepEqual([busAsks, namesAsked], [[], []], "and neither the bus nor the names were asked");
 
     print("us", "NVDA", 168, "2026-11-30T14:29:59Z");
     await tickAt("2026-11-30T14:21:00Z");
@@ -639,6 +732,11 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
       tickMs: TICK_MS,
       log: (line) => { faceLog.push(line); },
       lessons,
+      /* the news step's seams, as installDesk builds them (see THE NEWS' STAND-INS): the news budget on the file's clock */
+      newsRead: { bus, names: newsNames },
+      judge: newsJudgeCall(ctx.llm, STUB),
+      newsBudget: () => readNewsBudget(HOME, wall.now(), schedule.newsTokens()),
+      quiet: async () => quietOfIdentity(await identity()),
     });
     watch = rewatch;
     conversation.setState(() => rewatch!.stateText());
@@ -959,6 +1057,155 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     assert.ok(offered.length > 0, "the desk's requests offered tools");
     assert.deepEqual(offered.filter((name) => name.startsWith("mcp__memory__")), [], "and none of them a memory tool");
     assert.deepEqual(memoryLog, [], "no ask faulted");
+
+    /* ---------- 13. THE NEWS ---------- */
+    type NewsJudgeEvent = Extract<DeskEvent, { kind: "news-judge" }>;
+    const newsWatch = rewatch;
+    const newsRecords = async (): Promise<NewsRecord[]> => (await readRecords(HOME, NEWS_FILE, isNewsRecord)).records;
+    /** Each item line of news.jsonl: its id and decision, then the first item it copies and its reason when it has them. */
+    const itemDecisions = async (): Promise<string[][]> => (await newsRecords())
+      .filter((r): r is NewsItemRecord => r.kind === "item")
+      .map((r) => [r.id, r.decision, ...(r.of === undefined ? [] : [r.of]), ...(r.reason === undefined ? [] : [r.reason])]);
+    const storyOf = async (item: string): Promise<Extract<NewsRecord, { kind: "story" }>> => {
+      const story = (await newsRecords()).find((r): r is Extract<NewsRecord, { kind: "story" }> => r.kind === "story" && r.firstItem === item);
+      assert.ok(story !== undefined, `a story opened by ${item}`);
+      return story;
+    };
+    const judgeLines = async (): Promise<NewsJudgeEvent[]> => (await readEvents(HOME)).events.filter((e): e is NewsJudgeEvent => e.kind === "news-judge");
+    const dayTokens = async (): Promise<number> => (await readBudget(HOME, wall.now())).used.total;
+    const tokensBefore = await dayTokens();
+    assert.deepEqual([busAsks, namesAsked, await judgeLines()], [[], [], []], "no news rule until now: the bus, the names and the judge never asked");
+    /** Tick at `iso` and wait for the news poll it starts to be done: begun at `iso`, the cursor written at the bus's
+     * last item (after the poll's records and sends, on the send chain), and `calls` judge lines in all. */
+    const newsTick = async (iso: string, calls: number): Promise<void> => {
+      await tickAt(iso);
+      await waitFor(`the news poll of ${iso}`, () => newsWatch.newsStatus()?.lastPollAt === new Date(iso).toISOString());
+      const next = newsItems.at(-1)?.seq ?? 0;
+      await waitFor(`the news cursor at ${next}`, async () => {
+        const cursor = await readCursor(HOME);
+        return cursor !== undefined && !("torn" in cursor) && cursor.epoch === NEWS_EPOCH && cursor.next === next;
+      });
+      await waitFor(`${calls} news-judge lines`, async () => (await judgeLines()).length === calls);
+      await wall.flush();
+    };
+
+    /* a. the rule, NVDA flat over its stop, and one item on the bus: the first poll seeds it */
+    await writeFile(join(ROOT, "desk", "rules.yml"), `${RULES_YML}${NEWS_RULE_YML}`);
+    print("us", "NVDA", 175, "2026-12-01T16:00:00Z");
+    newsItems.push(busItem(1, "futu", "富途", "2026-12-01T15:00:00Z", "英伟达盘前小幅走高"));
+    await newsTick("2026-12-01T16:00:00Z", 0);
+    await phoneAt(expected.length + 1);
+    const [rulesLine] = phone.slice(expected.length);
+    assert.match(rulesLine.text, /^desk\/rules\.yml changed \(sha256 [0-9a-f]{8}\): 4 loaded$/, `the rules file's change, said once; saw ${JSON.stringify(rulesLine.text)}`);
+    heard([rulesLine], "the rules file's change line, and no news: the first poll seeds");
+    assert.deepEqual(await itemDecisions(), [["futu:9001", "seeded"]], "one seeded line: the item the bus held");
+    assert.deepEqual([busAsks, namesAsked], [[{ after: 0, symbols: ["NVDA"] }], [["NVDA"]]], "the bus read from 0 for NVDA, and NVDA's names asked");
+    assert.equal((await hits()).length, 15, "NVDA at 175, over its stop and flat, makes no record");
+
+    /* b. a 富途 story, judged a push */
+    verdicts.set("futu:9002", { about: "NVDA", decision: "push", story: "new", category: "监管与诉讼", certainty: "媒体报道", line: LINE_PUSH, why: "", fact: "" });
+    newsItems.push(busItem(2, "futu", "富途", "2026-12-01T16:00:30Z", "英伟达遭SEC调查会计问题"));
+    await newsTick("2026-12-01T16:01:00Z", 1);
+    const pushHit = (await hitsSettled(16))[15];
+    const pushStory = await storyOf("futu:9002");
+    assert.deepEqual([pushStory.about, pushStory.label, pushStory.category, pushStory.certainty, pushStory.line], ["NVDA", "NVDA", "监管与诉讼", "媒体报道", LINE_PUSH],
+      "the story, as the judge gave it");
+    assert.deepEqual([pushHit.symbol, pushHit.label, pushHit.key, pushHit.decision, pushHit.market, (pushHit.trigger as NewsTrigger).decision],
+      ["NVDA", "news", `news:${pushStory.id}`, "send", "us", "push"], "one alert: label news, symbol the message's label, keyed by its story, sent");
+    const pushAt = `telegram:${expected.length + 1}`;
+    await phoneAt(expected.length + 1);
+    heard([{ text: ["NVDA · 监管与诉讼 · 媒体报道", LINE_PUSH, "来源：富途 11:00 (ET)", "NVDA 175 0.00% · ROBINHOOD 11:00 ET"].join("\n") }], "the push: its head, the judge's line, its source, NVDA's price");
+    const afterPush = newsWatch.newsStatus();
+    assert.deepEqual([afterPush?.rule, afterPush?.bus], [true, "ok"], `the step's status: the rule, the bus read; saw ${JSON.stringify(afterPush)}`);
+    assert.deepEqual(afterPush?.names, [{
+      key: "NVDA", label: "NVDA", from: "rules", matchedBy: ["NVDA", "NVIDIA", "英伟达"], noChineseName: false, last: { t: "2026-12-01T16:01:00.000Z", line: LINE_PUSH },
+    }], "the NVDA row: matched by its ticker and the Market's two names, its last story the push");
+
+    /* c. a 东方财富 copy of the title, and a 财联社 item judged the same story */
+    verdicts.set("cls:9004", { about: "NVDA", decision: "same", story: pushStory.id, category: "监管与诉讼", certainty: "媒体报道", line: "", why: "", fact: "" });
+    newsItems.push(busItem(3, "em", "东方财富", "2026-12-01T16:01:30Z", "英伟达遭SEC调查会计问题"));
+    newsItems.push(busItem(4, "cls", "财联社", "2026-12-01T16:01:40Z", "英伟达被曝遭美国证监会调查会计处理"));
+    await newsTick("2026-12-01T16:02:00Z", 2);
+    heard([], "a copy and a same send nothing");
+    assert.deepEqual((await itemDecisions()).slice(2), [["em:9003", "dup", "futu:9002"], ["cls:9004", "same"]], "the copy a dup of the push's item, never judged; the other the same story");
+    assert.equal((await hits()).length, 16, "and no alert");
+
+    /* d. the company's answer, judged an update with a fact: a reply under the push */
+    verdicts.set("cls:9005", { about: "NVDA", decision: "update", story: pushStory.id, category: "监管与诉讼", certainty: "公司公告", line: LINE_UPDATE, why: "", fact: FACT_UPDATE });
+    newsItems.push(busItem(5, "cls", "财联社", "2026-12-01T16:02:30Z", "英伟达回应SEC调查：将全力配合，会计处理符合准则"));
+    await newsTick("2026-12-01T16:03:00Z", 3);
+    const updateHit = (await hitsSettled(17))[16];
+    assert.deepEqual([updateHit.symbol, updateHit.label, updateHit.key, updateHit.decision, (updateHit.trigger as NewsTrigger).decision],
+      ["NVDA", "news", `news:${pushStory.id}`, "send", "update"], "one alert on the same story, an update, sent");
+    await phoneAt(expected.length + 1);
+    heard([{
+      text: ["NVDA · 更新 · 监管与诉讼", LINE_UPDATE, `上一条 11:01：${LINE_PUSH}`, "来源：财联社 11:02 (ET)", "NVDA 175 0.00% · ROBINHOOD 11:00 ET"].join("\n"),
+      replyTo: pushAt,
+    }], "the update: the story's category, the new line, the line sent before it, as a reply under the push");
+
+    /* e. a commentary piece, judged a skip */
+    verdicts.set("sina:9006", { about: "NVDA", decision: "skip", story: "new", category: "其他重大", certainty: "媒体报道", line: "", why: "", fact: "" });
+    newsItems.push(busItem(6, "sina", "新浪财经", "2026-12-01T16:03:30Z", "分析师：英伟达股价仍有上行空间"));
+    await newsTick("2026-12-01T16:04:00Z", 4);
+    heard([], "a skip sends nothing");
+    assert.deepEqual((await itemDecisions()).at(-1), ["sina:9006", "skip"], "and is recorded skip");
+
+    /* f. SPY and QQQ flat; a 财联社 attack marked important, naming no company: the market-wide message */
+    tables.us.set("SPY", { price: 600, prevClose: 600, asOf: "2026-12-01T16:06:00Z" });
+    tables.us.set("QQQ", { price: 510, prevClose: 510, asOf: "2026-12-01T16:06:00Z" });
+    verdicts.set("cls:9007", { about: "market", decision: "push", story: "new", category: "大盘", certainty: "媒体报道", line: LINE_MARKET, why: WHY_MARKET, fact: "" });
+    newsItems.push(busItem(7, "cls", "财联社", "2026-12-01T16:05:30Z", "美军基地遭导弹袭击，油价急升", { importance: "high" }));
+    await newsTick("2026-12-01T16:06:00Z", 5);
+    const marketHit = (await hitsSettled(18))[17];
+    assert.deepEqual([marketHit.symbol, marketHit.label, marketHit.decision, (marketHit.trigger as NewsTrigger).about], ["大盘", "news", "send", "market"],
+      "one market-wide alert, its symbol the message's label");
+    await phoneAt(expected.length + 1);
+    heard([{ text: ["大盘 · 媒体报道", LINE_MARKET, `可能影响：${WHY_MARKET}`, "来源：财联社 11:05 (ET)", "SPY 600 0.00% · QQQ 510 0.00% · ROBINHOOD 11:06 ET"].join("\n") }],
+      "the market-wide message: its line, what it could move, its source, SPY and QQQ");
+
+    /* g. quiet hours 11:10-11:20 ET: a new NVDA story judged a push is held, then sent in the catch-up once they end */
+    quiet = { from: "11:10", to: "11:20" };
+    verdicts.set("cls:9008", { about: "NVDA", decision: "push", story: "new", category: "并购与重大交易", certainty: "公司公告", line: LINE_QUIET, why: "", fact: "" });
+    newsItems.push(busItem(8, "cls", "财联社", "2026-12-01T16:11:30Z", "英伟达宣布收购一家以色列网络芯片公司"));
+    await newsTick("2026-12-01T16:12:00Z", 6);
+    const quietHit = (await hitsSettled(19))[18];
+    assert.deepEqual([quietHit.symbol, quietHit.label, quietHit.decision, quietHit.suppressed], ["NVDA", "news", "suppressed", "quiet"], "its alert, held by quiet hours");
+    assert.deepEqual((await itemDecisions()).at(-1), ["cls:9008", "held", "quiet"], "and its item held, the hold its reason");
+    heard([], "nothing sent inside quiet hours");
+    await tickAt("2026-12-01T16:21:00Z");
+    assert.equal(newsWatch.newsStatus()?.lastPollAt, "2026-12-01T16:21:00.000Z", "the tick polled, finding nothing new");
+    await waitFor("the catch-up", async () => (await newsRecords()).some((r) => r.kind === "catch-up"));
+    await phoneAt(expected.length + 1);
+    heard([{ text: ["静默时段的新闻 · 1 条", `11:12 NVDA · ${LINE_QUIET}`].join("\n") }], "the catch-up once quiet hours end: the held story at its time");
+    const catchUp = (await newsRecords()).find((r): r is Extract<NewsRecord, { kind: "catch-up" }> => r.kind === "catch-up");
+    assert.deepEqual([catchUp?.alerts, catchUp?.stories, catchUp?.delivery], [[quietHit.id], [(await storyOf("cls:9008")).id], { sent: [`telegram:${expected.length}`] }],
+      "its record: the held alert, its story, the outlet's answer");
+    await wall.flush();
+
+    /* h. the judge down: a Benzinga title tagged NVDA and holding a hard word goes verbatim, unjudged */
+    quiet = null;
+    judgeDown = true;
+    newsItems.push(busItem(9, "benzinga", "Benzinga", "2026-12-01T16:24:00Z", UNJUDGED_TITLE, { symbols: ["NVDA"], lang: "en" }));
+    await newsTick("2026-12-01T16:25:00Z", 7);
+    const unjudgedHit = (await hitsSettled(20))[19];
+    assert.deepEqual([unjudgedHit.symbol, unjudgedHit.label, unjudgedHit.decision, (unjudgedHit.trigger as NewsTrigger).judged], ["NVDA", "news", "send", false],
+      "one alert, sent, its story not judged");
+    await phoneAt(expected.length + 1);
+    heard([{ text: ["NVDA · 未经 gravit 判断", UNJUDGED_TITLE, "来源：Benzinga 11:24 (ET)", "NVDA 175 0.00% · ROBINHOOD 11:00 ET"].join("\n") }],
+      "the title verbatim, said to be unjudged");
+
+    /* across the case */
+    assert.deepEqual(judged, [["futu:9002"], ["cls:9004"], ["cls:9005"], ["sina:9006"], ["cls:9007"], ["cls:9008"], ["benzinga:9009"]],
+      "seven judge calls, one candidate each: the copy never reached the judge");
+    assert.deepEqual((await judgeLines()).map((e) => [e.outcome, e.items, e.tokens, e.model]),
+      [...Array.from({ length: 6 }, () => ["judged", 1, 80, "stub/echo"]), ["failed", 1, 0, "stub/echo"]],
+      "a news-judge line a call: six judged, each with the stub's tokens, and the failed one");
+    assert.deepEqual(await itemDecisions(), [
+      ["futu:9001", "seeded"], ["futu:9002", "push"], ["em:9003", "dup", "futu:9002"], ["cls:9004", "same"], ["cls:9005", "update"], ["sina:9006", "skip"],
+      ["cls:9007", "push"], ["cls:9008", "held", "quiet"], ["benzinga:9009", "push"],
+    ], "news.jsonl: one line an item, each with its decision");
+    assert.deepEqual(newsWatch.newsStatus()?.budget, { newsTokens: 5_000_000, used: 480, narrowed: false, spent: false }, "the judge's tokens on its own cap, read before the last call");
+    assert.equal(await dayTokens(), tokensBefore, "and none of them on the day's budget");
 
     /* ---------- ACROSS THE FILE ---------- */
     assert.deepEqual(phone, expected, "every text the desk sent went through the recorder, in order, and nothing else did");

@@ -359,6 +359,21 @@ test("desk_state does not show fetchesToday", async () => {
   assert.deepEqual(status.fetchesToday, fetchesToday, "the status read keeps its fetches");
 });
 
+test("desk_state carries the news step's status its status read gives, unchanged; none, no news key (plan 2's decision 16)", async () => {
+  const news: NonNullable<DeskStatus["news"]> = {
+    rule: true, marketWide: true, brief: true,
+    names: [{ key: "NVDA", label: "NVDA", from: "rules", matchedBy: ["NVDA", "NVIDIA", "英伟达"], noChineseName: false, last: { t: "2026-12-01T16:01:00.000Z", line: "据富途报道，SEC调查英伟达会计问题" } }],
+    bus: "ok", sources: [{ id: "futu", state: "ok", lastOkAt: "2026-12-01T16:01:00.000Z" }], perSymbolLeftOut: 0,
+    lastPollAt: "2026-12-01T16:01:00.000Z", queued: { names: 0, market: 0 }, budget: { newsTokens: 5_000_000, used: 80, narrowed: false, spent: false },
+  };
+  const status: DeskStatus = { ...STATUS, news };
+  const value = await byName(deskToolDefinitions({ quotes: fakeHub().hub, readState: async () => status }), "desk_state").execute({}, exec()) as Record<string, unknown>;
+  assert.deepEqual(value, { ...STATUS, news, runsInLedger: 0 }, "the news block as the status read gave it");
+  assert.deepEqual(value.news, structuredClone(news), "unchanged, field for field");
+  assert.ok(!Object.hasOwn(await byName(deskToolDefinitions({ quotes: fakeHub().hub, readState: readStatus }), "desk_state").execute({}, exec()) as object, "news"),
+    "no news in the status read, no news key");
+});
+
 test("a cancelled call settles at once, whatever the hub or the ledger is doing", async () => {
   let snapshots = 0;
   const never = new Promise<never>(() => {});
