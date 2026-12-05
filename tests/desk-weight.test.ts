@@ -39,7 +39,7 @@ const HEAVY = [
   "/src/watch.ts", "/src/watch-eval.ts", "/src/alert-text.ts", "/src/edgar.ts", "/src/filings.ts",
   "/src/report.ts", "/src/link-preview.ts",
   "/src/memory-alert.ts", "/src/memory-ask.ts", "/src/memory-lunhui.ts",
-  "/src/news-text.ts", "/src/news-judge.ts",
+  "/src/news-text.ts", "/src/news-judge.ts", "/src/news-gate.ts",
 ] as const;
 const heavyOf = (urls: readonly string[]): string[] => urls.filter((url) => HEAVY.some((part) => url.includes(part)));
 

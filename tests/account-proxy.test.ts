@@ -1472,6 +1472,27 @@ test("positions in process, asked fresh: two reads inside the TTL both reach the
   assert.equal(fetched.length, 2, "a plain read is served the kept answer");
 });
 
+test("the identity read is its route's, in process, through its cache", async () => {
+  const identity = '{"ok":true,"networks":[],"quiet":{"from":"21:00","to":"07:00","zone":"America/New_York"}}';
+  let now = NOW;
+  const { routes, fetched, proxy } = proxyWith(answering(identity), () => now);
+  assert.deepEqual(await proxy.identity(""), { status: 200, body: identity });
+  assert.deepEqual(fetched, [`${URL_}/api/account/identity`]);
+  now = NOW + ACCOUNT_TTL_MS.identity - 1;
+  assert.deepEqual(await proxy.identity(""), { status: 200, body: identity });
+  assert.equal(fetched.length, 1, "a second read within 2 s asks nothing");
+  assert.equal((await call(routes, "/data/account/identity")).body, identity);
+  assert.equal(fetched.length, 1, "the route is served the in-process read's kept answer: one cache");
+  now = NOW + ACCOUNT_TTL_MS.identity;
+  assert.deepEqual(await proxy.identity(""), { status: 200, body: identity });
+  assert.equal(fetched.length, 2, "past its 2 s, the Account is asked again");
+  assert.equal(ACCOUNT_TTL_MS.identity, 2_000);
+  assert.equal(routes.length, 46, "no route is added");
+  const disabled = proxyWith(answering(identity), () => NOW, { disabled: true });
+  assert.deepEqual(await disabled.proxy.identity(""), { unreachable: "disabled" });
+  assert.equal(disabled.fetched.length, 0, "a disabled row asks nothing");
+});
+
 test("overview in process: GET /api/overview, never kept, `disabled` honoured, and no route of its own", async () => {
   const overview = '{"approvals":[{"id":"ap-1","status":"pending"}]}';
   const { routes, fetched, inits, proxy } = proxyWith(answering(overview));

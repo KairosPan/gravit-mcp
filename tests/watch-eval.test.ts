@@ -650,6 +650,29 @@ test("a record without ref rebuilds by its date, as before", () => {
   assert.equal(day.keys.get(cnKey)?.side, true);
 });
 
+test("rebuildDay leaves news alerts out of the price cap and its batch", () => {
+  const now = T("2026-11-30T15:30:00Z");
+  /** A news alert as the news step records one: key `news:<story>`, label `news`, sent or held by the news cap. */
+  const news = (i: number, suppressed?: "cap"): AlertHit => alertRecord({
+    t: new Date(now - (10 - i) * 60_000).toISOString(), id: `a-news-${i}`, key: `news:s-${i}`, symbol: "NVDA", label: "news", gap: false, quote: null, plan: null,
+    trigger: {
+      type: "news", story: `s-${i}`, items: [`i-${i}`], category: "监管与诉讼", certainty: "媒体报道", about: "NVDA", decision: "push", judged: true,
+      label: "NVDA", line: "a line", text: "a text",
+    },
+    ...(suppressed === undefined ? {} : { decision: "suppressed" as const, suppressed }),
+  });
+  const records: unknown[] = [
+    ...[0, 1, 2, 3, 4, 5].map((i) => news(i)),
+    news(6, "cap"),
+    alertRecord({ t: "2026-11-30T15:25:00.000Z", id: "a-price", ref: "2026-11-27", phase: "regular" }),
+  ];
+  const day = rebuildDay(records, now);
+  assert.deepEqual(day.sends, [T("2026-11-30T15:25:00Z")], "the price send alone: the news sends spend none of the price cap");
+  assert.deepEqual(day.pending, [], "the news cap's hold is no price batch's");
+  assert.deepEqual([...day.keys.keys()], ["level:desk/levels.yml:NVDA:stop:170:cross_down"], "no news: key");
+  assert.deepEqual(gate(day, now, { off: false, muted: false }, "a-next"), { send: true });
+});
+
 /* ---------- the orphans: a send a restart caught before its delivered record (spec §16 H2) ---------- */
 
 const ORPHANS_NOW = T("2026-11-30T15:00:00Z");

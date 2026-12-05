@@ -435,8 +435,9 @@ export function gate(day: WatchDay, now: number, flags: { off: boolean; muted: b
 }
 
 /** Whether the held alerts fall due: some are held, and `now` is in a later ET hour than the first. New York's offset
- * is a whole number of hours, so its hours begin on the UTC hours. */
-export function batchDue(day: WatchDay, now: number): boolean {
+ * is a whole number of hours, so its hours begin on the UTC hours. The news cap's line falls due by it too
+ * (src/news-gate.ts `newsBatchDue`). */
+export function batchDue(day: Pick<WatchDay, "pending">, now: number): boolean {
   const first = day.pending[0];
   return first !== undefined && Math.floor(now / HOUR_MS) > Math.floor(first.t / HOUR_MS);
 }
@@ -593,7 +594,8 @@ export function findOrphans(records: readonly unknown[], now: number): { replay:
  * reference's latest record not suppressed `cooldown`, its side unknown and nothing pending; `sends` the `send`
  * decisions within the hour, but for the `lost` ones - never sent, they spend none of the hour's cap, though each
  * still starts its key's cooldown; `pending` the `cap` alerts no batch lists held within the hour (an older one would
- * have batched by now, and is not restored).
+ * have batched by now, and is not restored). A news alert (key `news:<story>`) is the news step's, under its own cap
+ * (src/news-gate.ts `rebuildNewsDay`): it is left out of the keys, the sends and the batch.
  * @param records - the file's lines, parsed; anything not a record is skipped.
  * @param now - the time of the rebuild.
  * @param lost - the ids of the orphans {@link findOrphans} found lost.
@@ -605,7 +607,7 @@ export function rebuildDay(records: readonly unknown[], now: number, lost: Reado
     if (!isAlertRecord(r)) continue;
     const at = Date.parse(r.t);
     if (!Number.isFinite(at) || now - at > REBUILD_WINDOW_MS) continue;
-    if (r.kind === "alert") alerts.push({ at, r });
+    if (r.kind === "alert" && !r.key.startsWith("news:")) alerts.push({ at, r });
     else if (r.kind === "batch") for (const id of r.alerts) batched.add(id);
   }
   alerts.sort((a, b) => a.at - b.at);
