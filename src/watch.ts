@@ -25,8 +25,20 @@
  * market, its calendar's answer for its own date, its window (a US share's from 04:00 ET of its date to the close
  * plus 4 h, 20:00 ET or 17:00 on an early close, its session handed over with the date of the one before it; an A
  * share's, ruling 2, 10 minutes before the open to a minute after the close) and a poll when due by its cadence
- * (ruling 3), never two in flight per market; a due batch; and the
- * filings (ruling 9), one single-flight poll when due, aborted at 120 s.
+ * (ruling 3), never two in flight per market; a due batch; the
+ * filings (ruling 9), one single-flight poll when due, aborted at 120 s; and the news step's tick.
+ *
+ * THE NEWS STEP (src/news-step.ts, spec 2026-12-04 §5.5-§5.12) runs the book's news rule when the watch is given the
+ * Market's news reads ({@link WatchDeps.newsRead}): a news rule is something to watch then, and only then. Its module
+ * loads with the watch's first tick that watches, and the step is made before the alert ledger's first read, which is
+ * its one `rebuild`; it is ticked after the filings, only while the book has a news rule, and polls at its own cadence.
+ * It lends the step the watch's seams: the send chain, `deliver`, the note, OFF and MUTE, the phone lines (once a key,
+ * as the watch's own), the failure lines (`watch news <step>: <reason>`), the quotes, the US calendar and the alert
+ * records - its alerts and their delivered records kept with the rest and appended to `alerts.jsonl`. A news alert (key
+ * `news:<story>`) is the step's alone: no price gate, cap, batch or cooldown key of the watch's counts or holds it, and
+ * a market's `today` leaves it out; a reply's context, the status's `recent` and the orphans read it as any alert. The
+ * window, the news budget and plan 3's reads are cut at {@link NEWS_SEAM_MS} on the watch's clock, each then answering
+ * what the step takes for unknown. `dispose` stops the step first and waits for it with the chains.
  *
  * A PASS is one market's poll - one snapshot over that market's ids alone - or one filings poll. Its hits are judged
  * synchronously and go on the send chain in order: the flags read once (OFF and MUTE, then the budget when an alert
@@ -55,7 +67,8 @@
  * missing calendar: the session is 09:30-15:00 Beijing on a weekday, marked `uncovered`, said once per Beijing date.
  *
  * MODULE WEIGHT. src/desk.ts imports this file on first use, after src/schedule.ts, and only for its types
- * otherwise (tests/desk-weight.test.ts).
+ * otherwise (tests/desk-weight.test.ts). This file names src/news-step.ts, src/news-judge.ts and src/news-read.ts for
+ * their types alone and loads the step with a dynamic import, in a watch given the news reads.
  * @module
  */
 import { lstat, mkdir, readFile, unlink } from "node:fs/promises";
@@ -66,11 +79,11 @@ import {
 } from "./alert-text.ts";
 import { listChannelDirs } from "./channels.ts";
 import {
-  ALERTS_FILE, appendChain, clearMute, deskDir, deskTime, EVENTS_FILE, FILINGS_FILE, readMuteState, readOffState, readRecords, WATCH_LEASE_FILE,
-  type BudgetState, type MuteState,
+  ALERTS_FILE, appendChain, clearMute, deskDir, deskTime, EVENTS_FILE, FILINGS_FILE, NEWS_TOKENS_DEFAULT, readMuteState, readOffState, readRecords, WATCH_LEASE_FILE,
+  type BudgetState, type MuteState, type NewsBudgetState,
 } from "./desk.ts";
 import {
-  levelDistancePct, loadHoldings, loadLevels, loadRules, resolveSymbols, type Holding, type Level, type LevelKind, type LoadRefusal, type LoadResult, type Rule,
+  levelDistancePct, loadHoldings, loadLevels, loadRules, newsRuleOf, resolveSymbols, type Holding, type Level, type LevelKind, type LoadRefusal, type LoadResult, type Rule,
 } from "./desk-book.ts";
 import type { DeliverOpts, DeliverResult, DeskConversation, PostResult } from "./desk-conversation.ts";
 import type { Annotator } from "./annotator.ts";
@@ -88,6 +101,10 @@ import { nyInstant, sessionBefore, sessionFor, xnysPrevious, xnysWindow, type Da
 import type { NewsAnswer } from "./market-news.ts";
 import type { MarketQuoteSource } from "./market-quotes.ts";
 import type { AlertLessonsAnswer } from "./memory-alert.ts";
+import type { NewsJudgeCall } from "./news-judge.ts";
+import type { NewsBusRead, NewsNamesRead } from "./news-read.ts";
+import type { NewsStatus, NewsStep, NewsStepDeps } from "./news-step.ts";
+import type { QuietRead } from "./quiet-hours.ts";
 import { READ_THROUGH_NEVER, type ReadThroughAsk, type ReadThroughEvent, type ReadThroughLane } from "./readthrough-lane.ts";
 import { idOf, type Market } from "./symbols.ts";
 import {
@@ -139,6 +156,9 @@ const WHY_FORMS: readonly string[] = ["8-K", "8-K/A"];
 const WHY_FILINGS_MS = 24 * 3_600_000;
 /** How long `dispose` waits for the passes, the posts and the chains. */
 const DISPOSE_WAIT_MS = 2_000;
+/** How long the news step's window, news budget and plan 3 reads may take, on the watch's clock, before the watch answers
+ * for them: above the Account identity read's own 7 s cut (src/account-proxy.ts `ACCOUNT_ABORT_MS`). */
+export const NEWS_SEAM_MS = 10_000;
 /** How many alerts the status's `recent` lists. */
 const RECENT_MAX = 10;
 /** How long the watch keeps its records and its dated line memories in memory, for a reply's context and the
@@ -155,7 +175,8 @@ const MARKETS: readonly Market[] = ["us", "cn"];
  * `idle` a post waits for nothing but the one before it; `news` the Market's headline read (src/market-news.ts), for
  * a why post - none, each symbol's headlines unavailable; `edgar`, SEC's fetch and contact - none, no filings and a
  * why post's filings unavailable; `readThrough` the read-through lane (src/readthrough-lane.ts), which a why post asks
- * whether each fallen company's event was given a direction - none, no read-through; `pid` this face's
+ * whether each fallen company's event was given a direction - none, no read-through; `newsRead`, `judge`,
+ * `newsBudget`, `quiet` and `newsHooks`, the news step's (see THE NEWS STEP in the module header); `pid` this face's
  * (`process.pid`), `alive` whether a pid lives (`process.kill(pid, 0)`), `tickMs`, `log`. */
 export interface WatchDeps {
   home: string;
@@ -176,6 +197,20 @@ export interface WatchDeps {
   /** The owner's lessons on a price alert the phone got (src/memory-alert.ts `createAlertLessons`), asked beside the
    * send chain once its delivery is recorded - never for a filing, a batch or a late replay; none, nothing asked. */
   lessons?: (hit: AlertHit) => Promise<AlertLessonsAnswer | undefined>;
+  /** The Market's news bus and names reads (src/news-read.ts): given, the watch runs the news step over the book's news
+   * rule; none, no news step, and a news rule is nothing to watch. */
+  newsRead?: { bus: NewsBusRead; names: NewsNamesRead };
+  /** The news judge's call (src/news-judge.ts `newsJudgeCall`); none, every batch goes without a judgment. */
+  judge?: NewsJudgeCall;
+  /** The news judge's budget (src/desk.ts `readNewsBudget`), cut at {@link NEWS_SEAM_MS}: then never spent, with
+   * `error` saying so; none, never spent. */
+  newsBudget?: () => Promise<NewsBudgetState>;
+  /** The quiet window (src/quiet-hours.ts `quietOfIdentity` over the Account's identity read), cut at
+   * {@link NEWS_SEAM_MS}: then unknown, and a push goes; none, unknown. */
+  quiet?: () => Promise<QuietRead>;
+  /** Plans 3 and 4's hooks, handed to the step as they are, `follows` and `accountSymbols` cut at {@link NEWS_SEAM_MS}
+   * (a rejection: the step takes none, with one line). */
+  newsHooks?: Pick<NewsStepDeps, "follows" | "accountSymbols" | "briefWord" | "onPushed">;
   pid?: number;
   alive?: (pid: number) => boolean;
   tickMs?: number;
@@ -342,14 +377,16 @@ const isWatchRecord = (x: unknown): x is WatchRecord => isAlertRecord(x) || isAn
  * pass when there is one, then its lessons note (`lessons:` and the note) when one was made for it; a lessons block's
  * message gives its alert's text, as sent, and the note; an annotation's message gives its pass's alerts and the
  * annotation - at most {@link CONTEXT_MAX} characters, and `undefined` for a message the watch did not send. The
- * lessons are kept in memory alone, not in `alerts.jsonl`, and a restart forgets them. `dispose` stops it and
- * releases the lease. */
+ * lessons are kept in memory alone, not in `alerts.jsonl`, and a restart forgets them. `newsStatus` is the news step's
+ * status (src/news-step.ts `NewsStatus`), `undefined` until the step is made and in a watch with no news step.
+ * `dispose` stops it and releases the lease. */
 export interface WatchHandle {
   tick(): Promise<void>;
   status(): WatchStatus;
   stateText(): Promise<string | undefined>;
   noteAnnotated(r: AnnotatedRecord): void;
   contextFor(messageId: string): string | undefined;
+  newsStatus(): NewsStatus | undefined;
   dispose(): Promise<void>;
 }
 
@@ -531,6 +568,9 @@ export function installWatch(deps: WatchDeps): WatchHandle {
   let filingsLastStart: number | undefined;
   let filingsRefusedOn: string | undefined;
   let filingsAbort: AbortController | undefined;
+  /** The news step once made, and its module's load (see THE NEWS STEP). */
+  let newsStep: NewsStep | undefined;
+  let newsLoad: Promise<void> | undefined;
 
   /* ---- the book ---- */
   const bookFile = <T>(file: string, kind: WatchFileStatus["kind"], load: BookFile<T>["load"]): BookFile<T> => ({
@@ -655,7 +695,8 @@ export function installWatch(deps: WatchDeps): WatchHandle {
     return stamps.join("|");
   }
 
-  /** Whether the book on disk names anything to watch - a price key or a US filing symbol - saying nothing: a face
+  /** Whether the book on disk names anything to watch - a price key, a US filing symbol or, in a watch given the news
+   * reads, a news rule - saying nothing: a face
    * that does not watch never phones the book's lines, and with nothing to watch sends none. It is read afresh only
    * when a file's stamp or the strategies directory's changed, or on a new ET date; else the last answer stands. */
   async function bookHasWatch(today: string): Promise<boolean> {
@@ -673,7 +714,7 @@ export function installWatch(deps: WatchDeps): WatchHandle {
       ...await loads(loadLevels(levelsFile.path, levelsFile.file, today)),
       ...(await Promise.all(strategies.map((name) => loads(loadLevels(join(root, "strategies", name, "levels.yml"), `strategies/${name}/levels.yml`, today))))).flat(),
     ];
-    const answer = priceKeys({ holdings, levels, rules }).length > 0 || filingSymbols(rules, { holdings, levels }).polled.length > 0;
+    const answer = priceKeys({ holdings, levels, rules }).length > 0 || filingSymbols(rules, { holdings, levels }).polled.length > 0 || watchesNews(rules);
     bookCheck = { stamp: await bookStamp(strategies), date: today, names: strategies, answer };
     return answer;
   }
@@ -1509,6 +1550,95 @@ export function installWatch(deps: WatchDeps): WatchHandle {
     queueHits(pass, pending.map((p) => ({ ...p, record: { ...p.record, pass } })), at);
   }
 
+  /* ---------- the news step ---------- */
+
+  /** Whether `rules` give the news step something to watch: a news rule, in a watch given the news reads. */
+  function watchesNews(rules: readonly Rule[]): boolean {
+    return deps.newsRead !== undefined && newsRuleOf(rules) !== null;
+  }
+
+  /** `work()`'s answer, or `late()`'s - a throw of it a rejection - once {@link NEWS_SEAM_MS} pass on the watch's
+   * clock. */
+  function seamCut<T>(work: () => Promise<T>, late: () => T): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const timer = clock.setTimeout(() => {
+        try {
+          resolve(late());
+        } catch (err) {
+          reject(err);
+        }
+      }, NEWS_SEAM_MS);
+      Promise.resolve().then(work).then(
+        (value) => { clock.clearTimeout(timer); resolve(value); },
+        (err: unknown) => { clock.clearTimeout(timer); reject(err); },
+      );
+    });
+  }
+
+  /** The news budget's cap as last answered: the cap a late read's state carries. */
+  let newsCap: number | undefined;
+
+  /** The step's seams: the book's news rule and names, the reads, and the watch's own (see THE NEWS STEP). */
+  function newsStepDeps(read: NonNullable<WatchDeps["newsRead"]>): NewsStepDeps {
+    const { judge, newsBudget, quiet, newsHooks: hooks } = deps;
+    const late = `${NEWS_SEAM_MS / 1000} s`;
+    /* a plan 3 read cut: the step takes none, with one line */
+    const hookCut = <T>(hook: () => Promise<readonly T[]>) => (): Promise<readonly T[]> =>
+      seamCut(hook, () => { throw new Error(`it did not answer in ${late}`); });
+    return {
+      home,
+      clock,
+      rule: () => newsRuleOf(book.rules),
+      book: () => ({ holdings: book.holdings.map((h) => h.symbol), levels: book.levels.map((l) => l.symbol) }),
+      bus: read.bus,
+      names: read.names,
+      ...(judge === undefined ? {} : { judge }),
+      ...(newsBudget === undefined ? {} : {
+        budget: () => seamCut(async () => {
+          const state = await newsBudget();
+          newsCap = state.newsTokens;
+          return state;
+        }, (): NewsBudgetState => ({ newsTokens: newsCap ?? NEWS_TOKENS_DEFAULT, used: 0, narrowed: false, spent: false, error: `the news budget did not answer in ${late}` })),
+      }),
+      ...(deps.quotes === undefined ? {} : { quotes: deps.quotes }),
+      calendar: deps.calendars.us,
+      ...(quiet === undefined ? {} : { quiet: () => seamCut(quiet, (): QuietRead => ({ ok: false, reason: `the Account did not answer in ${late}` })) }),
+      flags: flagsAt,
+      deliver: deps.deliver,
+      note: noteLine,
+      record: (r) => {
+        records.push(r);
+        if (r.kind === "delivered") deliveries.set(r.id, r);
+        alerts.append(r);
+      },
+      onSendChain,
+      /* the ET date's price and filing alerts on the symbols asked: a news alert is the step's own */
+      dayAlerts: (symbols, at) => {
+        const date = etDate(new Date(at));
+        const asked = new Set(symbols);
+        return records.filter((r): r is AlertHit => r.kind === "alert" && r.market === "us" && r.date === date && !r.key.startsWith("news:") && asked.has(r.symbol));
+      },
+      say: (key, text, at) => { sayOnce(key, text, { at }); },
+      fail,
+      ...(hooks?.follows === undefined ? {} : { follows: hookCut(hooks.follows) }),
+      ...(hooks?.accountSymbols === undefined ? {} : { accountSymbols: hookCut(hooks.accountSymbols) }),
+      ...(hooks?.briefWord === undefined ? {} : { briefWord: hooks.briefWord }),
+      ...(hooks?.onPushed === undefined ? {} : { onPushed: hooks.onPushed }),
+    };
+  }
+
+  /** The news step made once its module has loaded, in a watch given the news reads - awaited before the alert ledger's
+   * first read, so that read is its one rebuild. A module that cannot load, or a step that cannot be made, is one line
+   * and no step. */
+  function newsStepLoaded(): Promise<void> {
+    const read = deps.newsRead;
+    if (read === undefined) return Promise.resolve();
+    newsLoad ??= import("./news-step.ts").then((module) => {
+      if (!stopped) newsStep = module.createNewsStep(newsStepDeps(read));
+    }).catch((err: unknown) => { fail("news step", err); });
+    return newsLoad;
+  }
+
   /* ---------- the ledgers ---------- */
 
   /** The filing keys' cooldowns as the ledger leaves them: src/watch-eval.ts rebuildDay starts a key's cooldown at its
@@ -1582,6 +1712,12 @@ export function installWatch(deps: WatchDeps): WatchHandle {
         for (const r of merged) if (r.kind === "delivered") deliveries.set(r.id, r);
         alertsRead = true;
         ledgerError = undefined;
+        /* the news step's one rebuild, before its first tick: the read's news alerts and their delivered records */
+        try {
+          newsStep?.rebuild(merged, at);
+        } catch (err) {
+          fail("news rebuild", err);
+        }
         queueOrphans(orphans);
       } catch (err) {
         ledgerError = reasonOf(err);
@@ -1679,12 +1815,14 @@ export function installWatch(deps: WatchDeps): WatchHandle {
     }
     await muteStep(at);
     const filingsAny = filingSymbols(book.rules, { holdings: book.holdings, levels: book.levels }).polled.length > 0;
-    if (keys.length === 0 && !filingsAny) {
+    const newsAny = watchesNews(book.rules);
+    if (keys.length === 0 && !filingsAny && !newsAny) {
       state = "idle";
       marketsOff();
       return;
     }
     state = "watching";
+    await newsStepLoaded();
     await ledgersStep(at);
     if (!alertsRead) return;
     let usAnswer: DayAnswer | undefined;
@@ -1705,6 +1843,12 @@ export function installWatch(deps: WatchDeps): WatchHandle {
       await filingsStep(at, usAnswer);
     } catch (err) {
       fail("filings", err);
+    }
+    if (!newsAny) return;
+    try {
+      newsStep?.tick(at);
+    } catch (err) {
+      fail("news", err);
     }
   }
 
@@ -1945,8 +2089,11 @@ export function installWatch(deps: WatchDeps): WatchHandle {
       alerts.append(r);
     },
     contextFor,
+    newsStatus: () => newsStep?.status(),
     dispose() {
       disposing ??= (async () => {
+        /* the news step first: its reads and its judge's call aborted, and no job of its runs after this */
+        newsStep?.dispose();
         stopped = true;
         clock.clearTimeout(timer);
         filingsAbort?.abort(new Error("the face is shutting down"));
@@ -1955,6 +2102,7 @@ export function installWatch(deps: WatchDeps): WatchHandle {
         const settled = (async () => {
           await tickChain;
           await Promise.all([...flights]);
+          await newsStep?.settled();
           await sendChain;
           await postChain;
           await Promise.all([alerts.settled(), filingsLedger.settled(), events.settled()]);

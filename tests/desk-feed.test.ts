@@ -391,6 +391,24 @@ test("lines the guards refuse are skipped", () => {
   assert.equal(byId(items, "g-1").alerts.length, 1);
 });
 
+test("a news alert is left out of the Feed until plan 4's card, and the other cards stand", () => {
+  /* a news alert as the news step records it (src/watch-eval.ts NewsTrigger), sent and delivered, beside a price alert's
+   * answered pass: spec §7's Feed rows for news are plan 4's */
+  const t = "2026-11-13T15:30:00.000Z";
+  const news = {
+    t, kind: "alert", id: "a-news", pass: "p-news", date: "2026-11-13", key: "news:s-000000000001", market: "us", symbol: "NVDA", label: "news",
+    trigger: {
+      type: "news", story: "s-000000000001", items: ["cls:1"], category: "监管与诉讼", certainty: "媒体报道", about: "NVDA", decision: "push", judged: true,
+      label: "NVDA", line: "L", text: "NVDA · 监管与诉讼 · 媒体报道\nL",
+    },
+    gap: false, quote: null, holding: null, plan: null, source: { file: "desk/rules.yml", index: 0 }, decision: "send", annotate: false,
+  };
+  const items = buildFeed({ records: [...answeredEarlier(), news, delivered("a-news", { sent: ["telegram:9"] })], fetches: [], now: FRIDAY });
+  assert.deepEqual(items.map((i) => [i.kind, i.id]), [["alert", "pa"]], "the price card alone");
+  assert.deepEqual(byId(items, "pa").alerts.map((r) => r.id), ["n-early"]);
+  assert.equal(byId(items, "pa").reason?.headline, "AI 交易整体降杠杆，拖累芯片股");
+});
+
 /* ---------- plan 2, task 3: report cards and the read-through ---------- */
 
 const report = (routine: string, t: string, headline: string, more: Record<string, unknown> = {}): Record<string, unknown> =>

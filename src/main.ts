@@ -589,9 +589,11 @@ desk = installDesk(booted.ctx.webServer, {
   /* the one conversation is coming: the phone waits for it (desk.bindRouter below), and the desk session is never
    * opened unless its install fails */
   router: routerEnabled(process.env),
-  /* the watch (src/watch.ts) on the production defaults: the wall clock, the face's calendars, and SEC's filings
-   * only once ALPHA_EDGAR_USER_AGENT names a contact */
+  /* the watch (src/watch.ts) on the production defaults: the wall clock, the face's calendars, SEC's filings only once
+   * ALPHA_EDGAR_USER_AGENT names a contact, and the news step over the Market's news reads and the desk's route */
   watchRow: {},
+  /* the news step's quiet window: the Account's identity, read in process through its route's cache */
+  identity: () => proxy.identity(""),
   lessons,
 });
 console.log(`${BIN}: desk: ${desk.enabled ? `ledger at ${deskDir(dshHome)}` : "rows disabled (FACE_DESK=0)"}`);

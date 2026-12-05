@@ -28,6 +28,9 @@ import { bjDate } from "../src/et.ts";
 import { recorder } from "./route-recorder.ts";
 import type { PictureStore } from "../src/desk-pictures.ts";
 import type { MarketWatchStatus, WatchStatus } from "../src/watch.ts";
+import type { NewsBusRead, NewsNamesRead } from "../src/news-read.ts";
+import type { NewsStatus } from "../src/news-step.ts";
+import type { BusItem } from "../src/news-wire.ts";
 
 /** Every harness home made with {@link home}, removed once the file's tests are done. */
 const homes: string[] = [];
@@ -1526,6 +1529,27 @@ test("deskStatus carries the budget and passes the standing provider through", a
   assert.deepEqual(await readBudget(await home(), now(), 1), { dailyTokens: 1, used: zeros, spent: false }, "no ledger yet: nothing used");
 });
 
+test("deskStatus carries news when the watch gives it; with no provider, or one that has none yet, no news key", async () => {
+  const h = await home();
+  const now = () => Date.parse("2026-11-27T17:00:00Z");
+  const news: NewsStatus = {
+    rule: true, marketWide: false, brief: true, bus: "ok", sources: [{ id: "cls", state: "ok" }], perSymbolLeftOut: 0, queued: { names: 0, market: 0 },
+    names: [{ key: "NVDA", label: "NVDA", from: "rules", matchedBy: ["NVDA", "英伟达"], noChineseName: false }],
+  };
+  let asked = 0;
+  const s = await deskStatus({ home: h, bootedAt: now() - 60_000, enabled: true, now, news: () => { asked += 1; return news; } });
+  assert.deepEqual(s.news, news);
+  assert.equal(asked, 1, "read once a call");
+  const none = await deskStatus({ home: h, bootedAt: now() - 60_000, enabled: true, now });
+  assert.equal(Object.hasOwn(none, "news"), false, "no provider: no key");
+  const unmade = await deskStatus({ home: h, bootedAt: now() - 60_000, enabled: true, now, news: () => undefined });
+  assert.equal(Object.hasOwn(unmade, "news"), false, "no news step yet: no key");
+  const rec = recorder();
+  registerDeskRoutes(rec, { home: h, bootedAt: now(), enabled: true, now, news: () => news });
+  const routed = JSON.parse(await rec.call("/data/desk/status")) as { body: DeskStatus };
+  assert.deepEqual(routed.body.news, news, "the route carries it");
+});
+
 /* The pause switch (scripts/desk.ts) imports desk.ts, and standing.ts brings js-yaml: desk.ts names it for its types alone. */
 test("desk.ts names standing.ts for its types alone", async () => {
   const source = await readFile(join(dirname(fileURLToPath(import.meta.url)), "..", "src", "desk.ts"), "utf8");
@@ -2062,6 +2086,82 @@ test("an annotation's sources reach alerts.jsonl, and their links the picture st
   assert.deepEqual(annotated?.sources, [{ outlet: "证券时报", time: "11-30 21:05 ET", title: "茅台公告", url: "https://www.example.com/maotai" }]);
   assert.deepEqual(queued, [["https://www.example.com/maotai"]], "the picture store saw the link");
   await desk.dispose(0);
+});
+
+test("installDesk hands the watch the news step: watchRow's reads, a judge on the desk's route over the root context's llm, the news budget and the identity's window; the status carries the step's, and watchRow's null makes none", async () => {
+  const root = join(TMP, "repo-news");
+  await mkdir(join(root, "desk", "journal"), { recursive: true });
+  await writeFile(join(root, "desk", "rules.yml"), "- id: news\n  kind: news\n  symbols: [NVDA]\n");
+  const timer = fakeTimer();
+  const base = {
+    enabled: true, watch: { setInterval: timer.setInterval, clearInterval: timer.clearInterval },
+    root, route: { provider: "stub", model: "echo" }, installModelSelection: () => () => {}, log: () => {},
+  };
+  const quotes: MarketQuoteSource = { snapshot: async () => ({ ok: true, generated_at: "2026-11-30T15:20:45Z", quotes: [], providers: [] }) };
+  const schedule = () => ({ clock: new WallClock("2026-11-30T15:20:45Z"), calendar: fakeCalendar({ "2026-11-30": "closed" }), tickMs: 86_400_000 });
+  const items: BusItem[] = [];
+  const asks: number[] = [];
+  const bus: NewsBusRead = async (after) => {
+    asks.push(after);
+    return { epoch: "e1", next: items.at(-1)?.seq ?? 0, items: items.filter((i) => i.seq > after), sources: [] };
+  };
+  const names: NewsNamesRead = async () => ({ NVDA: { en: "NVIDIA Corporation", zh: ["英伟达"] } });
+  /* the root context's llm: each judgment pushes every candidate it reads */
+  const routes: string[] = [];
+  const fake = conversationRoot(() => "");
+  (fake.ctx as { llm?: unknown }).llm = {
+    async *stream(options: { provider: string; model: string; messages: { content: { text: string }[] }[] }) {
+      routes.push(`${options.provider}/${options.model}`);
+      const ids = [...options.messages[0]!.content[0]!.text.matchAll(/^candidate (\S+) · /gm)].map((m) => m[1]!);
+      yield { type: "text-delta", text: JSON.stringify(ids.map((id) => ({ id, about: "NVDA", decision: "push", story: "new", category: "监管与诉讼", certainty: "媒体报道", line: "L", why: "", fact: "" }))) };
+      yield { type: "finish", reason: { kind: "stop" } };
+    },
+  };
+  let identities = 0;
+  const watchClock = new WallClock("2026-11-30T15:20:45Z");
+  const h = join(TMP, "news-home");
+  const rec = recorder();
+  const desk = installDesk(rec, {
+    ...base, home: h, sessionCtx: fake.ctx, quotes, schedule: schedule(),
+    identity: async () => { identities += 1; return { status: 200, body: JSON.stringify({ quiet: null, zone: "America/New_York" }) }; },
+    watchRow: { clock: watchClock, tickMs: 5_000, edgar: null, alive: () => false, bus, newsNames: names },
+  });
+  const handle = await desk.watchRow;
+  assert.ok(handle !== undefined);
+  await watchClock.advance(0);
+  await until("the seeding poll", () => asks.length === 1);
+  assert.equal(handle.status().state, "watching", "the news rule alone is something to watch");
+  await until("the conversation's start", () => fake.listeners.size === 1);
+  const phone: string[] = [];
+  desk.conversation?.setOutlet({ send: async (text) => { phone.push(text); return { sent: [`telegram:${phone.length}`] }; } });
+  await until("the seeding poll's cursor", () => existsSync(join(deskDir(h), "news.cursor")));
+  const time = "2026-11-30T15:21:00Z";
+  items.push({ seq: 1, id: "cls:1", source: "cls", outlet: "财联社", time, seenAt: time, title: "英伟达遭SEC调查", summary: "", url: null, symbols: [], lang: "zh", importance: null });
+  await watchClock.advance(35_000);
+  await until("the push on the phone", () => phone.length === 1);
+  assert.match(phone[0]!, /监管与诉讼/);
+  assert.deepEqual(routes, ["stub/echo"], "one judgment, on the desk's route");
+  assert.equal(identities, 1, "the window read once, for the poll that sent");
+  const routed = JSON.parse(await rec.call("/data/desk/status")) as { body: DeskStatus };
+  assert.deepEqual([routed.body.news?.rule, routed.body.news?.bus, routed.body.news?.budget], [true, "ok", { newsTokens: NEWS_TOKENS_DEFAULT, used: 0, narrowed: false, spent: false }],
+    "the route carries the step's status, its budget on the default cap");
+  await desk.dispose(0);
+
+  /* watchRow's null: no news step, no news in the status, and the news rule alone is nothing to watch */
+  const offClock = new WallClock("2026-11-30T15:20:45Z");
+  const offRec = recorder();
+  const off = installDesk(offRec, {
+    ...base, home: join(TMP, "news-home-off"), sessionCtx: conversationRoot(() => "").ctx, quotes, schedule: schedule(),
+    watchRow: { clock: offClock, tickMs: 5_000, edgar: null, alive: () => false, bus: null },
+  });
+  const offHandle = await off.watchRow;
+  assert.ok(offHandle !== undefined);
+  await offClock.advance(0);
+  assert.equal(offHandle.newsStatus(), undefined);
+  assert.equal(offHandle.status().state, "idle");
+  const offRouted = JSON.parse(await offRec.call("/data/desk/status")) as { body: DeskStatus };
+  assert.equal(Object.hasOwn(offRouted.body, "news"), false);
+  await off.dispose(0);
 });
 
 test("a delivered alert reaches the bound conversation's note with its source; unbound, nothing is noted", async () => {

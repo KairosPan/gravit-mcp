@@ -105,7 +105,12 @@ import { DSH_PIN } from "./version.ts";
 import type { DeskCalendars } from "./market-clock.ts";
 import type { EdgarFetch } from "./edgar.ts";
 import type { NewsAnswer } from "./market-news.ts";
-import type { WatchHandle, WatchStatus } from "./watch.ts";
+import type { NewsJudgeCall } from "./news-judge.ts";
+import type { NewsBusRead, NewsNamesRead } from "./news-read.ts";
+import type { NewsStatus } from "./news-step.ts";
+import { quietOfIdentity } from "./quiet-hours.ts";
+import type { UpstreamAnswer } from "./upstream-proxy.ts";
+import type { WatchDeps, WatchHandle, WatchStatus } from "./watch.ts";
 import type { AlertHit } from "./watch-eval.ts";
 
 /** Diagnostic label, the same string every other `${BIN}:`-prefixed line in this program uses
@@ -1238,7 +1243,8 @@ export interface PhoneStatus {
  * day's cap ({@link BudgetState}) - optional in the type, so a status built by hand may leave it out,
  * and always set by {@link deskStatus}; `standing`, the standing orders as their clock reports them
  * (src/standing.ts `StandingStatus`), present only while a provider has one; `watch`, the watch's status
- * (src/watch.ts `WatchStatus`), present only while the watch runs; `phone`, the bridge's
+ * (src/watch.ts `WatchStatus`), present only while the watch runs; `news`, the watch's news step's status
+ * (src/news-step.ts `NewsStatus`), present only once the watch has made the step; `phone`, the bridge's
  * state, present only when a provider is passed - {@link installDesk} always passes one, so the route
  * and `desk_state` always carry it; `fetchesToday`, today's `desk-fetch` lines ({@link fetchesSince}) -
  * optional in the type as `budget` is, always set by {@link deskStatus}, and left out of `desk_state`'s answer
@@ -1262,6 +1268,7 @@ export interface DeskStatus {
   standing?: StandingStatus;
   phone?: PhoneStatus;
   watch?: WatchStatus;
+  news?: NewsStatus;
   fetchesToday?: OpenedPage[];
   ledgerError?: string;
 }
@@ -1312,8 +1319,8 @@ export function fetchesSince(events: DeskEvent[], since: string): OpenedPage[] {
  *   `enabled`, whether the desk's rows are mounted; `now`, `pid` and `version`, defaulting to
  *   `Date.now`, `process.pid` and {@link DSH_PIN}; `phone`, the bridge's status, `dailyTokens`,
  *   the day's cap (the standing orders' last good load), `standing`, the standing orders'
- *   status, and `watch`, the watch's (src/watch.ts) - each read once per call when given,
- *   `dailyTokens`, `standing` and `watch` answering `undefined` while there is none.
+ *   status, `watch`, the watch's (src/watch.ts), and `news`, its news step's - each read once per call when given,
+ *   `dailyTokens`, `standing`, `watch` and `news` answering `undefined` while there is none.
  */
 export async function deskStatus(deps: {
   home: string;
@@ -1326,6 +1333,7 @@ export async function deskStatus(deps: {
   dailyTokens?: () => number | undefined;
   standing?: () => StandingStatus | undefined;
   watch?: () => WatchStatus | undefined;
+  news?: () => NewsStatus | undefined;
 }): Promise<DeskStatus> {
   const at = (deps.now ?? Date.now)();
   const since = new Date(deps.bootedAt).toISOString();
@@ -1353,6 +1361,7 @@ export async function deskStatus(deps: {
   const budget = budgetOf(today.used, deps.dailyTokens?.(), ledgerError);
   const standing = deps.standing?.();
   const watch = deps.watch?.();
+  const news = deps.news?.();
   const deskSession = lastDeskSession(events);
   return {
     ok: true,
@@ -1370,6 +1379,7 @@ export async function deskStatus(deps: {
     ...(standing === undefined ? {} : { standing }),
     ...(deps.phone === undefined ? {} : { phone: deps.phone() }),
     ...(watch === undefined ? {} : { watch }),
+    ...(news === undefined ? {} : { news }),
     fetchesToday,
     ...(ledgerError === undefined ? {} : { ledgerError }),
   };
@@ -1934,7 +1944,7 @@ async function readAlertsCached(home: string): Promise<{ records: (RailAlert | R
  * (src/annotator.ts, spec §16 H1: each a fresh desk agent of its own, its turn cut at `alertDeadlineMs`, its reply
  * through the conversation's `deliver`, its run noted on the watch), the conversation's desk state is its
  * `stateText`, and the status route and
- * `desk_state` carry its status. `dispose(code)` stops the clock first - the firing under way
+ * `desk_state` carry its status and its news step's (`news`). `dispose(code)` stops the clock first - the firing under way
  * aborted, waited for two seconds at most - then the watch - its passes and posts waited for two seconds at most,
  * its lease released - then the annotation lane - a check under way cancelled as `shutdown`, its agent let go,
  * waited for 12 s at most -
@@ -1981,8 +1991,14 @@ async function readAlertsCached(home: string): Promise<{ records: (RailAlert | R
  *   own, the global `fetch` with `ALPHA_EDGAR_USER_AGENT` when that is set - the watch's filings poll and its why
  *   posts' filings read both use it - and `news`, a why post's headline read: `null` for none, absent for the
  *   Market's (src/market-news.ts `marketNews`, loaded with the watch or on the first `desk_headlines` call, which
- *   reads the Market's whatever this says); the watch's posts wait on the annotation
- *   lane's `idle`, so passes that come while a turn runs fold into one post; `lessons`, the owner's lessons on a
+ *   reads the Market's whatever this says) - and the news step's (src/news-step.ts, which the watch runs): `bus` and
+ *   `newsNames`, the news bus and names reads, the Market's (src/news-read.ts, loaded with the watch) when absent, and
+ *   no news step when either is `null`; `judge`, the news judge's call, `null` for none, and when absent
+ *   src/news-judge.ts `newsJudgeCall` on the desk's `route` over `sessionCtx`'s `llm` when it streams, else none - the
+ *   step's news budget is {@link readNewsBudget} on the standing orders' `budget.newsTokens`, its quiet window
+ *   `identity`'s (src/quiet-hours.ts `quietOfIdentity`), none without it; the watch's posts wait on the annotation
+ *   lane's `idle`, so passes that come while a turn runs fold into one post; `identity`, the Account's identity read
+ *   in process (src/account-proxy.ts `identity`), the news step's quiet window; `lessons`, the owner's lessons on a
  *   price alert the phone got (src/memory-alert.ts `createAlertLessons`), handed to the watch as it is - none, the
  *   watch asks nothing; `pictures`, the links' picture store (src/desk-pictures.ts) - made over `home` when absent,
  *   the desk on or off, and fed the links of every `annotated` and routine `report` record (a test passes a stand-in);
@@ -2020,7 +2036,11 @@ export function installDesk(
       edgar?: { fetch: EdgarFetch; userAgent: string } | null;
       news?: ((symbols: readonly string[], since: string) => Promise<Map<string, NewsAnswer>>) | null;
       alive?: (pid: number) => boolean;
+      bus?: NewsBusRead | null;
+      newsNames?: NewsNamesRead | null;
+      judge?: NewsJudgeCall | null;
     };
+    identity?: () => Promise<UpstreamAnswer>;
     lessons?: (hit: AlertHit) => Promise<AlertLessonsAnswer | undefined>;
     pictures?: PictureStore;
     log?: (line: string) => void;
@@ -2047,6 +2067,7 @@ export function installDesk(
     dailyTokens: () => schedule?.dailyTokens(),
     standing: () => schedule?.status(),
     watch: () => watch?.status(),
+    news: () => watch?.newsStatus(),
   };
   registerDeskRoutes(webServer, status);
   /* the Desk screen's Feed (src/desk-feed.ts): the ledgers read with the desk on or off */
@@ -2228,6 +2249,35 @@ export function installDesk(
    * a module that cannot load is one line and `undefined`; one that arrives once dispose has begun starts nothing. */
   const watchRow = deps.watchRow;
   const quotes = deps.quotes;
+  /* The news step's seams for the watch (src/news-step.ts; see `watchRow` above): the reads and the judge, their
+   * modules loaded here, on the watch's chain; none when `bus` or `newsNames` is null. A module that cannot load is one
+   * line, and the watch runs without the step. */
+  const identity = deps.identity;
+  const newsSeams = async (row: NonNullable<typeof watchRow>): Promise<Pick<WatchDeps, "newsRead" | "judge" | "newsBudget" | "quiet">> => {
+    if (row.bus === null || row.newsNames === null) return {};
+    try {
+      const reads = row.bus === undefined || row.newsNames === undefined ? await import("./news-read.ts") : undefined;
+      const newsRead = { bus: row.bus ?? reads!.newsBusRead(), names: row.newsNames ?? reads!.newsNamesRead() };
+      let judge: NewsJudgeCall | undefined;
+      if (row.judge !== null) {
+        if (row.judge !== undefined) judge = row.judge;
+        else if (wiring !== undefined) {
+          const llm = (wiring.sessionCtx as { llm?: unknown }).llm;
+          const judgeModule = await import("./news-judge.ts");
+          if (judgeModule.hasStream(llm)) judge = judgeModule.newsJudgeCall(llm, wiring.session.route);
+        }
+      }
+      return {
+        newsRead,
+        ...(judge === undefined ? {} : { judge }),
+        newsBudget: () => readNewsBudget(home, now(), schedule?.newsTokens()),
+        ...(identity === undefined ? {} : { quiet: async () => quietOfIdentity(await identity()) }),
+      };
+    } catch (err) {
+      log(`${BIN}: desk: the news step could not be wired: ${reasonOf(err)}; the watch runs without it`);
+      return {};
+    }
+  };
   const watching = scheduling === undefined || watchRow === undefined || conversation === undefined || annotator === undefined ? undefined : scheduling
     .then(async (made) => {
       if (made === undefined || calendars === undefined || quotes === undefined || quotes.unavailable !== undefined) return undefined;
@@ -2237,6 +2287,7 @@ export function installDesk(
       const edgar = watchRow.edgar === null ? undefined
         : watchRow.edgar ?? (userAgent ? { fetch: globalThis.fetch as EdgarFetch, userAgent } : undefined);
       const news = watchRow.news === null ? undefined : watchRow.news ?? await marketNewsRead();
+      const newsDeps = await newsSeams(watchRow);
       if (disposing !== undefined) return undefined;
       const handle = watchModule.installWatch({
         home,
@@ -2255,6 +2306,7 @@ export function installDesk(
         ...(watchRow.alive === undefined ? {} : { alive: watchRow.alive }),
         ...(watchRow.tickMs === undefined ? {} : { tickMs: watchRow.tickMs }),
         ...(deps.lessons === undefined ? {} : { lessons: deps.lessons }),
+        ...newsDeps,
         log,
       });
       watch = handle;
