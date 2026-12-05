@@ -10,7 +10,7 @@
  *   the source protocol               protocol.ts: the sources, the hub, China and a price, for the account's adapters
  *   Lunhui's reach and AKShare        routes-cn.ts: /api/cn/relay, /api/cn/ifind, /api/cn/wencai, /api/akshare/tools, /api/akshare/call
  *   the public reads                  reads.ts: /api/explore, /api/quotes, /api/candles, /api/book, /api/trades (for the face, plan A2),
- *                                     /api/news and /api/news/bus (the news bus)
+ *                                     /api/news, /api/news/bus (the news bus) and /api/news/names (a US share's names)
  *   the stream                        follows.ts: GET /api/stream, POST /api/stream/markets (a followed market's quote, book and trades)
  *
  * Only this machine's own programs talk to it: a foreign Origin, a Sec-Fetch-Site of cross-site or same-site, or a Host that is not this

@@ -21,6 +21,8 @@
  *   GET  /api/news      ?symbols=<A,B> &since=<ISO time>          {news: {<SYM>: Headline[]}, unavailable?: {<SYM>: reason}}: US shares
  *   GET  /api/news/bus  ?after=<seq> &symbols=<A,B>               {epoch, next, items, sources}: the news bus (live/news-bus.ts) after a
  *                       cursor, at most 500 items a read; `symbols` are the US shares its per-symbol readers follow
+ *   GET  /api/news/names ?symbols=<A,B>                          {names: {<SYM>: {en, zh}}}: each US share's English name (the US stocks
+ *                       line's, else Tencent's) and its Chinese names (Tencent's US quote's, or none), 1 to 30 shares (live/news-names.ts)
  *
  * Each answers 200 with `{ok: true, …}`, a refusal 409 `{ok: false, refusal}`, a malformed question 400 `{ok: false, error}`. Nothing is
  * ordered or signed. */
@@ -41,6 +43,7 @@ import { ORNN_INDICES, ORNN_NAME, ORNN_VENUE, type OrnnHistory } from "./live/or
 import type { LocalHistory, LocalMarket, LocalVenue } from "./live/local.ts";
 import { NEWS_ID, NEWS_KEEP_MS, NEWS_NAME, type Headline } from "./live/news.ts";
 import { FOLLOW_MOST, type BusAnswer } from "./live/news-bus.ts";
+import { NAMES_MOST } from "./live/news-names.ts";
 import { US_TICKER } from "./live/us-quotes.ts";
 import { exploreAcross, sortRows, type Exploration, type ExploreItem, type ExploreMissing, type ExploreSort } from "./live/explore.ts";
 import { optionRow, VENUE_NAMES, type OptionChain, type OptionSummary, type OptionVenue } from "./live/options.ts";
@@ -63,6 +66,8 @@ export interface MarketReads {
   news(symbols: readonly string[], since?: string): Promise<NewsView | Refusal>;
   /** the news bus's items after the seq `after` (at most 500, oldest first) with every source's state; `symbols` the US shares asked now */
   newsBus(after: number, symbols: readonly string[]): Promise<BusAnswer | Refusal>;
+  /** each US share's English name and Chinese names, by symbol (1 to NAMES_MOST US tickers) */
+  newsNames(symbols: readonly string[]): Promise<Record<string, { en: string; zh: string[] }> | Refusal>;
   /** ONE OPTION CHAIN at one venue (Deribit, OKX: a coin; Nasdaq: a US ticker), at `expiry` (absent: the nearest with a day left) */
   options(o: { underlying: string; venue: string; expiry?: string | undefined }): Promise<OptionChain | Refusal>;
 }
@@ -81,6 +86,8 @@ const NEWS_WAIT_MS = 9_000;
 const NEWS_NOT_READ = "this market reads no headlines";
 /** a market's refusal of GET /api/news/bus when its core has no bus */
 export const NEWS_BUS_NOT_READ = "this market reads no news bus";
+/** a market's refusal of GET /api/news/names when its core reads no names */
+export const NEWS_NAMES_NOT_READ = "this market reads no company names";
 
 /** one market's price history, as GET /api/candles answers it (live/trade.ts CandlePage for the words) */
 export interface CandlesView {
@@ -860,6 +867,17 @@ export function marketReads(core: MarketCore): MarketReads {
       return bus.read(after, symbols);
     },
 
+    /** EACH US SHARE'S NAMES (live/news-names.ts), what the face matches news against: its English name, the US stocks line's, else
+     * Tencent's own, as the source writes it; its Chinese names, Tencent's US quote's where Tencent has one, else none. Each answer is kept
+     * a day (ten minutes when a half did not answer). A repeated symbol is asked once */
+    async newsNames(symbols) {
+      const names = core.newsNames;
+      if (!names) return no("E_MARKET_UNKNOWN_SOURCE", { venue: "news-names", message: NEWS_NAMES_NOT_READ });
+      const asked = [...new Set(symbols)];
+      if (asked.length < 1 || asked.length > NAMES_MOST || !asked.every((x) => US_TICKER.test(x))) return no("E_MARKET_BAD_REQUEST", { venue: "news-names", message: `names are read for 1 to ${NAMES_MOST} US shares, each by its ticker` });
+      return names.names(asked);
+    },
+
     /** ONE OPTION CHAIN (live/options-crypto.ts, live/options-us.ts): a coin's at Deribit or OKX, in the coin with its dollars; a US ticker's
      * at Nasdaq, in dollars, no IV. A coin is never asked of Nasdaq nor a US share of a crypto venue. Each source keeps its own reads; the
      * answer is waited for HISTORY_WAIT_MS (a Nasdaq month is paged) */
@@ -980,6 +998,17 @@ export function mountReads(app: express.Express, _core: MarketCore, reads: Marke
     const symbols = q.symbols === "" ? [] : q.symbols.split(",");
     if (symbols.length > FOLLOW_MOST || !symbols.every((x) => US_TICKER.test(x))) return void bad(res, `symbols, when given, is 1 to ${FOLLOW_MOST} US tickers, comma-separated, e.g. NVDA,INTC`);
     answerOf(res, await reads.newsBus(after, [...new Set(symbols)]));
+  }));
+
+  // each US share's English and Chinese names: ?symbols=NVDA,INTC (1 to NAMES_MOST US tickers, the Market's rule: us-quotes.ts US_TICKER,
+  // a repeated one answered once), read one character past its longest (thirty tickers of seven and their commas, 239), so a longer list
+  // is refused, never cut. Given twice, or as anything but one plain value, it is a malformed question
+  app.get("/api/news/names", wrap(async (req, res) => {
+    const q = strings(req, res, { symbols: 240 });
+    if (!q) return;
+    const symbols = q.symbols === "" ? [] : q.symbols.split(",");
+    if (symbols.length < 1 || symbols.length > NAMES_MOST || !symbols.every((x) => US_TICKER.test(x))) return void bad(res, `symbols is 1 to ${NAMES_MOST} US tickers, comma-separated, e.g. NVDA,INTC`);
+    answerOf(res, await reads.newsNames([...new Set(symbols)]), "names");
   }));
 }
 

@@ -1,6 +1,6 @@
 /** THE MARKET'S CORE: what the market's routes answer from — the keyless public sources (each read through the market's own read cache,
  * read-cache.ts keptSource), the stream hub (the venues' streams joined with the US shares' background reader), China, a coin's price,
- * Hong Kong, Korea and Taiwan's shares and the world's cash indices, the option chains (crypto: Deribit and OKX; US: Nasdaq), Ornn's compute indices, Nasdaq's headlines, the news bus, Lunhui's relay and iFinD client, and the AKShare sidecar. `createMarketCore` takes each as it is handed (a test's fakes; absent: none);
+ * Hong Kong, Korea and Taiwan's shares and the world's cash indices, the option chains (crypto: Deribit and OKX; US: Nasdaq), Ornn's compute indices, Nasdaq's headlines, the news bus, a US share's names, Lunhui's relay and iFinD client, and the AKShare sidecar. `createMarketCore` takes each as it is handed (a test's fakes; absent: none);
  * `realMarketCore` is the main's, built over the real network. It holds no wallet, no home and no key, and writes nothing to disk. */
 import { createAkshare, akshareCommand, type Akshare } from "./live/akshare.ts";
 import { chinaSource, type ChinaSource } from "./live/china.ts";
@@ -22,13 +22,14 @@ import { historyKeep, pageWeight, type Pace } from "./live/history.ts";
 import { nasdaqNews, type NewsSource } from "./live/news.ts";
 import { createNewsBus, type NewsBus, type NewsReader } from "./live/news-bus.ts";
 import { flashReaders } from "./live/news-flash.ts";
+import { newsNames, type NewsNames, type UsName } from "./live/news-names.ts";
 import { nasdaqReader } from "./live/news-nasdaq.ts";
 import { publicPrices, type Price } from "./live/prices.ts";
-import { publicSources, type PublicSource } from "./live/public-markets.ts";
+import { publicSources, type Listing, type PublicSource } from "./live/public-markets.ts";
 import { joinHubs, StreamHub, type HubVenue, type MarketHub } from "./live/stream-hub.ts";
 import type { Candle, CandlePage } from "./live/trade.ts";
 import { HISTORY_KEPT, HISTORY_KEPT_BARS, isBan, keptSource, notServedBy, ReadCache, thrownBy } from "./read-cache.ts";
-import { isRefusal } from "./core/errors.ts";
+import { isRefusal, type Refusal } from "./core/errors.ts";
 
 /** the world's cash indices (world-indices.ts): a region's levels, an index's quote and history */
 export type WorldIndices = ReturnType<typeof worldIndices>;
@@ -59,6 +60,9 @@ export interface MarketCoreOptions {
   news?: NewsSource | undefined;
   /** the news bus (absent: none — GET /api/news/bus refuses) */
   newsBus?: NewsBus | undefined;
+  /** a US share's English and Chinese names, or how to make them over the US stocks line's name (stocksName), which only the core can give
+   * (absent: none — GET /api/news/names refuses) */
+  newsNames?: NewsNames | ((english: UsName) => NewsNames) | undefined;
   /** Ornn's compute price indices, GPU rental and token prices (absent: none — Compute's indices refuse; its events still answer) */
   ornn?: OrnnSource | undefined;
   /** a coin's price in dollars (absent: none, every asset undefined) */
@@ -84,6 +88,7 @@ export interface MarketCore {
   readonly usOptions: UsOptions | undefined;
   readonly news: NewsSource | undefined;
   readonly newsBus: NewsBus | undefined;
+  readonly newsNames: NewsNames | undefined;
   readonly ornn: OrnnSource | undefined;
   readonly price: Price;
   readonly cn: MarketCoreOptions["cn"];
@@ -118,12 +123,33 @@ function stocksQuote(cache: ReadCache, sources: () => PublicSource[]): UsQuote {
   };
 }
 
+/** A US SHARE'S ENGLISH NAME as the US stocks line carries it (the source whose kind is "stocks", by its own line, PublicSource.line: the
+ * directory's display name): the line's `name` when it is not the ticker itself. No line, no listing, or a listing named as its ticker:
+ * undefined, a sure none. A refusal, or a line that throws: the refusal (thrownBy), an answer the line cannot give now */
+export function stocksName(sources: () => PublicSource[]): UsName {
+  return async (ticker) => {
+    const src = sources().find((s) => s.kind === "stocks" && s.line);
+    if (!src) return undefined;
+    const t = ticker.trim().toUpperCase();
+    let got: Listing | null | Refusal;
+    try {
+      got = await src.line!(t);
+    } catch (err) {
+      got = thrownBy(src.id, src.name, err);
+    }
+    if (isRefusal(got)) return got;
+    const name = typeof got?.name === "string" ? got.name.trim() : "";
+    return name !== "" && name !== t ? name : undefined;
+  };
+}
+
 /** the core over a read cache made beforehand (realMarketCore's hub asks it whether a venue's REST answers) */
 function coreOver(cache: ReadCache, o: MarketCoreOptions): MarketCore {
   const histories = historyKeep<Candle[] | CandlePage>({ entries: HISTORY_KEPT, most: HISTORY_KEPT_BARS, weigh: pageWeight, ...(o.clock ? { clock: o.clock } : {}) });
   const kept = (o.sources ?? []).map((s) => keptSource(cache, s, histories));
   const byId = new Map(kept.map((s) => [s.id, s]));
   const us = typeof o.usOptions === "function" ? o.usOptions(stocksQuote(cache, () => kept)) : o.usOptions;
+  const names = typeof o.newsNames === "function" ? o.newsNames(stocksName(() => kept)) : o.newsNames;
   let closing: Promise<void> | undefined;
   return {
     sources: () => kept,
@@ -138,6 +164,7 @@ function coreOver(cache: ReadCache, o: MarketCoreOptions): MarketCore {
     usOptions: us,
     news: o.news,
     newsBus: o.newsBus,
+    newsNames: names,
     ornn: o.ornn,
     price: o.price ?? noPrice,
     cn: o.cn,
@@ -190,7 +217,7 @@ export function newsReaders(o: { news: NewsSource; flashHttp: CnHttp; pace?: Pac
 /** THE MAIN'S CORE, over the real network: every keyless source, the venues' streams joined with each source's own background reader
  * (the US stocks line's), Tencent's China, Hong Kong, Korea, Taiwan and the world's indices (one Eastmoney client between Hong Kong's backup
  * and the indices', and one polite guard over the other local hosts, so a pause of a host holds for every source that asks it), the option
- * chains and Ornn's compute indices over that same guard (Deribit, OKX, Nasdaq, Ornn; the US list priced by the US stocks line), the exchanges' prices, Nasdaq's headlines and the news bus over its six keyless readers (newsReaders, built here once), Lunhui's relay and iFinD (its token from this process's environment),
+ * chains and Ornn's compute indices over that same guard (Deribit, OKX, Nasdaq, Ornn; the US list priced by the US stocks line), the exchanges' prices, Nasdaq's headlines and the news bus over its six keyless readers (newsReaders, built here once), a US share's names (the US stocks line's English, Tencent's Chinese over that same guard), Lunhui's relay and iFinD (its token from this process's environment),
  * and the AKShare sidecar (MARKET_AKSHARE_BIN), started on first use. No socket opens and no child starts until something is asked */
 export function realMarketCore(): MarketCore {
   const cache = new ReadCache();
@@ -215,6 +242,7 @@ export function realMarketCore(): MarketCore {
     usOptions: (quote) => usOptions({ http: local, quote }),
     news,
     newsBus: createNewsBus({ readers: newsReaders({ news, flashHttp: realCnHttp }) }),
+    newsNames: (english) => newsNames({ english, http: local }),
     ornn: ornnSource({ http: local }),
     price: publicPrices(),
     cn: { relay: createCnRelay(realCnHttp), ifind, wencai: createWencai({ picker: ifind, configured: () => ifind.configured(), perDay: wencaiPerDay(process.env) }) },
