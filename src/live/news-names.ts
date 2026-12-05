@@ -37,11 +37,11 @@ export function tencentUsUrl(symbols: readonly string[]): string {
   return `https://qt.gtimg.cn/q=${symbols.map((s) => `us${s}`).join(",")}`;
 }
 
-/** each `v_us<KEY>="…";` line's `~` fields, by ticker: KEY read back to a ticker (an underscore as the class dot), a line whose KEY is no
- * US ticker left out */
+/** each `v_us<KEY>="…";` line's `~` fields, by ticker: KEY read back to a ticker, a class share's under either key (`BRK_B` or `BRK.B`,
+ * an underscore as the class dot), a line whose KEY is no US ticker left out */
 function tencentUsLines(text: string): Map<string, string[]> {
   const lines = new Map<string, string[]>();
-  for (const [, key, value] of text.matchAll(/v_us(\w+)="([^"]*)";/g)) {
+  for (const [, key, value] of text.matchAll(/v_us([\w.]+)="([^"]*)";/g)) {
     const ticker = key!.replace(/_/g, ".");
     if (NEWS_US_TICKER.test(ticker)) lines.set(ticker, value!.split("~"));
   }
@@ -49,7 +49,7 @@ function tencentUsLines(text: string): Map<string, string[]> {
 }
 
 /** each `v_us<KEY>="…"` line's second `~` field as plain text, kept only when it holds a \p{Script=Han} character; KEY read back to a
- * ticker (an underscore as the class dot), by ticker */
+ * ticker (tencentUsLines), by ticker */
 export function parseTencentUsNames(text: string): Map<string, string> {
   const out = new Map<string, string>();
   for (const [ticker, fields] of tencentUsLines(text)) {
@@ -59,13 +59,13 @@ export function parseTencentUsNames(text: string): Map<string, string> {
   return out;
 }
 
-/** each line's 47th `~` field, Tencent's own English name for the share ("Nvidia Corporation"), as plain text, kept where there is one;
- * by ticker */
+/** each line's 47th `~` field, Tencent's own English name for the share ("Nvidia Corporation"), as plain text, kept only when it holds a
+ * letter (\p{L}: a figure such as 0.00 there is no name); by ticker */
 export function parseTencentUsEnglish(text: string): Map<string, string> {
   const out = new Map<string, string>();
   for (const [ticker, fields] of tencentUsLines(text)) {
     const name = plainText(fields[EN_FIELD], NAME_MAX);
-    if (name !== "") out.set(ticker, name);
+    if (/\p{L}/u.test(name)) out.set(ticker, name);
   }
   return out;
 }

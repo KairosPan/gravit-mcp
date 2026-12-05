@@ -122,6 +122,24 @@ describe("Tencent's US quote", () => {
     expect(parseTencentUsEnglish(`v_usNVDA="${fields.join("~")}";`)).toEqual(new Map([["NVDA", "Nvidia & Co"]]));
     fields[46] = "";
     expect(parseTencentUsEnglish(`v_usNVDA="${fields.join("~")}";`).size).toBe(0);
+    // a name holds a letter: a figure where the name would be is no name
+    for (const figure of ["0.00", "-", "12,345"]) {
+      fields[46] = figure;
+      expect(parseTencentUsEnglish(`v_usNVDA="${fields.join("~")}";`).size, figure).toBe(0);
+    }
+  });
+
+  it("a class share's line is read under either key, BRK_B or BRK.B, as the ticker BRK.B", () => {
+    const fields = Array.from({ length: 73 }, (_, i) => String(i));
+    fields[1] = "伯克希尔哈撒韦B";
+    fields[46] = "Berkshire Hathaway Inc. Class B";
+    for (const key of ["BRK_B", "BRK.B"]) {
+      const line = `v_us${key}="${fields.join("~")}";`;
+      expect(parseTencentUsNames(line), key).toEqual(new Map([["BRK.B", "伯克希尔哈撒韦B"]]));
+      expect(parseTencentUsEnglish(line), key).toEqual(new Map([["BRK.B", "Berkshire Hathaway Inc. Class B"]]));
+    }
+    // a key that reads back to no US ticker is left out
+    expect(parseTencentUsNames('v_usBRK.B.C="200~伯克希尔~x~1";').size).toBe(0);
   });
 });
 

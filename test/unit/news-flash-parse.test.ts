@@ -78,8 +78,12 @@ describe("the five flash feeds' parsers", () => {
     expect(items[1]).toMatchObject({ title: "美联储理事称不急于降息", id: "sina:" + hashId("2026-11-22 09:03:00", "美联储理事称不急于降息！其他内容") });
   });
 
-  it("reads 同花顺's rows", () => {
+  it("reads 同花顺's rows: its own id when that is a string of digits, else the id in its link", () => {
     expect(first(parseThs(THS))).toMatchObject({ id: "ths:c672345678", time: "2026-11-22T01:02:33.000Z" });
+    const row = THS.data.list[0]!;
+    expect(first(parseThs({ data: { list: [{ ...row, id: "672345678" }] } })).id).toBe("ths:672345678");
+    // an id that is not a string of digits is not taken
+    for (const id of [672345678, "c672345678", "", "12 34"]) expect(first(parseThs({ data: { list: [{ ...row, id }] } })).id, String(id)).toBe("ths:c672345678");
   });
 
   describe("in any zone", () => {
@@ -151,10 +155,14 @@ describe("the recorded answers", () => {
     }
   });
 
-  it("财联社's and 新浪's ids are the rows' own, as the README finds them on every row; 富途's is the number in its link", () => {
+  it("财联社's, 新浪's and 同花顺's ids are the rows' own, as the README finds them on every row; 富途's is the number in its link", () => {
     const rows = (feed: FlashId, ...path: string[]) => path.reduce<unknown>((o, k) => (o as Record<string, unknown>)[k], answer(feed)) as Array<{ id: unknown }>;
     expect(parseCls(answer("cls"))!.map((i) => i.id)).toEqual(rows("cls", "data", "roll_data").map((r) => `cls:${r.id}`));
     expect(parseSina(answer("sina"))!.map((i) => i.id)).toEqual(rows("sina", "result", "data", "feed", "list").map((r) => `sina:${r.id}`));
+    const ths = rows("ths", "data", "list");
+    expect(ths).toHaveLength(20);
+    for (const r of ths) expect(r.id, String(r.id)).toMatch(/^\d+$/);
+    expect(parseThs(answer("ths"))!.map((i) => i.id)).toEqual(ths.map((r) => `ths:${r.id}`));
     // in every recorded 富途 row, the number after /flash/ in its link is the row's own id
     const futu = parseFutu(answer("futu"))!;
     expect(futu.map((i) => i.id)).toEqual(rows("futu", "data", "data", "news").map((r) => `futu:${r.id}`));

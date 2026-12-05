@@ -165,14 +165,18 @@ export function parseSina(json: unknown): BusItemIn[] | null {
   );
 }
 
-/** 同花顺: `data.list[]` — title, digest, rtime (epoch s), url; the id in the link, else a hash of rtime and the title */
+/** a row's own id when it is a string of digits (同花顺 writes its ids as strings) */
+const digitsId = (v: unknown): string | null => (typeof v === "string" && /^\d{1,20}$/.test(v) ? v : null);
+
+/** 同花顺: `data.list[]` — id, title, digest, rtime (epoch s), url; its own id, else the id in the link, else a hash of rtime and the
+ * title */
 export function parseThs(json: unknown): BusItemIn[] | null {
   return parse(json, ["data", "list"], (row) =>
     item("ths", {
       time: epochIso(row.rtime),
       title: row.title,
       text: row.digest,
-      id: (title) => linkId(row.url) ?? hashId(String(row.rtime), title),
+      id: (title) => digitsId(row.id) ?? linkId(row.url) ?? hashId(String(row.rtime), title),
       url: httpsUrl(row.url),
     }),
   );
