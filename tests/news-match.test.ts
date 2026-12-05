@@ -192,6 +192,11 @@ test("the macro and hard words, as decision 5 reads them", () => {
   assert.equal(macroWordOf("Fed2026 outlook"), undefined);
   assert.equal(hardWordOf("SECOND probe"), "probe");
   assert.equal(hardWordOf("Rivals probed"), "probe");
+  /* full-width text is folded first, as matchItem folds it */
+  const wide = (s: string): string => s.replace(/[A-Za-z0-9]/g, (c) => String.fromCodePoint(c.codePointAt(0)! + 0xfee0));
+  assert.equal(hardWordOf(`英伟达遭${wide("SEC")}调查`), "SEC");
+  assert.equal(macroWordOf(`美国11月${wide("CPI")}超预期`), "CPI");
+  assert.equal(macroWordOf(`${wide("FOMC")}会议纪要`), "FOMC");
 
   assert.deepEqual(
     MACRO_WORDS_ZH,

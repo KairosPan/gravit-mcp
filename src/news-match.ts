@@ -12,8 +12,8 @@
  * ideograph, a bracket or punctuation beside `OpenAI` or `NVDA` is a boundary, and `Nvidian` is no `Nvidia`. The judge
  * decides whether the item is really about the name.
  *
- * The word lists are the spec's, in order, read as decision 5 of the plan reads them: an entry that holds an ideograph
- * is a substring; any other is English, on a boundary where it starts (no Latin letter or digit before) - all capitals
+ * The word lists are the spec's, in order, looked for in the NFKC form of a title, read as decision 5 of the plan reads
+ * them: an entry that holds an ideograph is a substring; any other is English, on a boundary where it starts (no Latin letter or digit before) - all capitals
  * is case-sensitive and whole (`SEC` is not `SECOND`), a capital first is case-sensitive and may run on with lower-case
  * letters only, then ends on a boundary (`Fed` finds `Federal`, not `fed` nor `FedEx`), lowercase is case-insensitive and
  * may run on (`probe` finds `probed`).
@@ -210,17 +210,22 @@ function finderOf(entry: string): (title: string) => boolean {
   return (title) => pattern.test(title);
 }
 
-/** A word list's finder: the Chinese list's entries, then the English list's, each in its order. */
+/** A word list's finder over the NFKC form of a title (a full-width `ＳＥＣ` is `SEC`): the Chinese list's entries, then
+ * the English list's, each in its order. */
 function wordFinder(zh: readonly string[], en: readonly string[]): (title: string) => string | undefined {
   const entries = [...zh, ...en].map((entry) => ({ entry, holds: finderOf(entry) }));
-  return (title) => entries.find(({ holds }) => holds(title))?.entry;
+  return (title) => {
+    const folded = title.normalize("NFKC");
+    return entries.find(({ holds }) => holds(folded))?.entry;
+  };
 }
 
 const macroWord = wordFinder(MACRO_WORDS_ZH, MACRO_WORDS_EN);
 const hardWord = wordFinder(HARD_WORDS_ZH, HARD_WORDS_EN);
 
 /**
- * The macro word `title` holds: the first entry found, the Chinese list's then the English list's, each in its order.
+ * The macro word `title` holds, in its NFKC form: the first entry found, the Chinese list's then the English list's,
+ * each in its order.
  * @param title - an item's title.
  * @returns the entry as the list has it, or `undefined`.
  */
@@ -229,7 +234,8 @@ export function macroWordOf(title: string): string | undefined {
 }
 
 /**
- * The hard word `title` holds: the first entry found, the Chinese list's then the English list's, each in its order.
+ * The hard word `title` holds, in its NFKC form: the first entry found, the Chinese list's then the English list's,
+ * each in its order.
  * @param title - an item's title.
  * @returns the entry as the list has it, or `undefined`.
  */
