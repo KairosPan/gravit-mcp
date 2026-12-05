@@ -7,7 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { Headline, NewsAnswer } from "../src/market-news.ts";
 import {
-  BUS_HEADLINES_MAX, BUS_MIRROR_MAX, BUS_MIRROR_MS, BUS_REFRESH_MS, createBusHeadlines, headlineOf,
+  BUS_HEADLINES_MAX, BUS_MIRROR_MAX, BUS_MIRROR_MS, BUS_REFRESH_MS, BUS_WAIT_MS, createBusHeadlines, headlineOf,
 } from "../src/news-headlines.ts";
 import type { NewsBusRead, NewsNamesRead } from "../src/news-read.ts";
 import type { BusItem, NamesAnswer } from "../src/news-wire.ts";
@@ -32,38 +32,73 @@ const NAMES: NamesAnswer = {
   AAPL: { en: "Apple Inc.", zh: ["苹果"] },
 };
 
-/** A fake Market and the read over it: its bus (an epoch and its items, or down with a reason), its names (or down)
- * and its per-symbol read (each symbol's answer, none when not set; or every symbol down), each recording what it was
- * asked; and the clock, `state.at`. */
+/** A gate a fake read waits on until the test opens it. */
+function gate(): { wait: Promise<void>; open: () => void } {
+  let open = (): void => {};
+  const wait = new Promise<void>((done) => { open = done; });
+  return { wait, open };
+}
+
+/** Every pending macrotask and its microtasks run. */
+const settle = (): Promise<void> => new Promise((done) => setImmediate(done));
+
+/** A fake Market and the read over it: its bus (an epoch and its items, or down with a reason, or refusing a read
+ * after a given seq, or held at a gate), its names (the table, or down, or held at a gate) and its per-symbol read
+ * (each symbol's answer, none when not set; or every symbol down), each recording what it was asked; the clock,
+ * `state.at`; and the timer seam, each timer recorded with its delay until the test fires it. */
 function market() {
   const state = {
     at: NOW,
     epoch: "e1",
     items: [] as BusItem[],
     busDown: undefined as string | undefined,
+    refuse: undefined as ((after: number) => string | undefined) | undefined,
+    busGate: undefined as Promise<void> | undefined,
+    names: NAMES,
     namesDown: undefined as string | undefined,
+    namesGate: undefined as Promise<void> | undefined,
     legacy: new Map<string, NewsAnswer>(),
     legacyDown: undefined as string | undefined,
   };
   const busAsks: { after: number; symbols: string[] }[] = [];
   const nameAsks: string[][] = [];
   const legacyAsks: { symbols: string[]; since: string }[] = [];
+  const timers: { ms: number; fn: () => void; cleared: boolean; fired: boolean }[] = [];
   const bus: NewsBusRead = async (after, symbols) => {
     busAsks.push({ after, symbols: [...symbols] });
-    if (state.busDown !== undefined) return { unreachable: state.busDown };
+    if (state.busGate !== undefined) await state.busGate;
+    const refused = state.busDown ?? state.refuse?.(after);
+    if (refused !== undefined) return { unreachable: refused };
     return { epoch: state.epoch, next: Math.max(0, ...state.items.map((i) => i.seq)), items: state.items.filter((i) => i.seq > after), sources: [] };
   };
   const names: NewsNamesRead = async (symbols) => {
     nameAsks.push([...symbols]);
+    if (state.namesGate !== undefined) await state.namesGate;
     if (state.namesDown !== undefined) return { unreachable: state.namesDown };
-    return Object.fromEntries(symbols.filter((s) => Object.hasOwn(NAMES, s)).map((s) => [s, NAMES[s]!]));
+    return Object.fromEntries(symbols.filter((s) => Object.hasOwn(state.names, s)).map((s) => [s, state.names[s]!]));
   };
   const legacy = async (symbols: readonly string[], since: string): Promise<Map<string, NewsAnswer>> => {
     legacyAsks.push({ symbols: [...symbols], since });
     return new Map(symbols.map((s): [string, NewsAnswer] => [s, state.legacyDown !== undefined ? { unavailable: state.legacyDown } : state.legacy.get(s) ?? { headlines: [] }]));
   };
-  const read = createBusHeadlines({ bus, names, legacy, now: () => state.at });
-  return { state, busAsks, nameAsks, legacyAsks, bus, names, legacy, read };
+  const read = createBusHeadlines({
+    bus, names, legacy, now: () => state.at,
+    setTimeout: (fn, ms) => {
+      const timer = { ms, fn, cleared: false, fired: false };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeout: (handle) => { (handle as (typeof timers)[number]).cleared = true; },
+  });
+  /** Each timer still pending fired, as its delay passing would. */
+  const fire = (): void => {
+    for (const timer of timers) {
+      if (timer.cleared || timer.fired) continue;
+      timer.fired = true;
+      timer.fn();
+    }
+  };
+  return { state, busAsks, nameAsks, legacyAsks, timers, fire, bus, names, legacy, read };
 }
 
 /** A per-symbol headline with a link. */
@@ -307,4 +342,136 @@ test("the mirror keeps the last 24 hours, at most 5,000 items, the oldest out fi
   assert.deepEqual(await aaplOf(d.read), ["苹果快讯"], "24 hours after its sight it is kept");
   d.state.at = Date.parse(seenAt) + BUS_MIRROR_MS + BUS_REFRESH_MS;
   assert.deepEqual(await aaplOf(d.read), [], "past them it is out, at the next refresh");
+});
+
+/** A symbol's headline titles, newest first. */
+const titlesOf = (got: Map<string, NewsAnswer>, symbol: string): string[] => (got.get(symbol) as { headlines: Headline[] }).headlines.map((h) => h.title);
+
+test("names late past 5 s: the per-symbol read and the mirror's tag-matched items answer, and the next call, the names arrived, matches by name", async () => {
+  assert.equal(BUS_WAIT_MS, 5_000);
+  const m = market();
+  m.state.items = [
+    item(1, at(1), { id: "finnhub:1", source: "finnhub", outlet: "Reuters", title: "Chip stocks rally", symbols: ["NVDA"], lang: "en", url: "https://example.com/1" }),
+    item(2, at(2), { title: "英伟达大涨" }),
+    item(3, at(3), { title: "苹果快讯" }),
+  ];
+  m.state.legacy.set("NVDA", { headlines: [linked(at(4), "Nvidia story", "https://www.nasdaq.com/s")] });
+  /* a first call fills the mirror; its bus side answers first, so its timer is cleared */
+  assert.deepEqual(titlesOf(await m.read(["AAPL"], SINCE), "AAPL"), ["苹果快讯"]);
+  assert.deepEqual(m.timers.map((t) => [t.ms, t.cleared]), [[BUS_WAIT_MS, true]]);
+
+  /* NVDA's names never come: the read answers when the 5 s pass */
+  const names = gate();
+  m.state.namesGate = names.wait;
+  m.state.at = NOW + 1_000;
+  let settled = false;
+  const late = m.read(["NVDA"], SINCE);
+  void late.then(() => { settled = true; });
+  await settle();
+  assert.equal(settled, false, "the read waits on the bus side");
+  m.fire();
+  assert.deepEqual((await late).get("NVDA"), { headlines: [linked(at(4), "Nvidia story", "https://www.nasdaq.com/s"), headlineOf(m.state.items[0]!)] },
+    "the per-symbol read's and the tag-matched item; not the item that names it alone");
+
+  /* the names arrive; the next call matches by name and asks them no more */
+  names.open();
+  await settle();
+  m.state.at = NOW + 2_000;
+  assert.deepEqual(titlesOf(await m.read(["NVDA"], SINCE), "NVDA"), ["Nvidia story", "英伟达大涨", "Chip stocks rally"]);
+  assert.deepEqual(m.nameAsks, [["AAPL"], ["NVDA"]]);
+  assert.equal(m.timers.at(-1)!.cleared, true);
+});
+
+test("a bus read late past 5 s: the per-symbol read answers, and the refresh, done, serves the next call", async () => {
+  const m = market();
+  m.state.items = [item(1, at(1), { title: "英伟达快讯" })];
+  m.state.legacy.set("NVDA", { headlines: [linked(at(4), "Nvidia story", "https://www.nasdaq.com/s")] });
+  const bus = gate();
+  m.state.busGate = bus.wait;
+  let settled = false;
+  const late = m.read(["NVDA"], SINCE);
+  void late.then(() => { settled = true; });
+  await settle();
+  assert.equal(settled, false, "the read waits on the bus side");
+  m.fire();
+  assert.deepEqual((await late).get("NVDA"), { headlines: [linked(at(4), "Nvidia story", "https://www.nasdaq.com/s")] });
+  assert.deepEqual(m.timers.map((t) => t.ms), [BUS_WAIT_MS]);
+
+  bus.open();
+  await settle();
+  m.state.at = NOW + 1_000;
+  assert.deepEqual((await m.read(["NVDA"], SINCE)).get("NVDA"), {
+    headlines: [linked(at(4), "Nvidia story", "https://www.nasdaq.com/s"), { time: at(1), outlet: "财联社", title: "英伟达快讯", url: "" }],
+  });
+  assert.equal(m.busAsks.length, 1, "one bus read: the one that ran on");
+});
+
+test("a failed per-symbol read is unavailable for a symbol the bus has none for; the bus's headlines stand where it has some", async () => {
+  const m = market();
+  m.state.items = [item(1, at(1), { title: "英伟达快讯" })];
+  m.state.legacy.set("NVDA", { unavailable: "the Market answered 503" });
+  m.state.legacy.set("AAPL", { unavailable: "the Market answered 503" });
+  const got = await m.read(["NVDA", "AAPL"], SINCE);
+  assert.deepEqual(got.get("NVDA"), { headlines: [{ time: at(1), outlet: "财联社", title: "英伟达快讯", url: "" }] });
+  assert.deepEqual(got.get("AAPL"), { unavailable: "the Market answered 503" }, "an empty bus part is no none: the bus holds a day and follows 30 symbols");
+});
+
+test("a names answer with no Chinese name is asked again once 10 minutes have passed, a whole one once an ET day; the answer held stands in meanwhile", async () => {
+  const m = market();
+  m.state.items = [
+    item(1, at(1), { id: "benzinga:1", source: "benzinga", outlet: "Benzinga", title: "NVIDIA unveils a chip", lang: "en", url: "https://example.com/1" }),
+    item(2, at(2), { title: "英伟达大涨" }),
+  ];
+  m.state.names = { NVDA: { en: "NVIDIA Corporation", zh: [] } };
+  assert.deepEqual(titlesOf(await m.read(["NVDA"], SINCE), "NVDA"), ["NVIDIA unveils a chip"]);
+  m.state.at = NOW + 600_000 - 1;
+  await m.read(["NVDA"], SINCE);
+  assert.deepEqual(m.nameAsks, [["NVDA"]], "not inside 10 minutes");
+
+  /* 10 minutes on it is asked again; that ask runs past the 5 s, and the English name held still matches */
+  const names = gate();
+  m.state.namesGate = names.wait;
+  m.state.names = NAMES;
+  m.state.at = NOW + 600_000;
+  const late = m.read(["NVDA"], SINCE);
+  await settle();
+  m.fire();
+  assert.deepEqual(titlesOf(await late, "NVDA"), ["NVIDIA unveils a chip"]);
+  assert.deepEqual(m.nameAsks, [["NVDA"], ["NVDA"]]);
+  names.open();
+  await settle();
+  m.state.namesGate = undefined;
+
+  m.state.at = NOW + 1_200_000;
+  assert.deepEqual(titlesOf(await m.read(["NVDA"], SINCE), "NVDA"), ["英伟达大涨", "NVIDIA unveils a chip"]);
+  m.state.at = NOW + 3_600_000;
+  await m.read(["NVDA"], SINCE);
+  assert.deepEqual(m.nameAsks, [["NVDA"], ["NVDA"]], "a whole answer is held for the ET day");
+  /* midnight in New York */
+  m.state.at = Date.parse("2026-12-05T05:00:00.000Z");
+  await m.read(["NVDA"], SINCE);
+  assert.deepEqual(m.nameAsks, [["NVDA"], ["NVDA"], ["NVDA"]], "and asked again the next ET day");
+});
+
+test("an epoch change whose read from 0 fails: the mirror empty, the bus down for that call, and the next refresh from 0 again", async () => {
+  const m = market();
+  m.state.items = [1, 2].map((seq) => item(seq, at(seq), { title: `英伟达快讯 ${seq}` }));
+  m.state.legacy.set("NVDA", { headlines: [linked(at(9), "Nvidia story", "https://www.nasdaq.com/s")] });
+  m.state.legacy.set("AAPL", { unavailable: "the Market answered 503" });
+  await m.read(["NVDA", "AAPL"], SINCE);
+
+  m.state.epoch = "e2";
+  m.state.items = [item(1, at(5), { title: "英伟达重启后 1" })];
+  m.state.refuse = (after) => (after === 0 ? "the Market did not answer: timeout" : undefined);
+  m.state.at = NOW + BUS_REFRESH_MS;
+  const down = await m.read(["NVDA", "AAPL"], SINCE);
+  assert.deepEqual(m.busAsks.map((a) => a.after), [0, 2, 0], "after its next, then from 0, which fails");
+  assert.deepEqual(down.get("NVDA"), { headlines: [linked(at(9), "Nvidia story", "https://www.nasdaq.com/s")] }, "the per-symbol read's alone: the old epoch's items are gone");
+  assert.deepEqual(down.get("AAPL"), { unavailable: "the Market did not answer: timeout; the Market answered 503" }, "the bus down, with its reason");
+
+  m.state.refuse = undefined;
+  m.state.at = NOW + 2 * BUS_REFRESH_MS;
+  const up = await m.read(["NVDA"], SINCE);
+  assert.deepEqual(m.busAsks.map((a) => a.after), [0, 2, 0, 0], "the next refresh from 0 again");
+  assert.deepEqual(up.get("NVDA"), { headlines: [linked(at(9), "Nvidia story", "https://www.nasdaq.com/s"), { time: at(5), outlet: "财联社", title: "英伟达重启后 1", url: "" }] });
 });
