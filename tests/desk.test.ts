@@ -10,8 +10,8 @@ import { withFileLock } from "@deepseek-ai/dsh-atomic-write";
 import {
   ALERTS_FILE, ASLEEP_THRESHOLD_MS, ASLEEP_TICK_MS, EVENTS_FILE, FILINGS_FILE, FIRINGS_FILE, LEDGER_ROTATE_BYTES, MUTE_FILE, MUTE_USAGE, OFF_FILE,
   ALERT_DEADLINE_MS, WATCH_LEASE_FILE, deskLines, RAIL_TEXT_MAX, appendChain, appendEvent, appendRecord, appendRecordOnce, budgetLine, budgetPhoneLine, budgetReplyLine, budgetState, clearMute, clearOff, deskDir, deskStatus, deskStatusLines, deskTime, installAsleepWatch, installDesk, lastConversation, lastDeskSession, noteBudgetSpent,
-  muteReplyLine, parseDuration, phoneLine, readBudget, readEvents, readMuteState, readOffState, readRecords, registerDeskRoutes, runsOf, standingLines, watchLines, writeMute,
-  writeOff,
+  muteReplyLine, NEWS_NARROW_SHARE, NEWS_TOKENS_DEFAULT, newsBudgetState, parseDuration, phoneLine, readBudget, readEvents, readMuteState, readNewsBudget, readOffState, readRecords,
+  registerDeskRoutes, runsOf, standingLines, watchLines, writeMute, writeOff,
   type BudgetState, type DeskEvent, type DeskStatus, type PhoneStatus, type TurnUsage,
 } from "../src/desk.ts";
 import type { PhoneClient } from "../src/phone.ts";
@@ -1306,6 +1306,63 @@ test("budgetState: a cancelled, failed or timed-out turn's tokens count; a turn 
   assert.deepEqual(budgetState(events, now, 66), {
     dailyTokens: 66, used: { uncachedInputTokens: 60, outputTokens: 6, cacheReadTokens: 0, cacheWriteTokens: 0, total: 66 }, spent: true,
   });
+});
+
+/* The news judge's cap is its own (spec 2026-12-04 §5.6): its calls never spend the day's budget, which the price
+ * alerts' annotations live on, and the day's turns never spend its. */
+
+/** One call of the news judge recorded at `t`, with the tokens it reported. */
+const judged = (t: string, tokens: number): DeskEvent => ({ t, kind: "news-judge", items: 20, tokens, model: "deepseek-official/deepseek-v4-flash", outcome: "judged" });
+
+test("news-judge lines count against the news budget, never the day's", () => {
+  assert.equal(NEWS_TOKENS_DEFAULT, 5_000_000);
+  assert.equal(NEWS_NARROW_SHARE, 0.8);
+  const now = Date.parse("2026-11-27T17:00:00Z");   // 12:00 ET
+  const events: DeskEvent[] = [
+    judged("2026-11-27T04:59:00.000Z", 900_000),                                  // 23:59 ET on the 26th
+    tokenTurn("2026-11-27T14:00:00.000Z", "telegram", [600, 400, 0, 0]),
+    judged("2026-11-27T15:00:00.000Z", 3_000_000),
+    { t: "2026-11-27T16:00:00.000Z", kind: "news-judge", items: 3, tokens: 1_500_000, model: "deepseek-official/deepseek-v4-flash", outcome: "malformed" },
+  ];
+  assert.equal(budgetState(events, now).used.total, 1_000, "the day's cap counts the desk turn alone");
+  assert.deepEqual(newsBudgetState(events, now), { newsTokens: 5_000_000, used: 4_500_000, narrowed: true, spent: false });
+  assert.deepEqual(newsBudgetState(events, now, 4_000_000), { newsTokens: 4_000_000, used: 4_500_000, narrowed: true, spent: true });
+  assert.deepEqual(newsBudgetState(events, now, 4_500_000), { newsTokens: 4_500_000, used: 4_500_000, narrowed: true, spent: true }, "spent at 100%");
+  assert.deepEqual(newsBudgetState(events, now, 5_625_000), { newsTokens: 5_625_000, used: 4_500_000, narrowed: true, spent: false }, "narrowed at 80%");
+  assert.deepEqual(newsBudgetState(events, now, 5_625_005), { newsTokens: 5_625_005, used: 4_500_000, narrowed: false, spent: false }, "and not below it");
+  assert.deepEqual(newsBudgetState([], now), { newsTokens: 5_000_000, used: 0, narrowed: false, spent: false });
+
+  /* a count is a finite number above 0: anything else a hand-written line carries adds nothing */
+  const handWritten = ["7", -3, 0, null, undefined].map((tokens) => ({ ...judged("2026-11-27T16:30:00.000Z", 1), tokens }) as unknown as DeskEvent);
+  assert.equal(newsBudgetState([...handWritten, judged("2026-11-27T16:40:00.000Z", 2.5)], now).used, 2.5);
+
+  /* 00:00 ET on a day the clocks change: EDT's midnight on 2026-11-01, EST's on 2026-03-08 */
+  const fallBack = [judged("2026-11-01T03:59:00.000Z", 7), judged("2026-11-01T04:00:00.000Z", 11)];
+  assert.equal(newsBudgetState(fallBack, Date.parse("2026-11-01T18:00:00Z")).used, 11);
+  const springForward = [judged("2026-03-08T04:59:00.000Z", 7), judged("2026-03-08T05:00:00.000Z", 11)];
+  assert.equal(newsBudgetState(springForward, Date.parse("2026-03-08T18:00:00Z")).used, 11);
+});
+
+test("readEvents keeps a news-judge line", async () => {
+  const h = await home();
+  const lines: DeskEvent[] = (["judged", "malformed", "failed", "timed-out"] as const).map((outcome, i) => ({
+    t: `2026-11-27T15:0${i}:00.000Z`, kind: "news-judge", items: 20 - i, tokens: 41_230 + i, model: "deepseek-official/deepseek-v4-flash", outcome,
+  }));
+  for (const line of lines) await appendEvent(h, line);
+  assert.deepEqual(await readEvents(h), { events: lines, skipped: 0 });
+});
+
+test("readNewsBudget fails open", async () => {
+  const now = Date.parse("2026-11-27T17:00:00Z");
+  const broken = await home();
+  await mkdir(join(deskDir(broken), EVENTS_FILE), { recursive: true }); // a directory where the ledger should be: EISDIR
+  assert.deepEqual(await readNewsBudget(broken, now), { newsTokens: 5_000_000, used: 0, narrowed: false, spent: false, error: "EISDIR" });
+  assert.deepEqual(await readNewsBudget(broken, now, 1), { newsTokens: 1, used: 0, narrowed: false, spent: false, error: "EISDIR" }, "never spent, whatever the cap");
+  const h = await home();
+  assert.deepEqual(await readNewsBudget(h, now), { newsTokens: 5_000_000, used: 0, narrowed: false, spent: false }, "no ledger yet: nothing used");
+  await appendEvent(h, judged("2026-11-27T15:00:00.000Z", 3_000_000));
+  await appendEvent(h, judged("2026-11-27T16:00:00.000Z", 1_500_000));
+  assert.deepEqual(await readNewsBudget(h, now, 4_000_000), { newsTokens: 4_000_000, used: 4_500_000, narrowed: true, spent: true });
 });
 
 test("budgetPhoneLine: the fallback's refusal says the text was not taken and when the budget opens again", () => {

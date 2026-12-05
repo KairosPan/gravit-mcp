@@ -8,7 +8,7 @@
  * slept wakes to one tick, never a burst - compares the clock with absolute UTC anchors, in this order:
  * - `standing.yml` is read again when its size, mtime or inode moved. A load it refuses - `not armed` among the
  *   reasons, and a file the face cannot read - stops every order until it is fixed: one `standing-error` event and
- *   one phone line per distinct refusal; the last good load's orders stay in the status, its budget cap the day's.
+ *   one phone line per distinct refusal; the last good load's orders stay in the status, its budget's caps in force.
  * - The firing ledger is read once, for the keys it holds and the firings a restart cut off; one it cannot read
  *   stops every firing, one `standing-error` event and one line per distinct reason, and is read again each tick.
  * - Per market with an enabled order unexpired on that market's date - `us` on New York's, `cn` on Beijing's
@@ -145,11 +145,13 @@ export interface ScheduleDeps extends FiringDeps {
 }
 
 /** The clock row as its owner holds it: `tick` runs a tick now, after any under way, and never rejects; `status`
- * says what it knows, from memory; `dailyTokens` is the last good load's cap; `dispose` stops it. */
+ * says what it knows, from memory; `dailyTokens` is the last good load's cap, and `newsTokens` its news judge's cap
+ * (`budget.newsTokens`), `undefined` when it sets none; `dispose` stops it. */
 export interface ScheduleHandle {
   tick(): Promise<void>;
   status(): StandingStatus;
   dailyTokens(): number | undefined;
+  newsTokens(): number | undefined;
   dispose(): Promise<void>;
 }
 
@@ -433,6 +435,7 @@ export function installSchedule(deps: ScheduleDeps): ScheduleHandle {
   /** The last good load. */
   let orders: StandingOrder[] = [];
   let cap: number | undefined;
+  let newsCap: number | undefined;
 
   /** The refusal in force, phoned unless it was already - by its joined errors, or for an unreadable file by its
    * code - and unless the pause holds it back, in which case the next tick tries again while it stands. */
@@ -502,6 +505,7 @@ export function installSchedule(deps: ScheduleDeps): ScheduleHandle {
     }
     orders = load.orders;
     cap = load.budget?.dailyTokens;
+    newsCap = load.budget?.newsTokens;
     fileState = next === "missing" ? "missing" : "loaded";
     loadedAt = next === "missing" ? undefined : iso(now);
     refused = undefined;
@@ -1169,6 +1173,7 @@ export function installSchedule(deps: ScheduleDeps): ScheduleHandle {
     tick: () => tickAs("tick"),
     status,
     dailyTokens: () => cap,
+    newsTokens: () => newsCap,
     dispose() {
       disposing ??= (async () => {
         disposed = true;

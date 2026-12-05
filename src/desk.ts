@@ -175,7 +175,9 @@ export interface TurnUsage {
  * every page a desk turn opened (src/desk-tools.ts `installDeskGuard`'s fetch record). A `conversation` names gravit's one
  * router conversation when the face opens one (src/conversation.ts, spec 2026-11-08 §5.10): `created` when the ledger
  * named none, `new` when the one it named could not be had or was not the conversation; a face resumes the last
- * ({@link lastConversation}). */
+ * ({@link lastConversation}). A `news-judge` is one call of the followed-news judge (spec 2026-12-04 §5.6): the
+ * `items` it was handed, the `tokens` the call reported, its `model` and how it ended - its tokens count against the
+ * judge's own cap, `budget.newsTokens` ({@link newsBudgetState}), never the day's. */
 export type DeskEvent =
   | { t: string; kind: "boot"; pid: number; version: string; deskEnabled: boolean }
   | { t: string; kind: "shutdown"; pid: number; code: number }
@@ -200,7 +202,8 @@ export type DeskEvent =
     cut?: { turn: number; key?: string; at?: string };
   }
   | { t: string; kind: "desk-carried"; of: string; posted: number; skipped: number }
-  | { t: string; kind: "desk-fetch"; sessionId: string; url: string };
+  | { t: string; kind: "desk-fetch"; sessionId: string; url: string }
+  | { t: string; kind: "news-judge"; items: number; tokens: number; model: string; outcome: "judged" | "malformed" | "failed" | "timed-out" };
 
 /** Every kind {@link DeskEvent} has, and only those. A record over the union rather than a list,
  * so a kind added to the type and not here fails to compile instead of reading back as skipped. */
@@ -223,6 +226,7 @@ const KINDS: Readonly<Record<DeskEvent["kind"], true>> = {
   "desk-carry": true,
   "desk-carried": true,
   "desk-fetch": true,
+  "news-judge": true,
 };
 
 /** What a failure is reported as - in the append's failure line and the status's `ledgerError`:
@@ -1081,6 +1085,75 @@ export async function readBudget(home: string, now: number, dailyTokens?: number
     return budgetState((await readEvents(home)).events, now, dailyTokens);
   } catch (err) {
     return budgetOf({ uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, total: 0 }, dailyTokens, reasonOf(err));
+  }
+}
+
+/** The news judge's cap on its tokens for an ET day when `standing.yml` sets no `budget.newsTokens` (spec 2026-12-04 §5.6). */
+export const NEWS_TOKENS_DEFAULT = 5_000_000;
+/** The share of the news judge's cap at which its budget is `narrowed`, the cue that narrows the market-wide gate (spec 2026-12-04 §5.6). */
+export const NEWS_NARROW_SHARE = 0.8;
+
+/** The news judge's tokens for the day against its own cap (spec 2026-12-04 §5.6), which the day's cap
+ * ({@link BudgetState}) never counts. `newsTokens` is the cap - `standing.yml`'s `budget.newsTokens`, else
+ * {@link NEWS_TOKENS_DEFAULT}; `used`, the plain sum of the `tokens` of every `news-judge` since 00:00
+ * America/New_York; `narrowed`, whether `used` has reached {@link NEWS_NARROW_SHARE} of the cap; `spent`, whether it
+ * has reached the cap. `error` is present only when the ledger could not be read - its code, or its message when it
+ * has none - and `used` is then 0: as with the day's budget, an unreadable ledger never narrows or spends it. */
+export interface NewsBudgetState {
+  newsTokens: number;
+  used: number;
+  narrowed: boolean;
+  spent: boolean;
+  error?: string;
+}
+
+/** The `tokens` of the `news-judge` events at or after `since`, ISO-8601 UTC strings ordering as their times do,
+ * summed; a line whose `tokens` is no count adds nothing ({@link tokensOf}). */
+function newsTokensSince(events: readonly DeskEvent[], since: string): number {
+  let used = 0;
+  for (const e of events) {
+    if (e.kind === "news-judge" && e.t >= since) used += tokensOf(e.tokens);
+  }
+  return used;
+}
+
+/** The state of `used` against `newsTokens`, `error` present only when it has a value. */
+function newsBudgetOf(used: number, newsTokens: number, error?: string): NewsBudgetState {
+  return {
+    newsTokens,
+    used,
+    narrowed: used >= newsTokens * NEWS_NARROW_SHARE,
+    spent: used >= newsTokens,
+    ...(error === undefined ? {} : { error }),
+  };
+}
+
+/**
+ * The news judge's budget from the ledger's events: the `tokens` of every `news-judge` from 00:00 America/New_York
+ * on the ET date of `now` ({@link etDayStart}) - however the call ended: a malformed, failed or timed-out call spent
+ * what it reported too - summed; narrowed once that sum reaches {@link NEWS_NARROW_SHARE} of the cap, spent once it
+ * reaches the cap. A `desk-turn` adds nothing here, as a `news-judge` adds nothing to {@link budgetState}.
+ * @param events - the ledger's events, as {@link readEvents} returns them.
+ * @param now - when the budget is read, in ms since the epoch: what today is.
+ * @param newsTokens - the cap, `standing.yml`'s `budget.newsTokens`; {@link NEWS_TOKENS_DEFAULT} when absent.
+ */
+export function newsBudgetState(events: readonly DeskEvent[], now: number, newsTokens: number = NEWS_TOKENS_DEFAULT): NewsBudgetState {
+  return newsBudgetOf(newsTokensSince(events, new Date(etDayStart(now)).toISOString()), newsTokens);
+}
+
+/**
+ * The news judge's budget as the ledger has it now: {@link newsBudgetState} over {@link readEvents}. Never rejects: a
+ * ledger that cannot be read is 0 used, neither narrowed nor spent, with `error` its code - the judge's budget fails
+ * open, as the day's does ({@link readBudget}).
+ * @param home - the harness home.
+ * @param now - when the budget is read, in ms since the epoch.
+ * @param newsTokens - the cap; {@link NEWS_TOKENS_DEFAULT} when absent.
+ */
+export async function readNewsBudget(home: string, now: number, newsTokens: number = NEWS_TOKENS_DEFAULT): Promise<NewsBudgetState> {
+  try {
+    return newsBudgetState((await readEvents(home)).events, now, newsTokens);
+  } catch (err) {
+    return newsBudgetOf(0, newsTokens, reasonOf(err));
   }
 }
 

@@ -541,6 +541,27 @@ test("a spent budget refuses every order with one line a day", async () => {
   await r.schedule.dispose();
 });
 
+/* The news judge reads its cap from the clock row's last good load, as the budget reads the day's (spec 2026-12-04 §5.6). */
+test("newsTokens is standing.yml's budget.newsTokens", async () => {
+  const fx = await fixture();
+  const orders = `orders:\n${renderOrder(ENTRY, 2)}`;
+  const withNews = `budget:\n  dailyTokens: 2000000\n  newsTokens: 3000000\n${orders}`;
+  await writeStanding(fx.home, withNews);
+  const r = rig(fx, "2026-11-27T17:00:00Z");
+  await at(r, "2026-11-27T17:00:00Z");
+  assert.deepEqual([r.schedule.newsTokens(), r.schedule.dailyTokens()], [3_000_000, 2_000_000]);
+  r.clock.set("2026-11-27T17:05:00Z");
+  await writeStanding(fx.home, withNews.replace("\n  - id:", "\n\t- id:"));
+  await at(r, "2026-11-27T17:05:00Z");
+  assert.equal(r.schedule.status().file.state, "refused");
+  assert.equal(r.schedule.newsTokens(), 3_000_000, "a refused file keeps the last good load's");
+  r.clock.set("2026-11-27T17:10:00Z");
+  await writeStanding(fx.home, `budget:\n  dailyTokens: 2000000\n${orders}`);
+  await at(r, "2026-11-27T17:10:00Z");
+  assert.deepEqual([r.schedule.newsTokens(), r.schedule.dailyTokens()], [undefined, 2_000_000], "without it, none");
+  await r.schedule.dispose();
+});
+
 /* ---------- one at a time, one face per firing ---------- */
 
 test("two orders due on one tick run one after the other, the second past its grace", async () => {
