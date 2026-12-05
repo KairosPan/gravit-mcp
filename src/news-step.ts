@@ -13,7 +13,8 @@
  *
  * THE FIRST POLL OF A RUN reads `news.jsonl` and `news.cursor`, keeps the records of the last 72 hours (and every one it
  * writes since, old ones dropped), and makes its `NewsDay` with `rebuildNewsDay` over the `news:` alerts `rebuild`
- * handed it - kept, with each alert and delivered record the step makes since, for `heldForCatchUp`. The catch-up's last
+ * handed it - kept, with each alert and delivered record the step makes since, and each delivered record of a kept alert
+ * the watch hands it after (`delivered`, its orphan replay's), for `heldForCatchUp` and an update's reply. The catch-up's last
  * try is the time of the newest `catch-up` record that was one (it has a `delivery`; a dropped one tried nothing), so a
  * restart adds no try and waits for none the run would not have. The first poll of each ET date drops what the step
  * keeps of earlier dates: the keys of the lines said, and the stories' update counts. An unreadable `news.jsonl` is
@@ -26,7 +27,8 @@
  * symbols or the ET date change, or {@link NEWS_NAMES_RETRY_MS} after a failed read, which keeps the last answer.
  *
  * THE POLL asks the bus after the last answer's `next` (the cursor's at a run's first poll), and again after 0 when the
- * answer is of another epoch (a Market restart). One that cannot be read leaves the status's `bus` its reason; after
+ * answer is of another epoch (a Market restart). The status's `bus` is `not read yet` until a read answers or fails; one
+ * that cannot be read leaves it its reason; after
  * {@link NEWS_BUS_DOWN_MS} of failures the phone hears `NEWS_LINES.busDown` once an ET date. Each item, in `seq` order,
  * against the memory `newsMemoryOf` rebuilds from the records at each poll and this poll's own sightings: (1) an id the
  * memory or the queue holds is passed over, unrecorded; (2) an item that matches no name passes only the market-wide
@@ -192,9 +194,10 @@ export interface NewsStatus {
   marketWide: boolean;
   brief: boolean;
   names: { key: string; label: string; from: NewsName["from"]; matchedBy: string[]; noChineseName: boolean; last?: { t: string; line: string } }[];
-  bus: "ok" | string; // "ok", or the reason it cannot be read
+  bus: "ok" | string; // "ok", "not read yet" before the first read, or the reason it cannot be read
   sources: SourceState[];
-  /** How many names with a US symbol lie past the bus read's {@link NEWS_SYMBOLS_MAX}: matched by name, not asked per symbol. */
+  /** How many names' US symbols the bus read leaves out - past its {@link NEWS_SYMBOLS_MAX}, or refused by the Market's
+   * rule (src/news-names.ts `busSymbols`): matched by name, not asked per symbol. */
   perSymbolLeftOut: number;
   lastPollAt?: string;
   queued?: { names: number; market: number };
@@ -210,6 +213,9 @@ export interface NewsStep {
   tick(at: number): void;
   /** The alert ledger's first read, from the watch: its `news:` alerts and their delivered records are kept. */
   rebuild(alerts: readonly unknown[], at: number): void;
+  /** A delivered record the watch wrote after the rebuild (its orphan replay's): kept with its alert when the step keeps
+   * that alert, else nothing. Nothing is written; it never throws. */
+  delivered(r: AlertDelivered): void;
   status(): NewsStatus;
   /** Aborts the judge's call and the reads in flight; no job runs after it. */
   dispose(): void;
@@ -223,8 +229,8 @@ export interface NewsStep {
  * @param input - the rule, the names, each name's last story sent (`t` and line, by key), the bus's state and the
  *   sources', and the optional fields as the step has them.
  * @returns each name with its label, where it came from, what it is matched by (its US symbol, then its names), whether
- *   it has no Chinese name and its last story; `perSymbolLeftOut`, the US symbols past {@link NEWS_SYMBOLS_MAX} in the
- *   names' order; each optional field only when given.
+ *   it has no Chinese name and its last story; `perSymbolLeftOut`, the US symbols `busSymbols` leaves out - past
+ *   {@link NEWS_SYMBOLS_MAX} in the names' order, or refused by the Market's rule; each optional field only when given.
  */
 export function newsStatusOf(input: {
   rule: NewsRule | null; names: readonly NewsName[]; last: ReadonlyMap<string, { t: string; line: string }>; bus: string; sources: readonly SourceState[];
@@ -246,7 +252,7 @@ export function newsStatusOf(input: {
     }),
     bus: input.bus,
     sources: [...input.sources],
-    perSymbolLeftOut: Math.max(0, symbols.size - NEWS_SYMBOLS_MAX),
+    perSymbolLeftOut: symbols.size - busSymbols(names).length,
     ...(input.lastPollAt === undefined ? {} : { lastPollAt: input.lastPollAt }),
     ...(input.queued === undefined ? {} : { queued: { ...input.queued } }),
     ...(input.budget === undefined ? {} : { budget: input.budget }),
@@ -361,7 +367,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   let lastPollStart: number | undefined;
   let lastPollAt: string | undefined;
   let lastMarketBatch: number | undefined;
-  let bus = "ok";
+  let bus = "not read yet";
   let busDownSince: number | undefined;
   let sources: SourceState[] = [];
   let budget: NewsBudgetState | undefined;
@@ -1257,6 +1263,13 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
       alertRecords = read.filter((r): r is AlertHit | AlertDelivered => isAlertRecord(r) && (r.kind === "alert" || r.kind === "delivered") && news.has(r.id));
       alertsKnown = true;
       if (ledgerRead) day = rebuildNewsDay(alertRecords, records, at);
+    },
+    delivered(r) {
+      try {
+        if (alertRecords.some((a) => a.kind === "alert" && a.id === r.id)) alertRecords.push(r);
+      } catch (err) {
+        deps.fail("news delivered", err);
+      }
     },
     status() {
       let rule: NewsRule | null = null;

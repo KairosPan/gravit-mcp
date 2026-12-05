@@ -2164,6 +2164,39 @@ test("installDesk hands the watch the news step: watchRow's reads, a judge on th
   await off.dispose(0);
 });
 
+test("a news judge that cannot be wired costs the judge alone: the reads stand, the step runs, and one line says so", async () => {
+  const root = join(TMP, "repo-news-no-judge");
+  await mkdir(join(root, "desk", "journal"), { recursive: true });
+  await writeFile(join(root, "desk", "rules.yml"), "- id: news\n  kind: news\n  symbols: [NVDA]\n");
+  const timer = fakeTimer();
+  const asks: number[] = [];
+  const bus: NewsBusRead = async (after) => {
+    asks.push(after);
+    return { epoch: "e1", next: 0, items: [], sources: [] };
+  };
+  const names: NewsNamesRead = async () => ({});
+  const fake = conversationRoot(() => "");
+  /* an llm whose `stream` cannot even be looked at: src/news-judge.ts `hasStream` throws */
+  (fake.ctx as { llm?: unknown }).llm = Object.defineProperty({}, "stream", { get: () => { throw new Error("the model registry is torn"); } });
+  const logs: string[] = [];
+  const watchClock = new WallClock("2026-11-30T15:20:45Z");
+  const quotes: MarketQuoteSource = { snapshot: async () => ({ ok: true, generated_at: "2026-11-30T15:20:45Z", quotes: [], providers: [] }) };
+  const desk = installDesk(recorder(), {
+    enabled: true, watch: { setInterval: timer.setInterval, clearInterval: timer.clearInterval },
+    root, route: { provider: "stub", model: "echo" }, installModelSelection: () => () => {}, log: (line) => { logs.push(line); },
+    home: join(TMP, "news-home-no-judge"), sessionCtx: fake.ctx, quotes,
+    schedule: { clock: new WallClock("2026-11-30T15:20:45Z"), calendar: fakeCalendar({ "2026-11-30": "closed" }), tickMs: 86_400_000 },
+    watchRow: { clock: watchClock, tickMs: 5_000, edgar: null, alive: () => false, bus, newsNames: names },
+  });
+  const handle = await desk.watchRow;
+  assert.ok(handle !== undefined);
+  await watchClock.advance(0);
+  await until("the bus read", () => asks.length === 1);
+  assert.equal(handle.newsStatus()?.rule, true);
+  assert.deepEqual(logs.filter((line) => line.includes("news")), ["gravit-face: desk: the news judge could not be wired: the model registry is torn; the news step runs without it"]);
+  await desk.dispose(0);
+});
+
 test("a delivered alert reaches the bound conversation's note with its source; unbound, nothing is noted", async () => {
   const run = async (label: string, bind: boolean): Promise<{ notes: DeskLine[]; phone: string[] }> => {
     const h = join(TMP, `note-${label}`);

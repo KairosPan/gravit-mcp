@@ -2260,8 +2260,8 @@ export function installDesk(
   const quotes = deps.quotes;
   /* The news step's seams for the watch (src/news-step.ts; see `watchRow` above): the reads - `watchRow`'s, else the
    * Market's pair the headline read uses (`marketNewsReads`) - and the judge, their modules loaded here, on the watch's
-   * chain; none when `bus` or `newsNames` is null. A module that cannot load is one line, and the watch runs without the
-   * step. */
+   * chain; none when `bus` or `newsNames` is null. The reads' module that cannot load is one line, and the watch runs
+   * without the step; a judge that cannot be wired is one line, and the step runs without a judge. */
   const identity = deps.identity;
   const newsSeams = async (row: NonNullable<typeof watchRow>): Promise<Pick<WatchDeps, "newsRead" | "judge" | "newsBudget" | "quiet">> => {
     if (row.bus === null || row.newsNames === null) return {};
@@ -2272,9 +2272,14 @@ export function installDesk(
       if (row.judge !== null) {
         if (row.judge !== undefined) judge = row.judge;
         else if (wiring !== undefined) {
-          const llm = (wiring.sessionCtx as { llm?: unknown }).llm;
-          const judgeModule = await import("./news-judge.ts");
-          if (judgeModule.hasStream(llm)) judge = judgeModule.newsJudgeCall(llm, wiring.session.route);
+          /* a judge that cannot be wired costs the judge alone: the step runs without one, its fallback pushes */
+          try {
+            const llm = (wiring.sessionCtx as { llm?: unknown }).llm;
+            const judgeModule = await import("./news-judge.ts");
+            if (judgeModule.hasStream(llm)) judge = judgeModule.newsJudgeCall(llm, wiring.session.route);
+          } catch (err) {
+            log(`${BIN}: desk: the news judge could not be wired: ${reasonOf(err)}; the news step runs without it`);
+          }
         }
       }
       return {

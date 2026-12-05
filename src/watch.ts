@@ -31,7 +31,10 @@
  * THE NEWS STEP (src/news-step.ts, spec 2026-12-04 §5.5-§5.12) runs the book's news rule when the watch is given the
  * Market's news reads ({@link WatchDeps.newsRead}): a news rule is something to watch then, and only then. Its module
  * loads with the watch's first tick that watches, and the step is made before the alert ledger's first read, which is
- * its one `rebuild`; it is ticked after the filings, only while the book has a news rule, and polls at its own cadence.
+ * its one `rebuild` - the ledger's records of the stories' 72 hours (src/news-ledger.ts `NEWS_STORY_WINDOW_MS`), not
+ * the watch's 48, but the orphans found lost, which never went; each delivered record the orphans' replay writes is
+ * handed to it after (`delivered`). It is ticked after the filings, only while the book has a news rule, and polls at
+ * its own cadence.
  * It lends the step the watch's seams: the send chain, `deliver`, the note, OFF and MUTE, the phone lines (once a key,
  * as the watch's own), the failure lines (`watch news <step>: <reason>`), the quotes, the US calendar and the alert
  * records - its alerts and their delivered records kept with the rest and appended to `alerts.jsonl`. A news alert (key
@@ -68,7 +71,8 @@
  *
  * MODULE WEIGHT. src/desk.ts imports this file on first use, after src/schedule.ts, and only for its types
  * otherwise (tests/desk-weight.test.ts). This file names src/news-step.ts, src/news-judge.ts and src/news-read.ts for
- * their types alone and loads the step with a dynamic import, in a watch given the news reads.
+ * their types alone and loads the step with a dynamic import, in a watch given the news reads; of the news modules it
+ * takes a value only from src/news-ledger.ts, which is light.
  * @module
  */
 import { lstat, mkdir, readFile, unlink } from "node:fs/promises";
@@ -102,6 +106,7 @@ import type { NewsAnswer } from "./market-news.ts";
 import type { MarketQuoteSource } from "./market-quotes.ts";
 import type { AlertLessonsAnswer } from "./memory-alert.ts";
 import type { NewsJudgeCall } from "./news-judge.ts";
+import { NEWS_STORY_WINDOW_MS } from "./news-ledger.ts";
 import type { NewsBusRead, NewsNamesRead } from "./news-read.ts";
 import type { NewsStatus, NewsStep, NewsStepDeps } from "./news-step.ts";
 import type { QuietRead } from "./quiet-hours.ts";
@@ -1671,6 +1676,12 @@ export function installWatch(deps: WatchDeps): WatchHandle {
       records.push(d);
       deliveries.set(id, d);
       alerts.append(d);
+      /* a news alert's: the step keeps it with its alert, for the catch-up and an update's reply */
+      try {
+        newsStep?.delivered(d);
+      } catch (err) {
+        fail("news delivered", err);
+      }
     };
     onSendChain(async () => {
       for (const hit of replay) {
@@ -1703,8 +1714,9 @@ export function installWatch(deps: WatchDeps): WatchHandle {
         const { records: read } = await readRecords(home, ALERTS_FILE, isWatchRecord);
         /* the crossing state from the ledger's five days, so a long weekend keeps Friday's after-hours alert; the
          * orphans, the reply context and the records kept from its 48 hours */
-        const back = [...read.filter((r) => at - Date.parse(r.t) <= REBUILD_WINDOW_MS).map(withStringIds), ...records];
-        const merged = [...read.filter((r) => at - Date.parse(r.t) <= MEMORY_MS).map(withStringIds), ...records];
+        const own = records;
+        const back = [...read.filter((r) => at - Date.parse(r.t) <= REBUILD_WINDOW_MS).map(withStringIds), ...own];
+        const merged = [...read.filter((r) => at - Date.parse(r.t) <= MEMORY_MS).map(withStringIds), ...own];
         const orphans = findOrphans(merged, at);
         day = rebuildDay(back, at, new Set(orphans.lost.map((r) => r.id)));
         filingCooldowns(day, back);
@@ -1712,11 +1724,16 @@ export function installWatch(deps: WatchDeps): WatchHandle {
         for (const r of merged) if (r.kind === "delivered") deliveries.set(r.id, r);
         alertsRead = true;
         ledgerError = undefined;
-        /* the news step's one rebuild, before its first tick: the read's news alerts and their delivered records */
-        try {
-          newsStep?.rebuild(merged, at);
-        } catch (err) {
-          fail("news rebuild", err);
+        /* the news step's one rebuild, before its first tick: the ledger's records of its stories' 72 hours, not the
+         * watch's 48, and the run's own - but the lost alerts, which were never sent (as rebuildDay leaves them out) */
+        if (newsStep !== undefined) {
+          try {
+            const lost = new Set(orphans.lost.map((r) => r.id));
+            const forNews = [...read.filter((r) => at - Date.parse(r.t) <= NEWS_STORY_WINDOW_MS).map(withStringIds), ...own];
+            newsStep.rebuild(forNews.filter((r) => !(r.kind === "alert" && lost.has(r.id))), at);
+          } catch (err) {
+            fail("news rebuild", err);
+          }
         }
         queueOrphans(orphans);
       } catch (err) {

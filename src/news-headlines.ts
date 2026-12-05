@@ -43,7 +43,7 @@
 import { etDate } from "./et.ts";
 import type { Headline, NewsAnswer } from "./market-news.ts";
 import { matchItem, titleKey, type NewsName } from "./news-match.ts";
-import { nameOfSymbol, NEWS_SYMBOLS_MAX } from "./news-names.ts";
+import { nameOfSymbol, NEWS_SYMBOLS_MAX, US_TICKER } from "./news-names.ts";
 import type { NewsBusRead, NewsNamesRead } from "./news-read.ts";
 import type { BusAnswer, BusItem, NamesAnswer } from "./news-wire.ts";
 
@@ -55,9 +55,6 @@ export const BUS_MIRROR_MAX = 5_000;
 export const BUS_MIRROR_MS = 86_400_000;
 /** How long after a refresh began a call refreshes the mirror again. */
 export const BUS_REFRESH_MS = 15_000;
-
-/** A US ticker by the Market's rule (market/src/live/us-quotes.ts `US_TICKER`, as src/market-news.ts states it). */
-const US_TICKER = /^[A-Z]{1,5}(\.[A-Z])?$/;
 
 /** What a symbol's bus part is: its headlines, the bus's reason when it is down, or `undefined` when not asked. */
 type BusPart = Headline[] | { down: string } | undefined;

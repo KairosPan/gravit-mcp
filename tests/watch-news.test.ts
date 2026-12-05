@@ -13,9 +13,11 @@ import { fileURLToPath } from "node:url";
 import type { DeskLine } from "../src/conversation.ts";
 import { ALERTS_FILE, deskDir } from "../src/desk.ts";
 import type { DeliverOpts } from "../src/desk-conversation.ts";
+import { etDate } from "../src/et.ts";
 import type { MarketQuoteSource } from "../src/market-quotes.ts";
 import type { NewsJudgeCall } from "../src/news-judge.ts";
-import { NEWS_CURSOR_FILE } from "../src/news-ledger.ts";
+import { NEWS_CURSOR_FILE, NEWS_FILE, writeCursor } from "../src/news-ledger.ts";
+import { titleKey } from "../src/news-match.ts";
 import type { NewsBusRead, NewsNamesRead } from "../src/news-read.ts";
 import type { BusItem, NewsSourceId } from "../src/news-wire.ts";
 import { rebuildDay } from "../src/watch-eval.ts";
@@ -67,6 +69,26 @@ const pushJudge: NewsJudgeCall = async ({ user }) => {
   return { outcome: "answered", text: JSON.stringify(answer), tokens: 1_000, model: "fake/judge" };
 };
 
+/** A judge that answers every candidate an update of the first story its input gives, its line `U`, its fact `F`. */
+const updateJudge: NewsJudgeCall = async ({ user }) => {
+  const ids = [...user.matchAll(/^candidate (\S+) · /gm)].map((m) => m[1]!);
+  const story = /^- (s-[0-9a-f]{12}) · /m.exec(user)?.[1] ?? "none";
+  const answer = ids.map((id) => ({ id, about: "NVDA", decision: "update", story, category: "监管与诉讼", certainty: "公司公告", line: "U", why: "", fact: "F" }));
+  return { outcome: "answered", text: JSON.stringify(answer), tokens: 1_000, model: "fake/judge" };
+};
+
+/** A story about NVDA as news.jsonl records it, opened at `t` on the item cls:9, and that item's push record. */
+function storyLines(id: string, t: string): Record<string, unknown>[] {
+  const title = "英伟达遭SEC调查";
+  return [
+    { t, kind: "story", id, about: "NVDA", label: "NVDA", category: "监管与诉讼", certainty: "媒体报道", line: "L", firstItem: "cls:9" },
+    {
+      t, kind: "item", id: "cls:9", source: "cls", outlet: "财联社", time: t, seenAt: t, title, url: null, titleKey: titleKey(title),
+      matches: [{ key: "NVDA", how: "name", via: "英伟达" }], decision: "push", story: id,
+    },
+  ];
+}
+
 /** One source pricing every US share it is asked for at `price`, as of `asOf`. */
 function priced(price: number, asOf: string): MarketQuoteSource {
   return {
@@ -86,7 +108,7 @@ const NEWS_TEXT = "NVDA · 监管与诉讼 · 媒体报道\nL";
 /** A news alert as the news step records it: key news:<story>, label news, symbol the message's label. */
 function newsAlert(id: string, t: string, story: string, gate: Record<string, unknown> = { decision: "send" }): Record<string, unknown> {
   return {
-    t, kind: "alert", id, pass: "p-000000000002", date: "2026-11-30", key: `news:${story}`, market: "us", symbol: "NVDA", label: "news",
+    t, kind: "alert", id, pass: "p-000000000002", date: etDate(new Date(t)), key: `news:${story}`, market: "us", symbol: "NVDA", label: "news",
     gap: false, quote: null, holding: null, plan: null, source: { file: "desk/rules.yml", index: 0 }, ...gate, annotate: false,
     trigger: {
       type: "news", story, items: ["cls:9"], category: "监管与诉讼", certainty: "媒体报道", about: "NVDA", decision: "push", judged: true, label: "NVDA", line: "L",
@@ -116,6 +138,10 @@ interface RigOpts {
   files?: Record<string, string>;
   /** The alert ledger's lines before the watch starts. */
   ledger?: Record<string, unknown>[];
+  /** news.jsonl's lines before the watch starts. */
+  newsLedger?: Record<string, unknown>[];
+  /** A news cursor at the bus's start, so the first poll judges (none: it seeds). */
+  cursor?: true;
   /** The news reads; `false` for none. */
   news: NonNullable<WatchDeps["newsRead"]> | false;
   quotes?: MarketQuoteSource;
@@ -131,10 +157,10 @@ async function rig(o: RigOpts): Promise<Rig> {
     await mkdir(dirname(join(root, file)), { recursive: true });
     await writeFile(join(root, file), text);
   }
-  if (o.ledger !== undefined) {
-    await mkdir(deskDir(home), { recursive: true });
-    await writeFile(join(deskDir(home), ALERTS_FILE), o.ledger.map((l) => `${JSON.stringify(l)}\n`).join(""));
-  }
+  await mkdir(deskDir(home), { recursive: true });
+  if (o.ledger !== undefined) await writeFile(join(deskDir(home), ALERTS_FILE), o.ledger.map((l) => `${JSON.stringify(l)}\n`).join(""));
+  if (o.newsLedger !== undefined) await writeFile(join(deskDir(home), NEWS_FILE), o.newsLedger.map((l) => `${JSON.stringify(l)}\n`).join(""));
+  if (o.cursor === true) await writeCursor(home, { epoch: "e1", next: 0 });
   const wall = new WallClock(START);
   const sent: Rig["sent"] = [];
   const notes: DeskLine[] = [];
@@ -215,7 +241,9 @@ test("with no news rule nothing is read: no rule at all is idle, a level alone w
   await level.wall.advance(60_000);
   assert.equal(level.watch.status().state, "watching");
   assert.deepEqual([news.asks, news.namesAsked], [[], []], "the bus and the names never asked");
-  assert.equal(level.watch.newsStatus()?.rule, false);
+  assert.deepEqual(level.watch.newsStatus(), {
+    rule: false, marketWide: false, brief: false, names: [], bus: "not read yet", sources: [], perSymbolLeftOut: 0, queued: { names: 0, market: 0 },
+  }, "no rule, and no bus read claimed");
   assert.deepEqual(level.sent, []);
   await level.watch.dispose();
 });
@@ -269,24 +297,66 @@ test("a phone reply to a news push gets the push's text as its context", async (
   await r.watch.dispose();
 });
 
-test("a news send a restart orphaned is sent late with its text, once", async () => {
+test("a news send a restart orphaned is sent late with its text, once, and the step learns of it: an update replies to the late message", async () => {
+  const raised = "2026-11-30T15:15:45.000Z";
   const news = new FakeNews();
-  const r = await rig({ files: { "desk/rules.yml": NEWS_RULE }, ledger: [newsAlert("a-news", "2026-11-30T15:15:45.000Z", "s-000000000001")], news: news.read });
+  news.add("futu:21", "英伟达回应SEC调查", "2026-11-30T15:20:00Z");
+  const r = await rig({
+    files: { "desk/rules.yml": NEWS_RULE }, ledger: [newsAlert("a-news", raised, "s-000000000001")], newsLedger: storyLines("s-000000000001", raised), cursor: true,
+    news: news.read, more: { judge: updateJudge },
+  });
   await r.wall.advance(0);
-  await until("the replay", () => r.sent.length === 1);
+  await until("the replay and the update", () => r.sent.length === 2);
   assert.equal(r.sent[0]!.text, `late: the face restarted before this alert was sent (raised 10:15 ET)\n${NEWS_TEXT}`);
   assert.deepEqual(r.sent[0]!.opts, { kind: "alert" }, "no reply-to, as any late alert");
-  await until("its delivery record", async () => (await r.alertRecords()).some((x) => x.kind === "delivered"));
-  const delivered = (await r.alertRecords()).filter((x) => x.kind === "delivered");
-  assert.deepEqual(delivered.map((d) => [d.id, d.delivery, d.replayed]), [["a-news", { sent: ["telegram:101"] }, true]]);
-  assert.equal((await r.alertRecords()).filter((x) => x.kind === "alert").length, 1, "no alert of its own: the price gate never saw it");
+  assert.deepEqual(r.sent[1]!.opts, { kind: "alert", replyTo: "telegram:101" }, "the update replies to the late message");
+  assert.match(r.sent[1]!.text, /^NVDA · 更新 · 监管与诉讼\nU\n/);
+  await until("the records", async () => (await r.alertRecords()).filter((x) => x.kind === "delivered").length === 2);
+  const lines = await r.alertRecords();
+  assert.deepEqual(lines.filter((x) => x.kind === "delivered" && x.id === "a-news").map((d) => [d.delivery, d.replayed]), [[{ sent: ["telegram:101"] }, true]]);
+  assert.deepEqual(lines.filter((x) => x.kind === "alert").map((x) => [x.id === "a-news", (x.trigger as { decision: string }).decision]), [[true, "push"], [false, "update"]],
+    "the replay made no alert of its own: the price gate never saw it");
 
   /* the next ticks replay nothing */
-  await until("the seeding poll's cursor", r.cursor);
   await r.wall.advance(5_000);
   await r.wall.advance(30_000);
   await until("a later poll", () => news.asks.length >= 2);
-  assert.equal(r.sent.length, 1);
+  assert.equal(r.sent.filter((s) => s.text.startsWith("late:")).length, 1);
+  assert.equal(r.sent.length, 2);
+  await r.watch.dispose();
+});
+
+test("a story's first push 60 hours old still takes its update as a reply after a restart", async () => {
+  const pushed = "2026-11-28T03:20:45.000Z";
+  const news = new FakeNews();
+  news.add("futu:21", "英伟达回应SEC调查", "2026-11-30T15:20:00Z");
+  const r = await rig({
+    files: { "desk/rules.yml": NEWS_RULE },
+    ledger: [newsAlert("a-old", pushed, "s-00000000000a"), deliveredLine("a-old", pushed, "telegram:77")],
+    newsLedger: storyLines("s-00000000000a", pushed), cursor: true, news: news.read, more: { judge: updateJudge },
+  });
+  await r.wall.advance(0);
+  await until("the update", () => r.sent.length === 1);
+  assert.deepEqual(r.sent[0]!.opts, { kind: "alert", replyTo: "telegram:77" });
+  assert.match(r.sent[0]!.text, /^NVDA · 更新 · 监管与诉讼\nU\n/);
+  await r.watch.dispose();
+});
+
+test("a news send lost to a restart takes no slot of the news cap", async () => {
+  /* raised 30 minutes before the start, never delivered: lost, not replayed */
+  const news = new FakeNews();
+  const titles = ["英伟达遭SEC调查", "英伟达CEO辞职", "英伟达下调全年指引", "英伟达宣布收购一家公司", "英伟达股票停牌", "英伟达被处以罚款"];
+  titles.forEach((title, n) => { news.add(`cls:${n + 1}`, title, "2026-11-30T15:20:00Z"); });
+  const r = await rig({
+    files: { "desk/rules.yml": NEWS_RULE }, ledger: [newsAlert("a-lost", "2026-11-30T14:50:45.000Z", "s-00000000000b")], cursor: true,
+    news: news.read, more: { judge: pushJudge },
+  });
+  await r.wall.advance(0);
+  await until("six pushes recorded", async () => (await r.alertRecords()).filter((x) => x.kind === "alert" && x.id !== "a-lost").length === 6);
+  const pushes = (await r.alertRecords()).filter((x) => x.kind === "alert" && x.id !== "a-lost");
+  assert.deepEqual(pushes.map((x) => [x.decision, x.suppressed]), Array(6).fill(["send", undefined]), "six an hour, the lost one none of them");
+  await until("the lost line and the six", () => r.sent.length === 7);
+  assert.match(r.sent[0]!.text, /^1 alert raised before a restart was never sent: NVDA news /);
   await r.watch.dispose();
 });
 

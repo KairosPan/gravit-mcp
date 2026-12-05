@@ -19,7 +19,7 @@ import type { MarketQuote, MarketQuotePayload } from "../src/market-quotes.ts";
 import { judgeInput, type JudgeCallResult, type NewsJudgeCall } from "../src/news-judge.ts";
 import { isNewsRecord, NEWS_CURSOR_FILE, NEWS_FILE, readStories, type NewsItemRecord, type NewsRecord } from "../src/news-ledger.ts";
 import type { NewsName } from "../src/news-match.ts";
-import { nameOfSymbol } from "../src/news-names.ts";
+import { nameOfSymbol, US_TICKER } from "../src/news-names.ts";
 import type { NewsBusRead, NewsNamesRead } from "../src/news-read.ts";
 import { NEWS_LINES } from "../src/news-text.ts";
 import type { BusItem, NamesAnswer, NewsSourceId, SourceState } from "../src/news-wire.ts";
@@ -93,6 +93,8 @@ class ScriptedBus {
   readonly read: NewsBusRead = async (after, symbols) => {
     this.asks.push({ after, symbols: [...symbols] });
     if (this.down !== undefined) return { unreachable: this.down };
+    /* as the Market's route: a read naming a symbol its rule refuses is a 400 */
+    if (!symbols.every((s) => US_TICKER.test(s))) return { unreachable: "the Market answered 400" };
     return { epoch: this.epoch, next: this.items.at(-1)?.seq ?? 0, items: this.items.filter((i) => i.seq > after), sources: SOURCES };
   };
 }
@@ -242,6 +244,7 @@ async function makeRig(opts: RigOpts = {}): Promise<Rig> {
   const names: NewsNamesRead = async (symbols) => {
     namesAsked.push([...symbols]);
     if (set.namesDown !== undefined) return { unreachable: set.namesDown };
+    if (!symbols.every((s) => US_TICKER.test(s))) return { unreachable: "the Market answered 400" };
     return Object.fromEntries(symbols.flatMap((s) => (Object.hasOwn(NAMES, s) ? [[s, NAMES[s]!]] : [])));
   };
   const deps: NewsStepDeps = {
@@ -329,8 +332,17 @@ test("with no news rule nothing is read", async () => {
   await r.pollAt("2026-11-20T19:00:30Z");
   assert.equal(r.bus.asks.length, 0);
   assert.equal(r.namesAsked.length, 0);
-  assert.equal(r.step.status().rule, false);
+  assert.deepEqual(r.step.status(), {
+    rule: false, marketWide: false, brief: false, names: [], bus: "not read yet", sources: [], perSymbolLeftOut: 0, queued: { names: 0, market: 0 },
+  }, "no bus read is claimed before one");
   assert.deepEqual(await r.news(), []);
+});
+
+test("the bus is not read yet until the first poll reads it", async () => {
+  const r = await makeRig();
+  assert.equal(r.step.status().bus, "not read yet");
+  await r.pollAt("2026-11-20T19:00:00Z");
+  assert.equal(r.step.status().bus, "ok");
 });
 
 test("the first poll ever seeds what matches and sends nothing; the next poll's SEC story is one push", async () => {
@@ -1014,13 +1026,62 @@ test("the names: asked when the US symbols or the ET date change, or ten minutes
 });
 
 test("the bus is asked for 30 US symbols at most; the status counts the rest", async () => {
-  const symbols = Array.from({ length: 32 }, (_, n) => `S${n}`);
+  /* SAA, SAB, …, SBF: tickers by the Market's rule */
+  const symbols = Array.from({ length: 32 }, (_, n) => `S${String.fromCharCode(65 + Math.floor(n / 26))}${String.fromCharCode(65 + (n % 26))}`);
   const r = await makeRig({ rule: { ...RULE, symbols: { holdings: false, levels: false, symbols } } });
   await r.pollAt("2026-11-20T19:00:00Z");
   assert.deepEqual(r.bus.asks[0]!.symbols, symbols.slice(0, 30));
   assert.deepEqual(r.namesAsked, [symbols.slice(0, 30)]);
   assert.equal(r.step.status().perSymbolLeftOut, 2);
   assert.equal(r.step.status().names.length, 32);
+});
+
+test("a symbol the Market's bus refuses is a name with no per-symbol read: the bus read goes on without it", async () => {
+  const r = await makeRig({ rule: { ...RULE, symbols: { holdings: false, levels: false, symbols: ["NVDA", "BF-B"] } } });
+  await r.pollAt("2026-11-20T19:00:00Z");
+  assert.deepEqual(r.bus.asks.map((a) => a.symbols), [["NVDA"]]);
+  assert.deepEqual(r.namesAsked, [["NVDA"]]);
+  const status = r.step.status();
+  assert.deepEqual([status.bus, status.perSymbolLeftOut, status.names.map((n) => n.key)], ["ok", 1, ["NVDA", "BF-B"]]);
+});
+
+/** A push on NVDA a first run sent, that run then stopped: the bus, the home, the push's alert and its delivered record
+ * apart - the restart's ledger holds the alert alone, as before the watch's orphan replay writes its delivered record. */
+async function pushedThenStopped(): Promise<{ bus: ScriptedBus; home: string; alert: AlertHit; delivered: AlertDelivered }> {
+  const bus = new ScriptedBus();
+  const first = await makeRig({ bus });
+  await first.pollAt("2026-11-20T19:00:00Z");
+  bus.add(item({ id: "cls:300", title: "英伟达遭SEC调查", time: "2026-11-20T19:01:00Z" }));
+  first.judge.verdicts.set("cls:300", push("L"));
+  await first.pollAt("2026-11-20T19:01:30Z");
+  first.step.dispose();
+  await first.step.settled();
+  const delivered = first.alerts.find((x): x is AlertDelivered => x.kind === "delivered");
+  assert.ok(delivered !== undefined);
+  return { bus, home: first.home, alert: first.hits()[0]!, delivered };
+}
+
+test("delivered: a late send answered quiet hours joins its alert, and its story waits for the catch-up; a record of no kept alert is nothing", async () => {
+  const { bus, home, alert, delivered } = await pushedThenStopped();
+  const r = await makeRig({ home, bus, start: "2026-11-20T19:05:00Z", ledger: [alert] });
+  r.step.delivered({ ...delivered, t: "2026-11-20T19:05:00.000Z", delivery: { undelivered: "quiet hours" }, replayed: true });
+  r.step.delivered({ ...delivered, id: "a-000000000000", delivery: { undelivered: "quiet hours" } });
+  await r.pollAt("2026-11-20T19:05:00Z");
+  await r.pollAt("2026-11-20T19:06:00Z");
+  assert.equal(r.out.texts.length, 1);
+  assert.match(r.out.texts[0]!, /^静默时段的新闻 · 1 条\n.* NVDA · L$/);
+  assert.deepEqual((await r.news()).flatMap((x) => (x.kind === "catch-up" ? [x.alerts] : [])), [[alert.id]]);
+  assert.ok(!(await readFile(join(deskDir(home), NEWS_FILE), "utf8")).includes("a-000000000000"), "nothing written of the other");
+});
+
+test("delivered: a late send that went joins its alert, and an update replies to its message", async () => {
+  const { bus, home, alert, delivered } = await pushedThenStopped();
+  const r = await makeRig({ home, bus, start: "2026-11-20T19:05:00Z", ledger: [alert] });
+  r.step.delivered({ ...delivered, t: "2026-11-20T19:05:00.000Z", delivery: { sent: ["telegram:9"] }, replayed: true });
+  bus.add(item({ id: "futu:301", title: "英伟达回应SEC调查", time: "2026-11-20T19:04:00Z" }));
+  r.judge.verdicts.set("futu:301", (stories) => ({ ...push("U"), decision: "update", story: stories[0]!, fact: "F" }));
+  await r.pollAt("2026-11-20T19:05:00Z");
+  assert.deepEqual(r.out.opts, [{ kind: "alert", replyTo: "telegram:9" }]);
 });
 
 test("an empty title key is never held: each such item is a candidate", async () => {
@@ -1391,11 +1452,14 @@ test("what the step keeps of an ET date - the lines said, the stories' update co
   assert.deepEqual(memory.updates.map((u) => [u.date, u.n]), [["2026-11-22", 1]]);
 });
 
-test("newsStatusOf: a name with no Chinese name says so; the US names past 30 are counted", () => {
-  const names = Array.from({ length: 32 }, (_, n) => nameOfSymbol(`S${n}`, "rules", { S0: { en: "Some Corp", zh: [] } }));
+test("newsStatusOf: a name with no Chinese name says so; the US names past 30 are counted, and those the bus refuses", () => {
+  const ticker = (n: number): string => `S${String.fromCharCode(65 + Math.floor(n / 26))}${String.fromCharCode(65 + (n % 26))}`;
+  const names = Array.from({ length: 32 }, (_, n) => nameOfSymbol(ticker(n), "rules", { SAA: { en: "Some Corp", zh: [] } }));
   const status = newsStatusOf({ rule: RULE, names, last: new Map(), bus: "ok", sources: [] });
   assert.equal(status.perSymbolLeftOut, 2);
-  assert.deepEqual(status.names[0], { key: "S0", label: "S0", from: "rules", matchedBy: ["S0", "Some"], noChineseName: true });
+  assert.deepEqual(status.names[0], { key: "SAA", label: "SAA", from: "rules", matchedBy: ["SAA", "Some"], noChineseName: true });
+  const hyphen = newsStatusOf({ rule: RULE, names: [nameOfSymbol("NVDA", "rules", NAMES), nameOfSymbol("BF-B", "rules", {})], last: new Map(), bus: "ok", sources: [] });
+  assert.equal(hyphen.perSymbolLeftOut, 1, "BF-B is matched by its names alone");
   assert.deepEqual(newsStatusOf({ rule: null, names: [], last: new Map(), bus: "ok", sources: [] }), {
     rule: false, marketWide: false, brief: false, names: [], bus: "ok", sources: [], perSymbolLeftOut: 0,
   });

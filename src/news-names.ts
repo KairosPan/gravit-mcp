@@ -26,6 +26,10 @@ import { marketOf } from "./symbols.ts";
 /** The most US symbols the bus is asked for (the Market refuses a 31st). */
 export const NEWS_SYMBOLS_MAX = 30;
 
+/** A US ticker by the Market's rule (market/src/live/us-quotes.ts `US_TICKER`): the bus, names and per-symbol news
+ * routes refuse a read naming any other. A face symbol may be wider (src/symbols.ts `SYMBOL_RE` takes `BF-B`). */
+export const US_TICKER = /^[A-Z]{1,5}(\.[A-Z])?$/;
+
 /** What the names are built from. */
 export interface NewsNamesInput {
   rule: NewsRule | null; // desk-book.ts
@@ -137,12 +141,13 @@ export function buildNewsNames(input: NewsNamesInput): NewsName[] {
 }
 
 /**
- * The US symbols the bus is asked for.
+ * The US symbols the bus is asked for: those the Market's bus takes ({@link US_TICKER}) - one it refuses would fail the
+ * whole read - so a symbol like `BF-B` stays a name, matched by its names, with no per-symbol read.
  * @param names - the names the step judges.
- * @returns each name's US symbol in the names' order, once, at most {@link NEWS_SYMBOLS_MAX}.
+ * @returns each name's US symbol the Market's rule takes, in the names' order, once, at most {@link NEWS_SYMBOLS_MAX}.
  */
 export function busSymbols(names: readonly NewsName[]): string[] {
   const symbols = new Set<string>();
-  for (const name of names) if (name.usSymbol !== undefined) symbols.add(name.usSymbol);
+  for (const name of names) if (name.usSymbol !== undefined && US_TICKER.test(name.usSymbol)) symbols.add(name.usSymbol);
   return [...symbols].slice(0, NEWS_SYMBOLS_MAX);
 }

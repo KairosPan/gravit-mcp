@@ -4,9 +4,10 @@
  * answer and the rule's aliases, each tagged by its script; the US symbols the bus is asked for. */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { resolveSymbols, type Book, type NewsRule, type SymbolSet } from "../src/desk-book.ts";
 import { matchItem, type FollowName } from "../src/news-match.ts";
-import { NEWS_SYMBOLS_MAX, buildNewsNames, busSymbols, nameOfSymbol, stripCompanySuffix, type NewsNamesInput } from "../src/news-names.ts";
+import { NEWS_SYMBOLS_MAX, US_TICKER, buildNewsNames, busSymbols, nameOfSymbol, stripCompanySuffix, type NewsNamesInput } from "../src/news-names.ts";
 import type { BusItem, NamesAnswer } from "../src/news-wire.ts";
 import { marketOf } from "../src/symbols.ts";
 
@@ -190,10 +191,20 @@ test("Tencent's English name matches the headline's spelling", () => {
 
 test("busSymbols: at most 30 US symbols in the names' order", () => {
   assert.equal(NEWS_SYMBOLS_MAX, 30);
-  const tickers = Array.from({ length: 35 }, (_, i) => `T${String(i).padStart(2, "0")}`);
+  /* TAA, TAB, …, TBI: tickers by the Market's rule */
+  const tickers = Array.from({ length: 35 }, (_, i) => `T${String.fromCharCode(65 + Math.floor(i / 26))}${String.fromCharCode(65 + (i % 26))}`);
   const names = buildNewsNames(input({ rule: rule({ symbols: tickers }), follows: [OPENAI] }));
   assert.equal(names.length, 36);
   assert.deepEqual(busSymbols(names), tickers.slice(0, 30));
   assert.deepEqual(busSymbols(buildNewsNames(input({ follows: [OPENAI, NVDA_FOLLOW] }))), ["NVDA", "CRWV", "AAPL", "INTC"]);
   assert.deepEqual(busSymbols([]), []);
+});
+
+test("busSymbols hands the bus only what the Market's bus takes: a hyphenated class is a name, never a symbol asked", () => {
+  const names = buildNewsNames(input({ rule: rule({ symbols: ["NVDA", "BF-B", "BRK.B", "T10"] }) }));
+  assert.deepEqual(names.map((n) => n.key), ["NVDA", "BF-B", "BRK.B", "T10"], "each is still a name");
+  assert.deepEqual(busSymbols(names), ["NVDA", "BRK.B"]);
+  /* the check is the Market's own rule (market/src/live/us-quotes.ts, which its bus and names routes apply) */
+  const market = readFileSync(new URL("../../market/src/live/us-quotes.ts", import.meta.url), "utf8");
+  assert.ok(market.includes(`export const US_TICKER = ${String(US_TICKER)};`), String(US_TICKER));
 });
