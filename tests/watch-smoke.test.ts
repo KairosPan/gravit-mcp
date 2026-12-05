@@ -906,11 +906,10 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     assert.ok(last.startsWith("推演（") && last.includes("已给）：做多"), `it ends with the face's line for the direction given; saw ${JSON.stringify(againReply.text)}`);
     /* the direction is recorded at the read-through row's own clock, the wall clock here (as for the tape's stampDay
      * above), and a rival is re-priced only to a print later than its direction: the rival's 10:20 ET print of
-     * 2026-12-01 is later only on a run before that instant, and on any later run the row names the rival with no figure */
+     * 2026-12-01 is in the past of every run, so the row names the rival with no figure. The figure itself is covered
+     * at row level by face/tests/readthrough-rows.test.ts */
     const givenAt = etClock(new Date(direction.t)).slice(0, 5);
-    const repriced = Date.parse("2026-12-01T15:20:00Z") > Date.parse(direction.t);
-    if (repriced) assert.match(last, new RegExp(`^推演（${givenAt} ET 已给）：做多 ${RIVAL}，此后 \\+1\\.0%$`), "the rival re-priced from its recorded print");
-    else assert.equal(last, `推演（${givenAt} ET 已给）：做多 ${RIVAL}`, "the rival named with no figure: its print is not later than the direction's wall-clock time");
+    assert.equal(last, `推演（${givenAt} ET 已给）：做多 ${RIVAL}`, "the rival named with no figure: its print is not later than the direction's wall-clock time");
     heard([phone[expected.length], againReply], "the alert, then the reply with the face's line");
     await waitFor("the second annotated record", async () => (await annotated()).some((r) => r.pass === again.pass));
     assert.equal((await annotated()).find((r) => r.pass === again.pass)?.directions, undefined, "it carried no block");
