@@ -191,6 +191,16 @@ test("the box's panel grows only where render/box.js draws data-grow, as long as
   assert.match(css, /prefers-reduced-motion: reduce\) \{[^@]*\.gbox-panel\[data-grow\][^{]*\{ animation: none; \}/);
 });
 
+// the Feed drill (2026-11-26): beside Ask gravit's quote the page chip shrank with it, its label to 4 px (its icon and x
+// only); the quote takes the cut, and the page chip (or Attach this page) keeps its words up to 40% of the row
+test("the box's chips: beside a quote the page chip keeps its words, the quote takes the cut", () => {
+  assert.match(css, /^\.gbox-quote \{[^}]*min-width: 0;/m, 'the quote can shrink to an ellipsis');
+  for (const sel of ['\\.gbox-quote ~ \\.gbox-chip', '\\.gbox-quote ~ \\.gbox-attach']) {
+    assert.match(css, new RegExp(`^[^{}]*${sel}[^{]*\\{[^}]*flex: none;[^}]*max-width: 40%;`, 'm'), `${sel}: no shrink, at most 40%`);
+  }
+  assert.match(css, /\.gbox-attach > span[^{]*\{[^}]*text-overflow: ellipsis/, 'a capped Attach this page ends in an ellipsis');
+});
+
 // the live drill (2026-11-17): a question card in the box's 400 px strip took the run sheet's .opt grid, its description in the
 // radio's column, its label squeezed to a letter a line; its free answer and the override's fields were 80 px tall
 test("a question's options lay their description under the label; the small fields in a column keep their own height", () => {
