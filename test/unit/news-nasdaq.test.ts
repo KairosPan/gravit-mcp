@@ -1,8 +1,8 @@
 /** NASDAQ'S FEED AS A BUS READER (live/news-nasdaq.ts): the Market's per-symbol Nasdaq headlines read round-robin over the symbols the bus
- * follows — one symbol every six seconds, each every three minutes; a request that threw asked once more, a 403, a 429, a redirect or a
- * place rule pausing every read a quarter of an hour, any other refusal the source's unavailable in its own words — over a fake headline
- * source that answers a table, under a fake clock; once over the recorded INTC feed (test/fixtures/news), and once on the real bus.
- * Nothing leaves the process. */
+ * follows — one symbol every six seconds, each every three minutes; a request that threw asked once more, any 4xx, a redirect or a place
+ * rule pausing every read a quarter of an hour, a time the host gives kept, no hold past a day, five reads not ok slowing it to one a
+ * quarter of an hour; the word, unavailable only when every followed symbol's last read failed — over a fake headline source that answers
+ * a table, under a fake clock; once over the recorded INTC feed (test/fixtures/news), and on the real bus. Nothing leaves the process. */
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { refuse, type Refusal } from "../../src/core/errors.ts";

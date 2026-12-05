@@ -1,7 +1,8 @@
 /** THE FIVE FLASH READERS (live/news-flash.ts): each feed asked once a minute, the five twelve seconds apart, at its own host with
  * AKShare's headers and on its own lane; behind a guard of their own (the five hosts only, GETs only, a 403, 429 or 3xx pausing a host a
- * quarter of an hour); how each poll ends, as the reader's state — over a fake network that answers each host with its feed's recorded
- * answer (test/fixtures/news), under a fake clock. Nothing leaves the process. */
+ * quarter of an hour); a reader held a quarter of an hour by a redirect or any 4xx, and slowed to one ask a quarter of an hour by five
+ * polls not ok; how each poll ends, as the reader's state — over a fake network that answers each host with its feed's recorded answer
+ * (test/fixtures/news), under a fake clock. Nothing leaves the process. */
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CnHttp, CnReply } from "../../src/live/cn-http.ts";

@@ -172,7 +172,7 @@ export function nasdaqReader(o: {
         return;
       }
       if (!Array.isArray(got)) {
-        // a hold holds whichever start the read was of: the host said it, and a hold outlives a stop and a start
+        // a pause, or a time the host gave, holds whichever start the read was of: the host said it, and it outlives a stop and a start
         const pause = pauseOf(got, clock());
         if (pause) {
           pausedUntil = pause.until;
