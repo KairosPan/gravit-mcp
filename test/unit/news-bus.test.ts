@@ -1,0 +1,320 @@
+/** THE MARKET'S NEWS BUS (live/news-bus.ts) and its text helpers (live/news-text.ts): the buffer its readers fill, read from a cursor; its
+ * laziness (the readers start on a read and stop ten minutes after the last); the symbols it follows; each source's word, its delay and
+ * its one log line — over fake readers, under a fake clock. Nothing leaves the process. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  BUS_IDLE_MS,
+  BUS_KEEP_MS,
+  createNewsBus,
+  healthWords,
+  NEWS_SOURCE_IDS,
+  type BusItemIn,
+  type NewsBus,
+  type NewsReader,
+  type NewsSourceId,
+  type SourceState,
+} from "../../src/live/news-bus.ts";
+import { hashId, httpsUrl, linkId, standInTitle } from "../../src/live/news-text.ts";
+
+const NOW = Date.parse("2026-11-22T01:05:00Z");
+const MIN = 60_000;
+const iso = (ms: number) => new Date(ms).toISOString();
+/** a time `ago` ms before the fake now */
+const ago = (ms: number) => iso(Date.now() - ms);
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: NOW });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+interface FakeReader extends NewsReader {
+  starts: number;
+  stops: number;
+  sink: ((items: BusItemIn[]) => void) | undefined;
+  followed: () => readonly string[];
+  push(items: BusItemIn[]): void;
+  set(state: SourceState): void;
+}
+/** a reader that counts its starts and stops, keeps the sink and the followed function of its last start, and says the state it is set */
+function fakeReader(id: NewsSourceId): FakeReader {
+  let said: SourceState = { id, state: "ok" };
+  const r: FakeReader = {
+    id,
+    starts: 0,
+    stops: 0,
+    sink: undefined,
+    followed: () => [],
+    start(sink, followed) {
+      r.starts++;
+      r.sink = sink;
+      r.followed = followed;
+    },
+    stop() {
+      r.stops++;
+    },
+    state: () => said,
+    push(items) {
+      r.sink!(items);
+    },
+    set(state) {
+      said = state;
+    },
+  };
+  return r;
+}
+
+/** a 财联社 item, timed one minute before the fake now */
+const item = (n: number, over: Partial<BusItemIn> = {}): BusItemIn => ({
+  id: `cls:${n}`,
+  source: "cls",
+  outlet: "财联社",
+  time: ago(MIN),
+  title: `标题 ${n}`,
+  summary: "",
+  url: null,
+  symbols: [],
+  lang: "zh",
+  importance: null,
+  ...over,
+});
+/** an override a reader is not supposed to hand, typed through */
+const wrong = (over: Record<string, unknown>) => over as unknown as Partial<BusItemIn>;
+
+/** a bus that logs nowhere (the log test hands its own) */
+const quietBus = (...readers: NewsReader[]): NewsBus => createNewsBus({ readers, log: () => undefined });
+const stateOf = (bus: NewsBus, id: NewsSourceId) => bus.read(0, []).sources.find((s) => s.id === id)!;
+
+describe("the news bus", () => {
+  it("answers all eight sources in order, the keyed two off with their reasons", () => {
+    const bus = createNewsBus({ readers: [] });
+    const a = bus.read(0, []);
+    expect(a.sources.map((s) => s.id)).toEqual(["benzinga", "finnhub", "nasdaq", "cls", "futu", "em", "sina", "ths"]);
+    expect(a.sources[0]).toEqual({ id: "benzinga", state: "off", reason: "set NEWS_ALPACA_KEY_ID and NEWS_ALPACA_SECRET_KEY in .env.news" });
+    expect(a.sources[1]).toEqual({ id: "finnhub", state: "off", reason: "set NEWS_FINNHUB_KEY in .env.news" });
+    expect(a.sources[2]).toEqual({ id: "nasdaq", state: "off", reason: "not read by this market" });
+    expect(a.next).toBe(0);
+    expect(a.items).toEqual([]);
+    expect(a.epoch).toMatch(/^[0-9a-f]{12}$/);
+    expect(createNewsBus({ readers: [] }).epoch).not.toBe(a.epoch);
+  });
+
+  it("starts its readers on the first read and stops them ten minutes after the last", () => {
+    const r = fakeReader("cls");
+    const bus = quietBus(r);
+    expect(r.starts).toBe(0);
+    expect(bus.running()).toBe(false);
+    bus.read(0, []);
+    expect(r.starts).toBe(1);
+    expect(bus.running()).toBe(true);
+    const epoch = bus.epoch;
+    r.push([item(1)]);
+    const before = r.sink!;
+
+    vi.advanceTimersByTime(9 * MIN + 59_000);
+    bus.read(0, []);
+    expect(r.stops).toBe(0);
+    vi.advanceTimersByTime(9 * MIN + 59_000);
+    expect(r.stops).toBe(0);
+    vi.advanceTimersByTime(2_000);
+    expect(r.stops).toBe(1);
+    expect(bus.running()).toBe(false);
+
+    const a = bus.read(0, []);
+    expect(r.starts).toBe(2);
+    expect(bus.epoch).toBe(epoch);
+    expect(a.epoch).toBe(epoch);
+    r.push([item(1)]);
+    // a sink of an earlier start takes nothing
+    before([item(2)]);
+    expect(bus.read(0, []).items.map((i) => i.id)).toEqual(["cls:1"]);
+  });
+
+  it("numbers items from 1, answers those after the cursor oldest first, 500 a page", () => {
+    const r = fakeReader("cls");
+    const bus = quietBus(r);
+    bus.read(0, []);
+    r.push([item(1), item(2), item(3)]);
+    const a = bus.read(0, []);
+    expect(a.items.map((i) => i.seq)).toEqual([1, 2, 3]);
+    expect(a.next).toBe(3);
+    expect(a.items.map((i) => i.seenAt)).toEqual([iso(NOW), iso(NOW), iso(NOW)]);
+    expect(bus.read(3, [])).toMatchObject({ items: [], next: 3 });
+    expect(bus.read(99, [])).toMatchObject({ items: [], next: 3 });
+
+    r.push(Array.from({ length: 600 }, (_, i) => item(4 + i)));
+    const b = bus.read(3, []);
+    expect(b.items).toHaveLength(500);
+    expect(b.items[0]!.seq).toBe(4);
+    expect(b.next).toBe(503);
+    r.push([item(604)]);
+    const c = bus.read(503, []);
+    expect(c.items).toHaveLength(101);
+    expect(c.items.map((i) => i.seq)).toEqual(Array.from({ length: 101 }, (_, i) => 504 + i));
+    expect(c.next).toBe(604);
+  });
+
+  it("an id seen again is the first copy; another source's same number is another item", () => {
+    const cls = fakeReader("cls");
+    const futu = fakeReader("futu");
+    const bus = quietBus(cls, futu);
+    bus.read(0, []);
+    cls.push([item(1, { title: "甲" })]);
+    cls.push([item(1, { title: "乙" })]);
+    futu.push([{ ...item(1), id: "futu:1", source: "futu" }]);
+    const a = bus.read(0, []);
+    expect(a.items.map((i) => i.id)).toEqual(["cls:1", "futu:1"]);
+    expect(a.items[0]!.title).toBe("甲");
+  });
+
+  it("keeps a day and at most 5,000 items", () => {
+    const r = fakeReader("cls");
+    const bus = quietBus(r);
+    bus.read(0, []);
+    const first = item(1);
+    r.push([first]);
+    vi.advanceTimersByTime(BUS_KEEP_MS + 1);
+    expect(bus.read(0, []).items.map((i) => i.id)).not.toContain("cls:1");
+    // dropped, its id with it: pushed again it is judged anew, and its time is now more than a day old
+    r.push([first]);
+    expect(bus.read(0, []).items).toEqual([]);
+
+    const r2 = fakeReader("cls");
+    const most = quietBus(r2);
+    most.read(0, []);
+    r2.push(Array.from({ length: 5_001 }, (_, i) => item(1 + i)));
+    const a = most.read(0, []);
+    expect(a.items[0]!.seq).toBe(2);
+    // the first item's id went with it: the same id, recent, is a new item
+    r2.push([item(1)]);
+    expect(most.read(5_001, []).items.map((i) => [i.seq, i.id])).toEqual([[5_002, "cls:1"]]);
+  });
+
+  it("normalizes what a reader hands it", () => {
+    const r = fakeReader("cls");
+    const bus = quietBus(r);
+    bus.read(0, []);
+    r.push([
+      item(1, { title: "<b>英伟达</b> &amp; SEC" }),
+      item(2, { title: "英".repeat(250), summary: "字".repeat(700) }),
+      item(3, { url: "http://x.com/a" }),
+      item(4, { url: "https://x.com/" + "a".repeat(487) }),
+      item(5, { url: "https://x.com/" + "a".repeat(486) }),
+      item(6, { symbols: ["nvda", "NVDA", "TOOLONGX", "BRK.B", "600519"] }),
+      item(7, { time: iso(NOW + 60 * MIN) }),
+      item(8, { id: "futu:9" }),
+      item(9, wrong({ lang: "jp" })),
+      item(10, { title: "" }),
+      item(11, { time: "yesterday" }),
+      item(12, { title: "a" + String.fromCodePoint(0) + "b" }),
+    ]);
+    const got = new Map(bus.read(0, []).items.map((i) => [i.id, i]));
+    expect(got.get("cls:1")!.title).toBe("英伟达 & SEC");
+    expect(got.get("cls:2")!.title).toBe("英".repeat(200));
+    expect(got.get("cls:2")!.summary).toBe("字".repeat(600));
+    expect(got.get("cls:3")!.url).toBeNull();
+    expect(got.get("cls:4")!.url).toBeNull();
+    expect(got.get("cls:5")!.url).toBe("https://x.com/" + "a".repeat(486));
+    expect(got.get("cls:6")!.symbols).toEqual(["NVDA", "BRK.B"]);
+    expect(got.get("cls:7")!.time).toBe(iso(NOW));
+    expect(got.get("cls:12")!.title).toBe("ab");
+    expect([...got.keys()]).toEqual(["cls:1", "cls:2", "cls:3", "cls:4", "cls:5", "cls:6", "cls:7", "cls:12"]);
+  });
+
+  it("follows the symbols asked in the last ten minutes, at most thirty, the latest first", () => {
+    const r = fakeReader("cls");
+    const bus = quietBus(r);
+    bus.read(0, ["NVDA", "INTC"]);
+    vi.advanceTimersByTime(5 * MIN);
+    bus.read(0, ["CRWV"]);
+    expect(r.followed()).toEqual(["CRWV", "NVDA", "INTC"]);
+    vi.advanceTimersByTime(6 * MIN);
+    expect(r.followed()).toEqual(["CRWV"]);
+
+    const r2 = fakeReader("cls");
+    const many = quietBus(r2);
+    const symbols = Array.from({ length: 31 }, (_, i) => "S" + String.fromCharCode(65 + Math.floor(i / 26), 65 + (i % 26)));
+    for (const s of symbols) {
+      many.read(0, [s]);
+      vi.advanceTimersByTime(1_000);
+    }
+    expect(r2.followed()).toEqual(symbols.slice(1).reverse());
+  });
+
+  it("a source is delayed on the median of its last twenty late items, never on its first batch", () => {
+    const r = fakeReader("cls");
+    const bus = quietBus(r);
+    bus.read(0, []);
+    const batch = (from: number, late: number) => Array.from({ length: 20 }, (_, i) => item(from + i, { time: ago(late) }));
+    r.push(Array.from({ length: 20 }, (_, i) => item(1 + i, { time: ago(120 * MIN - i * 1_000) })));
+    const first = stateOf(bus, "cls");
+    expect(first.state).toBe("ok");
+    expect(first.lastItemAt).toBe(ago(120 * MIN - 19_000));
+    r.push(batch(21, 11 * MIN));
+    expect(stateOf(bus, "cls").state).toBe("delayed");
+    r.push(batch(41, MIN));
+    expect(stateOf(bus, "cls").state).toBe("ok");
+    vi.advanceTimersByTime(BUS_IDLE_MS);
+    expect(bus.running()).toBe(false);
+    bus.read(0, []);
+    r.push(batch(61, 11 * MIN));
+    expect(stateOf(bus, "cls").state).toBe("ok");
+
+    // at least five samples: four late items say nothing yet, a fifth does
+    const r2 = fakeReader("cls");
+    const few = quietBus(r2);
+    few.read(0, []);
+    r2.push([item(1)]);
+    r2.push(Array.from({ length: 4 }, (_, i) => item(2 + i, { time: ago(11 * MIN) })));
+    expect(stateOf(few, "cls").state).toBe("ok");
+    r2.push([item(6, { time: ago(11 * MIN) })]);
+    expect(stateOf(few, "cls").state).toBe("delayed");
+  });
+
+  it("logs a state when its word changes, never a poll", () => {
+    const lines: string[] = [];
+    const r = fakeReader("cls");
+    const bus = createNewsBus({ readers: [r], log: (line) => lines.push(line) });
+    bus.read(0, []);
+    r.push([item(1)]);
+    bus.read(0, []);
+    r.push([item(2)]);
+    bus.read(0, []);
+    expect(lines).toEqual([]);
+    r.set({ id: "cls", state: "unavailable", reason: "HTTP 429" });
+    bus.read(0, []);
+    expect(lines).toEqual(["news cls: ok -> unavailable (HTTP 429)"]);
+    bus.read(0, []);
+    expect(lines).toHaveLength(1);
+  });
+
+  it("health's words: all eight, no reasons; a bus not running says unavailable; no bus says off", () => {
+    expect(healthWords(undefined)).toEqual(Object.fromEntries(NEWS_SOURCE_IDS.map((id) => [id, "off"])));
+    const r = fakeReader("cls");
+    const bus = quietBus(r);
+    const idle = healthWords(bus);
+    expect(Object.keys(idle)).toEqual([...NEWS_SOURCE_IDS]);
+    expect(idle.cls).toBe("unavailable");
+    expect(idle.benzinga).toBe("off");
+    bus.read(0, []);
+    expect(healthWords(bus).cls).toBe("ok");
+  });
+});
+
+describe("the bus's text (news-text.ts)", () => {
+  it("the text helpers", () => {
+    expect(standInTitle("【特斯拉推送FSD v15】特斯拉今日…")).toBe("特斯拉推送FSD v15");
+    expect(standInTitle("美联储理事称不急于降息！其他")).toBe("美联储理事称不急于降息");
+    expect(standInTitle("句".repeat(100))).toBe("句".repeat(60));
+    expect(httpsUrl("https://user@x.com/")).toBeNull();
+    expect(httpsUrl("https://x.com:8443/")).toBeNull();
+    expect(httpsUrl("javascript:alert(1)")).toBeNull();
+    expect(linkId("https://news.10jqka.com.cn/20261122/c672345678.shtml")).toBe("c672345678");
+    expect(linkId("https://news.futunn.com/flash/19123456?src=3")).toBe("19123456");
+    expect(linkId("https://x.com/")).toBeNull();
+    expect(hashId("a", "b")).toMatch(/^[0-9a-f]{16}$/);
+    expect(hashId("a", "b")).toBe(hashId("a", "b"));
+    expect(hashId("a", "b")).not.toBe(hashId("a", "c"));
+  });
+});
