@@ -7,6 +7,7 @@ import {
   BUS_KEEP_MS,
   createNewsBus,
   healthWords,
+  MARKS_MOST,
   NEWS_SOURCE_IDS,
   type BusItemIn,
   type NewsBus,
@@ -14,10 +15,11 @@ import {
   type NewsSourceId,
   type SourceState,
 } from "../../src/live/news-bus.ts";
-import { hashId, httpsUrl, linkId, standInTitle } from "../../src/live/news-text.ts";
+import { hashId, httpsUrl, linkId, plainText, standInTitle, TITLE_MAX } from "../../src/live/news-text.ts";
 
 const NOW = Date.parse("2026-11-22T01:05:00Z");
 const MIN = 60_000;
+const HOUR = 60 * MIN;
 const iso = (ms: number) => new Date(ms).toISOString();
 /** a time `ago` ms before the fake now */
 const ago = (ms: number) => iso(Date.now() - ms);
@@ -79,8 +81,23 @@ const item = (n: number, over: Partial<BusItemIn> = {}): BusItemIn => ({
   importance: null,
   ...over,
 });
+/** a Nasdaq headline about `symbol`, `late` ms old: what a per-symbol reader hands, one symbol a sink call */
+const story = (symbol: string, n: number, late: number): BusItemIn => ({
+  ...item(n),
+  id: `nasdaq:${symbol}-${n}`,
+  source: "nasdaq",
+  outlet: "Reuters",
+  title: `Headline ${n}`,
+  symbols: [symbol],
+  lang: "en",
+  time: ago(late),
+});
 /** an override a reader is not supposed to hand, typed through */
 const wrong = (over: Record<string, unknown>) => over as unknown as Partial<BusItemIn>;
+/** a throw, for a reader's call */
+const boom = (message: string) => () => {
+  throw new Error(message);
+};
 
 /** a bus that logs nowhere (the log test hands its own) */
 const quietBus = (...readers: NewsReader[]): NewsBus => createNewsBus({ readers, log: () => undefined });
@@ -184,6 +201,8 @@ describe("the news bus", () => {
     const most = quietBus(r2);
     most.read(0, []);
     r2.push(Array.from({ length: 5_001 }, (_, i) => item(1 + i)));
+    // the bound holds as the sink call ends, before any read
+    expect(most.size()).toBe(5_000);
     const a = most.read(0, []);
     expect(a.items[0]!.seq).toBe(2);
     // the first item's id went with it: the same id, recent, is a new item
@@ -208,6 +227,9 @@ describe("the news bus", () => {
       item(10, { title: "" }),
       item(11, { time: "yesterday" }),
       item(12, { title: "a" + String.fromCodePoint(0) + "b" }),
+      item(13, { time: "2026-11-22 09:05:00" }),
+      item(14, { time: "2026-11-22T09:05:00" }),
+      item(15, { time: "2026-11-22T09:05:00+08:00" }),
     ]);
     const got = new Map(bus.read(0, []).items.map((i) => [i.id, i]));
     expect(got.get("cls:1")!.title).toBe("英伟达 & SEC");
@@ -219,7 +241,9 @@ describe("the news bus", () => {
     expect(got.get("cls:6")!.symbols).toEqual(["NVDA", "BRK.B"]);
     expect(got.get("cls:7")!.time).toBe(iso(NOW));
     expect(got.get("cls:12")!.title).toBe("ab");
-    expect([...got.keys()]).toEqual(["cls:1", "cls:2", "cls:3", "cls:4", "cls:5", "cls:6", "cls:7", "cls:12"]);
+    // a time is an instant that says its offset: one without would be read in the Market's own zone
+    expect(got.get("cls:15")!.time).toBe("2026-11-22T01:05:00.000Z");
+    expect([...got.keys()]).toEqual(["cls:1", "cls:2", "cls:3", "cls:4", "cls:5", "cls:6", "cls:7", "cls:12", "cls:15"]);
   });
 
   it("follows the symbols asked in the last ten minutes, at most thirty, the latest first", () => {
@@ -265,11 +289,81 @@ describe("the news bus", () => {
     const r2 = fakeReader("cls");
     const few = quietBus(r2);
     few.read(0, []);
-    r2.push([item(1)]);
+    r2.push([item(1, { time: ago(2 * HOUR) })]);
     r2.push(Array.from({ length: 4 }, (_, i) => item(2 + i, { time: ago(11 * MIN) })));
     expect(stateOf(few, "cls").state).toBe("ok");
+    vi.advanceTimersByTime(MIN);
     r2.push([item(6, { time: ago(11 * MIN) })]);
     expect(stateOf(few, "cls").state).toBe("delayed");
+  });
+
+  it("a per-symbol reader's backfill of each symbol is never late; its later items are", () => {
+    const r = fakeReader("nasdaq");
+    const bus = quietBus(r);
+    bus.read(0, ["NVDA", "INTC", "CRWV"]);
+    let n = 0;
+    // each symbol's first read hands ten items, each nearly a day old, one sink call a symbol
+    for (const s of ["NVDA", "INTC", "CRWV"]) {
+      r.push(Array.from({ length: 10 }, (_, i) => story(s, ++n, 23 * HOUR - i * MIN)));
+      expect(stateOf(bus, "nasdaq").state).toBe("ok");
+    }
+    // then one new NVDA item a call, each stamped fifteen minutes before it is handed: late from the fifth
+    for (let k = 1; k <= 5; k++) {
+      vi.advanceTimersByTime(MIN);
+      r.push([story("NVDA", ++n, 15 * MIN)]);
+      expect(stateOf(bus, "nasdaq").state, `after late item ${k}`).toBe(k < 5 ? "ok" : "delayed");
+    }
+  });
+
+  it("a symbol first handed in the middle of a run adds no sample", () => {
+    const r = fakeReader("nasdaq");
+    const bus = quietBus(r);
+    bus.read(0, ["NVDA"]);
+    let n = 0;
+    r.push([story("NVDA", ++n, 2 * HOUR)]);
+    for (let k = 0; k < 4; k++) {
+      vi.advanceTimersByTime(MIN);
+      r.push([story("NVDA", ++n, 15 * MIN)]);
+    }
+    expect(stateOf(bus, "nasdaq").state).toBe("ok");
+    // a new follow: INTC's first read, late items all, sets its mark and nothing more
+    bus.read(0, ["INTC"]);
+    r.push(Array.from({ length: 10 }, (_, i) => story("INTC", ++n, 15 * MIN + i * MIN)));
+    expect(stateOf(bus, "nasdaq").state).toBe("ok");
+    // the fifth sample is NVDA's
+    vi.advanceTimersByTime(MIN);
+    r.push([story("NVDA", ++n, 15 * MIN)]);
+    expect(stateOf(bus, "nasdaq").state).toBe("delayed");
+  });
+
+  it("after a stop and a start, the first batch of every symbol is again not sampled", () => {
+    const r = fakeReader("nasdaq");
+    const bus = quietBus(r);
+    bus.read(0, ["NVDA", "INTC"]);
+    let n = 0;
+    for (const s of ["NVDA", "INTC"]) r.push([story(s, ++n, 2 * HOUR)]);
+    vi.advanceTimersByTime(BUS_IDLE_MS);
+    expect(bus.running()).toBe(false);
+    bus.read(0, ["NVDA", "INTC"]);
+    // later than each mark of the last run, but the run's marks went with the stop
+    for (const s of ["NVDA", "INTC"]) r.push(Array.from({ length: 5 }, () => story(s, ++n, 15 * MIN)));
+    expect(stateOf(bus, "nasdaq").state).toBe("ok");
+  });
+
+  it(`keeps at most ${MARKS_MOST} marks a source, the least recently marked dropped first`, () => {
+    const r = fakeReader("nasdaq");
+    const bus = quietBus(r);
+    bus.read(0, []);
+    const letters = (i: number) => String.fromCharCode(65 + Math.floor(i / 676), 65 + (Math.floor(i / 26) % 26), 65 + (i % 26));
+    let n = 0;
+    // one more symbol than the marks kept, each with its first item: the first symbol's mark is dropped
+    r.push(Array.from({ length: MARKS_MOST + 1 }, (_, i) => story(letters(i), ++n, 2 * HOUR)));
+    // so the first of its late items only marks it again, and the fifth sample is the sixth item's
+    for (let k = 1; k <= 6; k++) {
+      vi.advanceTimersByTime(MIN);
+      r.push([story(letters(0), ++n, 15 * MIN)]);
+      expect(stateOf(bus, "nasdaq").state, `after late item ${k}`).toBe(k < 6 ? "ok" : "delayed");
+    }
   });
 
   it("logs a state when its word changes, never a poll", () => {
@@ -300,6 +394,51 @@ describe("the news bus", () => {
     bus.read(0, []);
     expect(healthWords(bus).cls).toBe("ok");
   });
+
+  it("a reader whose stop throws keeps no other from its idle stop, and nothing leaves the timer", () => {
+    const lines: string[] = [];
+    const cls = fakeReader("cls");
+    const futu = fakeReader("futu");
+    cls.stop = boom("stop broke");
+    const bus = createNewsBus({ readers: [cls, futu], log: (line) => lines.push(line) });
+    bus.read(0, []);
+    expect(() => vi.advanceTimersByTime(BUS_IDLE_MS)).not.toThrow();
+    expect(futu.stops).toBe(1);
+    expect(bus.running()).toBe(false);
+    expect(lines).toEqual(["news cls: stop failed: stop broke"]);
+  });
+
+  it("a reader whose start throws is unavailable with its message until the next start; the others start and the read is answered", () => {
+    const lines: string[] = [];
+    const cls = fakeReader("cls");
+    const futu = fakeReader("futu");
+    const start = cls.start;
+    cls.start = boom("start broke");
+    const bus = createNewsBus({ readers: [cls, futu], log: (line) => lines.push(line) });
+    const a = bus.read(0, []);
+    expect(futu.starts).toBe(1);
+    expect(a.sources.find((s) => s.id === "cls")).toEqual({ id: "cls", state: "unavailable", reason: "start broke" });
+    expect(lines).toEqual(["news cls: start failed: start broke", "news cls: ok -> unavailable (start broke)"]);
+    futu.push([{ ...item(1), id: "futu:1", source: "futu" }]);
+    expect(bus.read(0, []).items.map((i) => i.id)).toEqual(["futu:1"]);
+
+    cls.start = start;
+    vi.advanceTimersByTime(BUS_IDLE_MS);
+    expect(stateOf(bus, "cls").state).toBe("ok");
+    expect(cls.starts).toBe(1);
+  });
+
+  it("a reader whose state throws is unavailable with its message, logged once", () => {
+    const lines: string[] = [];
+    const cls = fakeReader("cls");
+    const bus = createNewsBus({ readers: [cls], log: (line) => lines.push(line) });
+    bus.read(0, []);
+    cls.state = boom("state broke");
+    expect(stateOf(bus, "cls")).toEqual({ id: "cls", state: "unavailable", reason: "state broke" });
+    bus.read(0, []);
+    expect(healthWords(bus).cls).toBe("unavailable");
+    expect(lines).toEqual(["news cls: state failed: state broke", "news cls: ok -> unavailable (state broke)"]);
+  });
 });
 
 describe("the bus's text (news-text.ts)", () => {
@@ -316,5 +455,9 @@ describe("the bus's text (news-text.ts)", () => {
     expect(hashId("a", "b")).toMatch(/^[0-9a-f]{16}$/);
     expect(hashId("a", "b")).toBe(hashId("a", "b"));
     expect(hashId("a", "b")).not.toBe(hashId("a", "c"));
+    // a tag parts the words on either side of it; a format character goes, whitespace or not
+    expect(plainText("<p>Nvidia</p><p>Shares rose</p>", TITLE_MAX)).toBe("Nvidia Shares rose");
+    expect(plainText("英伟达<br>遭调查", TITLE_MAX)).toBe("英伟达 遭调查");
+    expect(plainText("a" + String.fromCodePoint(0xfeff) + "b", TITLE_MAX)).toBe("ab");
   });
 });

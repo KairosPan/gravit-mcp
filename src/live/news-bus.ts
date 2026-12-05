@@ -5,11 +5,14 @@
  * `epoch`, and whoever reads the bus reads it again from 0.
  *
  * A reader (one a source) hands the bus its items through the sink of its start; the bus makes each one safe (normalizeItem: plain text of a
- * bounded length, an https link or none, US tickers only, a time no later than now and within the day kept), takes an id it does not hold
- * yet, and drops one it holds — within a source an id seen again is the first copy. The symbols asked in the last FOLLOW_WINDOW_MS are what
- * a per-symbol reader follows. A source's word is its reader's own, but `delayed` where its items come late (the median of its last
- * DELAYED_OVER items, its first batch after a start never counted: that is the backlog); a source no reader reads is `off`, with the key it
- * waits for. The bus logs one line when a source's word changes, never a poll. */
+ * bounded length, an https link or none, US tickers only, an instant that says its offset, no later than now and within the day kept),
+ * takes an id it does not hold yet, and drops one it holds — within a source an id seen again is the first copy. The symbols asked in the
+ * last FOLLOW_WINDOW_MS are what a per-symbol reader follows. A source's word is its reader's own, but `delayed` where its items come late:
+ * the median of its last DELAYED_OVER samples, a sample being an item later than its mark — the latest time the bus has taken from that
+ * source under the same symbols since the start. The first items of a set of symbols since a start only set its mark: they are a backlog
+ * (a start's first read, a newly followed symbol's first read), not a measure of how late the source runs. A source no reader reads is
+ * `off`, with the key it waits for. A reader's start, stop or state that throws is logged and contained: one source failing stops no other.
+ * The bus logs one line when a source's word changes, never a poll. */
 import { randomBytes } from "node:crypto";
 import { httpsUrl, plainText, SUMMARY_MAX, TITLE_MAX } from "./news-text.ts";
 import { US_TICKER } from "./us-quotes.ts";
@@ -54,6 +57,8 @@ export const FOLLOW_WINDOW_MS = 600_000,
 export const DELAYED_MS = 600_000,
   DELAYED_OVER = 20,
   DELAYED_LEAST = 5;
+/** the most marks kept a source (one a set of symbols), the least recently marked dropped first */
+export const MARKS_MOST = 2_000;
 /** what a keyed source waits for while it has no reader */
 export const KEY_REASONS: Readonly<Record<"benzinga" | "finnhub", string>> = {
   benzinga: "set NEWS_ALPACA_KEY_ID and NEWS_ALPACA_SECRET_KEY in .env.news",
@@ -69,27 +74,35 @@ const ID_MAX = 600;
 const OUTLET_MAX = 60;
 /** the most US tickers an item carries */
 const SYMBOLS_MOST = 20;
+/** the most of a reader's failure said in a log line or a reason */
+const FAILURE_MAX = 200;
+/** an ISO-8601 instant that says its offset, Z or ±hh:mm: a time without one would be read in the Market's own zone (spec §5.2: "never
+ * the host's zone") */
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 export interface NewsBusOptions { readers: readonly NewsReader[]; clock?: () => number; idleMs?: number; log?: (line: string) => void }
 export interface NewsBus {
   readonly epoch: string;                                  // 12 hex digits, random per bus (one bus a Market boot)
   read(after: number, symbols: readonly string[]): BusAnswer;
   states(): Record<NewsSourceId, NewsSourceWord>;          // health's words
+  /** the items the bus holds now */
+  size(): number;
   running(): boolean;
   stop(): void;
 }
 
 const keyReason = (id: NewsSourceId): string => (id === "benzinga" || id === "finnhub" ? KEY_REASONS[id] : NOT_READ);
 
-/** a reader's item made safe, or null: an id of `source`'s own of at most ID_MAX characters, `source` itself, zh or en, a time that parses
- * and is within the day kept (one ahead of `now` is `now`), a title that is not empty; the texts plain and bounded, the link https or null,
- * the symbols US tickers (upper-cased, once each, at most SYMBOLS_MOST), the importance high or null */
+/** a reader's item made safe, or null: an id of `source`'s own of at most ID_MAX characters, `source` itself, zh or en, a time that is an
+ * ISO-8601 instant with its offset (INSTANT) and within the day kept (one ahead of `now` is `now`), a title that is not empty; the texts
+ * plain and bounded, the link https or null, the symbols US tickers (upper-cased, once each, at most SYMBOLS_MOST), the importance high or
+ * null */
 export function normalizeItem(raw: BusItemIn, source: NewsSourceId, now: number): BusItemIn | null {
   const r = raw as { [K in keyof BusItemIn]?: unknown };
   if (typeof r.id !== "string" || !r.id.startsWith(`${source}:`) || r.id.length > ID_MAX) return null;
   if (r.source !== source) return null;
   if (r.lang !== "zh" && r.lang !== "en") return null;
-  const ms = typeof r.time === "string" ? Date.parse(r.time) : NaN;
+  const ms = typeof r.time === "string" && INSTANT.test(r.time) ? Date.parse(r.time) : NaN;
   if (!Number.isFinite(ms) || ms < now - BUS_KEEP_MS) return null;
   const title = plainText(r.title, TITLE_MAX);
   if (title === "") return null;
@@ -121,11 +134,17 @@ function median(values: readonly number[]): number {
   return s.length % 2 === 1 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
 }
 
-/** what the bus keeps of each source it reads: the lateness of its last sampled items and the newest time it took */
+/** what the bus keeps of each source it reads: the lateness of its last samples, the newest time it took, and — for the run since the
+ * last start only — each set of symbols' mark (its symbols joined by a comma, "" for none: the latest time taken under it), the least
+ * recently marked first */
 interface Taken {
   lags: number[];
   newest: number | undefined;
+  marks: Map<string, number>;
 }
+
+/** what a reader's call answered: its value, or the words of its throw */
+type Called<T> = { ok: true; value: T } | { ok: false; message: string };
 
 export function createNewsBus(o: NewsBusOptions): NewsBus {
   const clock = o.clock ?? (() => Date.now());
@@ -133,7 +152,7 @@ export function createNewsBus(o: NewsBusOptions): NewsBus {
   const log = o.log ?? ((line: string) => console.log(line));
   const epoch = randomBytes(6).toString("hex");
   const readers = new Map(o.readers.map((r) => [r.id, r] as const));
-  const taken = new Map<NewsSourceId, Taken>([...readers.keys()].map((id) => [id, { lags: [], newest: undefined }]));
+  const taken = new Map<NewsSourceId, Taken>([...readers.keys()].map((id) => [id, { lags: [], newest: undefined, marks: new Map() }]));
 
   /** the items, in seq order, and the ids they hold */
   const buffer: BusItem[] = [];
@@ -162,11 +181,34 @@ export function createNewsBus(o: NewsBusOptions): NewsBus {
       .map(([s]) => s);
   };
 
+  /** each reader's call that last threw, with its words: a throw is logged once, until the same call next answers */
+  const failed = new Map<string, string>();
+  /** a reader's call, contained: a throw is logged (`news <id>: <call> failed: <message>`) when its words are new, and answered */
+  const call = <T>(r: NewsReader, name: "start" | "stop" | "state", run: () => T): Called<T> => {
+    const key = `${r.id} ${name}`;
+    try {
+      const value = run();
+      failed.delete(key);
+      return { ok: true, value };
+    } catch (err) {
+      const message = plainText(err instanceof Error ? err.message || err.name : String(err), FAILURE_MAX) || "an error";
+      if (failed.get(key) !== message) {
+        failed.set(key, message);
+        log(`news ${r.id}: ${name} failed: ${message}`);
+      }
+      return { ok: false, message };
+    }
+  };
+  /** the readers whose start threw, with its words: unavailable until the next start */
+  const startFailed = new Map<NewsSourceId, string>();
+
   /** a source's state as a bus answer says it while the readers run */
   const stateOf = (id: NewsSourceId): SourceState => {
     const r = readers.get(id);
     if (!r) return { id, state: "off", reason: keyReason(id) };
-    const own = r.state();
+    const broken = startFailed.get(id);
+    const said: Called<SourceState> = broken === undefined ? call(r, "state", () => r.state()) : { ok: false, message: broken };
+    const own: SourceState = said.ok ? said.value : { id, state: "unavailable", reason: said.message };
     const t = taken.get(id)!;
     const late = own.state === "ok" && t.lags.length >= DELAYED_LEAST && median(t.lags) > DELAYED_MS;
     return {
@@ -189,35 +231,43 @@ export function createNewsBus(o: NewsBusOptions): NewsBus {
     }
   };
 
-  const sinkOf = (r: NewsReader, mine: number) => {
-    let first = true;
-    return (items: BusItemIn[]): void => {
-      if (!live || mine !== generation) return;
-      const now = clock();
-      cut(now);
-      const t = taken.get(r.id)!;
-      for (const raw of items) {
-        const it = normalizeItem(raw, r.id, now);
-        if (!it || held.has(it.id)) continue;
-        const item: BusItem = { seq: ++latest, id: it.id, source: it.source, outlet: it.outlet, time: it.time, seenAt: new Date(now).toISOString(), title: it.title, summary: it.summary, url: it.url, symbols: it.symbols, lang: it.lang, importance: it.importance };
-        buffer.push(item);
-        held.add(item.id);
-        const time = Date.parse(item.time);
-        if (t.newest === undefined || time > t.newest) t.newest = time;
-        if (!first) {
-          t.lags.push(now - time);
-          if (t.lags.length > DELAYED_OVER) t.lags.shift();
-        }
+  const sinkOf = (r: NewsReader, mine: number) => (items: BusItemIn[]): void => {
+    if (!live || mine !== generation) return;
+    const now = clock();
+    cut(now);
+    const t = taken.get(r.id)!;
+    /** each set of symbols' mark as it stood when this call began: a set first marked in it gives no sample */
+    const before = new Map<string, number | undefined>();
+    for (const raw of items) {
+      const it = normalizeItem(raw, r.id, now);
+      if (!it || held.has(it.id)) continue;
+      const item: BusItem = { seq: ++latest, id: it.id, source: it.source, outlet: it.outlet, time: it.time, seenAt: new Date(now).toISOString(), title: it.title, summary: it.summary, url: it.url, symbols: it.symbols, lang: it.lang, importance: it.importance };
+      buffer.push(item);
+      held.add(item.id);
+      const time = Date.parse(item.time);
+      if (t.newest === undefined || time > t.newest) t.newest = time;
+      const key = item.symbols.join(",");
+      const mark = t.marks.get(key);
+      if (!before.has(key)) before.set(key, mark);
+      const was = before.get(key);
+      if (was !== undefined && time > was) {
+        t.lags.push(now - time);
+        if (t.lags.length > DELAYED_OVER) t.lags.shift();
       }
-      first = false;
-      note(NEWS_SOURCE_IDS.map(stateOf));
-    };
+      t.marks.delete(key);
+      t.marks.set(key, mark === undefined || time > mark ? time : mark);
+      if (t.marks.size > MARKS_MOST) t.marks.delete(t.marks.keys().next().value!);
+    }
+    cut(now);
+    note(NEWS_SOURCE_IDS.map(stateOf));
   };
 
+  /** the readers stopped, each stop contained, and the run's marks dropped with them */
   const halt = (): void => {
     if (!live) return;
     live = false;
-    for (const r of readers.values()) r.stop();
+    for (const r of readers.values()) call(r, "stop", () => r.stop());
+    for (const t of taken.values()) t.marks.clear();
   };
 
   return {
@@ -233,7 +283,11 @@ export function createNewsBus(o: NewsBusOptions): NewsBus {
       if (!live) {
         live = true;
         const mine = ++generation;
-        for (const r of readers.values()) r.start(sinkOf(r, mine), followed);
+        for (const r of readers.values()) {
+          startFailed.delete(r.id);
+          const started = call(r, "start", () => r.start(sinkOf(r, mine), followed));
+          if (!started.ok) startFailed.set(r.id, started.message);
+        }
       }
       if (idle) clearTimeout(idle);
       idle = setTimeout(() => {
@@ -252,6 +306,7 @@ export function createNewsBus(o: NewsBusOptions): NewsBus {
       for (const id of NEWS_SOURCE_IDS) out[id] = !readers.has(id) ? "off" : live ? stateOf(id).state : "unavailable";
       return out;
     },
+    size: () => buffer.length,
     running: () => live,
     stop() {
       if (idle) clearTimeout(idle);

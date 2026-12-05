@@ -16,21 +16,24 @@ const refChar = (n: number, m: string): string => (Number.isInteger(n) && n > 0 
 /** the first `max` code points of `s` (a surrogate pair is one) */
 const cut = (s: string, max: number): string => Array.from(s).slice(0, max).join("");
 
-/** markup out; &amp; &lt; &gt; &quot; &apos; and numeric references decoded; \p{Cc} and \p{Cf} out; whitespace folded to one
- * space and trimmed; cut at `max` code points (never inside a surrogate pair). A non-string is "" */
+/** markup out (each tag a space); &amp; &lt; &gt; &quot; &apos; and numeric references decoded; \p{Cc} and \p{Cf} out; whitespace
+ * folded to one space and trimmed; cut at `max` code points (never inside a surrogate pair). A non-string is "" */
 export function plainText(raw: unknown, max: number): string {
   if (typeof raw !== "string") return "";
   const text = raw
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<\/?[A-Za-z][^<>]*>/g, "")
+    // a tag or a comment parts the words on either side of it (</p><p>, <br>): one space, which the fold below cleans up
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<\/?[A-Za-z][^<>]*>/g, " ")
     .replace(/&(amp|lt|gt|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi, (m, e: string) => {
       const k = e.toLowerCase();
       if (k.startsWith("#x")) return refChar(parseInt(k.slice(2), 16), m);
       if (k.startsWith("#")) return refChar(parseInt(k.slice(1), 10), m);
       return ENTITIES[k] ?? m;
     })
-    // a control that is whitespace (a tab, a line break) still parts two words; any other control or format character goes
-    .replace(/[\p{Cc}\p{Cf}]/gu, (c) => (/\s/.test(c) ? " " : ""))
+    // a format character goes before whitespace is folded (the byte-order mark is one, and JavaScript's \s counts it); a control
+    // that is whitespace (a tab, a line break) still parts two words, any other control goes
+    .replace(/\p{Cf}/gu, "")
+    .replace(/\p{Cc}/gu, (c) => (/\s/.test(c) ? " " : ""))
     .replace(/\s+/g, " ")
     .trim();
   return cut(text, max).trimEnd();
