@@ -45,6 +45,7 @@ export const NEVER_READ_HOSTS: readonly string[] = [
   "openapi.twse.com.tw", "mis.twse.com.tw", "www.twse.com.tw", "data.ornn.com", "api.ornnai.com", "api.hyperliquid.xyz",
   "advanced-trade-ws.coinbase.com", "ws.kraken.com", "ws.okx.com", "api.elbstream.com", "assets.kalshi.com", "www.google.com",
   "polymarket-upload.s3.us-east-2.amazonaws.com", "nasdaq.com", "sec.gov", "eastmoney.com",
+  "www.cls.cn", "news.futunn.com", "zhibo.sina.com.cn", "news.10jqka.com.cn",
 ];
 
 /** Whether a host is one the Market or the watch reads: equal to an entry of either list, or a subdomain of one. */

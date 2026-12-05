@@ -92,6 +92,15 @@ test("isNeverReadHost: the Market's hosts exactly and by subdomain, all of nasda
   for (const host of ["nasdaq.com.evil.example", "notnasdaq.com", "www.cnbc.com"]) assert.equal(isNeverReadHost(host), false, host);
 });
 
+test("isNeverReadHost: the Market's five flash hosts exactly, never 财联社's article host", () => {
+  // np-weblist.eastmoney.com is under the eastmoney.com entry
+  for (const host of ["www.cls.cn", "news.futunn.com", "np-weblist.eastmoney.com", "zhibo.sina.com.cn", "news.10jqka.com.cn"]) {
+    assert.equal(isNeverReadHost(host), true, host);
+  }
+  // the hosts themselves, not their parent domains: 财联社's article links are on api3.cls.cn
+  assert.equal(isNeverReadHost("api3.cls.cn"), false, "api3.cls.cn");
+});
+
 test("MARKET_PUBLIC_HOSTS is the Market's PUBLIC_HOSTS, entry for entry", () => {
   const text = readFileSync(join(MARKET_SRC, "live", "public-markets.ts"), "utf8");
   const m = /export const PUBLIC_HOSTS: readonly string\[\] = \[([^\]]*)\]/.exec(text);
