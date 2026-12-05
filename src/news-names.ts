@@ -10,9 +10,10 @@
  * tests/news-names.test.ts), written here so this module stays light. Only a US ticker is a symbol's row: an A share is
  * no name. With no rule there are the follows alone.
  *
- * A US row's names ({@link nameOfSymbol}): the Market's English name with its legal suffix stripped, its Chinese names,
- * then the rule's aliases for the symbol; a US-listed follow's row has its own `name` and `names` before them. Each is
- * tagged by its script, kept once (English in any case) and never a ticker form, which the matcher finds by itself.
+ * A US row's names ({@link nameOfSymbol}): the Market's English name with its legal suffix and share class stripped, its
+ * Chinese names, then the rule's aliases for the symbol; a US-listed follow's row has its own `name` and `names` before
+ * them. Each is tagged by its script, kept once (English in any case) and never a ticker form, which the matcher finds
+ * by itself; a Chinese name with a class mark (`谷歌-A`) is kept as it is and without the mark (`谷歌`).
  *
  * MODULE WEIGHT. Light: types from desk-book.ts and news-wire.ts, values from news-match.ts and symbols.ts, both light.
  * @module
@@ -34,32 +35,43 @@ export interface NewsNamesInput {
   marketNames: Readonly<Record<string, { en: string; zh: string[] }>>;
 }
 
-/** A legal suffix at the end of an English name, with the comma or spaces before it and an optional period. */
+/** A legal suffix at the end of an English name, in any case, with the comma or spaces before it and an optional
+ * period. */
 const COMPANY_SUFFIX = /[,\s]+(?:Inc|Corp|Corporation|Ltd|Holdings)\.?$/i;
+/** A share class at the end of an English name (`Class A`), with the spaces and an optional comma or hyphen before it. */
+const SHARE_CLASS = /[,\s-]+(?:Class|CLASS)\s+[A-Z]$/;
+/** A class mark at the end of a Chinese name: a hyphen and one capital Latin letter (`谷歌-A`). */
+const CLASS_MARK = /\s*-[A-Z]$/;
 
 /**
- * An English company name without its trailing legal suffixes: `Inc`, `Corp`, `Corporation`, `Ltd` and `Holdings`, each
- * with an optional period and the comma or spaces before it, removed again while one ends the name.
- * @param en - the Market's English name ("CoreWeave, Inc.").
- * @returns the name stripped ("CoreWeave"), trimmed; a name that would be left empty stays as it was.
+ * An English company name without its trailing legal suffixes and share class: `Inc`, `Corp`, `Corporation`, `Ltd` and
+ * `Holdings` in any case, each with an optional period and the comma or spaces before it, and `Class <one capital>` with
+ * an optional comma or hyphen before it, removed again while one ends the name. Nothing else (`Platforms`, `Company`)
+ * goes.
+ * @param en - the Market's English name ("CoreWeave, Inc.", "Alphabet Inc. Class A").
+ * @returns the name stripped ("CoreWeave", "Alphabet"), trimmed; a name that would be left empty stays as it was.
  */
 export function stripCompanySuffix(en: string): string {
   let name = en.trim();
   for (;;) {
-    const next = name.replace(COMPANY_SUFFIX, "").trim();
+    const next = name.replace(SHARE_CLASS, "").replace(COMPANY_SUFFIX, "").trim();
     if (next === name || next === "") return name;
     name = next;
   }
 }
 
-/** `texts` added to `names`, each trimmed and tagged by its script; one left out when empty, already there (English in
- * any case) or a ticker form of `usSymbol` in any case. */
+/** `texts` added to `names`, each trimmed and tagged by its script - a Chinese name with a class mark both as it is and
+ * without the mark; one left out when empty, already there (English in any case) or a ticker form of `usSymbol` in any
+ * case. */
 function addNames(names: NewsName["names"], texts: readonly string[], usSymbol: string | undefined): void {
   const forms = usSymbol === undefined ? [] : tickerForms(usSymbol);
   const sameOf = (text: string): string => (langOf(text) === "en" ? text.toLowerCase() : text);
   const held = new Set(names.map((n) => sameOf(n.text)));
-  for (const raw of texts) {
+  const each = texts.flatMap((raw) => {
     const text = raw.trim();
+    return langOf(text) === "zh" && CLASS_MARK.test(text) ? [text, text.replace(CLASS_MARK, "")] : [text];
+  });
+  for (const text of each) {
     if (text === "" || forms.includes(text.toUpperCase()) || held.has(sameOf(text))) continue;
     held.add(sameOf(text));
     names.push({ text, lang: langOf(text) });

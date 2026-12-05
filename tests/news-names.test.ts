@@ -143,10 +143,39 @@ test("stripCompanySuffix", () => {
   assert.equal(stripCompanySuffix("Coreweave, Inc."), "Coreweave");
   assert.equal(stripCompanySuffix("Nvidia Corporation"), "Nvidia");
   assert.equal(stripCompanySuffix("Intel Corporation"), "Intel");
-  /* only a trailing suffix, only a whole word */
-  assert.equal(stripCompanySuffix("Alphabet Inc. Class A"), "Alphabet Inc. Class A");
+  /* in any case */
+  assert.equal(stripCompanySuffix("NVIDIA CORPORATION"), "NVIDIA");
+  /* a share class goes with the legal suffixes, a comma or a hyphen before it or not */
+  assert.equal(stripCompanySuffix("Alphabet Inc. Class A"), "Alphabet");
+  assert.equal(stripCompanySuffix("Berkshire Hathaway Inc. Class B"), "Berkshire Hathaway");
+  assert.equal(stripCompanySuffix("Coinbase Global, Inc. Class A"), "Coinbase Global");
+  assert.equal(stripCompanySuffix("Under Armour, Inc. - Class C"), "Under Armour");
+  assert.equal(stripCompanySuffix("Example Corp, Class B"), "Example");
+  /* and nothing else: only a trailing suffix, only a whole word, one capital for a class */
+  assert.equal(stripCompanySuffix("Meta Platforms, Inc."), "Meta Platforms");
+  assert.equal(stripCompanySuffix("Taiwan Semiconductor Manufacturing Company Ltd."), "Taiwan Semiconductor Manufacturing Company");
+  assert.equal(stripCompanySuffix("Example Inc. Class AB"), "Example Inc. Class AB");
+  assert.equal(stripCompanySuffix("Class A"), "Class A");
   assert.equal(stripCompanySuffix("Zinc"), "Zinc");
   assert.equal(stripCompanySuffix(""), "");
+});
+
+test("a Chinese name's class mark: the name as it is and without the mark", () => {
+  const market: NamesAnswer = { GOOGL: { en: "Alphabet Inc. Class A", zh: ["谷歌-A"] } };
+  const googl = nameOfSymbol("GOOGL", "rules", market, ["谷歌", "Google"]);
+  assert.deepEqual(googl.names, [
+    { text: "Alphabet", lang: "en" },
+    { text: "谷歌-A", lang: "zh" },
+    { text: "谷歌", lang: "zh" },
+    { text: "Google", lang: "en" },
+  ]);
+  /* a Latin name keeps its hyphen and letter; a Chinese name with no mark is one name */
+  assert.deepEqual(nameOfSymbol("X", "rules", {}, ["Foo-A", "英伟达"]).names, [{ text: "Foo-A", lang: "en" }, { text: "英伟达", lang: "zh" }]);
+  const item: BusItem = {
+    seq: 1, id: "cls:2", source: "cls", outlet: "财联社", time: "2026-12-04T19:02:00.000Z", seenAt: "2026-12-04T19:02:05.000Z",
+    title: "谷歌发布新一代模型", summary: "", url: null, symbols: [], lang: "zh", importance: null,
+  };
+  assert.deepEqual(matchItem(item, [googl]), [{ key: "GOOGL", how: "name", via: "谷歌" }]);
 });
 
 test("Tencent's English name matches the headline's spelling", () => {

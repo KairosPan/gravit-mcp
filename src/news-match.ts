@@ -4,17 +4,22 @@
  * the title key that makes a cross-feed copy one item (§5.5), and the words the step's two gates read: the macro words a
  * market-wide candidate needs and the hard words that push a name's item when no judgment came (§5.6).
  *
- * {@link matchItem} gives a name one match at most, the first way found, over the item's title and summary together
- * whatever its `lang`: a source's own tag (`tag`); `$TICKER` in any case or a dotted form (`NVDA.O`) in capitals
- * (`name`); a listed name by its script, Chinese as a substring of two characters or more, English in any case with no
- * letter or digit of any script beside it (`name`); the bare ticker in capitals, three characters or more (`ticker`).
- * Around a ticker form a letter or digit is a Latin one: an ideograph beside `NVDA` is no part of a word. The judge
+ * {@link matchItem} gives a name one match at most, the first way found, over the NFKC form of the item's title and
+ * summary together whatever its `lang`: a source's own tag (`tag`); `$TICKER` in any case or a dotted form (`NVDA.O`)
+ * in capitals (`name`); a listed name by its script, compared in its NFKC form - Chinese as a substring of two
+ * characters or more, English in any case with no Latin-script letter and no digit beside it (`name`); the bare ticker
+ * in capitals, three characters or more (`ticker`). Around a ticker form a letter or digit is an ASCII one. So an
+ * ideograph, a bracket or punctuation beside `OpenAI` or `NVDA` is a boundary, and `Nvidian` is no `Nvidia`. The judge
  * decides whether the item is really about the name.
  *
  * The word lists are the spec's, in order, read as decision 5 of the plan reads them: an entry that holds an ideograph
  * is a substring; any other is English, on a boundary where it starts (no Latin letter or digit before) - all capitals
- * is case-sensitive and whole (`SEC` is not `SECOND`), a capital first is case-sensitive and may run on (`Fed` finds
- * `Federal`, not `fed`), lowercase is case-insensitive and may run on (`probe` finds `probed`).
+ * is case-sensitive and whole (`SEC` is not `SECOND`), a capital first is case-sensitive and may run on with lower-case
+ * letters only, then ends on a boundary (`Fed` finds `Federal`, not `fed` nor `FedEx`), lowercase is case-insensitive and
+ * may run on (`probe` finds `probed`).
+ *
+ * {@link titleKey} drops a leading dateline only when whitespace, punctuation or the end follows its 电 or 讯, so
+ * `英伟达11月20日电话会议纪要` keeps its company.
  *
  * MODULE WEIGHT. Imports types only.
  * @module
@@ -76,18 +81,18 @@ const IDEOGRAPH = /\p{Script=Han}/u;
 const LATIN = "[A-Za-z0-9]";
 /** What may not come before a dotted form or a bare ticker: a Latin letter, a digit, a dot or a dollar sign. */
 const BEFORE_TICKER = "[A-Za-z0-9.$]";
-/** A letter or a digit of any script: what may not touch an English name. */
-const ANY_LETTER = "[\\p{L}\\p{N}]";
+/** A Latin-script letter (accented ones among them) or a digit of any script: what may not touch an English name. */
+const LATIN_LETTER = "[\\p{Script=Latin}\\p{N}]";
 /** The shortest ticker matched bare, and the shortest Chinese name matched, in characters. */
 const BARE_TICKER_MIN = 3,
   ZH_NAME_MIN = 2;
 /** The dotted forms of a ticker, after it. */
 const DOTTED = [".O", ".OQ", ".N", ".US"] as const;
-/** A leading dateline (`财联社11月22日电，`): two to eight letters or ideographs, a month and a day, 电 or 讯, and the
- * punctuation after; read after NFKC and lower-casing. */
-const DATELINE = /^[\s\p{P}]*\p{L}{2,8}\s*\d{1,2}月\d{1,2}日\s*[电讯][\s\p{P}]*/u;
-/** Whitespace and punctuation, 【】 among it. */
-const SPACE_OR_PUNCT = /[\s\p{P}]/gu;
+/** A leading dateline (`财联社11月22日电，`): two to eight letters or ideographs, a month and a day, 电 or 讯 followed by
+ * whitespace, punctuation or the end (`电话` is none), and the punctuation after; read after NFKC and lower-casing. */
+const DATELINE = /^[\s\p{P}]*\p{L}{2,8}\s*\d{1,2}月\d{1,2}日\s*[电讯](?=[\s\p{P}]|$)[\s\p{P}]*/u;
+/** What a title key drops: whitespace, punctuation (【】 among it) and symbols (a bar, a plus, a currency sign). */
+const KEY_DROPS = /[\s\p{P}\p{S}]/gu;
 
 /** `text` with every character a pattern reads as syntax escaped. */
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -104,16 +109,16 @@ export function tickerForms(symbol: string): string[] {
 
 /**
  * The title key two copies of one item share (§5.5 step 2): NFKC, lower-case, a leading dateline removed, then every
- * whitespace and punctuation character.
+ * whitespace, punctuation and symbol character.
  * @param title - an item's title.
  */
 export function titleKey(title: string): string {
-  return title.normalize("NFKC").toLowerCase().replace(DATELINE, "").replace(SPACE_OR_PUNCT, "");
+  return title.normalize("NFKC").toLowerCase().replace(DATELINE, "").replace(KEY_DROPS, "");
 }
 
-/** An item's title and summary as one text (a line break between, so nothing is found across the two), and lower-cased.
- * Each check below makes a literal check before its pattern: a first poll matches thousands of items, and a pattern
- * costs a scan. */
+/** An item's title and summary as one text in NFKC form (a line break between, so nothing is found across the two), and
+ * lower-cased. Each check below makes a literal check before its pattern: a first poll matches thousands of items, and
+ * a pattern costs a scan. */
 interface ItemText {
   text: string;
   lower: string;
@@ -132,13 +137,15 @@ function formIn({ text }: ItemText, symbol: string): string | undefined {
   return undefined;
 }
 
-/** Whether the text holds the listed name: a Chinese one as a substring of {@link ZH_NAME_MIN} characters or more, an
- * English one in any case (the two lower-cased) with no letter or digit of any script on either side. */
+/** Whether the text holds the listed name, in its NFKC form: a Chinese one as a substring of {@link ZH_NAME_MIN}
+ * characters or more, an English one in any case (the two lower-cased) with no Latin-script letter and no digit on
+ * either side. */
 function nameIn({ text, lower }: ItemText, name: NewsName["names"][number]): boolean {
-  if (name.text.trim() === "") return false;
-  if (name.lang === "zh") return Array.from(name.text).length >= ZH_NAME_MIN && text.includes(name.text);
-  const en = name.text.toLowerCase();
-  return lower.includes(en) && new RegExp(`(?<!${ANY_LETTER})${escaped(en)}(?!${ANY_LETTER})`, "u").test(lower);
+  const listed = name.text.normalize("NFKC");
+  if (listed.trim() === "") return false;
+  if (name.lang === "zh") return Array.from(listed).length >= ZH_NAME_MIN && text.includes(listed);
+  const en = listed.toLowerCase();
+  return lower.includes(en) && new RegExp(`(?<!${LATIN_LETTER})${escaped(en)}(?!${LATIN_LETTER})`, "u").test(lower);
 }
 
 /** Whether the text holds the bare ticker: in capitals, {@link BARE_TICKER_MIN} characters or more, none of
@@ -161,14 +168,15 @@ function matchOf(item: BusItem, read: ItemText, name: NewsName): Omit<NewsMatch,
 
 /**
  * The names `item` names, one match a name, in the names' order.
- * @param item - a bus item; its title and summary are read together (never one text across the two), whatever its
- * `lang`.
+ * @param item - a bus item; its title and summary are read together in NFKC form (never one text across the two),
+ * whatever its `lang`.
  * @param names - the names the step judges ({@link NewsName}).
  * @returns each name's first match: `tag` when the source tagged its US symbol; `name` for `$SYMBOL` in any case, a
- * dotted form in capitals, or a listed name; `ticker` for the bare symbol in capitals, three characters or more.
+ * dotted form in capitals, or a listed name (`via` as listed); `ticker` for the bare symbol in capitals, three
+ * characters or more.
  */
 export function matchItem(item: BusItem, names: readonly NewsName[]): NewsMatch[] {
-  const text = `${item.title}\n${item.summary}`;
+  const text = `${item.title}\n${item.summary}`.normalize("NFKC");
   const read: ItemText = { text, lower: text.toLowerCase() };
   const out: NewsMatch[] = [];
   for (const name of names) {
@@ -194,7 +202,11 @@ function finderOf(entry: string): (title: string) => boolean {
   if (langOf(entry) === "zh") return (title) => title.includes(entry);
   const start = `(?<!${LATIN})${escaped(entry)}`;
   const pattern =
-    entry === entry.toUpperCase() ? new RegExp(`${start}(?!${LATIN})`) : /^[A-Z]/.test(entry) ? new RegExp(start) : new RegExp(start, "i");
+    entry === entry.toUpperCase()
+      ? new RegExp(`${start}(?!${LATIN})`)
+      : /^[A-Z]/.test(entry)
+        ? new RegExp(`${start}[a-z]*(?!${LATIN})`)
+        : new RegExp(start, "i");
   return (title) => pattern.test(title);
 }
 

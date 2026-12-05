@@ -74,8 +74,17 @@ test("an English name matches whole in any case; $TICKER and a dotted form are n
   assert.deepEqual(matchItem(item({ title: "CoreWeave signs a new deal" }), [row("CRWV", "Coreweave")]), [
     { key: "CRWV", how: "name", via: "Coreweave" },
   ]);
-  /* a letter or a digit beside an English name is no match, an ideograph included */
-  assert.deepEqual(matchItem(item({ title: "英伟达NVIDIA" }), [row("X", "NVIDIA")]), []);
+  /* an ideograph, a full-width bracket or punctuation beside an English name is a boundary; a Latin letter (accented
+   * too) or a digit is none */
+  assert.deepEqual(matchItem(item({ title: "英伟达NVIDIA" }), [row("X", "NVIDIA")]), [{ key: "X", how: "name", via: "NVIDIA" }]);
+  const openai: NewsName = { key: "f_openai", label: "OpenAI", from: "follow", names: [{ text: "OpenAI", lang: "en" }] };
+  for (const title of ["据报OpenAI 11月营收增长停滞", "OpenAI要求", "【OpenAI发布GPT-5】"]) {
+    assert.deepEqual(matchItem(item({ title }), [openai]), [{ key: "f_openai", how: "name", via: "OpenAI" }], title);
+  }
+  assert.deepEqual(matchItem(item({ title: "CoreWeave股价大涨" }), [row("CRWV", "Coreweave")]), [{ key: "CRWV", how: "name", via: "Coreweave" }]);
+  for (const title of ["Zincé rallies", "3NVIDIA", "NVIDIA2"]) {
+    assert.deepEqual(matchItem(item({ title }), [row("X", "Zinc", "NVIDIA")]), [], title);
+  }
   /* a dotted form in capitals, found before a listed name, the longer form when the shorter runs on, and never inside
    * another ticker's */
   assert.deepEqual(matched("英伟达涨超3%(NVDA.OQ)"), [{ key: "NVDA", how: "name", via: "NVDA.OQ" }]);
@@ -91,6 +100,17 @@ test("a bare ticker matches in capitals, three letters or more", () => {
   /* bounded by letters and digits, not by ideographs */
   assert.deepEqual(matchItem(item({ title: "NVDA盘前涨3%" }), [row("NVDA")]), [{ key: "NVDA", how: "ticker", via: "NVDA" }]);
   for (const title of ["XNVDA up", "NVDAX up", "NVDA2 up", "FOO.NVDA up"]) assert.deepEqual(matchItem(item({ title }), [row("NVDA")]), [], title);
+});
+
+test("full-width text is folded before it is matched; via is the name as listed", () => {
+  /* full-width capitals and digits, made from their ASCII ones */
+  const wide = (s: string): string => s.replace(/[A-Za-z0-9]/g, (c) => String.fromCodePoint(c.codePointAt(0)! + 0xfee0));
+  assert.deepEqual(matched(`${wide("NVDA")}盘前涨3%`), [{ key: "NVDA", how: "ticker", via: "NVDA" }]);
+  assert.deepEqual(matched(`${wide("NVIDIA")}发布`), [{ key: "NVDA", how: "name", via: "NVIDIA" }]);
+  assert.deepEqual(matched(`英伟达（${wide("NVDA")}.${wide("O")}）`), [{ key: "NVDA", how: "name", via: "NVDA.O" }]);
+  /* a name listed in full-width is compared folded, and reported as listed */
+  const listed = wide("OpenAI");
+  assert.deepEqual(matchItem(item({ title: "OpenAI raises" }), [row("X", listed)]), [{ key: "X", how: "name", via: listed }]);
 });
 
 test("a namesake and the fruit are matches the judge settles", () => {
@@ -125,6 +145,17 @@ test("titleKey: the FSD copies are one key, a dateline is no part of it", () => 
   }
   assert.notEqual(titleKey("特斯拉开始推送FSDv14"), key);
   assert.equal(titleKey("【】，。"), "");
+  /* a dateline ends in 电 or 讯 only before whitespace, punctuation or the end: 电话 is no dateline */
+  const nvda = titleKey("英伟达11月20日电话会议纪要");
+  const nio = titleKey("蔚来11月20日电话会议纪要");
+  assert.notEqual(nvda, nio);
+  assert.ok(nvda.includes("英伟达") && nio.includes("蔚来"), `${nvda} ${nio}`);
+  for (const copy of ["财联社11月22日电，特斯拉发布FSD v15", "财联社 11月22日电 特斯拉发布FSD v15"]) {
+    assert.equal(titleKey(copy), titleKey("特斯拉发布FSD v15"), copy);
+  }
+  assert.equal(titleKey("财联社11月22日讯"), "");
+  /* symbols go as punctuation does: a full-width bar is a space */
+  assert.equal(titleKey("特斯拉｜FSD v15"), titleKey("特斯拉 FSD v15"));
 });
 
 test("the market-wide sources", () => {
@@ -153,6 +184,14 @@ test("the macro and hard words, as decision 5 reads them", () => {
   assert.equal(macroWordOf("美国11月CPI超预期"), "CPI");
   assert.equal(hardWordOf("Apple issued new guidance"), "guidance");
   assert.equal(macroWordOf("OPEC+会议决定增产"), "OPEC");
+  /* a capitalised entry runs on with lower-case letters only, then ends on a boundary */
+  assert.equal(macroWordOf("Federal Reserve"), "Fed");
+  assert.equal(macroWordOf("Fed's Waller speaks"), "Fed");
+  assert.equal(macroWordOf("Fed官员讲话"), "Fed");
+  assert.equal(macroWordOf("FedEx beats estimates"), undefined);
+  assert.equal(macroWordOf("Fed2026 outlook"), undefined);
+  assert.equal(hardWordOf("SECOND probe"), "probe");
+  assert.equal(hardWordOf("Rivals probed"), "probe");
 
   assert.deepEqual(
     MACRO_WORDS_ZH,
