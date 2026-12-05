@@ -18,7 +18,8 @@
  * THE MEMORY ({@link newsMemoryOf}). The bus can hand an item again under a new `seq` - after a Market restart, or after
  * its cap dropped an item its source still lists - so what the face has seen is this ledger's to say, from the file alone
  * after a restart as from the records in memory during a run: the ids recorded within {@link NEWS_ID_WINDOW_MS}, each
- * title key seen within {@link NEWS_DUP_WINDOW_MS}, the stories opened within {@link NEWS_STORY_WINDOW_MS}, and each
+ * title key first seen within {@link NEWS_DUP_WINDOW_MS} (a later sighting does not extend it: the same headline a day
+ * later may be a new event, and is judged again), the stories opened within {@link NEWS_STORY_WINDOW_MS}, and each
  * such story's last push or update. A record is within a window when `now` less its `t` is at most the window's length,
  * so one stamped after `now` - a clock set back since - is within every window. No function here reads the clock: every
  * `now` is the caller's.
@@ -46,7 +47,7 @@ export const NEWS_CURSOR_FILE = "news.cursor";
 
 /** How long an item's id is remembered: one the bus hands again within it is skipped (§5.12). */
 export const NEWS_ID_WINDOW_MS = 172_800_000; // 48 h
-/** How long a title key is held: an item whose key was seen within it is a `dup` (§5.5). */
+/** How long a title key is held, from its first sight: an item whose key was first seen within it is a `dup` (§5.5). */
 export const NEWS_DUP_WINDOW_MS = 86_400_000; // 24 h
 /** How long a story is open: the judge is given the stories opened within it (§5.5). */
 export const NEWS_STORY_WINDOW_MS = 259_200_000; // 72 h
@@ -58,9 +59,22 @@ export type NewsCategory = "监管与诉讼" | "财报与指引" | "高管变动
 /** How certain a story is, as the judge names it. */
 export type NewsCertainty = "公司公告" | "媒体报道" | "传闻";
 
-const DECISIONS: readonly NewsDecision[] = ["seeded", "dup", "skip", "same", "push", "update", "held", "unjudged", "stale"];
-const CATEGORIES: readonly NewsCategory[] = ["监管与诉讼", "财报与指引", "高管变动", "政策", "并购与重大交易", "停牌与交易异常", "其他重大", "大盘"];
-const CERTAINTIES: readonly NewsCertainty[] = ["公司公告", "媒体报道", "传闻"];
+/* Each list is the keys of a record over its union, so a word added to the type and not here fails to compile instead
+ * of making every record that uses it read back as skipped (src/desk.ts `KINDS` does the same). */
+const DECISION_WORDS = {
+  seeded: true, dup: true, skip: true, same: true, push: true, update: true, held: true, unjudged: true, stale: true,
+} as const satisfies Record<NewsDecision, true>;
+const CATEGORY_WORDS = {
+  监管与诉讼: true, 财报与指引: true, 高管变动: true, 政策: true, 并购与重大交易: true, 停牌与交易异常: true, 其他重大: true, 大盘: true,
+} as const satisfies Record<NewsCategory, true>;
+const CERTAINTY_WORDS = { 公司公告: true, 媒体报道: true, 传闻: true } as const satisfies Record<NewsCertainty, true>;
+
+/** Every decision, in the spec's order (§5.12). */
+export const NEWS_DECISIONS: readonly NewsDecision[] = Object.keys(DECISION_WORDS) as NewsDecision[];
+/** Every category, in the spec's order. */
+export const NEWS_CATEGORIES: readonly NewsCategory[] = Object.keys(CATEGORY_WORDS) as NewsCategory[];
+/** Every certainty, in the spec's order. */
+export const NEWS_CERTAINTIES: readonly NewsCertainty[] = Object.keys(CERTAINTY_WORDS) as NewsCertainty[];
 
 /** One story, as the judge, the message and the Desk read it. */
 export interface NewsStory {
@@ -153,9 +167,9 @@ export function isNewsRecord(x: unknown): x is NewsRecord {
     case "item":
       return isOneOf(NEWS_SOURCE_IDS, x.source) && isText(x.outlet) && isTime(x.time) && isTime(x.seenAt) && isText(x.title)
         && (x.url === null || isText(x.url)) && isText(x.titleKey) && Array.isArray(x.matches) && x.matches.every(isMatch)
-        && isOneOf(DECISIONS, x.decision) && absentOr(x.story, isText) && absentOr(x.reason, isText) && absentOr(x.of, isText) && absentOr(x.fact, isText);
+        && isOneOf(NEWS_DECISIONS, x.decision) && absentOr(x.story, isText) && absentOr(x.reason, isText) && absentOr(x.of, isText) && absentOr(x.fact, isText);
     case "story":
-      return isText(x.about) && isText(x.label) && isOneOf(CATEGORIES, x.category) && isOneOf(CERTAINTIES, x.certainty) && isText(x.line)
+      return isText(x.about) && isText(x.label) && isOneOf(NEWS_CATEGORIES, x.category) && isOneOf(NEWS_CERTAINTIES, x.certainty) && isText(x.line)
         && isText(x.firstItem) && (x.judged === undefined || x.judged === false);
     case "catch-up":
       return isTexts(x.alerts) && isTexts(x.stories) && absentOr(x.delivery, isObject) && absentOr(x.dropped, isDropped);
@@ -259,8 +273,9 @@ export async function readStories(home: string, sinceMs: number, now: number): P
 export interface NewsMemory {
   /** The ids recorded within {@link NEWS_ID_WINDOW_MS}. */
   ids: Set<string>;
-  /** Each title key seen within {@link NEWS_DUP_WINDOW_MS}: its first item (a `dup`'s `of`), that item's story, and the
-   * last time the key was recorded, ms since the epoch - so a key is held for the window past its last sighting. */
+  /** Each title key first seen within {@link NEWS_DUP_WINDOW_MS}: its first item, that item's story, and the item's
+   * time, ms since the epoch. A later sighting does not move it: a key is held for the window from its first sight, and
+   * once it has aged out the next item with the key is its first again. */
   titleKeys: Map<string, { item: string; story?: string; t: number }>;
   /** The stories opened within {@link NEWS_STORY_WINDOW_MS}, oldest first. */
   stories: Map<string, NewsStory>;
@@ -278,20 +293,19 @@ export interface NewsMemory {
 export function newsMemoryOf(records: readonly NewsRecord[], now: number): NewsMemory {
   const index = indexOf(records);
   const ids = new Set<string>();
-  const titleKeys = new Map<string, { item: string; story?: string; t: number }>();
+  /* each key's first sight, replayed over the whole ledger as a run keeps it: a sighting within the window of the
+   * key's first moves nothing; one past it is the key's first again (a dup's `of` when it is a dup whose first item's
+   * record is not in the file) */
+  const firsts = new Map<string, { item: string; story?: string; t: number }>();
   for (const r of index.items) {
     if (within(r.t, NEWS_ID_WINDOW_MS, now)) ids.add(r.id);
-    if (!within(r.t, NEWS_DUP_WINDOW_MS, now)) continue;
     const at = Date.parse(r.t);
-    const held = titleKeys.get(r.titleKey);
-    if (held !== undefined) {
-      held.t = Math.max(held.t, at);
-      continue;
-    }
-    const first = r.of ?? r.id;
+    const held = firsts.get(r.titleKey);
+    if (held !== undefined && at - held.t <= NEWS_DUP_WINDOW_MS) continue;
     const story = index.storyOf(r);
-    titleKeys.set(r.titleKey, { item: first, ...(story === undefined ? {} : { story }), t: at });
+    firsts.set(r.titleKey, { item: r.of ?? r.id, ...(story === undefined ? {} : { story }), t: at });
   }
+  const titleKeys = new Map([...firsts].filter(([, first]) => now - first.t <= NEWS_DUP_WINDOW_MS));
   const stories = new Map(storiesIn(index, NEWS_STORY_WINDOW_MS, now).map((s) => [s.id, s]));
   const lastSent = new Map<string, { t: string; line: string }>();
   for (const r of index.items) {

@@ -1,9 +1,10 @@
 // face/tests/news-ledger.test.ts
-/** The news ledger (src/news-ledger.ts, spec §5.5, §5.12): `news.jsonl`'s four kinds and nothing else, a torn line
- * skipped; a story read back as its record, every item that names it as a source (a dup through its first item), oldest
- * first, and its updates; only a window's stories, oldest first; a push without a judgment `judged: false`; the memory
- * the step keeps - the ids of 48 h, each title key's first item of 24 h, the stories of 72 h, each story's last sent line
- * - the same from the records in memory and from the file after a restart, under a wall clock set years back;
+/** The news ledger (src/news-ledger.ts, spec §5.5, §5.12): the word lists in the spec's order; `news.jsonl`'s four kinds
+ * and nothing else, a torn line skipped; a story read back as its record, every item that names it as a source (a dup
+ * through its first item), oldest first, and its updates; only a window's stories, oldest first; a push without a
+ * judgment `judged: false`; the memory the step keeps - the ids of 48 h, each title key's first item held 24 h from its
+ * first sight (a copy never moves it), the stories of 72 h, each story's last sent line - the same from the records in
+ * memory and from the file after a restart, under a wall clock set years back;
  * `news.cursor` round-tripped at 0600, none `undefined`, a torn one said so; an unreadable `news.jsonl` rejecting. Offline;
  * the homes sit under tests/tmp/news-ledger-<pid>/ and are removed afterwards. */
 import test, { after, mock } from "node:test";
@@ -13,7 +14,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appendChain, deskDir, readRecords } from "../src/desk.ts";
 import {
-  NEWS_CURSOR_FILE, NEWS_DUP_WINDOW_MS, NEWS_FILE, NEWS_ID_WINDOW_MS, NEWS_STORY_WINDOW_MS,
+  NEWS_CATEGORIES, NEWS_CERTAINTIES, NEWS_CURSOR_FILE, NEWS_DECISIONS, NEWS_DUP_WINDOW_MS, NEWS_FILE, NEWS_ID_WINDOW_MS, NEWS_STORY_WINDOW_MS,
   catchUpId, isNewsRecord, newsBatchId, newsMemoryOf, readCursor, readStories, storiesOf, storyId, writeCursor,
   type NewsBatchRecord, type NewsCatchUpRecord, type NewsItemRecord, type NewsRecord, type NewsStory, type NewsStoryRecord,
 } from "../src/news-ledger.ts";
@@ -81,6 +82,12 @@ test("the names, the windows and the ids are the spec's", () => {
   assert.match(catchUpId(), /^c-[0-9a-f]{12}$/);
   assert.match(newsBatchId(), /^n-[0-9a-f]{12}$/);
   assert.notEqual(storyId(), storyId());
+});
+
+test("the word lists are the spec's, in its order", () => {
+  assert.deepEqual(NEWS_DECISIONS, ["seeded", "dup", "skip", "same", "push", "update", "held", "unjudged", "stale"]);
+  assert.deepEqual(NEWS_CATEGORIES, ["监管与诉讼", "财报与指引", "高管变动", "政策", "并购与重大交易", "停牌与交易异常", "其他重大", "大盘"]);
+  assert.deepEqual(NEWS_CERTAINTIES, ["公司公告", "媒体报道", "传闻"]);
 });
 
 test("the four kinds and nothing else; a torn line is skipped", async () => {
@@ -197,7 +204,7 @@ test("the memory: ids of 48 h, each title key's first item of 24 h, each story's
     item({ id: "cls:47h", t: ago(47 * HOUR), decision: "seeded", title: "四十七小时前" }),
     story({ id: "s-b", t: ago(30 * HOUR), firstItem: "em:b", line: "Lb" }),
     item({ id: "em:b", t: ago(30 * HOUR), decision: "push", story: "s-b", title: "三十小时前的新闻" }),
-    /* a key first seen 25 h ago and copied 20 h ago is still seen within the 24 h: its first item is the copy's */
+    /* a key first seen 25 h ago and copied 20 h ago is held no more: 24 h run from its first sight */
     item({ id: "ths:6", t: ago(25 * HOUR), decision: "skip", title: "二十五小时前" }),
     item({ id: "sina:7", t: ago(20 * HOUR), decision: "dup", of: "ths:6", title: "【二十五小时前】" }),
     story({ id: "s-a", t: ago(3 * HOUR), firstItem: "cls:1" }),
@@ -208,9 +215,9 @@ test("the memory: ids of 48 h, each title key's first item of 24 h, each story's
     item({ id: "futu:5", t: ago(30 * MINUTE), decision: "held", story: "s-a", fact: "G", reason: "past 3 updates today", title: "英伟达再回应" }),
   ];
   const expectIds = ["cls:47h", "em:b", "ths:6", "sina:7", "cls:1", "em:2", "futu:4", "futu:5"];
+  /* em:2's copy 2 h ago does not move cls:1's first sight */
   const expectKeys = new Map([
-    [titleKey("二十五小时前"), { item: "ths:6", t: NOW - 20 * HOUR }],
-    [titleKey("英伟达遭美国司法部调查"), { item: "cls:1", story: "s-a", t: NOW - 2 * HOUR }],
+    [titleKey("英伟达遭美国司法部调查"), { item: "cls:1", story: "s-a", t: NOW - 3 * HOUR }],
     [titleKey("英伟达回应调查"), { item: "futu:4", story: "s-a", t: NOW - HOUR }],
     [titleKey("英伟达再回应"), { item: "futu:5", story: "s-a", t: NOW - 30 * MINUTE }],
   ]);
@@ -252,6 +259,41 @@ test("the memory: ids of 48 h, each title key's first item of 24 h, each story's
     mock.timers.reset();
   }
   assert.deepEqual(newsMemoryOf([], NOW), { ids: new Set(), titleKeys: new Map(), stories: new Map(), lastSent: new Map() });
+});
+
+test("a title key is held 24 h from its first sight; seen after that, its item is the first again", async () => {
+  /* "英伟达股价大跌" two days running are two events: a copy does not keep the key held */
+  const key = titleKey("英伟达股价大跌");
+  const firstDay: NewsRecord[] = [
+    story({ id: "s-k", t: ago(23 * HOUR), firstItem: "cls:k1", category: "其他重大", line: "英伟达股价大跌" }),
+    item({ id: "cls:k1", t: ago(23 * HOUR), decision: "push", story: "s-k", title: "英伟达股价大跌" }),
+    item({ id: "em:k2", t: ago(HOUR), decision: "dup", of: "cls:k1", title: "【英伟达股价大跌】" }),
+  ];
+  /* 2 h on: the key's first sight is 25 h old, its last 3 h; the next item with the key is judged, a new event */
+  const nextDay: NewsRecord[] = [
+    ...firstDay,
+    story({ id: "s-k2", t: ago(-2 * HOUR), firstItem: "futu:k3", category: "其他重大", line: "英伟达股价再度大跌" }),
+    item({ id: "futu:k3", t: ago(-2 * HOUR), decision: "push", story: "s-k2", title: "英伟达股价大跌" }),
+    item({ id: "sina:k4", t: ago(-3 * HOUR), decision: "dup", of: "futu:k3", title: "英伟达 股价大跌" }),
+  ];
+  const check = (first: readonly NewsRecord[], next: readonly NewsRecord[], label: string): void => {
+    assert.deepEqual(newsMemoryOf(first, NOW).titleKeys, new Map([[key, { item: "cls:k1", story: "s-k", t: NOW - 23 * HOUR }]]), `${label}: held now`);
+    assert.equal(newsMemoryOf(first, NOW + 2 * HOUR).titleKeys.has(key), false, `${label}: held no more 25 h after its first sight`);
+    assert.deepEqual(
+      newsMemoryOf(next, NOW + 3 * HOUR).titleKeys,
+      new Map([[key, { item: "futu:k3", story: "s-k2", t: NOW + 2 * HOUR }]]),
+      `${label}: the next item is the key's first, and its copy does not move it`,
+    );
+  };
+  check(firstDay, nextDay, "during a run");
+
+  /* after a restart: the same answers from the file alone */
+  const firstHome = await freshHome();
+  await write(firstHome, firstDay);
+  const nextHome = await freshHome();
+  await write(nextHome, nextDay);
+  const [first, next] = await Promise.all([firstHome, nextHome].map(async (home) => (await readRecords(home, NEWS_FILE, isNewsRecord)).records));
+  check(first, next, "after a restart");
 });
 
 test("the cursor round-trips at 0600; none is undefined; a torn one says so", async () => {
