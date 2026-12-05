@@ -19,6 +19,8 @@
  *   GET  /api/trades    ?venue= &symbol= &limit=                  TradesView
  *   GET  /api/options   ?underlying= &venue=deribit|okx|nasdaq &expiry=YYYY-MM-DD       {value: OptionChain}: one chain, view-only
  *   GET  /api/news      ?symbols=<A,B> &since=<ISO time>          {news: {<SYM>: Headline[]}, unavailable?: {<SYM>: reason}}: US shares
+ *   GET  /api/news/bus  ?after=<seq> &symbols=<A,B>               {epoch, next, items, sources}: the news bus (live/news-bus.ts) after a
+ *                       cursor, at most 500 items a read; `symbols` are the US shares its per-symbol readers follow
  *
  * Each answers 200 with `{ok: true, …}`, a refusal 409 `{ok: false, refusal}`, a malformed question 400 `{ok: false, error}`. Nothing is
  * ordered or signed. */
@@ -38,6 +40,7 @@ import { WORLD_INDICES } from "./live/world-indices.ts";
 import { ORNN_INDICES, ORNN_NAME, ORNN_VENUE, type OrnnHistory } from "./live/ornn.ts";
 import type { LocalHistory, LocalMarket, LocalVenue } from "./live/local.ts";
 import { NEWS_ID, NEWS_KEEP_MS, NEWS_NAME, type Headline } from "./live/news.ts";
+import { FOLLOW_MOST, type BusAnswer } from "./live/news-bus.ts";
 import { US_TICKER } from "./live/us-quotes.ts";
 import { exploreAcross, sortRows, type Exploration, type ExploreItem, type ExploreMissing, type ExploreSort } from "./live/explore.ts";
 import { optionRow, VENUE_NAMES, type OptionChain, type OptionSummary, type OptionVenue } from "./live/options.ts";
@@ -58,6 +61,8 @@ export interface MarketReads {
   /** each US share's latest headlines (at most NEWS_PER_SYMBOL, newest first, none older than `since`), a feed that refuses under
    * `unavailable` with its reason */
   news(symbols: readonly string[], since?: string): Promise<NewsView | Refusal>;
+  /** the news bus's items after the seq `after` (at most 500, oldest first) with every source's state; `symbols` the US shares asked now */
+  newsBus(after: number, symbols: readonly string[]): Promise<BusAnswer | Refusal>;
   /** ONE OPTION CHAIN at one venue (Deribit, OKX: a coin; Nasdaq: a US ticker), at `expiry` (absent: the nearest with a day left) */
   options(o: { underlying: string; venue: string; expiry?: string | undefined }): Promise<OptionChain | Refusal>;
 }
@@ -74,6 +79,8 @@ export const NEWS_SYMBOLS_MOST = 10;
 /** how long one symbol's feed is waited for, its turn in Nasdaq's line included: inside the face's ten seconds (face/src/market-news.ts) */
 const NEWS_WAIT_MS = 9_000;
 const NEWS_NOT_READ = "this market reads no headlines";
+/** a market's refusal of GET /api/news/bus when its core has no bus */
+export const NEWS_BUS_NOT_READ = "this market reads no news bus";
 
 /** one market's price history, as GET /api/candles answers it (live/trade.ts CandlePage for the words) */
 export interface CandlesView {
@@ -845,6 +852,14 @@ export function marketReads(core: MarketCore): MarketReads {
       return { news, ...(Object.keys(unavailable).length ? { unavailable } : {}) };
     },
 
+    /** THE NEWS BUS (live/news-bus.ts), from a cursor: its items after `after`, oldest first, at most BUS_PAGE_MOST a read, with every
+     * source's state; `symbols` are asked now, so its per-symbol readers follow them. The first read starts its readers */
+    async newsBus(after, symbols) {
+      const bus = core.newsBus;
+      if (!bus) return no("E_MARKET_UNKNOWN_SOURCE", { venue: "news-bus", message: NEWS_BUS_NOT_READ });
+      return bus.read(after, symbols);
+    },
+
     /** ONE OPTION CHAIN (live/options-crypto.ts, live/options-us.ts): a coin's at Deribit or OKX, in the coin with its dollars; a US ticker's
      * at Nasdaq, in dollars, no IV. A coin is never asked of Nasdaq nor a US share of a crypto venue. Each source keeps its own reads; the
      * answer is waited for HISTORY_WAIT_MS (a Nasdaq month is paged) */
@@ -950,6 +965,21 @@ export function mountReads(app: express.Express, _core: MarketCore, reads: Marke
     const since = typeof raw.since === "string" && raw.since !== "" ? raw.since : undefined;
     if (raw.since !== undefined && (since === undefined || !ISO_TIME.test(since) || !Number.isFinite(Date.parse(since)))) return void bad(res, "since is an ISO 8601 time with its zone, e.g. 2026-11-07T13:30:00Z");
     answerOf(res, await reads.news(symbols, since));
+  }));
+
+  // the news bus from a cursor: ?after=<seq> (absent or empty: 0; else 1 to 16 digits, a safe integer) and ?symbols=NVDA,INTC (absent or
+  // empty: none; else 1 to FOLLOW_MOST US tickers, the Market's rule: us-quotes.ts US_TICKER, a repeated one taken once). Each is read one
+  // character past its longest (a seq's 16 digits; thirty tickers of seven and their commas, 239), so a longer one is refused, never cut.
+  // Either given twice, or as anything but one plain value, is a malformed question
+  app.get("/api/news/bus", wrap(async (req, res) => {
+    const q = strings(req, res, { after: 17, symbols: 240 });
+    if (!q) return;
+    if (typeof (req.query.after ?? "") !== "string" || typeof (req.query.symbols ?? "") !== "string") return void bad(res, "after and symbols are each one plain value");
+    const after = q.after === "" ? 0 : /^\d{1,16}$/.test(q.after) ? Number(q.after) : NaN;
+    if (!Number.isSafeInteger(after)) return void bad(res, "after is a seq the bus answered (its next), at most 16 digits, e.g. 0");
+    const symbols = q.symbols === "" ? [] : q.symbols.split(",");
+    if (symbols.length > FOLLOW_MOST || !symbols.every((x) => US_TICKER.test(x))) return void bad(res, `symbols, when given, is 1 to ${FOLLOW_MOST} US tickers, comma-separated, e.g. NVDA,INTC`);
+    answerOf(res, await reads.newsBus(after, [...new Set(symbols)]));
   }));
 }
 

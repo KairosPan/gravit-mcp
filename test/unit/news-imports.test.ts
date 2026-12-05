@@ -1,8 +1,12 @@
 /** THE NEWS MODULES' IMPORTS: every live/news-*.ts stays out of us-quotes.ts's import cycle (us-quotes.ts → public-markets.ts →
  * public-stocks.ts → us-quotes.ts). Under Node's ESM, as tsx runs the Market, a graph that enters that cycle at us-quotes.ts throws before
- * public-stocks.ts can read FRESH_MS; vitest's module runner does not show it, so the sources are read as text. The US ticker's pattern
- * the news modules use is news-text.ts's copy of us-quotes.ts's, tied here so it cannot drift. */
+ * public-stocks.ts can read FRESH_MS; vitest's module runner does not show it, so the sources are read as text. That reading sees a
+ * module's own imports only, so the core and the server, which import the news modules among the rest, are also loaded for real: by tsx,
+ * in a child process, building and starting nothing. The US ticker's pattern the news modules use is news-text.ts's copy of
+ * us-quotes.ts's, tied here so it cannot drift. */
+import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { NEWS_US_TICKER } from "../../src/live/news-text.ts";
 import { US_TICKER } from "../../src/live/us-quotes.ts";
@@ -22,6 +26,10 @@ const dynamicImportsOf = (src: string) => [...src.matchAll(/\bimport\s*\(([^)]*)
 const CYCLE = /(^|\/)(us-quotes|public-markets|public-stocks)(\.[cm]?[jt]s)?$/;
 /** a dynamic import's argument that can be read as text: one quoted specifier */
 const LITERAL = /^(["'`])([^"'`$]+)\1$/;
+/** the Market's package, where its scripts run */
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+/** the most a real load may take: tsx's own start and a cold transform of the Market's sources, many times over */
+const LOAD_MS = 30_000;
 
 describe("the news modules stay out of us-quotes.ts's import cycle", () => {
   it("NEWS_US_TICKER is US_TICKER's pattern", () => {
@@ -66,5 +74,11 @@ describe("the news modules stay out of us-quotes.ts's import cycle", () => {
         expect(CYCLE.test(literal![2]!), `${name}: import(${arg})`).toBe(false);
       }
     }
+  });
+
+  it("the core and the server load under Node's own ESM, as tsx runs the Market, and exit at once", () => {
+    // test/fixtures/load-market.ts imports src/core.ts, then src/server.ts, and prints "loaded": nothing built, no socket, no network
+    const r = spawnSync("node_modules/.bin/tsx", ["test/fixtures/load-market.ts"], { cwd: ROOT, encoding: "utf8", timeout: LOAD_MS });
+    expect({ status: r.status, signal: r.signal, stdout: r.stdout.trim() }, r.stderr).toEqual({ status: 0, signal: null, stdout: "loaded" });
   });
 });
