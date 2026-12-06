@@ -427,7 +427,8 @@ All three of its stages are built:
   a caption over the operator's bubble, `Asked from Markets · NVDA`, is read from it. **On the Desk**, a
   Feed card's **Ask gravit** (drawn only where the box stands) quotes the card into the box: a quote chip
   stands before the page chip with the card's one line less its `> ` (`NVDA −5.11% · 09:58 ET · <headline>`;
-  a report `<name> · <HH:MM> ET · <headline>`; one line, whitespace runs one space, at most 200 characters,
+  a report `<name> · <HH:MM> ET · <headline>`; a news card `<label> · <HH:MM> ET · <the story's line>`; one line,
+  whitespace runs one space, at most 200 characters,
   cut to 199 and `…`; the same bytes in either language), a ×'d page chip comes back, and the box opens or
   its composer is focused. The chip's × (`Remove the quote`), detaching the page chip, and leaving the Desk
   drop the quote; on a send it goes after the tag line (a `/` line goes as it is, the quote kept), and it is
@@ -3601,10 +3602,12 @@ turn (`DEVELOPMENT.md` §9).
 feed's plan 3 made it, 2026-11-25; `client/js/render/desk-page.js` over `js/host/desk-page-view.js`, with the Feed in
 `render/desk-feed.js` over `js/host/desk-feed.js`, `desk-feed-view.js` and `desk-feed-items.js`), the rail's item between
 Messages and Markets. It has **no head bar**: a visually hidden `h1` (`Desk`) and, in the 76 px top row, one switch, a
-tablist — **Feed**, with a badge counting its dotted cards and the arrivals waiting, and **Routines**, with the number of
-routines when there are any. The tab is the route's id: `#/desk` is the Feed, `#/desk/routines` is Routines, any other
-`#/desk/<x>` is the Feed with the bar set back to `#/desk`; the page tag stays `[on screen · Desk]` on both, and a routine
-card's **View on Desk** opens `#/desk/routines`. Under the switch a **notice line** appears only while something is the
+tablist — **Feed**, with a badge counting its dotted cards and the arrivals waiting; **Routines**, with the number of
+routines when there are any; and, since followed-news plan 3, **Following**, with the number of follows when there are
+any ("The watch" › "Follows" › "The Following list"). The tab is the route's id: `#/desk` is the Feed, `#/desk/routines`
+is Routines, `#/desk/following` is Following, any other `#/desk/<x>` is the Feed with the bar set back to `#/desk`; the
+page tag stays `[on screen · Desk]` on each, a routine card's **View on Desk** opens `#/desk/routines` and a follow card's
+`#/desk/following`. Under the switch a **notice line** appears only while something is the
 case, the first that holds: the desk is off (`FACE_DESK=0`), paused (by whom, since and until when, and `Resume from a
 terminal: npm run desk -- resume`), muted (with until when, only when the mute has an end), its watch stopped (`The watch is not running` when there is none,
 else its state), or the US market is polling and has priced nothing for over ten minutes inside the watch's hours — the later
@@ -3617,9 +3620,10 @@ bridge). The panel under the notice is at most 900 px wide, and full width
 on a narrow window.
 
 **The Feed** is gravit's own output as cards, newest first under New York's day headings (the weekday and date), read from
-`GET /data/desk/feed` at once when the Desk shows (either tab: the Feed or Routines) and every 15 s while it is on screen in a
-visible tab; filters `All`,
-`Alerts`, `Reports` and each symbol the held cards name, each with its count. An alert card is one annotation pass or a lone
+`GET /data/desk/feed` at once when the Desk shows (any of its tabs) and every 15 s while it is on screen in a
+visible tab; filters `All`, `Alerts` (price and filing cards), `News` (since followed-news plan 4, the news card of each
+story the news step pushed: "The watch" › "The news brief" › "The news card on the page"), `Reports` and each symbol the
+held cards name, each with its count. An alert card is one annotation pass or a lone
 alert: its head (a dot while unseen, `Alert`, its time `HH:MM ET`, and where it went — `Sent to Telegram`, `Queued`,
 `Sending`, `Undelivered`, `Held back: cooldown` — one word when all its rows share it, else each row its own), a row per
 alert (the symbol linking to its Markets page, its move with the minus sign for a fall, the price, the session, a level's
@@ -3656,8 +3660,10 @@ undone`). A store that cannot be read is one line and no rows; a refused act is 
 drawn only once a routines read has answered with neither a routine nor a standing order. Under the routines, the standing
 orders as read-only rows, each with its state and next firing (New York time); an order's switch stays in `standing.yml`. The
 foot says routines are made in Messages and that each run's report lands in the Feed. Every text from the ledgers is drawn as
-written, as text. The screen reads `GET /data/desk/status` every 10 s and `GET /data/desk/feed` and
-`GET /data/desk/routines` every 15 s while it is shown, on either tab. News (资讯), the screen's old left column, and `GET /data/desk/news`
+written, as text. The screen reads `GET /data/desk/status` every 10 s and `GET /data/desk/feed`,
+`GET /data/desk/routines` and `GET /data/desk/follows` every 15 s while it is shown, on any of its tabs (the routines and the
+follows also while Messages or the open box is, for their cards). **Following** (关注) is the follows' list ("The watch" ›
+"Follows" › "The Following list"). News (资讯), the screen's old left column, and `GET /data/desk/news`
 with `src/desk-news.ts` are gone.
 
 `GET /data/desk/feed` (`src/desk-feed.ts`, mounted with the status route, the desk on or off) is gravit's own output as
@@ -3666,7 +3672,8 @@ cards, newest first, read from the same ledgers plus the read-through's `face/re
 file is no direction, never a failed feed). The query is `before` (an item's `t` exactly as `toISOString` writes
 it, default now: the page holds strictly older items) and `limit` (1 to 100, default 40); anything else, a repeat
 or a bad escape is a 400. The answer is `{ ok, items, hasMore }`, an item either `kind: "alert"` (`id`, `t`,
-`updatedAt`, `alerts` rows, `pending`, and when present `reason`, `direction` and `folded`) or `kind: "report"`
+`updatedAt`, `alerts` rows, `pending`, and when present `reason`, `direction`, `folded` and, on the card `news:<story>`
+of a story the news step pushed, `news`: "The watch" › "The news brief" › "On the Desk") or `kind: "report"`
 (`id`, `t`, `updatedAt`, `routine`, `headline`, `body`, `sources`, `earlier`). A page never splits items sharing
 one instant, so it may pass `limit`. A source's `url` is http(s) only and its `picture` is a stored picture's id.
 Data only: texts pass through as written and the page words everything. The Desk page reads it; the old `GET
@@ -4720,10 +4727,9 @@ undercounts those.
 
 **Known limits.** A bare host (`example.com`), an address or a mention in a judged line can still
 be made a link by the phone's own app. The cap's line `另有 <n> 条新闻，见 Desk` and the catch-up's
-`另有 <n> 条，见 Desk` point at the Desk's Feed: since followed-news plan 4 its route carries each
-story's news card, but the page draws that card with a price alert's layout until the page's own
-news card is built ("The news brief" below), so until then a story's line, sources and updates are
-read in the route's JSON (`news` on the card), `news.jsonl` or `alerts.jsonl` (key `news:<story>`).
+`另有 <n> 条，见 Desk` name no story: they point at the Desk's Feed, where each story is a news card
+with its line, sources and updates, the `News` chip showing those cards alone ("The news brief" ›
+"On the Desk", below).
 
 **Module weight** (tests/desk-weight.test.ts). `news-step`, `news-judge`, `news-text` and
 `news-gate` are heavy: none loads with `src/desk.ts` or `src/desk-tools.ts`. The watch imports the
@@ -4748,9 +4754,9 @@ be pushed; in the first hour, read the `news-judge` lines of
 Since the followed-news plan 3 (spec §5.3, §5.3b, §5.15): you can follow a name for its news — a
 company listed anywhere or nowhere, a share, an index or a person — and the watch judges its
 headlines as it judges the news rule's names, every follow always, with a news rule or without one.
-gravit proposes a follow; it counts once you confirm it. The page's part — the card you confirm in
-Messages and the Desk's Following list — is built in a later task; until then a proposal is
-confirmed, dismissed or stopped through the routes below.
+gravit proposes a follow as a card in Messages; it counts once you press **Follow** on the card
+("The card in Messages" below). The Desk's third tab, **Following**, lists every name the news step
+judges, each follow with **Stop** ("The Following list" below).
 
 **What a follow is** (src/follow-shape.ts). A `name`, 1 to 60 characters (the phone's first line
 calls a follow by its label: the name, or a US share's ticker); a `kind`, `company`, `share`,
@@ -4795,20 +4801,57 @@ follow listed outside the US gains the Market's name for it among its names when
 it is a name, not a code. `follow_list` reads the store: the follows, the proposals still waiting,
 or the store's error.
 
+**The card in Messages** (client/js/host/kinds.js `followLift`, client/js/host/follow-view.js
+`followCardOf`, client/js/render/thread.js, client/js/host/desk-follows.js). The browser lifts an ok
+`follow_propose` result into a card of its own in the thread, the box's thread included, drawn from
+what the result says was stored, never from the call's arguments: the title `Follow · <name>`, or
+`Stop following · <name>` for a stop; a kind line, the kind and where it trades (`company ·
+unlisted`, `company · HK 00700`, `share · US NVDA`, `index · jp:n225`, `person`); and, until it
+settles, `Matched by` (its names, joined by ` · `), its `Note` when it has one, and `News` — `a
+headline at once, a brief within minutes` (not on a stop). While its proposal waits it has two keys,
+**Dismiss** and **Follow** (a stop's: **Keep** and **Stop**): Follow and Stop post `{ proposal }` to
+`POST /data/desk/follows/confirm`, Dismiss and Keep to `/dismiss`. A click hides the card's keys
+until the follows read taken after the answer settles, one answer of a card in flight at a time; a
+refused answer leaves one line under the keys — `40 names followed already: stop one on Desk first`
+for the store's `limit`, else `request failed` — and has the follows read again at once. The chip is
+the follows read's (`GET /data/desk/follows`, the proposal by its id, and only at the card's own
+`sha256`): waiting, `New`, `Change` (a change) or `Stop` (a stop); then `Following` or `Changed`
+(both green) or `Stopped`; `Dismissed`, or `Kept` for a stop; `Replaced` (a change or stop of that
+follow confirmed first, or its Stop on the Following list); `Expired` (7 days unanswered); and
+`Closed`, a proposal that a read taken after the card arrived does not hold — settled more than 30
+days ago and pruned, or another home's — or holds at another version. A settled card is its title,
+chip and kind line alone, with **View on Desk** (`#/desk/following`) once followed. **A fresh card**
+has the follows read again at once (the cards of one turn, one read), and until a read asked after
+it has answered it never says `Closed`: a card the read on screen does not hold yet draws no chip
+and no keys meanwhile, and one the read already holds says `New`, with its keys, at once. A card
+also has no chip and no keys before the first follows read, and while the store cannot be read (the
+read then says nothing of the proposal). A turn whose last call is an ok `follow_propose` draws no
+closing words under the card in the browser, as a routine card's; the phone gets them. The follows
+are read at once when the Desk, Messages or the open box comes on screen in a visible tab (unless
+read in the last 15 s), then every 15 s while one of them is, one read in flight, a failed read
+keeping what it had. Each read lists every follow with its last story, and the route parses
+`news.jsonl` again only when its size or mtime moved (src/desk-feed.ts `readNewsLines`, the one
+parse the Feed's news cards share). In Chinese the card reads `关注 · <name>` or `取消关注 · <name>`,
+`公司 · 未上市`, `匹配`, `备注`, `新闻` `先推标题，几分钟内给简报`, **不关注** and **关注** (a stop's **保留**
+and **取消关注**), the chips `新关注`, `修改`, `取消`, `已关注`, `已修改`, `已取消`, `已忽略`, `已保留`,
+`已替换`, `已过期`, `已关闭`, and **在值守台查看**; the name, the names, the note and the symbol are
+drawn as stored, escaped, in either language.
+
 **Who can confirm.** No tool of gravit's confirms, dismisses or stops a follow, and the page's
-click is the only caller of those three acts the face ships. But their routes sit behind the browser
-fence every `/data` route has (src/http.ts `isTrustedDataRequest`), which stops a page of another
-site, not a program on this machine: anything that can make a request here — a shell turn of
-gravit's included, with no `Origin` or one it sets to the face's own — can call them, as it can the
-routines' confirm. A follow confirmed that way is bounded as any follow is: by the news cap (6 news
-sends an hour), the quiet hours, MUTE and OFF; by its row on the Following list with Stop, once that
-page is built (until then, `POST /data/desk/follows/remove`); and by its `confirmed` line in
+clicks — the card's keys and the Following list's Stop — are the only callers of those three acts
+the face ships. But their routes sit behind the browser fence every `/data` route has (src/http.ts
+`isTrustedDataRequest`), which stops a page of another site, not a program on this machine:
+anything that can make a request here — a shell turn of gravit's included, with no `Origin` or one
+it sets to the face's own — can call them, as it can the routines' confirm. A follow confirmed that
+way is bounded as any follow is: by the news cap (6 news sends an hour), the quiet hours, MUTE and
+OFF; by its row on the Desk's Following list, with Stop; and by its `confirmed` line in
 `follows.jsonl`, with its time. Closing it would take a secret a shell turn cannot read, which the
 face does not have today.
 
 **The routes** (src/follow-routes.ts), mounted with the desk on or off:
 - `GET /data/desk/follows` → `{ load, follows, proposals }`: each follow with its `key` and its
-  `last` story sent within 30 days (`news.jsonl` read as the status rows read it), the proposals
+  `last` story sent within 30 days (`news.jsonl` read as the status rows read it, parsed again
+  only when the file's size or mtime moved), the proposals
   newest first — a waiting one past 7 days read `expired`, a waiting change's or stop's
   `replacesName` —; an unreadable store is its load's error, with no follows and no proposals.
 - `POST /data/desk/follows/confirm { proposal }` → `{ follow, proposal }`, a second confirm
@@ -4918,12 +4961,61 @@ them); every act refuses meanwhile, and nothing writes over the file. The step's
 run waits for the store's first answer, its load error or its cut: the cut (10 s) plus up to one
 watch tick (5 s) at most.
 
-**Where to look.** `news` in `/data/desk/status`: `follows` (`ok`, the load's sentence or the
-cut's) and `holdings` (`ok`, or the reason, beside kept names or with none), each absent until first
-read (`holdings` also while the rule does not say `holdings`); each follow's row, with its `follow`
-id. `GET /data/desk/follows` for the store itself, read today as a status (its `load`, the follows
-with their `key` and `last`, the proposals) — the Following list that will read it is a later
-task; `follows.jsonl` for every act, with its time and ids; `news.jsonl` and `alerts.jsonl` for what
+**The Following list** (`#/desk/following`, 关注; client/js/host/follow-view.js `followingViewOf`,
+client/js/render/desk-following.js, its Stop in client/js/host/desk-follows.js). The Desk's third
+tab, after the Feed and Routines, its count the follows while there are any. It is drawn from two
+reads: the follows read above (`GET /data/desk/follows`, every 15 s) and the news step's status
+(`news` in `GET /data/desk/status`, every 10 s while the Desk is on screen):
+- **The sources head**, a pill: `sources 6 ok · 2 off`, each state that has sources counted, in the
+  order `ok`, `polling`, `delayed`, `off`, `refused`, `unavailable`. Pressed, it opens to each of
+  the bus's eight sources in the bus's order (Benzinga, Finnhub, Nasdaq, Cailian Press, Futu,
+  Eastmoney, Sina Finance, Tonghuashun), each with its state's chip (`ok` green, `off` and `polling`
+  grey, the rest in the warning tone) and the Market's reason (`set NEWS_FINNHUB_KEY in
+  .env.news`). Before the step's first bus read it says `sources not read yet` and opens nothing;
+  while the bus cannot be read, `sources news bus unavailable: <reason>` in the warning tone,
+  opening to the last sources it gave.
+- **The lines above the rows**, each only while its case holds: the follows read's own failure (the
+  rows read before it stay); the store unreadable — the read's load error, else the status's
+  `follows` when it is not `ok` —, `The follows cannot be read: <why>. No followed name is judged
+  until it reads.`, or, while the step's last poll still judged follows held from an earlier read,
+  `The follows cannot be read: <why>. Until it reads, the <n> follows read before are still judged.`;
+  the Account's holdings (`holdings` not `ok`), `The Account's holdings could not be read: <reason>.
+  Until it answers, the holdings judged are those listed here.`; the Market's names (`namesError`),
+  `The Market's names could not be read: <reason>. Until it answers, a name is matched only by what
+  its row lists.`; the news ledger (`ledgerError`), `The news ledger cannot be read: <error>. No news
+  is judged until it reads.` Then `Nothing is followed yet.` once a read holds no follow.
+- **A row for each name** the step judges. First each follow of the read, in the store's order: its
+  label (a US share's ticker, else its name) and its listing word (`unlisted`, `person`, `index`,
+  or the market's code, `US`, `HK`, `KR`, `TW`, `CN`); what it is matched by — its status row's
+  `matchedBy`, or its name and names before the step has a row for it; its last story sent within
+  30 days, from the follows read (New York's `MM-DD HH:MM` and the line), else `—`; and **Stop**.
+  Then each status row not drawn as a follow — the rule's tickers, the holdings, the levels, each
+  `US` with a grey chip saying where it comes from (`rules.yml`, `holdings`, `levels`) and its
+  last story from the status (72 hours) —, and last the market-wide row, `market-wide` with `on`
+  (green) or `off` and its last story. A listed name the Market gave no Chinese name carries a
+  `no Chinese name` chip (never an unlisted company or a person; none while the Market's names
+  cannot be read). A name both followed and in the rule is one row, the follow's. A status row
+  naming a follow the read does not hold is drawn as the book's, with no Stop and no chip: a follow
+  just stopped, until the news step's next poll (30 s at most) drops it, or makes it the rule's row
+  when the rule names it too; or the follows held through an unreadable store.
+- **Stop** is asked once more under its row — `Stop following <name>?`, **Stop** and **Keep** —
+  and posts `{ id }` to `POST /data/desk/follows/remove`, its key disabled while the post runs; a
+  refusal is the route's words under the row; once the follow is removed, the follows and the
+  status are read again at once. It leaves the follows read, and the tab's count, at once; its
+  row stays, without Stop, until the step's next poll (above).
+
+With the desk off (`FACE_DESK=0`) the status carries no `news`, and the list is the follows alone,
+with Stop: no head, no book rows, no market-wide row. Nothing is added here: the foot says names
+are followed from Messages. In Chinese the head reads `来源 6 正常 · 2 未开`, the listing words `未上市`,
+`人物`, `指数`, the chips `无中文名`, `持仓`, `价位`, `大盘` `开` or `关`, the keys **取消关注** and **保留**;
+every name, line and reason is drawn as the store, the status or the Market wrote it, escaped.
+
+**Where to look.** The Following list, then `news` in `/data/desk/status`: `follows` (`ok`, the
+load's sentence or the cut's) and `holdings` (`ok`, or the reason, beside kept names or with none),
+each absent until first read (`holdings` also while the rule does not say `holdings`); each
+follow's row, with its `follow` id. `GET /data/desk/follows` for the store itself (its `load`, the
+follows with their `key` and `last`, the proposals), the read the card and the list draw;
+`follows.jsonl` for every act, with its time and ids; `news.jsonl` and `alerts.jsonl` for what
 was judged and sent, under the follow's key. After the restart onto this code the watch reads
 `follows.json` (absent: no follow) each tick, and, under the shipped rule, the Account once a
 minute.
@@ -4950,6 +5042,11 @@ minute.
 **Module weight** (tests/desk-weight.test.ts). `src/follow-shape.ts` is a leaf, `src/follows.ts`,
 `src/follow-listing.ts` and `src/follow-routes.ts` are light, and `src/news-holdings.ts` is heavy:
 `src/desk.ts` loads it on first use, on the watch's chain.
+
+**Drill 5** (owed; the operator's, after the merge): the card in Messages, the Following list and
+the Feed's news card ("The news brief" › "On the Desk") in a real browser, in both languages —
+"Drill 5: following a name, on the page", under the desk drill below. None of the three has been
+seen in a browser yet: they were checked against the approved mockups through their golden states.
 
 #### The news brief (src/news-brief.ts + src/news-brief-lane.ts + src/news-tools.ts)
 
@@ -5136,10 +5233,46 @@ pass (a record without the mark is never the brief). With no brief yet, a card i
 its push said `简报随后`, went with a message id (or is still being sent) and not as a late replay,
 and is younger than 30 minutes. A push lost to a restart is a card whose row says it was not
 delivered (its sources may be none); the phone heard of it only in the watch's line at that boot,
-`<n> alerts raised before a restart were never sent: …` ("The watch" above). The page draws these
-cards with a price alert's layout today — the row, and the brief as its reason; a card with neither
-a brief nor a pending one says no reason — until the page's news card (the operator approved its
-mockup on 2026-12-06; the Desk's `News` chip with it) is built after plan 3's page tasks.
+`<n> alerts raised before a restart were never sent: …` ("The watch" above).
+
+**The news card on the page** (client/js/host/desk-feed-view.js `cardOf`, client/js/render/desk-feed.js;
+its mockups approved by the operator on 2026-12-06). The Feed draws a story's card as a card of its
+own, never in a price card's layout, top to bottom:
+- **The head**: the dot while unseen, `News`, the push's time (`HH:MM ET`) and where the push went —
+  `Sent to Telegram` (iMessage, Slack), `Sending`, `Queued`, `Held back: <why>` (`cap`, `muted`,
+  `paused` for OFF, `quiet hours`), or `Undelivered` in the warning tone: an outlet that did not take
+  it (the Account's `quiet hours` answer among them) or a push lost to a restart, for which the wire
+  gives no reason. A news card never says `no reason`: a market-wide or unjudged push has no brief
+  by design.
+- **One row**: the story's label (a US ticker links to its Markets page; a follow's name and `大盘`
+  link nowhere); `category · certainty` (the certainty alone for a market-wide story), or the grey
+  chip `Not judged by gravit` in its place for a push made without a judgment; and at the row's end
+  the price at the push, where the name had a US quote (none for a follow abroad, an unlisted
+  company, a person or a market-wide push).
+- **The story's line**, as the phone showed it, and under it, dim, `pushed <n> minutes after it was
+  published` when the item that opened the story was over 10 minutes old at first sight.
+- **The brief's first line**: `gravit is writing the brief` while the card is pending; `gravit's
+  brief did not come` for a brief that was refused, timed out, failed or ended with no text; nothing
+  for a push no brief follows, nor once a pending card's 30 minutes have passed with no brief.
+- **Each update, a row**: `Update`, its time, its line and its own delivery word — `Sent` (the wire
+  gives no update's network), `Held back: quiet hours`, `Held back: cap`, or `Held back: past 3
+  updates today` for one the day's three had already used, at the time of the poll that judged it.
+- **The story's sources** as source rows (outlet and `HH:MM ET`, title, host), the first three, then
+  `More sources (n)`.
+- **The keys**: **Ask gravit** (where the box stands; it quotes `<label> · <HH:MM> ET · <the story's
+  line>`), **More**, and the chart of a US ticker's story.
+- **More**: the brief after its first line — its `和你有关` and `市场反应` parts, as gravit wrote them —,
+  then the brief's own sources on one line, `Sources: <outlet> <time>, …` (`来源：…` in Chinese), each
+  a link where it had an http(s) one, then the invitation, `回一句，我出完整分析（持仓 / 中下游 / 竞争对手）`;
+  under them `<n> pages read` when the brief read any, and **Open its session**, the brief's session
+  in History. A brief cut at 2,000 characters ends where it was cut, with no invitation, and the
+  line saying so.
+
+The Feed's chips are `All`, `Alerts` (price and filing cards only), `News` (the news cards: drawn on
+every Feed, `News 0` with none), `Reports`, then each name, a news card filed under its label. In
+Chinese the card reads `新闻`, `未经 gravit 判断`, `发布 <n> 分钟后推送`, `gravit 正在写简报`, `gravit 的简报没写成`,
+`更新`, `已拦下：静默时段`, `已拦下：今日更新已满 3 条`, `未送达` and `来源：`; the label, the story's line, its
+sources and the brief are drawn as written, escaped, in either language.
 
 **The three measures**, kept in the ledgers, each by its own read (`~/.dsh`, or your `DSH_HOME`):
 - the delay from the headline's `delivered` to the brief's `annotated`, joined by the brief's
@@ -5168,7 +5301,7 @@ reply included, with the time of each step read from the ledgers — its first s
 `annotated` (`post: "news-brief"`) and its `desk-turn` (`events.jsonl`, `source: "news-brief"`); your
 reply (the conversation's turn); the task the analysis started (its brief naming `news story: <id>`);
 its report. With it, the desk drill below for these files, and the Feed drill (below) on a day with a
-pushed story.
+pushed story; drill 5 (below) reads the same story's news card on the Desk, step by step.
 
 **Module weight** (tests/desk-weight.test.ts). `src/news-brief.ts` and `src/news-tools.ts` are light;
 `src/news-brief-lane.ts` is heavy, and `src/desk.ts` imports it on the watch's chain, only when the
@@ -6761,7 +6894,7 @@ and `node --test` gives each file its own:
 | `account-seat-smoke.test.ts` | the Account seat against the Account's own stand-in (run from the repo's `account/`, or `FACE_ACCOUNT_SEAT_DIR` when set; skipped without its `npm ci`): the seat's 34 tools and exactly its nine real-account writes gated, a read as the admitted seat, a seat order rejected at the face's card never reaching the seat, the same order allowed once answered by the stand-in with a card, a batch answered leg by leg with cards, and `/data/seat.json` reading that standing with the Account's ISO expiry as milliseconds |
 | `account-graft-smoke.test.ts` | the Account's reads through the face's proxy against the Account's own stand-in (run from the repo's `account/`, or `FACE_ACCOUNT_SEAT_DIR` when set; skipped without its `npm ci`; "The Account in the face"): `/data/account` 200 with `ok` and its venues, `/data/account/explore` listing items, `explore?force=1` refused 400 without asking the Account, `/data/account/stream` an event stream whose first named frame carries JSON within 5 s, and `/data/seat.json` reading the Account reachable through the proxy's reader; then the owner's half through the face's port — the client's own `host/owner.js` under Node paired with the stand-in's code, a watch signed on and off, a $25 ETH market buy whose `fill` the stream tells and whose ETH the holdings count, a SOL limit resting and cancelled by its id, the seeded card approved and its `card` frame `approved`, a foreign origin's exchange refused 403, and neither the code nor any signature sent in the face's output |
 | `account-code-smoke.test.ts` | the account signs only acts that move money, against the Account's own stand-in (as `account-graft-smoke`; skipped without its `npm ci`), every call to the face's port: a first browser (`host/owner.js` under Node) pairs with the stand-in's code; a second knocks and waits, presses Get a code (`askCode`, the pair route with `ask`), finds its own code on the account's stdout by its kid8 (`a browser asks to sign for the account (… · <kid8>): code …`), types it and signs, listed among the signers and signing a watch on and off; a third page that never paired opens a paper account through `/data/account/act` unsigned, listed on the Account's page, the same id refused and a signed act at that door 409; neither code, nor the act's body or its account's name, nor a signature in the face's output |
-| `gravit-client-smoke.test.ts` | the new page on a real boot: `/` with its title and script, the modules under `/client` with their types (Markets' `js/wire/china.js` and `js/host/markets.js` among them), the old `chat.js` gone and `/market` and `/account` answering 404; the host layer (`client/js/host/live.js` over the page's own wire) listing a session just created and opening it (live, so a follow) into a loaded window with a clean status line; a bare `bootFace` mounts no `/data` route, which the list tolerates; since plan B1b, with the Account's stand-in installed, the Account proxy registered on the boot and `/data/account/identity?fresh=1` read through the face, the Identity tab drawn from that read by the shipped modules (its three cards, `Not connected`) and the three Identity modules served; the desk mounted on the booted server, `GET /data/desk/feed` answers `{ ok, items: [], hasMore: false }` on a fresh home and `?limit=0` a 400, and `#/desk` drawn from it by the shipped modules: the Desk nav item current, the Feed | Routines tablist with the Feed's panel by default, the box on the Desk tagged `[on screen · Desk]`, and the Feed's four modules served |
+| `gravit-client-smoke.test.ts` | the new page on a real boot: `/` with its title and script, the modules under `/client` with their types (Markets' `js/wire/china.js` and `js/host/markets.js` among them), the old `chat.js` gone and `/market` and `/account` answering 404; the host layer (`client/js/host/live.js` over the page's own wire) listing a session just created and opening it (live, so a follow) into a loaded window with a clean status line; a bare `bootFace` mounts no `/data` route, which the list tolerates; since plan B1b, with the Account's stand-in installed, the Account proxy registered on the boot and `/data/account/identity?fresh=1` read through the face, the Identity tab drawn from that read by the shipped modules (its three cards, `Not connected`) and the three Identity modules served; the desk mounted on the booted server, `GET /data/desk/feed` answers `{ ok, items: [], hasMore: false }` on a fresh home and `?limit=0` a 400, and `#/desk` drawn from it by the shipped modules: the Desk nav item current, the tablist's Feed and Routines tabs (it does not look for Following) with the Feed's panel by default, the box on the Desk tagged `[on screen · Desk]`, and the Feed's four modules served |
 | `client-mux-smoke.test.ts` | the page's own `client/js/wire/api.js` and `client/js/wire/mapper.js`, unmodified, against the host: ready, calls, emits, the control baseline, a follow's snapshot and tail, an approval answered and one rejected, a second tab's `cancel` and its refused late answer, Stop withdrawing a gate, a question answered, a gate replayed to a late tab, the non-activating page and projections reads |
 | `askuser-noclient-smoke.test.ts` | with no browser connected, an agent's question BLOCKS (parked for the next client); an agentless one is refused `NO_PROVIDER` |
 | `bots-smoke.test.ts` | the roster (a broken fixture listed with its reason, never `_template`); the shipped relative plugin path rebased onto the real `plugins/bot.js`; a bot sees allow ∩ tree, never a `role_<id>` tool, while gravit sees the host's whole roster plus `role_cn_market_analyst`, `role_cn_reviewer` and `role_cn_stock_analyst`; a tool registered after the declaration is admitted; the bot's persona shadows gravit's; gravit's prompt carries the `deployment:today` line, the cycle contract (`Step 0 — ask once`) and the `lunhui:run` protocol and a bot's carries none of them — the probe bot can call `create_goal`, so its missing contract is the preset's scoping, not the `create_goal` gate; a session naming a broken preset is refused with dsh's `agent-preset/*` code; Gate 2 holds for a bot |
@@ -9016,7 +9149,8 @@ routines drill's step 7.
 ### The routines drill (after the desk page's plan 3; its spec's §8)
 
 PASS is the desk page spec's drill (`docs/superpowers/specs/2026-11-14-desk-page-and-routines-design.md`
-§8; since the desk feed's plan 3 the Desk's tabs are the Feed and Routines, "In the browser: the Desk screen"):
+§8; since the desk feed's plan 3 the Desk's tabs are the Feed and Routines, and since followed-news plan 3 Following
+too, "In the browser: the Desk screen"; the Following tab is drill 5's, below):
 the Desk's Feed shows the day's alerts as the ledger has them, and a routine goes from one
 message in Messages to its card, your ✓, its row on Desk and its runs, changed and deleted only by
 your clicks.
@@ -9078,6 +9212,90 @@ missed and why; cards dismissed against cards confirmed.
 `DEVELOPMENT.md` §7.4 holds each step's outcome. It found the closing prose drawn under the card
 (step 2) and the skipped slot run after a resume inside its grace (step 7), both fixed after it and
 neither drilled again; step 6 is still owed.
+
+### Drill 5: following a name, on the page (after the followed-news plans 3 and 4; their spec's §7; and after any change to the follow card, the Following list or the Feed's news card)
+
+PASS is the followed-company-news spec's drill 5 (`docs/superpowers/specs/2026-12-04-followed-company-news-design.md`
+§7: follow a company by card, see its row, stop following it), widened to the three screens built for it: the follow
+card in Messages, the Desk's Following list and the Feed's news card ("The watch" › "Follows" and "The news brief"),
+each in both languages.
+
+**The automated half, no network.** `npm test` runs `follows`, `follow-tools`, `follow-routes` and `follow-listing`,
+the client's `follow-card`, `desk-follows`, `desk-following`, `desk-feed-view`, `desk-feed-render`, `desk-feed-items`,
+`desk-page-render`, `desk-page-view` and `app-dom`, and the golden screens in both languages (`words-golden`, 451
+states a language), of which 19 pin these screens: the card's five (`messages-follow-card`, `-listed`, `-stop`,
+`-followed`, `-limit`), the Following list's twelve (`desk-page-following`, `-sources`, `-stop`, `-unreadable`,
+`-refused`, `-held`, `-names`, `-ledger`, `-unread`, `-bus`, `-none`, `-off`) and the Feed's two (`desk-feed-news`,
+`desk-feed-news-open`); since these screens, every Desk state draws the Following tab and every Feed state the `News`
+chip. `FACE_SMOKE=1 npm test` boots `watch-smoke` (case 14: a follow confirmed and removed through the routes; case 15:
+the Feed's builder giving the story's card, its brief the reason) and `routine-propose-smoke` (`follow_propose` and
+`follow_list` among the conversation's tools). No test draws the page in a browser, and **none of the three screens
+has been seen in one**: their markup was checked against the approved mockups through the golden states alone.
+
+**Before the drill**, once: the work merged into the primary checkout, restart the face (`npm run service --
+restart`: the follows' routes and the Feed's news cards are the face's code) and hard-reload the page; the Market
+running (a listed follow is checked against it); Settings' language English. Steps 1 to 5 and 7 to 10 take minutes;
+step 6 needs a story pushed, a US session's the likeliest.
+
+1. **A card arrives.** In Messages, ask `关注 OpenAI`. PASS: one card, `Follow · OpenAI`, its kind line `company ·
+   unlisted`, `Matched by` its names, `News` `a headline at once, a brief within minutes`, **Dismiss** and
+   **Follow**, and no closing words drawn under it. Watch the moment it lands: it never reads `Closed` — it may show
+   no chip and no keys for an instant, until the follows read it asked for answers, then `New` with its keys.
+   `GET /data/desk/follows` holds the proposal `pending` and no follow.
+2. **Follow.** Press **Follow**. PASS: the keys go at once; the chip reads `Following` (green) and the card folds to
+   its title and kind line with **View on Desk**; `follows.jsonl` gains a `confirmed` line.
+3. **Its row.** Press **View on Desk**. PASS: `#/desk/following` opens on Following, the switch reading `Following 1`.
+   OpenAI's row: `OpenAI` `unlisted`, its names, `—` (no story yet) and **Stop**; then the rule's names, each `US`
+   with `rules.yml`, `holdings` or `levels`, and the `market-wide` row `on`; the head counts the sources by state
+   (`sources 6 ok · 2 off`, say, while Benzinga and Finnhub have no keys) and, pressed, lists the eight with their
+   states and reasons. Within 30 s (the news step's next poll) OpenAI's names are its status row's `matchedBy` (`GET
+   /data/desk/status` › `news.names`, the row with its `follow` id); compare every row with that list.
+4. **A listed follow, from the box.** On the Desk, open the gravit box and ask `关注腾讯`. PASS: the card stands in the
+   box's thread too; its kind line reads `company · HK 00700` and its names hold the Market's name for it, or gravit
+   says the Market could not be asked; **Follow**, then its row on Following: its name and `HK`.
+5. **A dismissed card.** Ask `关注 Anthropic`, then press **Dismiss**. PASS: `Dismissed`, nothing new on Following,
+   `follows.jsonl` a `dismissed` line.
+6. **A story, from headline to brief to update.** With Desk › Feed open on a day a followed or watched name has news.
+   PASS: within 15 s of the headline on the phone a `News` card arrives (at once at the top, else behind the pill),
+   its head `News`, its time and `Sent to <your network>`; its row the label, `category · certainty` and, for a US
+   name, the price at the push; the story's line as the phone's second line; the sources as rows; and, for a judged
+   push about a name (the phone's message ending `简报随后`), `gravit is writing the brief` until the brief lands under
+   the phone's headline (a minute or two, five minutes at most behind another brief), then the brief's first line in
+   its place, without the card moving. **More**: the rest of the brief (`和你有关`, `市场反应`), `Sources: …` with its
+   links, the invitation, and **Open its session**, which opens the brief's session in History. An update (the company's answer, a new fact) is one `Update` row under the brief's
+   line, with its time, its line and `Sent`, and a reply under the headline on the phone. The `News` chip shows the
+   news cards alone and `Alerts` none of them; **Ask gravit**, with the box standing, quotes `<label> · <HH:MM> ET ·
+   <the story's line>`. On Following, the name's row shows the story as its last. An update cannot be asked for:
+   record whether one came, and each time against the ledgers as drill 6 reads them.
+7. **Stop on the list.** On Following, press **Stop** on the listed follow's row. PASS: `Stop following <name>?`
+   under the row, **Stop** and **Keep**; **Keep** closes it, nothing changed. **Stop**, then **Stop**: the switch's
+   count drops at once, the row stays without Stop until the news step's next poll (30 s at most), then leaves (a
+   name the rule names too becomes the rule's row); `follows.jsonl` a `removed` line.
+8. **Stop by card.** In Messages, ask `别再关注 OpenAI`. PASS: a card `Stop following · OpenAI`, chip `Stop`, no
+   `News` line, **Keep** and **Stop**; **Keep** reads `Kept`, OpenAI still on Following. Ask again and press **Stop**:
+   `Stopped`, and the row leaves as in step 7. The first card still reads `Following`: a settled card says what its
+   own answer did, not what holds now.
+9. **Chinese.** Settings' language to 中文 and back. PASS: the cards read `关注 · OpenAI` (`已关注`, **在值守台查看**),
+   `公司 · 未上市`, `取消关注 · OpenAI` (`已取消`); the switch `动态 · 例行任务 · 关注`; the list's head `来源 6 正常 · 2
+   未开`, `未上市`, `大盘` `开`, **取消关注** and **保留**; the news card's `新闻`, `更新`, `来源：…`; and no name, story line,
+   source or brief changes language.
+10. **The look.** Hold each screen against its mockup on the Design canvas the operator approved (the follow cards,
+    Following and its states, the news card's three boards): a long name or reason wrapping, the chips' tones, the
+    keys' places, the sources opened. Note any wording to change.
+
+**Not staged by hand**, so not in the steps: what the live face reaches only through an outage, a crash, a day's
+count or a week's wait — a push lost to a restart (`Undelivered`, the warning tone), a brief that did not come, the
+late line, an update held past the day's three, a push held by the news cap; the store unreadable (both of its
+lines), the bus down, the Market's names or the Account's holdings unreadable, the news ledger unreadable; a card
+`Expired`, `Closed` or `Replaced`, and the 40-follow limit's line. The golden states above pin each as drawn; record
+any the live face shows during the drill, with what the page drew. Two can be staged when the day allows: a story
+during `/mute 30m` reads `Held back: muted`, and one inside the Account's quiet hours `Held back: quiet hours` until
+the catch-up.
+
+**PASS is steps 1–10**; step 6 may land on another day. Record the date, the commit, each step's outcome and any
+wording to change in `DEVELOPMENT.md` §7.4's manual **Desk** rows.
+
+**Not yet run.** The page in a real browser, a real model and a live story are the operator's.
 
 ## The phone drill (run after plans B1a and B1b land, and after any change to `../account/src/portfolio/identity/`, src/phone.ts, src/phone-bridge.ts, src/card-notice.ts, scripts/watchdog.ts, client/js/host/identity.js, identity-view.js, sheet-identity.js, client/js/render/identity.js or client/js/reducers/identity.js)
 
