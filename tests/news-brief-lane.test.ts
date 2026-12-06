@@ -359,6 +359,53 @@ test("a refused brief answers under its headline with its line and the invitatio
   }]);
 });
 
+test("a brief refused for the spent token cap: its line once under its headline, then every push of that ET day says 今日简报已满 and gets nothing; 00:00 ET promises again; a restart forgets it", async () => {
+  const r = await rig();
+  const SPENT = "the news briefs' token budget for today is spent";
+  r.set.answer = () => ({ refused: "budget", line: SPENT });
+  assert.equal(pushed(r, nthPush(1)), "简报随后", "the cap is learnt from the lane's answer");
+  await r.briefs.settled();
+  assert.deepEqual(r.sends.map((s) => s.text), [`${SPENT}\n${NEWS_BRIEF_INVITE}`], "the refusal's line, once");
+  for (let n = 2; n <= 5; n++) assert.equal(pushed(r, nthPush(n)), "今日简报已满", String(n));
+  await r.briefs.settled();
+  assert.deepEqual([r.posts.length, r.sends.length, r.annotations.length, r.annotated.length], [1, 1, 1, 1], "nothing posted, sent or recorded for them");
+  /* 23:59:59 ET is the same day; 00:00:30 ET the next promises again, and the brief goes */
+  r.clock.at = Date.parse("2026-12-04T04:59:59.000Z");
+  assert.equal(pushed(r, nthPush(6)), "今日简报已满");
+  r.clock.at = Date.parse("2026-12-04T05:00:30.000Z");
+  r.set.answer = (_input, n) => ({ opened: true, sessionId: `s-${n}` });
+  assert.equal(pushed(r, nthPush(7)), "简报随后");
+  await r.briefs.settled();
+  assert.equal(r.posts.length, 2);
+  /* the full words promised nothing and counted nothing: the new day has eleven more */
+  for (let n = 8; n <= 18; n++) assert.equal(r.briefs.briefWord(askOf(nthPush(n))), "简报随后", String(n));
+  assert.equal(r.briefs.briefWord(askOf(nthPush(19))), "今日简报已满");
+
+  /* a restart forgets the cap: the next runner promises, is refused once, and then says the day is full */
+  const again = await rig({ home: r.home });
+  again.set.answer = () => ({ refused: "budget", line: SPENT });
+  assert.equal(pushed(again, nthPush(1)), "简报随后");
+  await again.briefs.settled();
+  assert.equal(pushed(again, nthPush(2)), "今日简报已满");
+  await again.briefs.settled();
+  assert.deepEqual([again.posts.length, again.sends.length], [1, 1]);
+});
+
+test("a refusal other than the cap's promises on: the pause, an error, the fence each leave the next word 简报随后", async () => {
+  const r = await rig();
+  const answers: PostResult[] = [
+    { refused: "paused", line: "the desk is paused until 09:30 ET" },
+    { refused: "error", line: "the desk could not annotate this alert: boom" },
+    { refused: "fence", path: "desk/journal/AGENTS.md", line: "F" },
+  ];
+  r.set.answer = (_input, n) => answers[n - 1] ?? { opened: true, sessionId: `s-${n}` };
+  for (let n = 1; n <= 4; n++) {
+    assert.equal(pushed(r, nthPush(n)), "简报随后", String(n));
+    await r.briefs.settled();
+  }
+  assert.equal(r.posts.length, 4);
+});
+
 test("every refusal gets the invitation, the not-annotated line and a lane that throws included; a reply deliver refuses is recorded, not noted", async () => {
   const r = await rig();
   const ERROR = "the desk could not annotate this alert: the desk agent was not made in 5 min";

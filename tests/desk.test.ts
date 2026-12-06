@@ -2509,9 +2509,10 @@ test("disposeLanes begins every lane's dispose before any ends, and resolves onc
 
 /** An enabled desk on a news rule over NVDA, as main.ts wires one: a judge on the root context's llm that pushes every
  * candidate, the watch's news reads over a scripted bus, gravit's one conversation bound (what it is noted), the phone
- * recorded; `ledger`, alerts.jsonl's lines before it starts. Resolves once the seeding poll wrote its cursor; a bus item
- * pushed then and the clock advanced 35 s is judged and pushed. Monday 2026-11-30, 10:20:45 ET. */
-async function newsDesk(name: string, ledger: readonly Record<string, unknown>[] = []) {
+ * recorded; `ledger`, alerts.jsonl's lines before it starts; `briefsSpent`, today's briefs' token cap spent before it
+ * starts (the desk then on the watch's clock, so the cap reads that day). Resolves once the seeding poll wrote its
+ * cursor; a bus item pushed then and the clock advanced 35 s is judged and pushed. Monday 2026-11-30, 10:20:45 ET. */
+async function newsDesk(name: string, ledger: readonly Record<string, unknown>[] = [], opts: { briefsSpent?: true } = {}) {
   const fake = conversationRoot(() => "");
   const wiring = await briefWiring(name, fake);
   await writeFile(join(wiring.root, "desk", "rules.yml"), "- id: news\n  kind: news\n  symbols: [NVDA]\n");
@@ -2530,8 +2531,9 @@ async function newsDesk(name: string, ledger: readonly Record<string, unknown>[]
   const h = join(TMP, `${name}-home`);
   await mkdir(deskDir(h), { recursive: true });
   if (ledger.length > 0) await writeFile(join(deskDir(h), ALERTS_FILE), ledger.map((l) => `${JSON.stringify(l)}\n`).join(""));
+  if (opts.briefsSpent === true) await appendEvent(h, tokenTurn("2026-11-30T15:00:00.000Z", NEWS_BRIEF_SOURCE, [1_000_000, 0, 2_000_000, 0]));
   const desk = installDesk(recorder(), {
-    ...wiring, home: h, router: true, quotes,
+    ...wiring, home: h, router: true, quotes, ...(opts.briefsSpent === true ? { now: () => watchClock.now() } : {}),
     schedule: { clock: new WallClock("2026-11-30T15:20:45Z"), calendar: fakeCalendar({ "2026-11-30": "closed" }), tickMs: 86_400_000 },
     watchRow: { clock: watchClock, tickMs: 5_000, edgar: null, alive: () => false, bus, newsNames: names },
   });
@@ -2626,6 +2628,28 @@ test("the desk counts the day's briefs from the watch's first read: eleven words
   const pushed = (): (string | undefined)[] => phone.filter((p) => p.text.startsWith("NVDA · ")).map((p) => p.text.split("\n").at(-1));
   await until("the two pushes", () => pushed().length === 2);
   assert.deepEqual(pushed(), ["简报随后", "今日简报已满"], "eleven counted, the orphan not: the first is the twelfth promised");
+});
+
+test("with the briefs' cap spent, the first push's brief is refused under it in the cap's line, once, and the pushes after it say 今日简报已满 with nothing under them", async (t) => {
+  const { desk, fake, h, items, phone, watchClock } = await newsDesk("brief-spent", [], { briefsSpent: true });
+  /* disposed whatever the test finds: a brief left waiting on its lane holds the process for its deadline */
+  t.after(() => desk.dispose(0));
+  items.push(clsItem(1, "英伟达遭SEC调查", "2026-11-30T15:21:00Z"));
+  await watchClock.advance(35_000);
+  await until("the push and the line under it", () => phone.length === 2);
+  assert.equal(phone[0]!.text.split("\n").at(-1), "简报随后", "the first push promises: the runner learns the cap from the lane's refusal");
+  const spent = newsBriefBudgetLine({ newsBriefTokens: NEWS_BRIEF_TOKENS_DEFAULT, used: 3_000_000, spent: true });
+  assert.deepEqual(phone[1], { text: `${spent}\n${NEWS_BRIEF_INVITE}`, replyTo: "telegram:1" }, "the cap's line under the headline, the invitation last");
+  /* the next poll's two pushes: the day is full, and nothing goes under either */
+  items.push(clsItem(2, "英伟达CFO辞职", "2026-11-30T15:21:30Z"), clsItem(3, "英伟达获新订单", "2026-11-30T15:21:40Z"));
+  await watchClock.advance(35_000);
+  await until("the next two pushes", () => phone.length === 4);
+  assert.deepEqual(phone.slice(2).map((p) => [p.text.split("\n").at(-1), p.replyTo]), [["今日简报已满", undefined], ["今日简报已满", undefined]]);
+  await desk.dispose(0);
+  assert.equal(phone.length, 4, "no second line of the cap's");
+  assert.equal(fake.agents.length, 0, "and no brief's agent made");
+  const lines = readFileSync(join(deskDir(h), ALERTS_FILE), "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as Record<string, unknown>);
+  assert.deepEqual(lines.filter((l) => l.kind === "annotated").map((l) => [l.outcome, l.post]), [["refused", NEWS_BRIEF_SOURCE]], "one refusal recorded");
 });
 
 /* P3: the watch's lines (the P3 plan's Task 10), appended by deskStatusLines after P2's. */

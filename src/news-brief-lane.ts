@@ -9,8 +9,16 @@
  * src/news-brief.ts `newsBriefWord` over the rule's `brief` ({@link NewsBriefsDeps.briefOn}; one that throws is no word,
  * one line) and the ET day's count. THE COUNT (plan 4's decision on the day's twelve): the words `简报随后` given on the ET
  * date of the clock - each counted when given, whether or not its headline then reaches the phone, as
- * `briefsToday` reads them back; a new ET date counts from 0. A word `简报随后` also promises its story a brief, kept in
- * memory by story id.
+ * `briefsToday` reads them back; a new ET date counts from 0. The count's date is the clock's at the word, and
+ * `briefsToday` reads back each alert's own `t`: a poll begun before midnight ET and worded after it is counted on the
+ * new date here and on the old one after a restart - one word off, across a restart only. A word `简报随后` also
+ * promises its story a brief, kept in memory by story id.
+ *
+ * THE CAP SPENT (the final review's I2): once the lane refuses a brief for the briefs' spent token cap (`refused:
+ * "budget"`), every later word of that ET date of the clock is `今日简报已满` (src/news-brief.ts `NEWS_BRIEF_FULL`) -
+ * no promise the face already knows it cannot keep, and no second line of the cap's - and counts nothing; a new ET
+ * date promises again. The first refusal's line still goes under its headline, once, so the operator learns why. It is
+ * memory alone: after a restart the first brief refuses once and sets it again.
  *
  * THE RESTART (§5.12): {@link NewsBriefs.load} counts the day's words back (src/news-brief.ts `briefsToday`: an alert
  * lost to a restart counts nothing) - src/desk.ts hands it the records of the watch's first read as the news step keeps
@@ -34,7 +42,8 @@
  * line, a line break and src/news-brief.ts `NEWS_BRIEF_INVITE`, `urgent` when the push was; noted in gravit's conversation
  * through {@link NewsBriefs.noteLine} unless `deliver` held it back; and recorded `annotated`, outcome `refused`, no
  * session, the ids it went out as, marked `post: "news-brief"`. An opened brief's reply, note and `annotated` record are
- * the lane's own (its tail adds the invitation).
+ * the lane's own (its tail adds the invitation). A dispose that comes while the refusal's reply is being delivered
+ * records nothing of it, so a reply the phone got in those seconds of shutdown has no `annotated` record.
  *
  * THE NOTE ({@link NewsBriefs.noteLine}): the line a brief's reply is noted as - the lane's, or the refusal's - becomes
  * `label: "news-brief"` with `newsNoteLines` first (the story's id, its links, the names the brief listed), then a blank
@@ -58,7 +67,7 @@ import type { DeliverResult, DeskConversation, PostResult } from "./desk-convers
 import { etDate } from "./et.ts";
 import { followNames } from "./follows.ts";
 import {
-  briefsToday, namesListed, NEWS_BRIEF_FOLLOWS, NEWS_BRIEF_INVITE, NEWS_BRIEF_SOURCE, newsBriefGiven, newsBriefPost, newsBriefWord, newsNoteLines,
+  briefsToday, namesListed, NEWS_BRIEF_FOLLOWS, NEWS_BRIEF_FULL, NEWS_BRIEF_INVITE, NEWS_BRIEF_SOURCE, newsBriefGiven, newsBriefPost, newsBriefWord, newsNoteLines,
   type NewsBriefHoldings, type NewsBriefInput, type NewsBriefName,
 } from "./news-brief.ts";
 import type { NewsStory } from "./news-ledger.ts";
@@ -131,6 +140,8 @@ export function createNewsBriefs(deps: NewsBriefsDeps): NewsBriefs {
   const say = (what: string): void => { log(`${BIN}: desk: news brief: ${what}`); };
   /** The ET date counted and how many words `简报随后` it gave. */
   let day = { date: "", count: 0 };
+  /** The ET date on which the lane refused a brief for the spent token cap: while it is the clock's, no word promises. */
+  let spentOn = "";
   /** By story id, when its brief was promised. */
   const promised = new Map<string, number>();
   /** By pass, each brief posted and not yet noted. */
@@ -249,7 +260,8 @@ export function createNewsBriefs(deps: NewsBriefsDeps): NewsBriefs {
     }
     /* the lane's shutdown answers a post under way: nothing of it reaches the phone or the records */
     if (disposed) return;
-    const head: Omit<AlertAnnotation, "result"> = { t: iso(deps.now()), kind: "annotation", pass: push.pass, alerts: [push.alertId], post: NEWS_BRIEF_SOURCE };
+    if ("refused" in result && result.refused === "budget") spentOn = etDate(new Date(deps.now()));
+    const head: Omit<AlertAnnotation, "result"> ={ t: iso(deps.now()), kind: "annotation", pass: push.pass, alerts: [push.alertId], post: NEWS_BRIEF_SOURCE };
     deps.record.annotation("opened" in result ? { ...head, result: "opened", sessionId: result.sessionId } : { ...head, result: "refused", reason: result.refused });
     if ("refused" in result) await refusal(push, replyTo, result.line);
   }
@@ -300,10 +312,11 @@ export function createNewsBriefs(deps: NewsBriefsDeps): NewsBriefs {
         return null;
       }
       const word = newsBriefWord(push, { on, today: today.count });
-      if (word === NEWS_BRIEF_FOLLOWS) {
-        today.count += 1;
-        promised.set(push.story.id, now);
-      }
+      if (word !== NEWS_BRIEF_FOLLOWS) return word;
+      /* the cap spent today: the day is full, nothing promised or counted */
+      if (spentOn === today.date) return NEWS_BRIEF_FULL;
+      today.count += 1;
+      promised.set(push.story.id, now);
       return word;
     },
 
