@@ -9,10 +9,14 @@
  * Market, no Account, no model. Times are Monday 2026-11-30, 10:20:45 ET at the start. */
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { constants, existsSync } from "node:fs";
+import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { WHY_INSTRUCTIONS } from "../src/alert-text.ts";
+import type { AnnotationPost } from "../src/annotator.ts";
 import type { DeskLine } from "../src/conversation.ts";
 import { ALERTS_FILE, deskDir, readRecords, WATCH_LEASE_FILE } from "../src/desk.ts";
 import type { DeliverOpts } from "../src/desk-conversation.ts";
@@ -885,4 +889,141 @@ test("noteAnnotation keeps only a news brief's annotation naming news alerts the
   assert.deepEqual((await r.alertRecords()).filter((x) => x.kind === "annotation"), [brief], "only the brief's, as it is");
   assert.equal(r.logs.length, 5);
   await r.watch.dispose();
+});
+
+/* ---------- a cause already pushed (plan 4) ---------- */
+
+const NVDA_MOVE = "- id: nvda-move\n  kind: move_pct\n  symbols: [NVDA]\n  move_pct: 5\n";
+
+/** A story as news.jsonl records it, opened at `t` on its own item: about and named `label`, its line `line`. */
+function storyOf(id: string, t: string, label: string, line: string): Record<string, unknown>[] {
+  const item = `cls:${id}`;
+  return [
+    { t, kind: "story", id, about: label, label, category: "其他重大", certainty: "媒体报道", line, firstItem: item },
+    {
+      t, kind: "item", id: item, source: "cls", outlet: "财联社", time: t, seenAt: t, title: line, url: null, titleKey: titleKey(line),
+      matches: [{ key: label, how: "name", via: label }], decision: "push", story: id,
+    },
+  ];
+}
+
+/** A delivered record that says the send did not reach the phone, and why. */
+const undeliveredLine = (id: string, t: string, reason: string): Record<string, unknown> =>
+  ({ t, kind: "delivered", id, delivery: { undelivered: reason }, latency: { tradeMs: null, receivedMs: null } });
+
+/** A rig over the two ledgers whose NVDA falls 8% from its previous close at the first poll (a move rule of 5%), its
+ * why post recorded as the annotation lane is handed it. */
+async function whyRig(o: { ledger?: Record<string, unknown>[]; newsLedger?: Record<string, unknown>[] }): Promise<Rig & { posts: AnnotationPost[] }> {
+  const posts: AnnotationPost[] = [];
+  const r = await rig({
+    files: { "desk/rules.yml": NVDA_MOVE }, news: false, quotes: priced(160, "2026-11-30T15:20:44Z"), ...o,
+    more: { post: async (input) => { posts.push(input); return { opened: true, sessionId: "s" }; } },
+  });
+  return { ...r, posts };
+}
+
+/** `text` with each fence's nonce `N`, as a test pins it. */
+const nonceless = (text: string): string => text.replace(/<<<(news-data|end) [0-9a-f]{16}>>>/g, "<<<$1 N>>>");
+
+test("a why post's context holds the stories news.jsonl pushed in the last 24 h", async () => {
+  /* the stories of the last 24 h, each with its push alert as the step records it - but one opened with no alert - and an
+   * NVDA story of 25 h ago, sent */
+  const at = (hhmm: string): string => `2026-11-30T${hhmm}:00.000Z`;
+  const stories: [string, string, string, string][] = [
+    ["s-000000000001", at("14:50"), "OpenAI", "OpenAI 发布新一代模型"],
+    ["s-000000000002", at("14:40"), "AMD", "AMD 获大单"],
+    ["s-000000000003", at("14:30"), "TSM", "台积电上调报价"],
+    ["s-000000000004", at("14:20"), "MU", "美光被罚"],
+    ["s-000000000005", at("14:10"), "INTC", "英特尔裁员"],
+    ["s-000000000006", at("14:00"), "QCOM", "高通遭调查"],
+    ["s-000000000007", at("13:50"), "ARM", "Arm 改授权费"],
+    ["s-000000000008", at("13:40"), "AVGO", "博通收购传闻"],
+    ["s-000000000009", at("14:45"), "SMCI", "超微延迟财报"],
+    ["s-00000000000a", at("13:30"), "DELL", "戴尔下调指引"],
+    ["s-00000000000b", "2026-11-29T14:20:00.000Z", "NVDA", "英伟达遭SEC调查"],
+  ];
+  const alert = (n: number, gate: Record<string, unknown> = { decision: "send" }): Record<string, unknown> => {
+    const [story, t, label] = stories[n]!;
+    return { ...newsAlert(`a-news-${n}`, t, story, gate), symbol: label };
+  };
+  const ledger = [
+    /* sent: the phone got it */
+    alert(0), deliveredLine("a-news-0", at("14:50"), "telegram:90"),
+    /* held by the step for the quiet hours' catch-up */
+    alert(1, { decision: "suppressed", suppressed: "quiet" }),
+    /* sent, and held by the Account for the catch-up */
+    alert(2), undeliveredLine("a-news-2", at("14:30"), "quiet hours"),
+    /* muted, switched off, held by the cap: none reached the phone */
+    alert(3, { decision: "suppressed", suppressed: "muted" }),
+    alert(4, { decision: "suppressed", suppressed: "off" }),
+    alert(5, { decision: "suppressed", suppressed: "cap" }),
+    /* lost to an earlier restart */
+    alert(6), undeliveredLine("a-news-6", at("13:50"), "lost to a restart"),
+    /* left by a crash 35 minutes ago: this face's first read finds it lost */
+    alert(8),
+    /* held back by the pause */
+    alert(9), undeliveredLine("a-news-9", at("13:30"), "paused"),
+    /* 25 hours ago, sent */
+    alert(10), deliveredLine("a-news-10", "2026-11-29T14:20:00.000Z", "telegram:80"),
+  ];
+  const r = await whyRig({ ledger, newsLedger: stories.flatMap(([id, t, label, line]) => storyOf(id, t, label, line)) });
+  await r.wall.advance(0);
+  await until("the why post", () => r.posts.length === 1);
+  const text = nonceless(r.posts[0]!.text);
+  assert.ok(text.includes([
+    "Stories gravit pushed in the last 24 h (time · name · line):",
+    "<<<news-data N>>>",
+    "- 09:50 ET · OpenAI · OpenAI 发布新一代模型",
+    "- 09:40 ET · AMD · AMD 获大单",
+    "- 09:30 ET · TSM · 台积电上调报价",
+    "<<<end N>>>",
+  ].join("\n")), text);
+  for (const [, , label, line] of stories.slice(3)) assert.ok(!text.includes(`· ${label} · ${line}`), `${label}'s story was never pushed`);
+  assert.ok(text.includes("同 <its time> 推送的 <its name> 一事 (同 21:14 推送的 OpenAI 一事)"), "the instructions say how to name it");
+  assert.ok(r.sent.some((s) => s.text.startsWith("1 alert raised before a restart was never sent: SMCI news ")), "the crash's send was found lost");
+  assert.deepEqual(r.logs, []);
+  await r.watch.dispose();
+
+  /* an empty news.jsonl: no block, no sentence - the post as it was */
+  const empty = await whyRig({ ledger, newsLedger: [] });
+  await empty.wall.advance(0);
+  await until("the why post", () => empty.posts.length === 1);
+  assert.ok(!empty.posts[0]!.text.includes("Stories gravit pushed"), empty.posts[0]!.text);
+  assert.ok(empty.posts[0]!.text.endsWith(`\n\n${WHY_INSTRUCTIONS}`));
+  await empty.watch.dispose();
+});
+
+test("a news.jsonl that cannot be read, or whose read passes 10 s, leaves the why post without the stories and one line", async () => {
+  const ledger = [newsAlert("a-news", "2026-11-30T14:50:00.000Z", "s-000000000001"), deliveredLine("a-news", "2026-11-30T14:50:00.000Z", "telegram:90")];
+  /* a directory where the file should be */
+  const broken = await whyRig({ ledger });
+  await mkdir(join(deskDir(broken.home), NEWS_FILE));
+  await broken.wall.advance(0);
+  await until("the why post", () => broken.posts.length === 1);
+  assert.ok(!broken.posts[0]!.text.includes("Stories gravit pushed"));
+  assert.ok(broken.posts[0]!.text.endsWith(`\n\n${WHY_INSTRUCTIONS}`), "the post goes as it was");
+  assert.equal(broken.logs.length, 1, broken.logs.join("\n"));
+  assert.match(broken.logs[0]!, /^gravit-face: desk: watch pushed stories: the news story read failed: EISDIR: .*; the why post goes without them$/);
+  await broken.watch.dispose();
+
+  /* a pipe with no writer: the read never ends, so it is cut at 10 s on the watch's clock */
+  if (process.platform === "win32") return;
+  const hung = await whyRig({ ledger });
+  const fifo = join(deskDir(hung.home), NEWS_FILE);
+  await promisify(execFile)("mkfifo", [fifo]);
+  try {
+    await hung.wall.advance(0);
+    await until("the alert", () => hung.sent.length === 1);
+    await hung.wall.advance(9_000);
+    assert.equal(hung.posts.length, 0, "it waits for the read");
+    await hung.wall.advance(1_000);
+    await until("the why post", () => hung.posts.length === 1);
+    assert.ok(!hung.posts[0]!.text.includes("Stories gravit pushed"));
+    assert.deepEqual(hung.logs, ["gravit-face: desk: watch pushed stories: the news story read passed 10 s; the why post goes without them"]);
+  } finally {
+    /* a writer that opens and closes ends the read the pipe still holds */
+    const writer = await open(fifo, constants.O_WRONLY | constants.O_NONBLOCK).catch(() => undefined);
+    await writer?.close();
+    await hung.watch.dispose();
+  }
 });

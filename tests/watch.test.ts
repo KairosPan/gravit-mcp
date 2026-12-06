@@ -1740,6 +1740,10 @@ test("a US move alert's post is a why post: its alert, its headlines since its r
   assert.ok(text.includes("Headlines for NVDA:\n- 08:05 ET · Reuters · Nvidia cuts its outlook · https://example.com/a"), text);
   assert.ok(text.includes("Filings for NVDA in the last 24 h:\n- 8-K · items 2.02 · accepted 07:00 ET"), text);
   assert.ok(!text.includes("0001045810-26-000009"), "a filing accepted 30 hours ago is left out");
+  /* the headlines and filings inside one news-data fence right under the outside line, the instructions after it */
+  const fence = new RegExp(`\\n${WHY_OUTSIDE_LINE.replace(/\./g, "\\.")}\\n<<<news-data ([0-9a-f]{16})>>>\\nHeadlines for NVDA:\\n[^]*\\nFilings for NVDA in the last 24 h:\\n- 8-K [^\\n]*\\n<<<end \\1>>>\\n\\n`).exec(text);
+  assert.ok(fence !== null, text);
+  assert.ok(!text.includes("Stories gravit pushed"), "no story pushed: no block");
   assert.ok(text.endsWith(WHY_INSTRUCTIONS), "the instructions close it");
   assert.ok(sec.urls.some((u) => u.includes("CIK0001045810")), "the filings were read from SEC");
   assert.deepEqual([(post.source as { kind: string }).kind, (post.source as { symbol: string }).symbol], ["alert", "NVDA"]);

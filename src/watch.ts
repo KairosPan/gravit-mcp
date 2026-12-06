@@ -66,8 +66,9 @@
  * synchronously and go on the send chain in order: the flags read once (OFF and MUTE, then the budget when an alert
  * would be annotated), each hit recorded with its gate's decision, each send delivered and its delivery recorded, and
  * then its posted alerts - an annotated hit that is a US price move (a why post: its headlines from the Market since
- * its reference close and its 8-K filings of the last 24 h, each read bounded at {@link WHY_READ_MS}, and the
- * read-through it asks for, {@link WatchDeps.readThrough}) or has a plan to
+ * its reference close, its 8-K filings of the last 24 h and the stories gravit pushed in the last 24 h - `news.jsonl`'s,
+ * each kept only when a news alert of it the watch keeps reached the phone or waits for the catch-up - each read
+ * bounded at {@link WHY_READ_MS}, and the read-through it asks for, {@link WatchDeps.readThrough}) or has a plan to
  * check; an A-share move with no plan is posted nothing - on a buffer that a second chain no pass waits on (ruling 5)
  * drains: it waits for the lane to be idle, then posts the whole buffer as one to the annotation lane (src/annotator.ts,
  * spec §16 H1), so passes that come while a turn runs are folded into one post and one `annotation` record; a batch
@@ -131,7 +132,7 @@ import type { MarketQuoteSource } from "./market-quotes.ts";
 import type { AlertLessonsAnswer } from "./memory-alert.ts";
 import type { AccountHoldings } from "./news-holdings.ts";
 import type { NewsJudgeCall } from "./news-judge.ts";
-import { NEWS_STORY_WINDOW_MS } from "./news-ledger.ts";
+import { NEWS_STORY_WINDOW_MS, readStories, type NewsStory } from "./news-ledger.ts";
 import type { FollowName } from "./news-match.ts";
 import type { NewsBusRead, NewsNamesRead } from "./news-read.ts";
 import type { NewsStatus, NewsStep, NewsStepDeps } from "./news-step.ts";
@@ -177,8 +178,13 @@ export const UNPRICED_POLLS = 3;
 
 /** How near a level is "near", in percent of its last price (ruling 6). */
 const NEAR_PCT = 2;
-/** How long a why post waits for each of its reads - the headlines, the filings - before it says so and goes. */
+/** How long a why post waits for each of its reads - the headlines, the filings, the stories pushed, all at once -
+ * before it says so and goes. */
 export const WHY_READ_MS = 10_000;
+/** How far back a why post's stories gravit pushed reach, by when each story opened (spec §5.13). */
+export const WHY_PUSHED_MS = 86_400_000;
+/** What the Account answers a send it holds for quiet hours: the alert waits for the catch-up (src/news-gate.ts). */
+const QUIET_HOURS = "quiet hours";
 /** What a why post says of its filings with no SEC contact. */
 export const WHY_NO_SEC = "no SEC contact: ALPHA_EDGAR_USER_AGENT is not set";
 /** The forms a why post's filings read asks for, whatever the filing rules name. */
@@ -1417,17 +1423,45 @@ export function installWatch(deps: WatchDeps): WatchHandle {
     return knownCloseOf(date) ?? Date.parse(nyInstant(date, 16, 0));
   }
 
-  /** What a why post reads besides its alerts (spec §5.3): the US symbols' headlines since the earliest reference
-   * close of their price alerts, and their 8-K filings accepted in the last 24 h - each read bounded at
-   * {@link WHY_READ_MS}, a failure said in its place. An A share's headlines are said unavailable. */
+  /** What a why post reads besides its alerts (spec §5.3, §5.13): the US symbols' headlines since the earliest
+   * reference close of their price alerts, their 8-K filings accepted in the last 24 h - a failure said in its place -
+   * and the stories gravit pushed in the last {@link WHY_PUSHED_MS} ({@link pushedStories}), absent when none was; the
+   * three read at once, each bounded at {@link WHY_READ_MS}. An A share's headlines are said unavailable. */
   async function whyContext(hits: readonly AlertHit[]): Promise<WhyContext> {
     const usHits = hits.filter((h) => h.market === "us");
     const symbols = [...new Set(usHits.map((h) => h.symbol))];
     const closes = usHits.filter((h) => h.trigger.type !== "filing").map((h) => closeOf(h.ref ?? h.date)).filter(Number.isFinite);
     const since = new Date(closes.length > 0 ? Math.min(...closes) : clock.now() - WHY_FILINGS_MS).toISOString();
-    const [news, filings] = await Promise.all([newsFor(symbols, since), filingsFor(symbols)]);
+    const [news, filings, pushed] = await Promise.all([newsFor(symbols, since), filingsFor(symbols), pushedStories(clock.now())]);
     for (const h of hits) if (h.market !== "us" && !news.has(h.symbol)) news.set(h.symbol, { unavailable: "an A share: the headline read covers US shares" });
-    return { news, filings };
+    return { news, filings, ...(pushed.length === 0 ? {} : { pushed }) };
+  }
+
+  /** The stories gravit pushed in the last {@link WHY_PUSHED_MS} of `now` (spec §5.13, "a cause already pushed"): the
+   * stories `news.jsonl` holds opened within it (src/news-ledger.ts `readStories`), each kept only when a news alert
+   * of it the watch keeps reached the phone or waits for the catch-up ({@link reachedPhone}) - so never a story muted,
+   * switched off, held by the cap, lost to a restart, or recorded with no alert at all. The read is bounded at
+   * {@link WHY_READ_MS}; one that fails or passes it is one line and none, and the why post goes without them. */
+  async function pushedStories(now: number): Promise<NewsStory[]> {
+    const r = await bounded("news story", async () => {
+      const stories = await readStories(home, WHY_PUSHED_MS, now);
+      const reached = new Set<string>();
+      for (const rec of records) if (rec.kind === "alert" && rec.key.startsWith("news:") && reachedPhone(rec)) reached.add(rec.key.slice("news:".length));
+      return stories.filter((s) => reached.has(s.id));
+    });
+    if (r.ok) return r.value;
+    log(`${BIN}: desk: watch pushed stories: ${r.reason}; the why post goes without them`);
+    return [];
+  }
+
+  /** Whether a news alert reached the phone, now or in the catch-up: sent, its delivery not refused (`sent` or
+   * `queued`, a late replay's among them); or held for quiet hours, by the step's window (`suppressed: "quiet"`) or by
+   * the Account ({@link QUIET_HOURS}) - the two src/news-gate.ts `heldForCatchUp` takes. Never one muted, switched off
+   * or held by the cap, a send not yet delivered (in flight, or left by a crash) or one lost to a restart. */
+  function reachedPhone(alert: AlertHit): boolean {
+    if (alert.suppressed === "quiet") return true;
+    const delivery = alert.decision === "send" ? deliveries.get(alert.id)?.delivery : undefined;
+    return delivery !== undefined && (!("undelivered" in delivery) || delivery.undelivered === QUIET_HOURS);
   }
 
   /** The symbols' headlines since `since`, or each one's reason none could be read. */
