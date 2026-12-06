@@ -18,7 +18,9 @@
  * squares `news.jsonl` with those alerts, which a kill between the send job's appends to the two files leaves out of
  * step: each item a kept news alert names is held as seen for 48 hours from the alert, as a recorded id is, with no
  * record written for it, and the story a push alert names is written from its trigger when the file holds none; an
- * alert the watch found lost (its delivered record says `lost to a restart`: never sent) holds and writes nothing. A
+ * alert the watch found lost (its delivered record says `lost to a restart`: never sent) holds, writes or names
+ * nothing, and counts for nothing - the cap's hour, a story's updates, the catch-up and an update's `上一条` read the
+ * kept alerts without it, at every restart as at the first, whose rebuild left it out. A
  * story record that no item record and no kept alert names (its job cut before both) is left out of what the step
  * keeps, the judge's stories included, and the file is not rewritten. The catch-up's last
  * try is the time of the newest `catch-up` record that was one (it has a `delivery`; a dropped one tried nothing), so a
@@ -36,16 +38,34 @@
  * THE NAMES are `buildNewsNames` over the rule, the book, the follows and the Account's symbols (a hook that rejects is
  * none, and one line) and the Market's names - asked again (`names(busSymbols(…))`, never with an empty list) when the US
  * symbols or the ET date change, or {@link NEWS_NAMES_RETRY_MS} after a failed read, which keeps the last answer; the
- * status's `namesError` says why the last read failed, until a read answers. In the status a follow's row carries its
- * id, a follow of an unlisted company or of a person never warns of no Chinese name (it has no listing to name), and
- * `marketLast` is the last market-wide story sent.
+ * status's `namesError` says why the last read failed, until a read answers or there is no US symbol to ask about. In
+ * the status a follow's row carries its id, a follow of an unlisted company or of a person never warns of no Chinese
+ * name (it has no listing to name), each name's `last` is src/news-ledger.ts `lastSentByAbout` over the stories kept,
+ * and `marketLast` is the last market-wide story sent.
+ *
+ * SEEDING A NEW FOLLOW (spec §5.3b "When it counts"; plan 3's decision 9): what the bus already holds about a name
+ * newly followed is recorded `seeded`, never judged. Once the run's own seeding has ended - it records every match - the
+ * step keeps the follow keys the last answer was matched with, the first answer after it taking them as they are. A
+ * follow key of a poll's names that is not among them, nor a key the poll before judged as the rule's, the book's or the
+ * Account's (a US follow of a ticker the rule names was judged all along), is new, and makes the poll a seed poll: the
+ * bus is read once from 0 and the answer split at the read position - at or below it, an item is read again only when it
+ * matches a new key, through the item checks below, so it is `dup` or `seeded`; above it, as at any poll. An answer of
+ * another epoch (a Market restart) has no position: each of its items matching a new key is seeded. A key's seeding
+ * ends with its seed answer, but goes on while a source that is not `off` says `not read yet`, {@link NEWS_SEED_WAIT_MS}
+ * at most from the key's first seed answer, as the run's own does: the key stays new, each poll reads from 0 again, and
+ * an item matching it is seeded wherever it is; the answer that ends it is split as any. A seed read that fails records
+ * nothing and the key stays new; a poll whose follows read rejected keeps the keys known as they were, so a torn read
+ * never makes every follow new; a follow left out of an answer's names leaves them, so one followed again is seeded
+ * again. The keys kept are at most the follows'.
  *
  * THE POLL asks the bus after the last answer's `next` (the cursor's at a run's first poll), and again after 0 when the
- * answer is of another epoch (a Market restart). The status's `bus` is `not read yet` until a read answers or fails; one
+ * answer is of another epoch (a Market restart); a seed poll asks once, after 0. The status's `bus` is `not read yet`
+ * until a read answers or fails; one
  * that cannot be read leaves it its reason; after
  * {@link NEWS_BUS_DOWN_MS} of failures the phone hears `NEWS_LINES.busDown` once an ET date. Each item, in `seq` order,
  * against the memory `newsMemoryOf` rebuilds from the records at each poll and this poll's own sightings: (1) an id the
- * memory, a kept news alert of the last 48 hours or the queue holds is passed over, unrecorded; (2) an item that
+ * memory, a kept news alert of the last 48 hours or the queue holds is passed over, unrecorded, and so is a seed poll's
+ * item at or below the read position that matches no new follow key; (2) an item that
  * matches no name passes only the market-wide prefilter - the rule's `market`, a market-wide source, a macro word in
  * its title, and a second signal: `importance "high"`, a Finnhub or Benzinga source, or another source's item of the
  * same title key first seen within
@@ -53,18 +73,22 @@
  * restart's backlog, re-read with a fresh first sight, is no one's signal - and the copies that failed it alone are
  * then recorded `dup` of the key's first) - else it is unrecorded; (3) an item whose title key is
  * held (never the empty key; an `unjudged` item holds its id, never its key) is `dup`, `of` the key's first item and in
- * its story; (4) a seeding poll's is `seeded`; (5)
+ * its story; (4) a seeding poll's, and a seed poll's item of a new follow key that is seeded (SEEDING A NEW FOLLOW),
+ * is `seeded`; (5)
  * one more than {@link NEWS_STALE_MS} old at the poll's first sight is `stale`; (6) the rest are queued, the id and the
  * title key held at once.
  *
  * THE BATCHES. Each poll judges the 20 oldest name candidates; the market-wide ones the first poll, then every
- * {@link NEWS_MARKET_BATCH_MS}; an empty batch makes no call. As a queue's batch is taken, each of its candidates more
- * than {@link NEWS_STALE_MS} old by then (queued while the rule was out or the bus down) is recorded `stale`, never
- * judged; one with no usable time is judged as now. The news budget is read once a poll that judges: past 80%,
- * every queued market-wide candidate but 财联社's `importance "high"` ones is `unjudged`; spent, no call is made and
- * `NEWS_LINES.budgetSpent` is said once an ET date. A call is `judge({ system, user: judgeInput(…), signal })`, given the
- * stories of 72 hours on the batch's names (a market-wide batch: the ET day's market-wide stories) and the day's price
- * and filing alerts on them, each candidate by its local id (`c1`, `c2`, … in the batch's order: no source's id reaches
+ * {@link NEWS_MARKET_BATCH_MS}, while the poll's rule says `market` (under the rule implied by follows alone they wait,
+ * and the stale check below bounds the wait); an empty batch makes no call. As a queue's batch is taken, each of its
+ * candidates more than {@link NEWS_STALE_MS} old by then (queued while the rule was out or the bus down) is recorded
+ * `stale`, never judged; one with no usable time is judged as now. The news budget is read once a poll that judges:
+ * past 80%, every queued market-wide candidate but 财联社's `importance "high"` ones is `unjudged`; spent, no call is
+ * made and `NEWS_LINES.budgetSpent` is said once an ET date. A call is `judge({ system, user: judgeInput(…), signal })`,
+ * given the stories of 72 hours on the batch's names (a market-wide batch: the ET day's market-wide stories) and the
+ * day's price and filing alerts on their US symbols - on every US symbol of the names when a candidate matches a follow
+ * with no US listing (spec §5.6: a headline that only reports the operator's other shares falling is no news) -, each
+ * candidate by its local id (`c1`, `c2`, … in the batch's order: no source's id reaches
  * the model, and a verdict goes back to its candidate by position); its answer read only when it was answered, and one
  * `news-judge` line goes to `events.jsonl`. An answer cut short with whole objects at its start is `judged` and partial:
  * a candidate it never reached goes back to the head of its queue unrecorded, once (remembered by id), and missed a
@@ -85,13 +109,16 @@
  * update held by the cap, MUTE or OFF counts for nothing): then it is `held`, `past 3 updates today`, with no alert. A
  * `same` that names a story a candidate of the batch opens is recorded with that story's push.
  *
- * A SEND is prepared off the send chain - the price (the name's quote, or SPY and QQQ, or `休市` on a closed US day, each
- * read cut at {@link NEWS_QUOTE_WAIT_MS}), the quiet window (read once a poll that sends), the sources (the candidate, the
- * batch's candidates in its story, and their copies recorded `dup`) - then one job on the chain: the flags (OFF, then
- * MUTE), the window (not for an urgent rule), the cap (`newsGate`), an update's `noteUpdate` when its hold lets it count
- * (src/news-gate.ts `updateCounts`, the rule a restart's rebuild reads);
- * `briefWord` for a company's push or update (told its hold); `newsText` (an update's `上一条` the line the operator last
- * received of the story: its latest alert sent, or held by the window and since caught up); then, once the text is
+ * A SEND is prepared off the send chain - the price (the name's US quote; a follow listed abroad, `followPrice` under
+ * its listing's label, `00700.HK`, with no quote asked - `no price read for <LISTING>` with no hook; or SPY and QQQ, or
+ * `休市` on a closed US day; each read cut at {@link NEWS_QUOTE_WAIT_MS}; an unlisted company has no price but `未上市`
+ * and a person `人物`, the brief's word joined to it by ` · ` (spec §5.7), never a line saying it has no US listing; the
+ * alert's `quote` a US quote's alone, its `market` `us`), the quiet window (read once a poll that sends), the sources
+ * (the candidate, the batch's candidates in its story, and their copies recorded `dup`) - then one job on the chain:
+ * the flags (OFF, then MUTE), the window (not for an urgent rule), the cap (`newsGate`), an update's `noteUpdate` when
+ * its hold lets it count (src/news-gate.ts `updateCounts`, the rule a restart's rebuild reads);
+ * `briefWord` for a name's push or update (told its hold); `newsText` (an update's `上一条` the line the operator last
+ * received of the story: its latest kept alert sent, or held by the window and since caught up); then, once the text is
  * built, the story record of a story it opens, the alert through `record` (`key "news:<story>"`, `label "news"`,
  * `symbol` the message's label), the items' records (`push` or `update`, or `held` with the hold as its reason); then a
  * send is delivered (an update as a reply to its story's first push's first message), its `delivered` recorded and,
@@ -122,6 +149,7 @@ import type { Book, NewsRule } from "./desk-book.ts";
 import type { DeliverResult, DeskConversation } from "./desk-conversation.ts";
 import type { DeskClock } from "./desk-session.ts";
 import { etDate } from "./et.ts";
+import { listingLabel } from "./follow-listing.ts";
 import type { MarketCalendar } from "./market-clock.ts";
 import { NO_QUOTES, type MarketQuote, type MarketQuotePayload, type MarketQuoteSource } from "./market-quotes.ts";
 import {
@@ -132,13 +160,16 @@ import {
   checkVerdicts, cleanText, JUDGE_BATCH_MAX, judgeInput, localId, NEWS_JUDGE_SYSTEM, type JudgeCallResult, type JudgeVerdict, type NewsJudgeCall,
 } from "./news-judge.ts";
 import {
-  catchUpId, isNewsRecord, NEWS_FILE, NEWS_ID_WINDOW_MS, NEWS_STORY_WINDOW_MS, newsBatchId, newsMemoryOf, readCursor, storiesOf, storyId, writeCursor,
-  type NewsCursor, type NewsItemRecord, type NewsRecord, type NewsStory, type NewsStoryRecord,
+  catchUpId, isNewsRecord, lastSentByAbout, NEWS_FILE, NEWS_ID_WINDOW_MS, NEWS_STORY_WINDOW_MS, newsBatchId, newsMemoryOf, readCursor, storiesOf, storyId,
+  writeCursor, type NewsCursor, type NewsItemRecord, type NewsRecord, type NewsStory, type NewsStoryRecord,
 } from "./news-ledger.ts";
 import { hardWordOf, isMarketWideSource, macroWordOf, matchItem, titleKey, type FollowName, type NewsMatch, type NewsName } from "./news-match.ts";
 import { buildNewsNames, busSymbols, NEWS_SYMBOLS_MAX } from "./news-names.ts";
 import type { NewsBusRead, NewsNamesRead } from "./news-read.ts";
-import { catchUpText, marketPriceLine, NEWS_LINES, NEWS_MARKET_LABEL, newsBatchLine, newsText, priceLine, type NewsMessage, type NewsStamp } from "./news-text.ts";
+import {
+  catchUpText, marketPriceLine, NEWS_LINES, NEWS_MARKET_LABEL, NEWS_PERSON, NEWS_UNLISTED, newsBatchLine, newsText, priceLine, type NewsMessage, type NewsStamp,
+  type PriceRead,
+} from "./news-text.ts";
 import type { BusAnswer, BusItem, NamesAnswer, NewsSourceId, SourceState } from "./news-wire.ts";
 import { quietHolds, type QuietRead } from "./quiet-hours.ts";
 import { idOf } from "./symbols.ts";
@@ -217,6 +248,9 @@ export interface NewsStepDeps {
   fail: (step: string, err: unknown) => void;
   follows?: () => Promise<readonly FollowName[]>; // plan 3; absent means none
   accountSymbols?: () => Promise<readonly string[]>; // plan 3; absent means none
+  /** Plan 3: a follow listed outside the US, its price at `at` (src/follow-listing.ts `listingPrice` through the Market);
+   * absent, the price line says there is no price read for its listing. */
+  followPrice?: (follow: FollowName, at: number) => Promise<PriceRead>;
   briefWord?: (push: Omit<NewsPush, "text" | "delivered" | "alertId">) => "简报随后" | "今日简报已满" | null; // plan 4; absent means null
   onPushed?: (push: NewsPush) => void; // plan 4; called after the alert and its delivered record are written
 }
@@ -344,8 +378,15 @@ type Send = OpenSend | UpdateSend;
 /** One poll's context: its time, its rule, the epoch of its answer and the window, read once when it sends. */
 interface PollCtx { at: number; rule: NewsRule; quiet?: QuietRead }
 
-/** A send's price: the line, and the quote's snap for the alert. */
-interface Price { line: string; snap: QuoteSnap | null }
+/** A send's price: the line, and the quote's snap for the alert. `mark` when the line is no price but what a follow
+ * with none is (`未上市`, `人物`): the brief's word is then joined to it, not a line of its own. */
+interface Price { line: string; snap: QuoteSnap | null; mark?: true }
+
+/** A seed poll's new follow keys (see the module header's SEEDING A NEW FOLLOW): the keys; the read position its answer
+ * splits at, at or below which an item is read only for them (none for an answer of another epoch, whose items matching
+ * them are each seeded); and those whose seeding goes on past this answer, each item matching one seeded wherever it
+ * is. */
+interface Seed { keys: ReadonlySet<string>; upTo: number | undefined; goesOn: ReadonlySet<string> }
 
 /** One symbol's read from a quotes snapshot: the whole quote - its price line reads its facts, the alert's snap the
  * rest - or why there is none. A `PriceRead` (src/news-text.ts) wherever a price line takes it. */
@@ -432,8 +473,13 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   let names: NewsName[] = [];
   let marketNames: NamesAnswer = {};
   let namesAsked: { symbols: string; date: string; failedAt?: number } | undefined;
-  /** Why the last names read failed, until a read answers: the status says it. */
+  /** Why the last names read failed, until a read answers or there is no US symbol to ask about: the status says it. */
   let namesError: string | undefined;
+  /** The follow keys the last answer read after the run's own seeding was matched with, but those still new; `undefined`
+   * until the first such answer. At most the follows'. */
+  let followKeysBefore: Set<string> | undefined;
+  /** Each new follow key whose seeding goes on, and when its first seed answer came. At most the follows'. */
+  const keySeeds = new Map<string, number>();
   const queue: { names: Candidate[]; market: Candidate[] } = { names: [], market: [] };
   /** The ids of the candidates a partial answer never reached, put back in their queue once; forgotten by the first
    * poll's batches that find one no longer queued (recorded since). */
@@ -555,14 +601,15 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
       return { ok: false, reason: errText(err) };
     }
   }
-  async function hookList<T>(step: string, hook: (() => Promise<readonly T[]>) | undefined): Promise<readonly T[]> {
+  /** A plan 3 hook's list: none when it is absent; `undefined` when it rejected (one line) or dispose began. */
+  async function hookList<T>(step: string, hook: (() => Promise<readonly T[]>) | undefined): Promise<readonly T[] | undefined> {
     if (hook === undefined) return [];
     try {
       const got = await untilStopped(hook());
-      return got === STOPPED ? [] : got;
+      return got === STOPPED ? undefined : got;
     } catch (err) {
       deps.fail(step, err);
-      return [];
+      return undefined;
     }
   }
   const labelOf = (about: string): string => (about === "market" ? NEWS_MARKET_LABEL : names.find((n) => n.key === about)?.label ?? about);
@@ -603,7 +650,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     records = [...read, ...records];
     if (!stopped) reconcile();
     prune(at);
-    day = rebuildNewsDay(alertRecords, records, at);
+    day = rebuildNewsDay(keptAlerts(), records, at);
     /* a try is a catch-up that was delivered or refused; a dropped one tried nothing, as in the run */
     for (const r of records) {
       if (r.kind === "catch-up" && r.delivery !== undefined && (lastTry === undefined || Date.parse(r.t) > lastTry.at)) lastTry = { at: Date.parse(r.t) };
@@ -612,15 +659,21 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     return true;
   }
 
-  /** The kept news alerts, each with its trigger, but each the watch found lost - its delivered record
-   * {@link LOST_TO_A_RESTART}, which the watch hands from the restart after the one that found it: never sent, it
-   * holds no id, writes no story and names none, at every restart as at the first, whose rebuild left it out. */
-  function keptNews(): { t: string; trigger: NewsTrigger }[] {
+  /** The kept news alerts and their delivered records, but each alert the watch found lost - its delivered record
+   * {@link LOST_TO_A_RESTART}, which the watch hands from the restart after the one that found it - with its records:
+   * never sent, it holds no id, writes no story, names none and counts for nothing (the cap's hour, a story's updates,
+   * the catch-up, an update's `上一条`), at every restart as at the first, whose rebuild left it out. */
+  function keptAlerts(): (AlertHit | AlertDelivered)[] {
     const lost = new Set<string>();
     for (const r of alertRecords) if (r.kind === "delivered" && (r.delivery as { undelivered?: unknown }).undelivered === LOST_TO_A_RESTART) lost.add(r.id);
-    return alertRecords.flatMap((r) => {
+    return lost.size === 0 ? alertRecords : alertRecords.filter((r) => !lost.has(r.id));
+  }
+
+  /** The kept news alerts ({@link keptAlerts}), each with its trigger. */
+  function keptNews(): { t: string; trigger: NewsTrigger }[] {
+    return keptAlerts().flatMap((r) => {
       const trigger = newsTriggerOf(r);
-      return trigger === undefined || lost.has(r.id) ? [] : [{ t: r.t, trigger }];
+      return trigger === undefined ? [] : [{ t: r.t, trigger }];
     });
   }
 
@@ -657,17 +710,20 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
 
   /* ---------- the names and the bus ---------- */
 
-  /** The names for this poll, the Market's names asked when due; `undefined` once dispose has begun. */
-  async function namesFor(at: number, rule: NewsRule): Promise<NewsName[] | undefined> {
+  /** The names for this poll, the Market's names asked when due, and whether the follows were read (a read that rejected
+   * is none for the poll); `undefined` once dispose has begun. */
+  async function namesFor(at: number, rule: NewsRule): Promise<{ names: NewsName[]; followsRead: boolean } | undefined> {
     const follows = await hookList("news follows", deps.follows);
-    const accountSymbols = await hookList("news holdings", deps.accountSymbols);
-    const input = { rule, book: deps.book(), follows, accountSymbols };
+    const accountSymbols = (await hookList("news holdings", deps.accountSymbols)) ?? [];
+    const input = { rule, book: deps.book(), follows: follows ?? [], accountSymbols };
     const symbols = busSymbols(buildNewsNames({ ...input, marketNames: {} }));
     const date = etDate(new Date(at));
     const asked = namesAsked;
     const changed = asked === undefined || asked.symbols !== symbols.join(",") || asked.date !== date;
     const retry = asked?.failedAt !== undefined && at - asked.failedAt >= NEWS_NAMES_RETRY_MS;
-    if (symbols.length > 0 && (changed || retry)) {
+    /* no US symbol: nothing to ask, and no reason a read failed stays */
+    if (symbols.length === 0) namesError = undefined;
+    else if (changed || retry) {
       let answer: NamesAnswer | { unreachable: string };
       try {
         const got = await untilStopped(deps.names(symbols));
@@ -687,7 +743,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
         namesError = undefined;
       }
     }
-    return buildNewsNames({ ...input, marketNames });
+    return { names: buildNewsNames({ ...input, marketNames }), followsRead: follows !== undefined };
   }
 
   /** One read of the bus; `undefined` at dispose. */
@@ -700,10 +756,11 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     }
   }
 
-  /** The bus's answer after where the last one left off - from 0 again under a new epoch - or `undefined` when it
-   * could not be read (the status says why, and the phone after ten minutes) or dispose began. */
-  async function readBus(at: number, symbols: readonly string[]): Promise<BusAnswer | undefined> {
-    const from = readFrom;
+  /** The bus's answer after where the last one left off - from 0 again under a new epoch; a seed poll's, read once from
+   * 0 - or `undefined` when it could not be read (the status says why, and the phone after ten minutes) or dispose
+   * began. */
+  async function readBus(at: number, symbols: readonly string[], fromZero: boolean): Promise<BusAnswer | undefined> {
+    const from = fromZero ? undefined : readFrom;
     let got = await ask(from?.next ?? 0, symbols);
     if (got !== undefined && !("unreachable" in got) && from !== undefined && got.epoch !== from.epoch && from.next !== 0) got = await ask(0, symbols);
     if (got === undefined) return undefined;
@@ -730,8 +787,8 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     };
   }
 
-  /** Each item of `answer`, in `seq` order, through its checks (see the module header). */
-  function sightItems(answer: BusAnswer, rule: NewsRule, at: number): void {
+  /** Each item of `answer`, in `seq` order, through its checks (see the module header), a seed poll's by its `seed`. */
+  function sightItems(answer: BusAnswer, rule: NewsRule, at: number, seed?: Seed): void {
     const memory = newsMemoryOf(records, at);
     /* what is held beside the memory: the ids a kept news alert names, for an id's 48 hours from the alert as from an
      * item record (a kill inside the send job can leave an alert whose items have no record); the ids and the title
@@ -758,6 +815,12 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     for (const item of [...answer.items].sort((a, b) => a.seq - b.seq)) {
       if (idHeld(item.id)) continue;
       const matches = matchItem(item, names);
+      /* a seed poll: an item at or below the read position was read before, so it is read again only when it matches a
+       * new follow key, and then seeded; one of another epoch, or matching a key whose seeding goes on, is seeded wherever
+       * it is */
+      const below = seed?.upTo !== undefined && item.seq <= seed.upTo;
+      const seeds = seed !== undefined && matches.some((m) => seed.keys.has(m.key) && (below || seed.upTo === undefined || seed.goesOn.has(m.key)));
+      if (below && !seeds) continue;
       const key = titleKey(item.title);
       let copies: MacroSighting[] = [];
       if (matches.length === 0) {
@@ -776,7 +839,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
       if (holder !== undefined) write(itemRecord(c, "dup", { of: holder.item, ...(holder.story === undefined ? {} : { story: holder.story }) }, at));
       else {
         if (key !== "") keysNow.set(key, item.id);
-        if (seeding) write(itemRecord(c, "seeded", {}, at));
+        if (seeding || seeds) write(itemRecord(c, "seeded", {}, at));
         else if (at - Date.parse(item.time) > NEWS_STALE_MS) write(itemRecord(c, "stale", {}, at));
         else (matches.length === 0 ? queue.market : queue.names).push({ ...c, market: matches.length === 0, epoch: answer.epoch });
       }
@@ -788,6 +851,42 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
         write(itemRecord({ item: copy.item, matches: [], key: copy.key, seen: copy.seen }, "dup", { of: first.item, ...(first.story === undefined ? {} : { story: first.story }) }, at));
       }
     }
+  }
+
+  /* ---------- seeding a new follow ---------- */
+
+  /** The keys of the follows' rows among `list`. */
+  const followKeysOf = (list: readonly NewsName[]): string[] => list.flatMap((n) => (n.follow === undefined ? [] : [n.key]));
+
+  /** The follow keys of this poll's names that are new (see the module header): none while the run seeds, nor at its
+   * first poll after; else each not among the keys known, nor a key the poll before judged as the rule's, the book's
+   * or the Account's - but one whose seeding goes on, which is new until it ends.
+   * @param before - the names of the poll before. */
+  function newFollowKeys(before: readonly NewsName[]): string[] {
+    const known = followKeysBefore;
+    if (seeding || known === undefined) return [];
+    const judged = new Set(before.flatMap((n) => (n.from === "follow" ? [] : [n.key])));
+    return followKeysOf(names).filter((k) => !known.has(k) && (keySeeds.has(k) || !judged.has(k)));
+  }
+
+  /** A seed poll's {@link Seed} over its `answer`: each key's seeding begun at its first seed answer, and going on while
+   * a source that is not `off` still reads its first page, {@link NEWS_SEED_WAIT_MS} at most from then. */
+  function seedOf(keys: readonly string[], answer: BusAnswer, at: number): Seed {
+    const reading = stillReading(answer);
+    for (const k of keys) if (!keySeeds.has(k)) keySeeds.set(k, at);
+    return {
+      keys: new Set(keys),
+      upTo: readFrom !== undefined && readFrom.epoch === answer.epoch ? readFrom.next : undefined,
+      goesOn: new Set(keys.filter((k) => reading && at - (keySeeds.get(k) ?? at) < NEWS_SEED_WAIT_MS)),
+    };
+  }
+
+  /** After an answer read once the run's seeding had ended, with the follows read: its follow keys known, but each whose
+   * seeding goes on; a key no longer followed, or whose seeding ended, forgets it. */
+  function noteFollowKeys(seed: Seed | undefined): void {
+    const goesOn = (k: string): boolean => seed?.goesOn.has(k) === true;
+    followKeysBefore = new Set(followKeysOf(names).filter((k) => !goesOn(k)));
+    for (const k of [...keySeeds.keys()]) if (!goesOn(k)) keySeeds.delete(k);
   }
 
   /* ---------- the batches ---------- */
@@ -824,12 +923,15 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     }
   }
 
-  /** The poll's batches: the name candidates', and the market-wide ones' when due; the sends they decided. */
+  /** The poll's batches: the name candidates', and the market-wide ones' when due and the poll's rule says `market`; the
+   * sends they decided. */
   async function judgeBatches(ctx: PollCtx): Promise<Send[]> {
     const { at } = ctx;
     const waiting = new Set([...queue.names, ...queue.market].map((c) => c.item.id));
     for (const id of [...missedOnce]) if (!waiting.has(id)) missedOnce.delete(id);
-    const marketDue = lastMarketBatch === undefined || at - lastMarketBatch >= NEWS_MARKET_BATCH_MS;
+    /* under a rule with no market-wide news (the one implied by follows alone) the market-wide candidates wait: the stale
+     * check, when their batch is next taken, bounds the wait */
+    const marketDue = ctx.rule.market && (lastMarketBatch === undefined || at - lastMarketBatch >= NEWS_MARKET_BATCH_MS);
     if (marketDue) lastMarketBatch = at;
     dropStale(queue.names, at);
     if (marketDue) dropStale(queue.market, at);
@@ -921,10 +1023,11 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   ): Promise<{ verdicts: Map<string, JudgeVerdict>; unreached: ReadonlySet<string> } | { reason: string } | undefined> {
     const judge = deps.judge;
     if (judge === undefined) return { reason: NO_JUDGE };
-    const symbols = [...new Set(batch.flatMap((c) => c.matches.flatMap((m) => {
-      const symbol = names.find((n) => n.key === m.key)?.usSymbol;
-      return symbol === undefined ? [] : [symbol];
-    })))];
+    const matched = batch.flatMap((c) => c.matches.flatMap((m) => names.filter((n) => n.key === m.key)));
+    /* a candidate about a follow with no US listing is read against the day's alerts on every US name (spec §5.6): a
+     * headline that only reports the operator's other shares falling is still no news */
+    const wide = matched.some((n) => n.usSymbol === undefined);
+    const symbols = [...new Set((wide ? names : matched).flatMap((n) => (n.usSymbol === undefined ? [] : [n.usSymbol])))];
     let dayAlerts: AlertHit[] = [];
     try {
       if (symbols.length > 0) dayAlerts = deps.dayAlerts(symbols, at);
@@ -1045,8 +1148,25 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     }));
   }
 
-  /** The price a message about `about` prints: the market's SPY and QQQ (`休市` on a closed US day), or the name's US
-   * symbol's quote. */
+  /** A follow listed outside the US, its price from `followPrice` cut at {@link NEWS_QUOTE_WAIT_MS}, or why there is
+   * none. */
+  async function followPriceOf(follow: FollowName, listing: string, at: number): Promise<PriceRead> {
+    if (deps.followPrice === undefined) return { unavailable: `no price read for ${listing}` };
+    let got: PriceRead | typeof LATE | typeof STOPPED;
+    try {
+      got = await cut(deps.followPrice(follow, at), NEWS_QUOTE_WAIT_MS);
+    } catch (err) {
+      return { unavailable: errText(err) };
+    }
+    if (got === LATE) return { unavailable: `it did not answer in ${NEWS_QUOTE_WAIT_MS / 1_000} s` };
+    if (got === STOPPED) return { unavailable: "the face shut down" };
+    return got;
+  }
+
+  /** The price a message about `about` prints: the market's SPY and QQQ (`休市` on a closed US day); the name's US
+   * symbol's quote; a follow listed abroad, its own price line under its listing's label (`00700.HK`), no quote asked; an
+   * unlisted company's {@link NEWS_UNLISTED} and a person's {@link NEWS_PERSON}, which are no price. The alert's snap is a
+   * US quote's alone. */
   async function priceOf(about: string, at: number): Promise<Price> {
     if (about === "market") {
       let closed = false;
@@ -1064,10 +1184,21 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     }
     const name = names.find((n) => n.key === about);
     const symbol = name?.usSymbol;
-    if (symbol === undefined) return { line: priceLine(name?.label ?? about, { unavailable: "it has no US listing" }, at), snap: null };
-    const read = (await readQuotes([symbol])).get(symbol)!;
-    return { line: priceLine(symbol, read, at), snap: "quote" in read ? snapOf(watchQuoteOf(read.quote)) : null };
+    if (symbol !== undefined) {
+      const read = (await readQuotes([symbol])).get(symbol)!;
+      return { line: priceLine(symbol, read, at), snap: "quote" in read ? snapOf(watchQuoteOf(read.quote)) : null };
+    }
+    const follow = name?.follow;
+    const label = name?.label ?? about;
+    if (follow === undefined || follow.listing === "US") return { line: priceLine(label, { unavailable: "it has no US listing" }, at), snap: null };
+    if (follow.listing === "unlisted") return { line: NEWS_UNLISTED, snap: null, mark: true };
+    if (follow.listing === null) return { line: NEWS_PERSON, snap: null, mark: true };
+    const listed = follow.symbol === undefined ? label : listingLabel(follow.listing, follow.symbol);
+    return { line: priceLine(listed, await followPriceOf(follow, follow.listing, at), at), snap: null };
   }
+
+  /** A follow's mark with the brief's word joined to it, when there is one (spec §5.7: `未上市 · 简报随后`). */
+  const markLine = (mark: string, briefWord: string | null): string => (briefWord === null ? mark : `${mark} · ${briefWord}`);
 
   /** The sources of `cands`, oldest first by the item's own time: each candidate, and each copy recorded `dup` of one. */
   function sourcesOf(cands: readonly Candidate[]): { stamps: NewsStamp[]; items: string[] } {
@@ -1094,22 +1225,25 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
 
   /** The first message id the first push of `story` went out as, for an update's reply. */
   function firstMessageOf(story: string): string | undefined {
-    const first = alertRecords.find((r): r is AlertHit => r.kind === "alert" && r.key === `news:${story}` && r.decision === "send" && (r.trigger as NewsTrigger).decision === "push");
+    const kept = keptAlerts();
+    const first = kept.find((r): r is AlertHit => r.kind === "alert" && r.key === `news:${story}` && r.decision === "send" && (r.trigger as NewsTrigger).decision === "push");
     if (first === undefined) return undefined;
-    const d = alertRecords.find((r): r is AlertDelivered => r.kind === "delivered" && r.id === first.id);
+    const d = kept.find((r): r is AlertDelivered => r.kind === "delivered" && r.id === first.id);
     const id = d !== undefined && "sent" in d.delivery ? d.delivery.sent[0] : undefined;
     return typeof id === "string" ? id : undefined;
   }
 
-  /** The line the operator last received of `story`, and its time: the `line` of its latest alert that was sent, or held
-   * by the window and since caught up by a catch-up that went; the story record's own when there is none. */
+  /** The line the operator last received of `story`, and its time: the `line` of its latest kept alert ({@link keptAlerts}:
+   * never one the watch found lost) that was sent, or held by the window and since caught up by a catch-up that went;
+   * the story record's own when there is none. */
   function lastSentOf(story: NewsStoryRecord): { t: string; line: string } {
     const caughtUp = new Set<string>();
     for (const r of records) {
       if (r.kind === "catch-up" && r.delivery !== undefined && !("undelivered" in r.delivery)) for (const id of r.alerts) caughtUp.add(id);
     }
-    for (let i = alertRecords.length - 1; i >= 0; i--) {
-      const r = alertRecords[i]!;
+    const kept = keptAlerts();
+    for (let i = kept.length - 1; i >= 0; i--) {
+      const r = kept[i]!;
       if (r.kind === "alert" && r.key === `news:${story.id}` && (r.decision === "send" || caughtUp.has(r.id))) return { t: r.t, line: (r.trigger as NewsTrigger).line };
     }
     return { t: story.t, line: story.line };
@@ -1186,7 +1320,9 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     let message: NewsMessage;
     if (shape === "push") {
       const briefWord = briefWordOf({ story: view, decision: "push", judged, ...(held === undefined ? {} : { held }), summaries });
-      message = { kind: "push", label: story.label, category: story.category, certainty: story.certainty, line: story.line, ...base, briefWord };
+      /* a follow with no price: the brief's word joins its mark, the last line */
+      const last = price.mark === true ? { price: markLine(price.line, briefWord), briefWord: null } : { briefWord };
+      message = { kind: "push", label: story.label, category: story.category, certainty: story.certainty, line: story.line, ...base, ...last };
     } else if (shape === "market") message = { kind: "market", certainty: story.certainty, line: story.line, ...(send.why === undefined ? {} : { why: send.why }), ...base };
     else message = { kind: "unjudged", label: story.label, title: story.line, ...base };
     const text = newsText(message, ctx.at);
@@ -1221,10 +1357,8 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     const { stamps, items } = sourcesOf([c]);
     const summaries = summariesOf([c]);
     const briefWord = story.about === "market" ? null : briefWordOf({ story: view, decision: "update", judged: true, ...(held === undefined ? {} : { held }), summaries });
-    const text = newsText(
-      { kind: "update", label: story.label, category: story.category, line: send.line, previous, sources: stamps, age: ageOf(c), price: price.line, briefWord },
-      ctx.at,
-    );
+    const last = price.mark === true ? { price: markLine(price.line, briefWord), briefWord: null } : { price: price.line, briefWord };
+    const text = newsText({ kind: "update", label: story.label, category: story.category, line: send.line, previous, sources: stamps, age: ageOf(c), ...last }, ctx.at);
     const replyTo = firstMessageOf(story.id);
     await finish({ ctx, story, view, decision: "update", judged: true, id, held, text, line: send.line, items, price, itemRecords, summaries, ...(replyTo === undefined ? {} : { replyTo }) });
   }
@@ -1289,12 +1423,18 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     lastPollAt = iso(at);
     const built = await namesFor(at, rule);
     if (built === undefined || stopped) return;
-    names = built;
-    const answer = await readBus(at, busSymbols(built));
+    const before = names;
+    names = built.names;
+    /* a follows read that failed knows no follow: the keys known stay as they were */
+    const fresh = built.followsRead ? newFollowKeys(before) : [];
+    const answer = await readBus(at, busSymbols(names), fresh.length > 0);
     if (answer === undefined || stopped) return;
     firstAnswerAt ??= at;
-    sightItems(answer, rule, at);
+    const seed = fresh.length > 0 ? seedOf(fresh, answer, at) : undefined;
+    sightItems(answer, rule, at, seed);
     readFrom = { epoch: answer.epoch, next: answer.next };
+    /* the follow keys are known from the first answer read after the run's own seeding, which records every match */
+    if (!seeding && built.followsRead) noteFollowKeys(seed);
     /* seeding lasts while a source still reads its first page, NEWS_SEED_WAIT_MS at most: each answer meanwhile is
      * seeded and writes no cursor, so a restart seeds again; the answer that ends it is seeded too, and the cursor follows */
     if (seeding) {
@@ -1323,7 +1463,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   async function catchUpCheck(at: number): Promise<void> {
     const quiet = await readQuiet();
     if (stopped) return;
-    const held = heldForCatchUp(alertRecords, records, at);
+    const held = heldForCatchUp(keptAlerts(), records, at);
     if (!catchUpDue({ held: held.length, quiet, now: at, ...(lastTry === undefined ? {} : { lastTry }) })) return;
     await untilStopped(onChain(() => catchUpJob(at)));
   }
@@ -1333,7 +1473,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     if (stopped) return;
     const flags = await flagsOf(at);
     if (stopped) return;
-    const held = heldForCatchUp(alertRecords, records, at);
+    const held = heldForCatchUp(keptAlerts(), records, at);
     if (held.length === 0) return;
     const base = { t: iso(at), kind: "catch-up" as const, id: catchUpId(), alerts: held.flatMap((h) => h.alerts), stories: held.map((h) => h.story) };
     if (flags.off || flags.muted) {
@@ -1365,7 +1505,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
         write({ ...base, dropped: flags.off ? "off" : "muted" });
         return;
       }
-      const urgent = alertRecords.some((r) => r.kind === "alert" && ids.includes(r.id) && r.urgent === true);
+      const urgent = keptAlerts().some((r) => r.kind === "alert" && ids.includes(r.id) && r.urgent === true);
       let delivery: DeliverResult;
       try {
         delivery = await deps.deliver(newsBatchLine(ids.length), { kind: urgent ? "urgent" : "alert" });
@@ -1377,19 +1517,6 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   }
 
   /* ---------- the step ---------- */
-
-  /** Each name's last story sent, by its key: the latest of its stories' last push or update. */
-  function lastByName(now: number): Map<string, { t: string; line: string }> {
-    const memory = newsMemoryOf(records, now);
-    const last = new Map<string, { t: string; line: string }>();
-    for (const [id, sent] of memory.lastSent) {
-      const about = memory.stories.get(id)?.about;
-      if (about === undefined) continue;
-      const had = last.get(about);
-      if (had === undefined || Date.parse(sent.t) >= Date.parse(had.t)) last.set(about, sent);
-    }
-    return last;
-  }
 
   const step: NewsStep = {
     tick(at) {
@@ -1403,7 +1530,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
           track(poll(at, rule).finally(() => { polling = false; }));
         }
         if (newsBatchDue(day, at)) capLine(at);
-        if (ledgerRead && !checking && (lastCatchUpCheck === undefined || at - lastCatchUpCheck >= CATCH_UP_CHECK_MS) && heldForCatchUp(alertRecords, records, at).length > 0) {
+        if (ledgerRead && !checking && (lastCatchUpCheck === undefined || at - lastCatchUpCheck >= CATCH_UP_CHECK_MS) && heldForCatchUp(keptAlerts(), records, at).length > 0) {
           checking = true;
           lastCatchUpCheck = at;
           track(catchUpCheck(at).finally(() => { checking = false; }));
@@ -1417,7 +1544,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
       for (const r of read) if (isAlertRecord(r) && r.kind === "alert" && r.key.startsWith("news:")) news.add(r.id);
       alertRecords = read.filter((r): r is AlertHit | AlertDelivered => isAlertRecord(r) && (r.kind === "alert" || r.kind === "delivered") && news.has(r.id));
       alertsKnown = true;
-      if (ledgerRead) day = rebuildNewsDay(alertRecords, records, at);
+      if (ledgerRead) day = rebuildNewsDay(keptAlerts(), records, at);
     },
     delivered(r) {
       try {
@@ -1433,8 +1560,9 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
       } catch (err) {
         deps.fail("news rule", err);
       }
+      /* each name's last line sent, by its key, over the stories the step keeps: src/news-ledger.ts' one reading of it */
       return newsStatusOf({
-        rule, names: rule === null ? [] : names, last: lastByName(clock.now()), bus, sources,
+        rule, names: rule === null ? [] : names, last: lastSentByAbout(records, NEWS_STORY_WINDOW_MS, clock.now()), bus, sources,
         ...(lastPollAt === undefined ? {} : { lastPollAt }),
         queued: { names: queue.names.length, market: queue.market.length },
         ...(budget === undefined ? {} : { budget }),
