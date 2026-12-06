@@ -424,6 +424,47 @@ test('an update folds into the card with its own word', () => {
   assert.deepEqual(cardOf(feedNews({ news: newsStory({ updates: 'x' }) })).updates, [], 'a wire with no list draws none');
 });
 
+test("an update sent says where, as the push row does; one the step held went nowhere", () => {
+  const updates = [
+    { id: 'u-1', t: '2026-10-30T19:31:00.000Z', line: 'L1', delivery: 'sent', network: 'imessage' },
+    { id: 'u-2', t: '2026-10-30T19:40:00.000Z', line: 'L2', delivery: 'sent', network: 'telegram' },
+    { id: 'u-3', t: '2026-10-30T19:50:00.000Z', line: 'L3', delivery: 'held', held: 'quiet', network: null },
+  ];
+  assert.deepEqual(cardOf(feedNews({ news: newsStory({ updates }) })).updates.map(u => u.went),
+    [{ text: 'Sent to iMessage', tone: 'dim' }, { text: 'Sent to Telegram', tone: 'dim' }, { text: 'Held back: quiet hours', tone: 'held' }]);
+  assert.deepEqual(withTable(ZH, () => cardOf(feedNews({ news: newsStory({ updates }) })).updates.map(u => u.went.text)), ['已发到 iMessage', '已发到 Telegram', '已拦下：静默时段']);
+});
+
+test('a news push queued, muted, paused or still sending says so, never no reason', () => {
+  const cases = [
+    [{ delivery: 'queued', network: null }, { text: 'Queued', tone: 'held' }],
+    [{ delivery: 'held', held: 'muted', network: null }, { text: 'Held back: muted', tone: 'held' }],
+    [{ delivery: 'held', held: 'off', network: null }, { text: 'Held back: paused', tone: 'held' }],
+    [{ delivery: 'pending', network: null }, { text: 'Sending', tone: 'dim' }],
+  ];
+  for (const [row, word] of cases) {
+    const c = cardOf(feedNews({ alerts: [newsRow(row)], reason: undefined }));
+    assert.deepEqual(c.went, [word], row.delivery);
+    assert.equal(c.outcome, null, `${row.delivery}: no brief promised, no word`);
+  }
+  assert.deepEqual(withTable(ZH, () => cardOf(feedNews({ alerts: [newsRow({ delivery: 'held', held: 'muted', network: null })], reason: undefined })).went), [{ text: '已拦下：静音', tone: 'held' }]);
+});
+
+test("a promised brief that never came: past pending with no record, the card says it did not come - when the phone got the promise", () => {
+  const promised = over => cardOf(feedNews({ alerts: [newsRow({ promised: true, ...over })], reason: undefined }));
+  assert.equal(promised().outcome, "gravit's brief did not come", 'sent, the 30 minutes past, no brief');
+  assert.equal(promised({ delivery: 'queued', network: null }).outcome, "gravit's brief did not come", 'queued: it reaches the phone later, a brief never');
+  assert.equal(withTable(ZH, () => promised().outcome), 'gravit 的简报没写成');
+  assert.equal(cardOf(feedNews({ alerts: [newsRow({ promised: true })], reason: undefined, pending: true })).outcome, null, 'still pending: being written');
+  assert.equal(cardOf(feedNews({ alerts: [newsRow()], reason: undefined })).outcome, null, 'none promised');
+  // the phone never got the promise: lost or not delivered, or held for the quiet hours' catch-up
+  assert.equal(promised({ delivery: 'undelivered', network: null }).outcome, null);
+  assert.equal(promised({ delivery: 'held', held: 'quiet', network: null }).outcome, null);
+  // a promised push with its brief: the brief's
+  assert.equal(cardOf(news('news:s-nvda')).outcome, null);
+  assert.equal(cardOf(news('news:s-nvda')).headline, NVDA_HEADLINE);
+});
+
 test('a brief being written, a brief that did not come, and none promised', () => {
   const writing = cardOf(news('news:s-tencent'));
   assert.equal(writing.briefing, true);
@@ -522,21 +563,33 @@ test('the News chip: All 13, Alerts the price cards alone, News 7, Reports 1, th
   assert.equal(feedViewOf(feedOf({ arrived: [news('news:s-tencent')] })).pill, '1 new · 腾讯控股');
 });
 
-test("More: the brief's parts after its first line, its own sources as one line before the invitation, Open its session", () => {
+test("More: the brief's parts after its first line, its own sources as it wrote them before the invitation, Open its session", () => {
   const c = cardOf(news('news:s-openai'), { open: true });
   assert.equal(c.open, true);
   assert.deepEqual(c.more, {
     text: '和你有关：CRWV（算力供应商）；微软（大股东）\n市场反应：美股已收盘。CRWV 休市，收于 75.62；MSFT 休市，收于 478.10',
-    sources: [{ text: 'WSJ 21:12 ET', href: null }],
+    sources: { head: '来源：', lines: [{ text: 'WSJ 21:12 ET', href: null }] },
     invite: NEWS_INVITE,
     pages: null, cut: null, session: '#/history/desk-brief',
   });
-  // the brief's sources: a link only for http(s), an entry with no time its outlet alone
+  // its head from the wire as the brief wrote it, then a source a line: `<outlet> <time> · <title>`, a link only for http(s)
   const nvda = cardOf(news('news:s-nvda'), { open: true });
-  assert.deepEqual(nvda.more.sources, [{ text: 'Reuters 14:05 ET', href: 'https://www.reuters.com/x' }, { text: 'desk_quotes', href: null }]);
-  const odd = cardOf(feedNews({ reason: newsBrief({ sources: [{ outlet: 'X', url: 'javascript:alert(1)' }, { outlet: '', title: 'only a title' }, { outlet: '' }] }) }));
-  assert.deepEqual(odd.more.sources, [{ text: 'X', href: null }, { text: 'only a title', href: null }]);
-  assert.equal(cardOf(feedNews({ reason: newsBrief({ sources: [] }) })).more.sources, null);
+  assert.deepEqual(nvda.more.sources, { head: '来源：', lines: [{ text: 'Reuters 14:05 ET · SEC probes Nvidia accounting', href: 'https://www.reuters.com/x' }, { text: 'desk_quotes', href: null }] });
+  const three = cardOf(feedNews({ reason: newsBrief({ sourcesHead: '**来源**：', sources: [
+    { outlet: 'Reuters', time: '14:01 ET', title: 'SEC probes Nvidia', url: 'https://www.reuters.com/a', host: 'reuters.com' },
+    { outlet: 'Benzinga', time: '14:02 ET', title: 'Nvidia faces SEC probe', url: 'https://www.benzinga.com/b' },
+    { outlet: 'WSJ', time: '14:03 ET' },
+    { outlet: 'X', title: 'T', url: 'javascript:alert(1)' },
+  ] }) }));
+  assert.deepEqual(three.more.sources, { head: '**来源**：', lines: [
+    { text: 'Reuters 14:01 ET · SEC probes Nvidia', href: 'https://www.reuters.com/a' },
+    { text: 'Benzinga 14:02 ET · Nvidia faces SEC probe', href: 'https://www.benzinga.com/b' },
+    { text: 'WSJ 14:03 ET', href: null },
+    { text: 'X · T', href: null },
+  ] });
+  const odd = cardOf(feedNews({ reason: newsBrief({ sourcesHead: undefined, sources: [{ outlet: '', title: 'only a title' }, { outlet: '' }] }) }));
+  assert.deepEqual(odd.more.sources, { head: null, lines: [{ text: 'only a title', href: null }] }, 'no head written: the lines alone');
+  assert.equal(cardOf(feedNews({ reason: newsBrief({ sources: [] }) })).more.sources, null, 'a head with no source: no block');
   // a brief cut short has lost its invitation: its text whole, the sources after it, the cut's words
   const cut = cardOf(feedNews({ reason: newsBrief({ cut: true, text: '和你有关：NVDA（持仓）\n市场反应：NVDA 13' }) }));
   assert.equal(cut.more.text, '和你有关：NVDA（持仓）\n市场反应：NVDA 13');
@@ -546,8 +599,11 @@ test("More: the brief's parts after its first line, its own sources as one line 
   assert.equal(cardOf(feedNews({ reason: newsBrief({ pages: 2 }) })).more.pages, '2 pages read');
   assert.equal(withTable(ZH, () => cardOf(feedNews({ reason: newsBrief({ pages: 2 }) })).more.pages), '已读 2 个网页');
   assert.deepEqual(ruleLinesOf(news('news:s-nvda')), []);
-  // a card with no brief: an empty More
-  assert.deepEqual(cardOf(news('news:s-market'), { open: true }).more, { text: null, sources: null, invite: null, pages: null, cut: null, session: null });
+  // a card with nothing for More (no brief, no session): no More at all
+  for (const id of ['news:s-market', 'news:s-tencent', 'news:s-nvda-raw', 'news:s-nvda-lost']) assert.equal(cardOf(news(id), { open: true }).more, null, id);
+  assert.notEqual(cardOf(news('news:s-openai-late')).more, null, 'a brief that did not come: its session');
+  // blank lines between the brief's last part and the invitation are not drawn
+  assert.equal(cardOf(feedNews({ reason: newsBrief({ text: `和你有关：NVDA\n\n\n${NEWS_INVITE}` }) })).more.text, '和你有关：NVDA');
   // the brief's own words, as written
   assert.equal(cardOf(feedNews({ reason: newsBrief({ headline: '<b>x</b>', text: 'a <i>b</i>\nc' }) })).more.text, 'a <i>b</i>');
   // a second line the reader took for a basis (a first line `NVDA · …`) is the brief's too: More's first line

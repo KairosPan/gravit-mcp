@@ -197,29 +197,32 @@ const FOLLOW_ID = 'f_';
 // with no US listing). The push row's market and symbol make no link: its symbol is the story's label, its market always us
 const tickerOf = about => (about !== '' && about !== MARKET_WIDE && !about.startsWith(FOLLOW_ID) ? about : null);
 
-// the brief's own sources (its sources part, read out of its text on the server) as the parts of one line: each one's outlet and
-// time as the brief wrote them (its title for a source with no outlet), a link only for http(s); null for none
-function briefSourcesOf(sources) {
-  const parts = records(sources).flatMap(s => {
+// the brief's own sources part (read out of its text on the server) as the brief wrote it: its head as written (the wire's
+// `sourcesHead`, none when it wrote none), then a line a source, `<outlet> <time> · <title>` (no title, no ` · <title>`), the
+// whole line a link only for http(s); null for no source
+function briefSourcesOf(reason) {
+  const lines = records(reason.sources).flatMap(s => {
     const link = linkOf(s.url);
-    const text = [str(s.outlet), str(s.time)].filter(Boolean).join(' ') || str(s.title);
+    const text = [[str(s.outlet), str(s.time)].filter(Boolean).join(' '), str(s.title)].filter(Boolean).join(' · '); // words-order: a source's outlet and time, then its title, as the brief writes them
     return text ? [{ text, href: link ? link.href : null }] : [];
   });
-  return parts.length ? parts : null;
+  return lines.length ? { head: str(reason.sourcesHead) || null, lines } : null;
 }
 
 // a news card (followed-news plan 4 Task 11, the approved boards): the push's kind, time and delivery word; the story's label,
 // `category · certainty` (the certainty alone for a market-wide story, A19; Not judged by gravit for a push without a judgment
 // instead) and the price at the push; the story's line, how late it was pushed, the brief's first line (or gravit writing it,
 // or the word that it did not come), each update a row with its own word, the story's sources at New York's HH:MM; More the
-// brief after its first line, its own sources as one line before the face's invitation, and its session. Never "no reason":
-// a market-wide or unpromised push has no brief by design
+// brief after its first line, its own sources part as it wrote it before the face's invitation, and its session - none when
+// it holds nothing. Never "no reason": a market-wide or unpromised push has no brief by design
 function newsCard(item, { unseen, open, sourcesOpen, ask }) {
   const n = item.news;
   const row = records(item.alerts)[0] ?? null;
   const pending = item.pending === true;
   const reason = isRecord(item.reason) ? item.reason : null;
   const ended = !pending && reason !== null && reason.outcome === 'ended';
+  // a promise the phone got (the push went, or waits in the Account's queue) whose brief never came: no record, and past pending
+  const unkept = !pending && reason === null && row?.promised === true && row.delivery !== 'undelivered' && row.delivery !== 'held';
   const about = str(n.about);
   const ticker = tickerOf(about);
   const href = ticker ? marketHrefOf('us', ticker) : null;
@@ -230,22 +233,24 @@ function newsCard(item, { unseen, open, sourcesOpen, ask }) {
   // src/annotator.ts adds last, unless the text was cut at the record's limit
   const lines = ended ? [typeof reason.basis === 'string' ? reason.basis : '', str(reason.text)].filter(Boolean).join('\n').split('\n') : [];
   const invite = ended && reason.cut !== true && lines.length > 0 ? lines.pop() : null;
+  while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
+  const more = {
+    text: lines.join('\n') || null,
+    sources: ended ? briefSourcesOf(reason) : null,
+    invite: invite || null,
+    pages: reason && finite(reason.pages) && reason.pages > 0 ? tn('desk.feed.pages', reason.pages) : null,
+    cut: ended && reason.cut === true ? t('desk.feed.cut') : null,
+    session: reason && str(reason.sessionId) ? `#/history/${encodeURIComponent(reason.sessionId)}` : null,
+  };
   return {
     kind: 'news', id: item.id, kindWord: t('desk.feed.news'), time: etTime(item.t), unseen, went: row ? [wentOf(row)] : [],
     symbol: str(n.label), href, head, unjudged: !judged, price: row && finite(row.price) ? localPrice(row.price) : null,
     line: str(n.line), late: finite(n.late) && n.late > 0 ? tn('desk.feed.late', n.late) : null,
-    briefing: pending, outcome: !pending && reason !== null && !ended ? t('desk.feed.briefFailed') : null,
+    briefing: pending, outcome: (!pending && reason !== null && !ended) || unkept ? t('desk.feed.briefFailed') : null,
     headline: ended ? str(reason.headline) : null,
     updates: records(n.updates).map(u => ({ time: etTime(u.t), line: str(u.line), went: wentOf(u) })),
     sources: sourceRowsOf(records(n.sources).map(s => ({ ...s, time: etTime(s.time) })), { open: sourcesOpen }), open,
-    more: {
-      text: lines.join('\n') || null,
-      sources: ended ? briefSourcesOf(reason.sources) : null,
-      invite: invite || null,
-      pages: reason && finite(reason.pages) && reason.pages > 0 ? tn('desk.feed.pages', reason.pages) : null,
-      cut: ended && reason.cut === true ? t('desk.feed.cut') : null,
-      session: reason && str(reason.sessionId) ? `#/history/${encodeURIComponent(reason.sessionId)}` : null,
-    },
+    more: Object.values(more).some(v => v !== null) ? more : null,
     charts: href ? [{ label: t('desk.feed.chart', { symbol: ticker }), href }] : [], ask,
   };
 }

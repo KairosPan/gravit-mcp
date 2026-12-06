@@ -54,7 +54,7 @@ export const newsStory = (over = {}) => defined({
     { outlet: '富途', time: '2026-10-30T18:04:00.000Z', title: '英伟达遭美国SEC调查，焦点为会计处理' },
     { outlet: '富途', time: '2026-10-30T19:31:00.000Z', title: '英伟达回应：尚未收到SEC正式通知' },
   ],
-  updates: [{ id: 'n-nvda-2', t: '2026-10-30T19:31:00.000Z', line: '英伟达回应：尚未收到 SEC 的正式通知（公司声明）', delivery: 'held', held: 'cap' }],
+  updates: [{ id: 'n-nvda-2', t: '2026-10-30T19:31:00.000Z', line: '英伟达回应：尚未收到 SEC 的正式通知（公司声明）', delivery: 'held', held: 'cap', network: null }],
   late: 11, ...over,
 });
 
@@ -63,8 +63,8 @@ export const NEWS_INVITE = '回一句，我出完整分析（持仓 / 中下游 
 export const newsBrief = (over = {}) => defined({
   headline: '发生了什么：据路透报道，美国 SEC 正调查英伟达的会计处理；SEC 与英伟达均未置评，调查范围尚不清楚。', basis: null,
   text: `和你有关：NVDA（持仓）；AMD（竞争对手）\n市场反应：NVDA 132.61，盘中跌 2.1%\n${NEWS_INVITE}`,
-  sources: [{ outlet: 'Reuters', time: '14:05 ET', url: 'https://www.reuters.com/x', host: 'reuters.com' }, { outlet: 'desk_quotes' }],
-  sessionId: 'desk-brief-nvda', pages: 0, outcome: 'ended', cut: false, ...over,
+  sources: [{ outlet: 'Reuters', time: '14:05 ET', title: 'SEC probes Nvidia accounting', url: 'https://www.reuters.com/x', host: 'reuters.com' }, { outlet: 'desk_quotes' }],
+  sessionId: 'desk-brief-nvda', pages: 0, outcome: 'ended', cut: false, sourcesHead: '来源：', ...over,
 });
 
 export const feedNews = (over = {}) => defined({
@@ -79,7 +79,7 @@ export const feedNews = (over = {}) => defined({
 export const NEWS_ITEMS = () => [
   feedNews({
     id: 'news:s-tencent', t: '2026-11-02T14:32:00.000Z', updatedAt: '2026-11-02T14:32:00.000Z', pending: true, reason: undefined,
-    alerts: [newsRow({ id: 'n-tencent', t: '2026-11-02T14:32:00.000Z', symbol: '腾讯控股', price: null })],
+    alerts: [newsRow({ id: 'n-tencent', t: '2026-11-02T14:32:00.000Z', symbol: '腾讯控股', price: null, promised: true })],
     news: newsStory({
       story: 's-tencent', about: 'f_7e3c9a10', label: '腾讯控股', category: '财报与指引', certainty: '公司公告', line: '腾讯控股公布第三季度业绩，营收同比增长 15%',
       sources: [{ outlet: '富途', time: '2026-11-02T14:32:00.000Z', title: '腾讯控股：第三季度营收同比增长15%' }], updates: [], late: undefined,
@@ -87,7 +87,7 @@ export const NEWS_ITEMS = () => [
   }),
   feedNews({
     id: 'news:s-openai', t: '2026-11-02T02:14:00.000Z', updatedAt: '2026-11-02T02:19:00.000Z',
-    alerts: [newsRow({ id: 'n-openai', t: '2026-11-02T02:14:00.000Z', symbol: 'OpenAI', price: null })],
+    alerts: [newsRow({ id: 'n-openai', t: '2026-11-02T02:14:00.000Z', symbol: 'OpenAI', price: null, promised: true })],
     reason: newsBrief({
       headline: '发生了什么：据华尔街日报报道，OpenAI 营收低于内部目标。',
       text: `和你有关：CRWV（算力供应商）；微软（大股东）\n市场反应：美股已收盘。CRWV 休市，收于 75.62；MSFT 休市，收于 478.10\n${NEWS_INVITE}`,
@@ -115,7 +115,7 @@ export const NEWS_ITEMS = () => [
       updates: [], late: undefined,
     }),
   }),
-  feedNews(),
+  feedNews({ alerts: [newsRow({ promised: true })] }),
   feedNews({
     id: 'news:s-nvda-raw', t: '2026-10-29T18:16:00.000Z', updatedAt: '2026-10-29T18:16:00.000Z', reason: undefined,
     alerts: [newsRow({ id: 'n-nvda-raw', t: '2026-10-29T18:16:00.000Z' })],
@@ -127,7 +127,7 @@ export const NEWS_ITEMS = () => [
   }),
   feedNews({
     id: 'news:s-openai-late', t: '2026-10-29T01:14:00.000Z', updatedAt: '2026-10-29T01:24:00.000Z',
-    alerts: [newsRow({ id: 'n-openai-late', t: '2026-10-29T01:14:00.000Z', symbol: 'OpenAI', price: null })],
+    alerts: [newsRow({ id: 'n-openai-late', t: '2026-10-29T01:14:00.000Z', symbol: 'OpenAI', price: null, promised: true })],
     reason: newsBrief({ outcome: 'timed-out', headline: 'timed out after 10 min', text: NEWS_INVITE, sources: [], sessionId: 'desk-brief-late' }),
     news: newsStory({
       story: 's-openai-late', about: 'f_0a1b2c3d', label: 'OpenAI', category: '财报与指引', certainty: '媒体报道',

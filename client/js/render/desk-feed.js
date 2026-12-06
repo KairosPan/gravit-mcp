@@ -6,7 +6,7 @@
 // table's. Every text from the wire is drawn escaped, as written, in either language; a link is an <a> only where the view
 // gives an href, a picture an <img> only from /data/desk/media/<id>. The panel's inner HTML: the Desk screen puts it in its column.
 import { esc, attrs } from '../html.js';
-import { t, th, rawHtml } from '../i18n/words.js';
+import { t, th } from '../i18n/words.js';
 import { icon } from '../icons.js';
 import { boxShown } from '../host/sessions.js';
 import { feedViewOf } from '../host/desk-feed-view.js';
@@ -51,9 +51,11 @@ function sourcesPart(card) {
   return `<div class="fd-sources"><span class="fd-label">${esc(t('desk.feed.sources'))}</span>${rows.map(r => sourceRow(r, card.id)).join('')}${key}</div>`;
 }
 
+// a card's keys: Ask gravit where the box stands, More (none for a news card whose More holds nothing), the extras
 function keys(card, extra) {
   const ask = card.ask ? `<button type="button" class="fd-ask" data-action="feedAsk" data-id="${esc(card.id)}">${esc(t('gbox.ask'))}</button>` : '';
-  const more = `<button type="button" class="fd-key" data-action="feedMore" data-id="${esc(card.id)}" aria-expanded="${card.open}">${esc(card.open ? t('desk.feed.less') : t('desk.feed.more'))}</button>`;
+  const more = card.more === null ? ''
+    : `<button type="button" class="fd-key" data-action="feedMore" data-id="${esc(card.id)}" aria-expanded="${card.open}">${esc(card.open ? t('desk.feed.less') : t('desk.feed.more'))}</button>`;
   return `<div class="fd-keys">${ask}${more}${extra}</div>`;
 }
 
@@ -84,15 +86,13 @@ function alertCard(c) {
   return `<article class="fd-card" data-id="${esc(c.id)}">${head}${c.rows.map(alertRow).join('')}${lead}${basis}${chip}${folded}${sourcesPart(c)}${keys(c, charts)}${moreBody}</article>`;
 }
 
-// a news card's More: the brief after its first line, its own sources as one line where it wrote them (before the face's
-// invitation), pages read and its session, the cut's words
+// a news card's More: the brief after its first line, its own sources part where it wrote it (before the face's invitation) -
+// its head as written, then a source a line, the line a link where it has one -, pages read and its session, the cut's words
 function newsMore(c) {
   const m = c.more;
-  const sources = m.sources
-    ? th('desk.feed.briefSources', { sources: rawHtml(m.sources.map(s => (s.href
-      ? `<a class="fd-link" href="${esc(s.href)}" target="_blank" rel="noopener noreferrer">${esc(s.text)}</a>` : esc(s.text))).join(esc(t('common.list.sep')))) })
-    : '';
-  const lines = [m.text ? esc(m.text) : '', sources, m.invite ? esc(m.invite) : ''].filter(Boolean);
+  const sources = m.sources ? [m.sources.head ? esc(m.sources.head) : '', ...m.sources.lines.map(s => (s.href
+    ? `<a class="fd-link" href="${esc(s.href)}" target="_blank" rel="noopener noreferrer">${esc(s.text)}</a>` : esc(s.text)))] : [];
+  const lines = [m.text ? esc(m.text) : '', ...sources, m.invite ? esc(m.invite) : ''].filter(Boolean);
   const text = lines.length ? `<div class="fd-text">${lines.join('\n')}</div>` : '';
   const session = m.session ? `<a class="fd-link" href="${esc(m.session)}">${th('desk.news.session')}</a>` : '';
   const pages = m.pages ? `<span>${esc(m.pages)}</span>` : '';
@@ -116,7 +116,7 @@ function newsCard(c) {
     : c.headline ? `<p class="fd-headline">${esc(c.headline)}</p>` : '';
   const charts = c.charts.map(ch => `<a class="fd-key" href="${esc(ch.href)}">${esc(ch.label)}</a>`).join('');
   return `<article class="fd-card fd-news" data-id="${esc(c.id)}">${head}<div class="fd-row">${sym}${mark}${price}</div>${line}${late}${lead}` +
-    `${c.updates.map(updateRow).join('')}${sourcesPart(c)}${keys(c, charts)}${c.open ? newsMore(c) : ''}</article>`;
+    `${c.updates.map(updateRow).join('')}${sourcesPart(c)}${keys(c, charts)}${c.open && c.more ? newsMore(c) : ''}</article>`;
 }
 
 function reportCard(c) {

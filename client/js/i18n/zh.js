@@ -1410,7 +1410,6 @@ export const ZH = Object.freeze({
   'desk.feed.late': '发布 {n} 分钟后推送',
   'desk.feed.briefing': 'gravit 正在写简报',
   'desk.feed.briefFailed': 'gravit 的简报没写成',
-  'desk.feed.briefSources': '来源：{sources}',
   'desk.feed.update': '更新',
   'desk.page.off': '值守台已关闭（FACE_DESK=0）',
   'desk.page.noWatch': '盯盘未运行',

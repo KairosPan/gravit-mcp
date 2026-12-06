@@ -1419,7 +1419,6 @@ export const EN = Object.freeze({
   'desk.feed.late': { one: 'pushed {n} minute after it was published', other: 'pushed {n} minutes after it was published' },
   'desk.feed.briefing': 'gravit is writing the brief',
   'desk.feed.briefFailed': "gravit's brief did not come",
-  'desk.feed.briefSources': 'Sources: {sources}',
   'desk.feed.update': 'Update',
   'desk.page.off': 'Desk is off (FACE_DESK=0)',
   'desk.page.noWatch': 'The watch is not running',
