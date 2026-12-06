@@ -201,6 +201,24 @@ test("holdingsOf: no rows is not the holdings shape; an odd row or line is passe
   assert.deepEqual(holdingsOf(rows, new Set()), [hold("INTC", "IBKR", "long", 6, true)]);
 });
 
+test("a watched address's line is marked watched; every other line carries no such field", () => {
+  /* the Account's `watched: true` line flag: an address the owner watches, not one proven theirs (plan 4's brief says so) */
+  const watched = { ...line("0xabc", 2, "Watched wallet"), watched: true };
+  const rows = view([
+    row("crypto:ETH", [watched as Line, line("okx", 1, "OKX")]),
+    row("crypto:SOL", [{ ...line("0xdef", 3, "Other wallet"), watched: "yes" } as unknown as Line, { ...line("0x123", 4, "Third wallet"), watched: false } as unknown as Line]),
+  ]);
+  assert.deepEqual(holdingsOf(rows, new Set()), [
+    { ...hold("ETH", "Watched wallet", "long", 2, false), watched: true },
+    hold("ETH", "OKX", "long", 1, false),
+    hold("SOL", "Other wallet", "long", 3, false),
+    hold("SOL", "Third wallet", "long", 4, false),
+  ]);
+  const [first, second] = holdingsOf(rows, new Set()) ?? [];
+  assert.equal(first?.watched, true);
+  assert.ok(second !== undefined && !("watched" in second), "absent, never undefined, on a line the Account does not mark");
+});
+
 test("a failed read says why and gives no holdings", async () => {
   const down = async (): Promise<UpstreamAnswer> => ({ unreachable: "ECONNREFUSED" });
   const refused = async (): Promise<UpstreamAnswer> => json({ ok: false, refusal: { code: "E_ACCOUNT_BAD_ACTION" } }, 409);

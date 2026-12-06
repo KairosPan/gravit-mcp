@@ -63,8 +63,10 @@ import { SYMBOL_RE } from "./symbols.ts";
 import { codeOf, type UpstreamAnswer, type UpstreamRouteRead } from "./upstream-proxy.ts";
 
 /** One venue line the operator holds: its symbol, the venue's name, long or short, the size in the asset's units, and
- * whether it is a US share the news step matches. */
-export interface Holding { symbol: string; venue: string; side: "long" | "short"; size: number; usShare: boolean }
+ * whether it is a US share the news step matches. `watched` when the Account marks the line `watched: true`: an address
+ * the owner watches, not one proven theirs, which the news brief names without calling it a position (plan 4); absent
+ * otherwise, and nothing the news step reads looks at it. */
+export interface Holding { symbol: string; venue: string; side: "long" | "short"; size: number; usShare: boolean; watched?: true }
 
 /** The Account's reads the join asks: the `holdings` route's read in process, the `account` route's reader, and the
  * seat's name at the Account when the composed row names another than {@link ACCOUNT_SEAT_NAME}. */
@@ -113,8 +115,8 @@ export function seatPaperVenues(account: unknown, seatName: string, nowMs: numbe
 }
 
 /** One {@link Holding} for each venue line of a row of a {@link HOLDING_CLASSES} class, the lines at a venue id in
- * `leaveOut` left out, in the answer's order. A row or a line without what a holding needs (a key under its class, a
- * venue, a non-zero amount) is passed over.
+ * `leaveOut` left out, in the answer's order; a line the Account marks `watched: true` is `watched`. A row or a line
+ * without what a holding needs (a key under its class, a venue, a non-zero amount) is passed over.
  * @param view - a holdings answer (`GET /api/account/holdings`), parsed.
  * @returns `undefined` when it carries no `rows` list: not the holdings shape. */
 export function holdingsOf(view: unknown, leaveOut: ReadonlySet<string>): Holding[] | undefined {
@@ -131,7 +133,7 @@ export function holdingsOf(view: unknown, leaveOut: ReadonlySet<string>): Holdin
       const amount = line.amount;
       if (typeof amount !== "number" || !Number.isFinite(amount) || amount === 0) continue;
       const venue = typeof line.venueName === "string" && line.venueName !== "" ? line.venueName : line.venue;
-      out.push({ symbol, venue, side: amount < 0 ? "short" : "long", size: Math.abs(amount), usShare });
+      out.push({ symbol, venue, side: amount < 0 ? "short" : "long", size: Math.abs(amount), usShare, ...(line.watched === true ? { watched: true as const } : {}) });
     }
   }
   return out;
