@@ -58,10 +58,12 @@ source ../.env.deepseek  # DEEPSEEK_API_KEY - see below
 npm start                # prints http://127.0.0.1:3090/?token=…  (profile: face)
 ```
 
-The face sources `.env.deepseek` only: it holds no iFinD token. The iFinD token (`.env.ifind`) is
-the market's, read by the market's own start (`npm run market` passes
-`--env-file-if-exists=../.env.ifind`), so neither the face's nor the account's line in an
-operator's untracked `.claude/launch.json` sources it. Beside the face run the Account
+The face sources `.env.deepseek` only: it holds neither the iFinD token nor the news keys. The
+iFinD token (`.env.ifind`) and the news keys (`.env.news`: `NEWS_ALPACA_KEY_ID`,
+`NEWS_ALPACA_SECRET_KEY`, `NEWS_FINNHUB_KEY`; `../market/README.md` "News") are the market's,
+read by the market's own start (`npm run market` passes `--env-file-if-exists=../.env.ifind`,
+then `--env-file-if-exists=../.env.news`), so neither the face's nor the account's line in an
+operator's untracked `.claude/launch.json` sources them. Beside the face run the Account
 (`cd account && npm run account`, 127.0.0.1:4820) and the market (`cd market && npm run market`,
 127.0.0.1:4821), both from this tree: the Markets screens, gravit's `market_*` tools, the desk's
 prices and the Lunhui freezes read the market (`FACE_MARKET_URL`), and a market from before plan
@@ -293,8 +295,9 @@ credential store may hold `DEEPSEEK_API_KEY` too). When the home has no `.env`,
 `ALPHA_*`; since plan B1a no `TELEGRAM_*` (Telegram's token is the account's,
 "The desk" below), and a home's old `TELEGRAM_*` lines are read by nothing —
 remove them by hand; when no key file
-holds one of those names it writes nothing and says so (`wrote no …`). An
-existing `.env` is never rewritten. Two of its lines to read:
+holds one of those names it writes nothing and says so (`wrote no …`). It never
+copies `.env.news`: the news keys are the market's alone, read by its own start
+(Run, above). An existing `.env` is never rewritten. Two of its lines to read:
 
 - `not in …/.env: …` names the keys the service expects and the file lacks —
   an empty value counts as missing. The face boots without them and fails at
@@ -8316,8 +8319,9 @@ File sharing (Files and Folders › Desktop access), or the binds read EPERM. Th
 from `../.env.deepseek` through `env_file` into the face's process env (optional; absent, the face
 boots and gravit cannot answer; dsh scrubs `KEY`/`SECRET`/`TOKEN` names from every child it
 spawns, so gravit's shell never inherits it). It carries the model key only; the market box's A-share
-reads need no key (Tencent, as on the host), and its iFinD token comes from `../.env.ifind`
-through the market's own `env_file`. Never paste `docker compose config` output anywhere —
+reads need no key (Tencent, as on the host), and its iFinD token and news keys come from
+`../.env.ifind` and `../.env.news` through the market's own `env_file` (both optional; the account
+and agent boxes read neither). Never paste `docker compose config` output anywhere —
 it prints the `env_file` values resolved.
 
 `agent` (the face, dsh, gravit's shell, the seat) mounts an allowlist of the tree, never
