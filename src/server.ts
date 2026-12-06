@@ -21,6 +21,7 @@ import express from "express";
 import type { Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { akshareCommand } from "./live/akshare.ts";
+import { newsKeys, newsKeysLine } from "./live/news-keys.ts";
 import { realMarketCore } from "./core.ts";
 import { mountProtocol } from "./protocol.ts";
 import { mountCn } from "./routes-cn.ts";
@@ -164,6 +165,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   console.log(`market at ${srv.url} · keyless public data · Ctrl-C to stop`);
   console.log(`Lunhui's reach: /api/cn/relay (Tencent, Eastmoney) · ${core.cn?.ifind.configured() ? "iFinD configured" : "iFinD not configured (IFIND_REFRESH_TOKEN or IFIND_ACCESS_TOKEN in this process's environment)"}`);
   console.log(`问财: ${core.cn?.wencai?.enabled() ? `/api/cn/wencai · ${core.cn.wencai.budget().cap} a day` : "off (MARKET_WENCAI_PER_DAY=0, or iFinD not configured)"}`);
+  // which news keys this process holds (live/news-keys.ts), never a value
+  console.log(newsKeysLine(newsKeys(process.env)));
   console.log(`AKShare: ${akshareCommand()} · started on first use (/api/akshare/tools, /api/akshare/call)`);
   const stop = () => srv.close().then(() => process.exit(0));
   process.on("SIGINT", stop);

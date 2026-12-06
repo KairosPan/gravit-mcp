@@ -236,7 +236,7 @@ export function overnightGaps(from: number, to: number): Array<{ from: number; t
 export type Lane = (cost?: number) => Promise<void>;
 /** the line a source waits in before each request to `host` (PublicDeps.pace; absent: the process's own line for that host, hostLane) */
 export type Pace = (host: HistoryHost, cost?: number) => Promise<void>;
-export type HistoryHost = "coinbase" | "okx" | "hyperliquid" | "robinhood" | "nasdaq" | "nasdaq-www" | "nasdaqtrader" | "news-cls" | "news-futu" | "news-em" | "news-sina" | "news-ths";
+export type HistoryHost = "coinbase" | "okx" | "hyperliquid" | "robinhood" | "nasdaq" | "nasdaq-www" | "nasdaqtrader" | "news-cls" | "news-futu" | "news-em" | "news-sina" | "news-ths" | "alpaca-news" | "finnhub";
 
 /** A LINE: at most `max` of weight sent in any `perMs`, in the order asked; a turn that would go past it waits for the oldest to age out.
  * Real time by default (`now`, `sleep` are for tests): a stopped test clock never holds a line shut */
@@ -286,6 +286,10 @@ export const HOST_LIMITS: Readonly<Record<HistoryHost, { max: number; perMs: num
   "news-em": { max: 2, perMs: 10_000 },
   "news-sina": { max: 2, perMs: 10_000 },
   "news-ths": { max: 2, perMs: 10_000 },
+  // Alpaca's market-data host, Benzinga's news read by key (news-keys.ts): a twentieth of the 200 asks a minute Alpaca's Basic plan allows
+  "alpaca-news": { max: 10, perMs: 60_000 },
+  // Finnhub, its news read by key (news-keys.ts): half the 60 asks a minute its free tier allows
+  finnhub: { max: 30, perMs: 60_000 },
 };
 const LANES = new Map<HistoryHost, Lane>();
 /** the process's own line for a host: every source asking it waits in the same one */

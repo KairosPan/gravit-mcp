@@ -28,6 +28,15 @@ describe("the market holds no wallet", () => {
   it("market/src names no wallet home", () => {
     expect(files.filter((f) => /BUYER_HOME|\.buyer-agent-demo/.test(text(f)))).toEqual([]);
   });
+  it("market/src never reads the trading keys", () => {
+    // the Market's Alpaca keys are .env.news's NEWS_ names (live/news-keys.ts), read for news only: the trading account's key file, its
+    // APCA_ variables and its trading hosts are named nowhere in market/src, comments included. Alpaca's market-data host and its key
+    // headers (APCA-API-KEY-ID, with dashes) are not the trading keys
+    const TRADING = /\.env\.alpaca|APCA_|(?:paper-)?api\.alpaca\.markets/;
+    for (const s of [".env.alpaca", "APCA_API_KEY_ID", "api.alpaca.markets", "paper-api.alpaca.markets"]) expect(TRADING.test(s), s).toBe(true);
+    for (const s of ["data.alpaca.markets", "stream.data.alpaca.markets", "APCA-API-KEY-ID", ".env.news"]) expect(TRADING.test(s), s).toBe(false);
+    expect(files.filter((f) => TRADING.test(text(f)))).toEqual([]);
+  });
   it("the market carries the keyless modules", () => {
     for (const f of ["public-markets","stream-hub","china","akshare","cn-relay","cn-ifind","prices","us-quotes","public-stocks","public-rwa","history-stocks"])
       expect(existsSync(join(SRC, "live", `${f}.ts`))).toBe(true);
