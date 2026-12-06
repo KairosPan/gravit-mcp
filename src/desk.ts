@@ -111,7 +111,8 @@ import { DSH_PIN } from "./version.ts";
 import type { DeskCalendars } from "./market-clock.ts";
 import type { EdgarFetch } from "./edgar.ts";
 import type { NewsAnswer } from "./market-news.ts";
-import { NEWS_BRIEF_SOURCE, NEWS_BRIEF_TOKENS_DEFAULT } from "./news-brief.ts";
+import { NEWS_BRIEF_INVITE, NEWS_BRIEF_SOURCE, NEWS_BRIEF_TOKENS_DEFAULT } from "./news-brief.ts";
+import type { NewsBriefs } from "./news-brief-lane.ts";
 import { createBusHeadlines } from "./news-headlines.ts";
 import type { AccountHoldings, AccountRead } from "./news-holdings.ts";
 import type { NewsJudgeCall } from "./news-judge.ts";
@@ -1828,7 +1829,8 @@ function withPersistence(ctx: DeskSessionCtxLike): DeskSessionCtxLike {
  * `ready` settles once the `boot` event is written or its failure logged, and never rejects;
  * `conversation` is the desk session's owner (src/desk-conversation.ts), present only when the
  * desk is on and `installDesk` was given what it needs; `annotator`, the alert annotations' lane (src/annotator.ts),
- * present with the conversation; `schedule`, present with the conversation,
+ * present with the conversation; `newsBriefLane`, the news briefs' lane (a second src/annotator.ts lane: its own cap,
+ * the invitation as its tail), present with the alerts' lane; `schedule`, present with the conversation,
  * settles to the standing orders' clock (src/schedule.ts) once its module has loaded - `undefined` when it
  * could not load, or when the desk was disposed first - and never rejects; `watchRow`, present with the schedule
  * when `installDesk` was given `watchRow`, settles to the watch (src/watch.ts) once its module has loaded -
@@ -1843,6 +1845,7 @@ export interface DeskHandle {
   ready: Promise<void>;
   conversation?: DeskConversation;
   annotator?: Annotator;
+  newsBriefLane?: Annotator;
   schedule?: Promise<ScheduleHandle | undefined>;
   watchRow?: Promise<WatchHandle | undefined>;
   routines?: Promise<RoutineClock | undefined>;
@@ -1865,6 +1868,13 @@ export interface DeskHandle {
  * news): 240 s from its own `turn/start` in the annotation lane (src/annotator.ts), then the turn is cut with its own
  * line as a reply. */
 export const ALERT_DEADLINE_MS = 240_000;
+
+/** Every lane's dispose begun at once, then awaited together: two lanes' bounds never add up past launchd's 20 s. A
+ * dispose that throws or rejects stops none of the others; `undefined`, a lane not made, is passed over. Never rejects.
+ * @param lanes - the lanes, or anything shut down as one (the news briefs' runner). */
+export async function disposeLanes(lanes: readonly (Pick<Annotator, "dispose"> | undefined)[]): Promise<void> {
+  await Promise.allSettled(lanes.map(async (lane) => lane?.dispose()));
+}
 
 /** The watch's timers: the wall clock, `unref`'d, so the watch never holds the process open. */
 const watchClock = (now: () => number): DeskClock => ({
@@ -2038,10 +2048,18 @@ async function readAlertsCached(home: string): Promise<{ records: (RailAlert | R
  * (src/annotator.ts, spec §16 H1: each a fresh desk agent of its own, its turn cut at `alertDeadlineMs`, its reply
  * through the conversation's `deliver`, its run noted on the watch), the conversation's desk state is its
  * `stateText`, and the status route and
- * `desk_state` carry its status and its news step's (`news`). `dispose(code)` stops the clock first - the firing under way
+ * `desk_state` carry its status and its news step's (`news`). Beside the alerts' lane, with it, runs the news briefs'
+ * lane (spec 2026-12-04 §5.8; {@link DeskHandle.newsBriefLane}): a second src/annotator.ts lane on the same session,
+ * deliver and deadline, its cap `budget.newsBriefTokens` ({@link readNewsBriefBudget}, refusing with
+ * {@link newsBriefBudgetLine}; the day's never read), src/news-brief.ts `NEWS_BRIEF_INVITE` its tail, its reply noted
+ * through the briefs' runner and its `annotated` record marked `post: "news-brief"` on the watch; no read-through. With
+ * the news step's reads wired, the runner (src/news-brief-lane.ts, loaded on the watch's chain) posts each brief there:
+ * its word, its push and the day's count from the watch's first read are merged into the hooks `newsSeams` built.
+ * `dispose(code)` stops the clock first - the firing under way
  * aborted, waited for two seconds at most - then the watch - its passes and posts waited for two seconds at most,
- * its lease released - then the annotation lane - a check under way cancelled as `shutdown`, its agent let go,
- * waited for 12 s at most -
+ * its lease released - then, begun together ({@link disposeLanes}), the briefs' runner - no brief sent or recorded from
+ * then on, waited for two seconds at most - and both annotation lanes - a check under way cancelled as `shutdown`, its
+ * agent let go, waited for 12 s at most -
  * then the bridge - no phone text is posted from then on,
  * and its read of the account's inbox is cut, its cursor kept for the next boot -
  * then the conversation, which cancels the desk turns under way as `shutdown`, gives each cut agent
@@ -2265,6 +2283,31 @@ export function installDesk(
       clock,
       log,
     });
+  /* The news briefs' runner (src/news-brief-lane.ts), made on the watch's chain when the news reads are wired; until
+   * then, and in a desk that makes none, nothing calls it. */
+  let newsBriefs: NewsBriefs | undefined;
+  /* The news briefs' lane (spec 2026-12-04 §5.8): a second annotation lane beside the alerts', so a brief never waits
+   * behind a why post - its own cap (`budget.newsBriefTokens`, the day's never read) and the invitation as its tail; its
+   * reply noted through the runner (the story's id and links first), its record marked a brief's; no read-through. */
+  const newsBriefLane = annotator === undefined || wiring === undefined || conversation === undefined
+    ? undefined
+    : createAnnotator({
+      session: wiring.session,
+      home,
+      root: wiring.root,
+      on: wiring.on,
+      deliver: (text, opts) => conversation.deliver(text, opts),
+      note: (line) => { note(newsBriefs?.noteLine(line) ?? line); },
+      spentLine: async () => {
+        const state = await readNewsBriefBudget(home, now(), schedule?.newsBriefTokens());
+        return state.spent ? newsBriefBudgetLine(state) : undefined;
+      },
+      tail: NEWS_BRIEF_INVITE,
+      deadlineMs: deps.alertDeadlineMs ?? ALERT_DEADLINE_MS,
+      onAnnotated: (r) => { watch?.noteAnnotated({ ...r, post: NEWS_BRIEF_SOURCE }); pictures.enqueue(linksOf(r.sources)); },
+      clock,
+      log,
+    });
   let disposing: Promise<void> | undefined;
   /* gravit's one conversation, once main.ts binds it (`deps.router`): until then the bridge sets the outlet but reads no
    * inbox, so no phone text reaches the desk session first; the schedule and the watch do not wait. Dispose and
@@ -2435,6 +2478,40 @@ export function installDesk(
       return {};
     }
   };
+  /* The news briefs' runner (src/news-brief-lane.ts, heavy: loaded here, on the watch's chain) over the briefs' lane -
+   * made only when the news reads are wired, so with no news step none is made and nothing is read - and bound late to
+   * the watch it is made before: the rule's `brief` and the names from the watch's news status, its records through the
+   * watch; its holdings the one Account reader `newsSeams` made (none without it); the watch's clock. Its hooks for the
+   * step: the word, the push, and the day's count from the watch's first read as the step keeps it (`rebuilt`: the lost
+   * orphans left out, never the raw `alerts.jsonl`), counted before the step's first poll and never awaited. A module
+   * that cannot load is one line, and the pushes go without a word or a brief. */
+  const newsBriefsOf = async (
+    newsDeps: Pick<WatchDeps, "newsRead" | "newsHooks">,
+    watchTime: DeskClock,
+  ): Promise<Pick<NewsStepDeps, "briefWord" | "onPushed" | "rebuilt"> | undefined> => {
+    if (newsDeps.newsRead === undefined || newsBriefLane === undefined || conversation === undefined) return undefined;
+    const reader = newsDeps.newsHooks?.holdings;
+    try {
+      const { createNewsBriefs } = await import("./news-brief-lane.ts");
+      const briefs = createNewsBriefs({
+        home,
+        lane: newsBriefLane,
+        deliver: (text, opts) => conversation.deliver(text, opts),
+        note,
+        record: { annotation: (r) => { watch?.noteAnnotation(r); }, annotated: (r) => { watch?.noteAnnotated(r); } },
+        briefOn: () => watch?.newsStatus()?.brief === true,
+        names: () => watch?.newsStatus()?.names ?? [],
+        holdings: async () => (reader === undefined ? { ok: false, reason: "the face has no Account read" } : reader.read()),
+        now: () => watchTime.now(),
+        log,
+      });
+      newsBriefs = briefs;
+      return { briefWord: briefs.briefWord, onPushed: briefs.onPushed, rebuilt: (records) => { void briefs.load(records); } };
+    } catch (err) {
+      log(`${BIN}: desk: the news briefs could not be wired: ${reasonOf(err)}; the pushes go without a brief`);
+      return undefined;
+    }
+  };
   const watching = scheduling === undefined || watchRow === undefined || conversation === undefined || annotator === undefined ? undefined : scheduling
     .then(async (made) => {
       if (made === undefined || calendars === undefined || quotes === undefined || quotes.unavailable !== undefined) return undefined;
@@ -2446,6 +2523,8 @@ export function installDesk(
       const news = watchRow.news === null ? undefined : watchRow.news ?? await marketNewsRead();
       const watchTime = watchRow.clock ?? watchClock(now);
       const newsDeps = await newsSeams(watchRow, watchTime);
+      if (disposing !== undefined) return undefined;
+      const briefHooks = await newsBriefsOf(newsDeps, watchTime);
       if (disposing !== undefined) return undefined;
       const handle = watchModule.installWatch({
         home,
@@ -2465,6 +2544,8 @@ export function installDesk(
         ...(watchRow.tickMs === undefined ? {} : { tickMs: watchRow.tickMs }),
         ...(deps.lessons === undefined ? {} : { lessons: deps.lessons }),
         ...newsDeps,
+        /* the runner's hooks merged INTO the ones newsSeams built: follows, holdings and followPrice kept */
+        ...(briefHooks === undefined || newsDeps.newsHooks === undefined ? {} : { newsHooks: { ...newsDeps.newsHooks, ...briefHooks } }),
         log,
       });
       watch = handle;
@@ -2513,6 +2594,7 @@ export function installDesk(
     ready,
     ...(conversation === undefined ? {} : { conversation }),
     ...(annotator === undefined ? {} : { annotator }),
+    ...(newsBriefLane === undefined ? {} : { newsBriefLane }),
     ...(scheduling === undefined ? {} : { schedule: scheduling }),
     ...(watching === undefined ? {} : { watchRow: watching }),
     ...(routining === undefined ? {} : { routines: routining }),
@@ -2529,7 +2611,8 @@ export function installDesk(
         await (await scheduling)?.dispose();
         await (await routining)?.dispose();
         await (await watching)?.dispose();
-        await annotator?.dispose();
+        /* the briefs' runner and both lanes at once (each 2 s or 12 s at most, together never more than the longest) */
+        await disposeLanes([newsBriefs, annotator, newsBriefLane]);
         conversation?.setState(undefined);
         await bridging;
         await bridge?.dispose();

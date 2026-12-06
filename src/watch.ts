@@ -254,8 +254,8 @@ export interface WatchDeps {
    * asked once a tick, one read at a time, the step handed the follows it holds; `holdings`, the Account's holdings
    * reader, asked only while the news rule's symbols say `holdings`, its `usSymbols` the step's `accountSymbols` cut at
    * {@link NEWS_SEAM_MS} (a rejection: the step takes none, with one line) and its `read` the status's reason; and
-   * `followPrice`, `briefWord` and `onPushed`, handed to the step as they are. */
-  newsHooks?: Pick<NewsStepDeps, "follows" | "followPrice" | "briefWord" | "onPushed"> & { holdings?: Pick<AccountHoldings, "read" | "usSymbols"> };
+   * `followPrice`, `briefWord`, `onPushed` and `rebuilt`, handed to the step as they are. */
+  newsHooks?: Pick<NewsStepDeps, "follows" | "followPrice" | "briefWord" | "onPushed" | "rebuilt"> & { holdings?: Pick<AccountHoldings, "read" | "usSymbols"> };
   pid?: number;
   alive?: (pid: number) => boolean;
   tickMs?: number;
@@ -1823,6 +1823,7 @@ export function installWatch(deps: WatchDeps): WatchHandle {
       ...(hooks?.followPrice === undefined ? {} : { followPrice: hooks.followPrice }),
       ...(hooks?.briefWord === undefined ? {} : { briefWord: hooks.briefWord }),
       ...(hooks?.onPushed === undefined ? {} : { onPushed: hooks.onPushed }),
+      ...(hooks?.rebuilt === undefined ? {} : { rebuilt: hooks.rebuilt }),
     };
   }
 

@@ -5,12 +5,13 @@
  * deliver that records each text and answers `telegram:<100 + n>`; fixtures under face/tests/tmp/watch-news-<pid>/.
  * The follow store and the Account's holdings reader are the watch's hooks over test values (plan 3: the watch reads the
  * store each tick and joins the Account's holdings). A news brief's records are handed to the watch as its runner
- * (src/news-brief.ts, plan 4) hands them, and a restart is a second rig over the first one's home and root. Offline: no
+ * (src/news-brief.ts, plan 4) hands them - the runner itself (src/news-brief-lane.ts) over a fake lane where the day's
+ * twelve is read - and a restart is a second rig over the first one's home and root. Offline: no
  * Market, no Account, no model. Times are Monday 2026-11-30, 10:20:45 ET at the start. */
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { constants, existsSync } from "node:fs";
+import { constants, existsSync, readFileSync } from "node:fs";
 import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +24,7 @@ import type { DeliverOpts } from "../src/desk-conversation.ts";
 import type { DeskClock } from "../src/desk-session.ts";
 import { etDate } from "../src/et.ts";
 import type { MarketQuoteSource } from "../src/market-quotes.ts";
+import { createNewsBriefs, type NewsBriefs } from "../src/news-brief-lane.ts";
 import type { AccountHoldings } from "../src/news-holdings.ts";
 import { CATCH_UP_MAX_AGE_MS } from "../src/news-gate.ts";
 import type { NewsJudgeCall } from "../src/news-judge.ts";
@@ -333,7 +335,9 @@ test("a phone reply to a news push gets the push's text as its context", async (
   assert.match(String(alert.key), /^news:s-[0-9a-f]{12}$/);
   assert.deepEqual([alert.label, alert.symbol, alert.decision, (alert.trigger as { text: string }).text], ["news", "NVDA", "send", text]);
   assert.deepEqual(lines.find((x) => x.kind === "delivered")?.delivery, { sent: ["telegram:101"] });
-  assert.deepEqual(r.notes, [{ kind: "alert", alert: alert.id, symbol: "NVDA", label: "news", text }]);
+  /* the note: the message, a blank line, the story's id and its links (none here) */
+  const story = String(alert.key).slice("news:".length);
+  assert.deepEqual(r.notes, [{ kind: "alert", alert: alert.id, symbol: "NVDA", label: "news", text: `${text}\n\nnews story: ${story}\nsources: none with a link` }]);
   assert.deepEqual(r.watch.status().recent.map((x) => [x.id, x.label, x.outcome]), [[alert.id, "news", "sent"]]);
   await r.watch.dispose();
 });
@@ -399,6 +403,85 @@ test("a news send lost to a restart takes no slot of the news cap", async () => 
   await until("the lost line and the six", () => r.sent.length === 7);
   assert.match(r.sent[0]!.text, /^1 alert raised before a restart was never sent: NVDA news /);
   await r.watch.dispose();
+});
+
+test("the step's rebuild hands newsHooks.rebuilt the first read's news records once, the orphan found lost left out, before its lost line is written; the price watch's tick never waits on it", async () => {
+  const sentAt = "2026-11-30T15:00:00.000Z";
+  const ledger = [
+    newsAlert("a-sent", sentAt, "s-00000000000c"), deliveredLine("a-sent", sentAt, "telegram:90"),
+    /* raised 30 minutes before the start, never delivered: lost, not replayed */
+    newsAlert("a-lost", "2026-11-30T14:50:45.000Z", "s-00000000000d"),
+  ];
+  const news = new FakeNews();
+  const calls: { records: [string, string][]; lostWritten: boolean }[] = [];
+  const home = join(TMP, "rebuilt-home");
+  const r = await rig({
+    files: { "desk/rules.yml": NEWS_RULE, "desk/levels.yml": NVDA_STOP }, ledger, news: news.read, quotes: priced(169, "2026-11-30T15:20:44Z"), home,
+    more: {
+      newsHooks: {
+        rebuilt: (records) => {
+          calls.push({
+            records: records.map((x) => [x.kind, x.id]),
+            lostWritten: readFileSync(join(deskDir(home), ALERTS_FILE), "utf8").includes("lost to a restart"),
+          });
+          /* a hook that never settles: nothing waits on it */
+          return new Promise<void>(() => {});
+        },
+      },
+    },
+  });
+  await r.wall.advance(0);
+  await until("NVDA's price alert on the phone", () => r.sent.some((s) => s.text.startsWith("NVDA 169")));
+  await until("the lost line", async () => (await r.alertRecords()).some((x) => x.kind === "delivered" && x.id === "a-lost"));
+  await r.wall.advance(30_000);
+  await until("a later poll", () => news.asks.length >= 2);
+  assert.deepEqual(calls, [{ records: [["alert", "a-sent"], ["delivered", "a-sent"]], lostWritten: false }],
+    "once, at the rebuild: the kept news alert and its delivery, never the orphan, and before the lost line is on the send chain");
+  await r.watch.dispose();
+});
+
+test("after a restart an orphan the watch finds lost counts nothing in the day's twelve: the runner loaded at the rebuild promises the twelfth brief", async () => {
+  /* eleven of today's pushes promised a brief and went, more than an hour ago; a twelfth raised 30 minutes before the
+   * start was never delivered: an orphan, lost at this first read, though the raw file still reads it as a promise */
+  const promised = (id: string, t: string, story: string): Record<string, unknown> => {
+    const a = newsAlert(id, t, story);
+    return { ...a, trigger: { ...(a.trigger as Record<string, unknown>), text: `${NEWS_TEXT}\n简报随后` } };
+  };
+  const ledger = [
+    ...Array.from({ length: 11 }, (_, i) => {
+      const t = new Date(Date.parse("2026-11-30T06:00:00.000Z") + i * 1_800_000).toISOString();
+      return [promised(`a-${i}`, t, `s-0000000001${String(i).padStart(2, "0")}`), deliveredLine(`a-${i}`, t, `telegram:${50 + i}`)];
+    }).flat(),
+    promised("a-orphan", "2026-11-30T14:50:45.000Z", "s-000000000199"),
+  ];
+  const news = new FakeNews();
+  const home = join(TMP, "orphan-home");
+  /* the runner as src/desk.ts makes it, bound late to the watch: a lane that opens each brief, no Account */
+  let r: Rig | undefined;
+  const posts: string[] = [];
+  const briefs: NewsBriefs = createNewsBriefs({
+    home, lane: { post: async (input) => { posts.push(String(input.replyTo)); return { opened: true, sessionId: `brief-${posts.length}` }; } },
+    deliver: async () => ({ sent: ["telegram:999"] }),
+    record: { annotation: (x) => { r?.watch.noteAnnotation(x); }, annotated: (x) => { r?.watch.noteAnnotated(x); } },
+    briefOn: () => r?.watch.newsStatus()?.brief === true,
+    names: () => r?.watch.newsStatus()?.names ?? [],
+    holdings: async () => ({ ok: false, reason: "no Account here" }),
+    now: () => r?.wall.now() ?? Date.parse(START), log: () => {},
+  });
+  r = await rig({
+    files: { "desk/rules.yml": NEWS_RULE }, ledger, cursor: true, news: news.read, home,
+    more: { judge: pushJudge, newsHooks: { briefWord: briefs.briefWord, onPushed: briefs.onPushed, rebuilt: (records) => { void briefs.load(records); } } },
+  });
+  news.add("cls:1", "英伟达遭SEC调查", "2026-11-30T15:20:00Z");
+  news.add("cls:2", "英伟达CFO辞职", "2026-11-30T15:20:10Z");
+  await r.wall.advance(0);
+  const pushed = (): string[] => r!.sent.filter((s) => s.text.startsWith("NVDA · ")).map((s) => s.text.split("\n").at(-1)!);
+  await until("the two pushes", () => pushed().length === 2);
+  assert.deepEqual(pushed(), ["简报随后", "今日简报已满"], "eleven counted, not twelve: the first is the twelfth promised");
+  await until("the twelfth's brief", () => posts.length === 1);
+  await r.watch.dispose();
+  await briefs.dispose();
+  assert.equal(posts.length, 1, "one brief, under the twelfth");
 });
 
 test("the status's news is the step's, and none without a bus read", async () => {

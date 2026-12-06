@@ -12,9 +12,11 @@
  * `briefsToday` reads them back; a new ET date counts from 0. A word `简报随后` also promises its story a brief, kept in
  * memory by story id.
  *
- * THE RESTART (§5.12): {@link NewsBriefs.load} reads the day's count back from `alerts.jsonl` (src/news-brief.ts
- * `briefsToday`: an alert lost to a restart counts nothing); a file that cannot be read counts from 0, with one line. The
- * promises are memory alone: a story promised before a restart is never briefed after it.
+ * THE RESTART (§5.12): {@link NewsBriefs.load} counts the day's words back (src/news-brief.ts `briefsToday`: an alert
+ * lost to a restart counts nothing) - src/desk.ts hands it the records of the watch's first read as the news step keeps
+ * them (src/news-step.ts `NewsStepDeps.rebuilt`), so an orphan the watch finds lost there counts nothing even before
+ * its `lost` line is written; without records it reads `alerts.jsonl`, and a file that cannot be read counts from 0,
+ * with one line. The promises are memory alone: a story promised before a restart is never briefed after it.
  *
  * THE BRIEF ({@link NewsBriefs.onPushed}): a push gets one only when its story was promised (the promise is taken
  * whatever follows), it is a `push`, its headline was delivered (`delivered` names the message; a push held back, paused
@@ -39,7 +41,8 @@
  * line and the reply, so a long reply the note cuts never cuts the story's id. A remembered brief is forgotten once
  * noted, and at each job once a day old.
  *
- * SHUTDOWN ({@link NewsBriefs.dispose}): no job starts after it, and a job under way sends and records nothing more - the
+ * SHUTDOWN ({@link NewsBriefs.dispose}): no word is given after it (`briefWord` answers `null`), no job starts, and a
+ * job under way sends and records nothing more - the
  * lane's shutdown answers its post with a refusal that must not reach the phone. It waits for the chain at most
  * {@link NEWS_BRIEFS_DISPOSE_MS}.
  *
@@ -101,8 +104,10 @@ export interface NewsBriefsDeps {
 /** The runner (the module header). `briefWord` and `onPushed` are the news step's hooks (src/news-step.ts
  * `NewsStepDeps`); `noteLine` is what the brief's lane notes its reply through. */
 export interface NewsBriefs {
-  /** The ET day's count, read back from `alerts.jsonl`; never rejects. */
-  load(): Promise<void>;
+  /** The ET day's count: from `records` when given - the watch's first read as the news step keeps it, each alert the
+   * watch found lost left out (src/news-step.ts `NewsStepDeps.rebuilt`), counted at the call - else read back from
+   * `alerts.jsonl`; the larger of it and the words already given stands. Never rejects. */
+  load(records?: readonly unknown[]): Promise<void>;
   briefWord: NonNullable<NewsStepDeps["briefWord"]>;
   onPushed: NonNullable<NewsStepDeps["onPushed"]>;
   /** A brief's reply as noted: an `alert` line of a remembered brief's pass with its story first, the pass forgotten;
@@ -266,20 +271,25 @@ export function createNewsBriefs(deps: NewsBriefsDeps): NewsBriefs {
   }
 
   return {
-    async load() {
+    async load(records) {
       const now = deps.now();
       let n: number;
-      try {
-        n = briefsToday((await readRecords(deps.home, ALERTS_FILE, isObject)).records, now);
-      } catch (err) {
-        say(`${ALERTS_FILE} could not be read (${errText(err)}); the day's briefs count from 0`);
-        n = 0;
+      /* given the records, counted at the call, before any await: the word asked next already reads it */
+      if (records !== undefined) n = briefsToday(records, now);
+      else {
+        try {
+          n = briefsToday((await readRecords(deps.home, ALERTS_FILE, isObject)).records, now);
+        } catch (err) {
+          say(`${ALERTS_FILE} could not be read (${errText(err)}); the day's briefs count from 0`);
+          n = 0;
+        }
       }
       const today = dayOf(now);
       today.count = Math.max(today.count, n);
     },
 
     briefWord(push) {
+      if (disposed) return null;
       const now = deps.now();
       const today = dayOf(now);
       let on: boolean;

@@ -135,6 +135,7 @@ import { alertBlock, createAlertLessons } from "../src/memory-alert.ts";
 import { composedMemoryRow } from "../src/memory-row.ts";
 import { FACE_MEMORY_NAME, memoryOpener } from "../src/memory.ts";
 import type { MarketQuote, MarketQuoteIdentity, MarketQuoteSource } from "../src/market-quotes.ts";
+import { NEWS_BRIEF_INVITE } from "../src/news-brief.ts";
 import { NEWS_JUDGE_SYSTEM, newsJudgeCall } from "../src/news-judge.ts";
 import { isNewsRecord, NEWS_FILE, readCursor, type NewsItemRecord, type NewsRecord } from "../src/news-ledger.ts";
 import type { FollowName } from "../src/news-match.ts";
@@ -1266,7 +1267,8 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     assert.equal(newsWatch.newsStatus()?.lastPollAt, "2026-12-01T16:21:00.000Z", "the tick polled, finding nothing new");
     await waitFor("the catch-up", async () => (await newsRecords()).some((r) => r.kind === "catch-up"));
     await phoneAt(expected.length + 1);
-    heard([{ text: ["静默时段的新闻 · 1 条", `11:12 NVDA · ${LINE_QUIET}`].join("\n") }], "the catch-up once quiet hours end: the held story at its time");
+    heard([{ text: ["静默时段的新闻 · 1 条", `11:12 NVDA · ${LINE_QUIET}`, NEWS_BRIEF_INVITE].join("\n") }],
+      "the catch-up once quiet hours end: the held story at its time, and the invitation (the rule says brief, the story is a name's)");
     const catchUp = (await newsRecords()).find((r): r is Extract<NewsRecord, { kind: "catch-up" }> => r.kind === "catch-up");
     assert.deepEqual([catchUp?.t, catchUp?.alerts, catchUp?.stories, catchUp?.delivery],
       ["2026-12-01T16:21:00.000Z", [quietHit.id], [(await storyOf("cls:9008")).id], { sent: [`telegram:${expected.length}`] }],

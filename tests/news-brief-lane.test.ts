@@ -293,6 +293,29 @@ test("a restart counts the day from alerts.jsonl; a promise made before it is ne
   assert.deepEqual([other.posts, other.annotations], [[], []]);
 });
 
+test("load with records counts the day from them alone, never from alerts.jsonl: an orphan the watch left out is not counted; the larger count stands", async () => {
+  const home = await freshDir();
+  /* the file holds twelve of today's promises: the twelfth an orphan, sent and never delivered, not yet marked lost */
+  const promised = Array.from({ length: 12 }, (_, i) => pushAlert(`a-${i}`, iso(NOW - (i + 1) * 60_000), SENT));
+  await writeAlerts(home, promised);
+  const raw = await rig({ home });
+  await raw.briefs.load();
+  assert.equal(raw.briefs.briefWord(askOf(nthPush(13))), "今日简报已满", "the raw file counts the orphan");
+  /* the watch's first read hands over eleven: the orphan it found lost left out */
+  const r = await rig({ home });
+  const loading = r.briefs.load(promised.slice(1));
+  assert.equal(r.briefs.briefWord(askOf(nthPush(13))), "简报随后", "counted at the call, before it settles: eleven, so one more is promised");
+  await loading;
+  assert.equal(r.briefs.briefWord(askOf(nthPush(14))), "今日简报已满");
+  assert.deepEqual(r.lines, []);
+  /* records that count fewer than the words already given keep the words */
+  const later = await rig({ home });
+  for (let n = 1; n <= 3; n++) later.briefs.briefWord(askOf(nthPush(n)));
+  await later.briefs.load([]);
+  for (let n = 4; n <= 12; n++) assert.equal(later.briefs.briefWord(askOf(nthPush(n))), "简报随后", String(n));
+  assert.equal(later.briefs.briefWord(askOf(nthPush(13))), "今日简报已满");
+});
+
 test("load: alerts.jsonl that cannot be read counts the day from 0, with one line; it never rejects", async () => {
   const home = await freshDir();
   await mkdir(join(deskDir(home), ALERTS_FILE), { recursive: true });
@@ -499,9 +522,10 @@ test("after dispose a push posts nothing; a post the lane answers after it sends
   answer({ refused: "error", line: "the desk could not annotate this alert: the desk is shut down" });
   await disposing;
   assert.deepEqual([r.sends, r.annotations, r.annotated, r.notes], [[], [], [], []], "no shutdown refusal on the phone");
-  /* a push after it: no job starts */
+  /* a push after it: no word, and no job starts */
   r.set.answer = () => ({ opened: true, sessionId: "late" });
-  pushed(r, nthPush(2));
+  assert.equal(pushed(r, nthPush(2)), null, "a disposed runner promises no brief");
+  r.briefs.onPushed(nthPush(3));
   await r.briefs.settled();
   assert.equal(r.posts.length, 1);
 });

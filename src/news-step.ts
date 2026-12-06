@@ -7,9 +7,11 @@
  *
  * THE TICK. With no news rule nothing is read and the status says `rule: false`. Nothing is read either before the
  * watch hands the alert ledger's first read ({@link NewsStep.rebuild}): the cap, the updates and the catch-up rest on
- * it. Else a tick starts a poll when none is in flight and {@link NEWS_POLL_MS} have passed since the last began; the
- * cap's line when src/news-gate.ts `newsBatchDue`; and the catch-up check, at most every {@link CATCH_UP_CHECK_MS}
- * while some story waits for it (`heldForCatchUp`).
+ * it; the rebuild ends by handing `rebuilt` (plan 4: the news briefs' count of the day) the news alerts it keeps and
+ * their delivered records - a copy, each alert the watch found lost left out - synchronously, never awaited, a hook
+ * that throws or rejects one `fail` line and nothing more. Else a tick starts a poll when none is in flight and
+ * {@link NEWS_POLL_MS} have passed since the last began; the cap's line when src/news-gate.ts `newsBatchDue`; and the
+ * catch-up check, at most every {@link CATCH_UP_CHECK_MS} while some story waits for it (`heldForCatchUp`).
  *
  * THE FIRST POLL OF A RUN reads `news.jsonl` and `news.cursor`, keeps the records of the last 72 hours (and every one it
  * writes since, old ones dropped), and makes its `NewsDay` with `rebuildNewsDay` over the `news:` alerts `rebuild`
@@ -126,12 +128,16 @@
  * story record of a story it opens, the alert through `record` (`key "news:<story>"`, `label "news"`, `symbol` the
  * message's label), the items' records (`push` or `update`, or `held` with the hold as its reason); then a send is
  * delivered (an update as a reply to its story's first push's first message), its `delivered` recorded and, unless
- * refused, noted in gravit's conversation; last, `onPushed`. A job that dispose reaches before its records writes none,
- * so a restart reads its candidate again.
+ * refused, noted in gravit's conversation - the message, a blank line and src/news-brief.ts `newsNoteLines` of its
+ * story (its id and links), so a reply under it reaches gravit with them; last, `onPushed`. A job that dispose reaches
+ * before its records writes none, so a restart reads its candidate again.
  *
  * THE CATCH-UP, when `catchUpDue`, is one job: under OFF or MUTE a dropped `catch-up` record; with the cap's hour full it
- * waits for the next check; else `catchUpText` as `alert`, counted (`countSend`) unless refused, and its `catch-up`
- * record in the same job, right after the answer - a crash between the two sends it once more after the restart.
+ * waits for the next check; else `catchUpText` as `alert` - its last line src/news-brief.ts `NEWS_BRIEF_INVITE` when
+ * the rule in force says `brief` and a held story is about a name (its label not `NEWS_MARKET_LABEL`) - counted
+ * (`countSend`) unless refused, and its `catch-up` record in the same job, right after the answer - a crash between the
+ * two sends it once more after the restart; one not refused is then noted in gravit's conversation, `label "news
+ * catch-up"` under the catch-up's id: its text and, a blank line before each, `newsNoteLines` of each held story.
  * THE CAP'S LINE, when due: `newsBatchLine` as `alert` (`urgent` when any held alert was), or dropped under OFF or MUTE,
  * and a `news-batch` record.
  *
@@ -156,9 +162,10 @@ import { etDate } from "./et.ts";
 import { listingLabel } from "./follow-listing.ts";
 import type { MarketCalendar } from "./market-clock.ts";
 import { NO_QUOTES, type MarketQuote, type MarketQuotePayload, type MarketQuoteSource } from "./market-quotes.ts";
+import { NEWS_BRIEF_INVITE, newsNoteLines } from "./news-brief.ts";
 import {
   catchUpDue, countSend, emptyNewsDay, heldForCatchUp, NEWS_PER_HOUR, NEWS_UPDATES_PER_DAY, newsBatchDue, newsGate, noteUpdate, rebuildNewsDay, takeNewsBatch,
-  updateCounts, updatesToday, type NewsDay,
+  updateCounts, updatesToday, type HeldStory, type NewsDay,
 } from "./news-gate.ts";
 import {
   checkVerdicts, cleanText, JUDGE_BATCH_MAX, judgeInput, localId, NEWS_JUDGE_SYSTEM, type JudgeCallResult, type JudgeVerdict, type NewsJudgeCall,
@@ -264,6 +271,10 @@ export interface NewsStepDeps {
   followPrice?: (follow: FollowName, at: number) => Promise<PriceRead>;
   briefWord?: (push: NewsBriefAsk) => "简报随后" | "今日简报已满" | null; // plan 4; absent means null
   onPushed?: (push: NewsPush) => void; // plan 4; called after the alert and its delivered record are written
+  /** Plan 4: at the end of {@link NewsStep.rebuild}, a copy of the news alerts the step keeps and their delivered
+   * records (the watch's first read, each alert it found lost left out) - the news briefs' count of the day reads them.
+   * Called synchronously and never awaited; one that throws or rejects is one `fail` line. */
+  rebuilt?: (alerts: readonly (AlertHit | AlertDelivered)[]) => void;
 }
 
 /** The step as the Desk's status reads it. A follow's row carries its id (`follow`); `marketLast` is the last
@@ -1341,7 +1352,8 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
         delivery = { undelivered: `send failed: ${errText(err)}` };
       }
       recordAlert({ t: iso(clock.now()), kind: "delivered", id: p.id, delivery, latency: { tradeMs: null, receivedMs: null } });
-      if (!("undelivered" in delivery)) noteLine({ kind: "alert", alert: p.id, symbol: story.label, label: "news", text });
+      /* the message, then the story's id and links: a reply under it reaches gravit with them */
+      if (!("undelivered" in delivery)) noteLine({ kind: "alert", alert: p.id, symbol: story.label, label: "news", text: `${text}\n\n${newsNoteLines(p.view.story)}` });
       const first = "sent" in delivery ? delivery.sent[0] : undefined;
       if (typeof first === "string") delivered = { id: first, network: first.includes(":") ? first.slice(0, first.indexOf(":")) : first };
     }
@@ -1547,14 +1559,37 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     }
     if (sendsInHour(at) >= NEWS_PER_HOUR) return;
     lastTry = { at };
+    /* the invitation when the rule in force says brief and a held story is about a name: a reply under it asks for the
+     * full analysis */
+    const invite = briefOn() && held.some((h) => h.label !== NEWS_MARKET_LABEL);
+    const text = catchUpText(held, at, invite ? { tail: NEWS_BRIEF_INVITE } : undefined);
     let delivery: DeliverResult;
     try {
-      delivery = await deps.deliver(catchUpText(held, at), { kind: "alert" });
+      delivery = await deps.deliver(text, { kind: "alert" });
     } catch (err) {
       delivery = { undelivered: `send failed: ${errText(err)}` };
     }
     if (!("undelivered" in delivery)) countSend(day, at);
     write({ ...base, delivery });
+    if (!("undelivered" in delivery)) noteLine({ kind: "alert", alert: base.id, symbol: "news", label: "news catch-up", text: catchUpNote(text, held, at) });
+  }
+
+  /** Whether the rule in force says `brief` (what the status's `brief` reports); a rule that cannot be read does not. */
+  function briefOn(): boolean {
+    try {
+      return deps.rule()?.brief === true;
+    } catch (err) {
+      deps.fail("news rule", err);
+      return false;
+    }
+  }
+
+  /** The catch-up as gravit's conversation notes it: its text, then, a blank line before each, every held story's
+   * id and links (src/news-brief.ts `newsNoteLines`; a story the records no longer hold, its id alone). */
+  function catchUpNote(text: string, held: readonly HeldStory[], at: number): string {
+    const views = storiesWithSourceIdsOf(records, NEWS_STORY_WINDOW_MS, at);
+    const lines = held.map((h) => newsNoteLines(views.find((v) => v.story.id === h.story)?.story ?? { id: h.story, sources: [] }));
+    return [text, ...lines].join("\n\n");
   }
 
   /** The cap's line: the held alerts as one line, or dropped under OFF or MUTE. */
@@ -1610,6 +1645,15 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
       alertRecords = read.filter((r): r is AlertHit | AlertDelivered => isAlertRecord(r) && (r.kind === "alert" || r.kind === "delivered") && news.has(r.id));
       alertsKnown = true;
       if (ledgerRead) day = rebuildNewsDay(keptAlerts(), records, at);
+      /* plan 4: the briefs' count of the day from the same kept alerts; nothing the hook does reaches the step */
+      if (deps.rebuilt !== undefined) {
+        try {
+          const back: unknown = deps.rebuilt([...keptAlerts()]);
+          if (back instanceof Promise) back.catch((err: unknown) => { deps.fail("news rebuilt", err); });
+        } catch (err) {
+          deps.fail("news rebuilt", err);
+        }
+      }
     },
     delivered(r) {
       try {
