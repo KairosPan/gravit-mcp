@@ -49,12 +49,12 @@
  * ({@link WatchDeps.newsHooks} `follows`), each tick asks the store once, after the files, and nothing waits for the
  * answer - not the tick, the price watch or the step's poll, which takes the follows the watch holds; a store still
  * answering is not asked again, so a hung one is asked once. Only the step's first poll of the run waits, for the
- * store's first ask to settle - an answer, a load error or the cut, so the wait is bounded by the cut: after an answer
- * it takes the follows the store holds, and after a load error or the cut it takes none (none is held yet), never for
- * want of an ask. An answer is the follows held; a read past the cut ({@link NEWS_SEAM_MS}) keeps the follows last
- * held, with one failure line, the cut in the status and nothing on the phone; a store that cannot be loaded keeps
- * them too, as a book file keeps its last good load: its sentence in
- * the status and, once an ET date, one phone line (src/follow-shape.ts `followsUnreadableLine`) that says how many
+ * store's first ask to settle - an answer, a load error or the cut, so the wait is the cut plus up to one tick at most
+ * (the step is ticked at the watch's next tick after it settles): after an answer it takes the follows the store
+ * holds, and after a load error or the cut it takes none (none is held yet), never for want of an ask. An answer is
+ * the follows held; a read past the cut ({@link NEWS_SEAM_MS}) keeps the follows last held, with one failure line, the
+ * cut in the status and nothing on the phone; a store that cannot be loaded keeps them too, as a book file keeps its
+ * last good load: its sentence in the status and, once an ET date, one phone line (src/follow-shape.ts `followsUnreadableLine`) that says how many
  * follows held go on, or that none is judged - no failure line. A follow held is something to watch: the step runs
  * the book's news rule with the follows joining it, and with no news rule the rule follows imply (`IMPLIED_NEWS_RULE`:
  * no symbols, no market-wide news, a brief); with the last follow gone and no news rule the watch is idle again. The
@@ -615,7 +615,7 @@ export function installWatch(deps: WatchDeps): WatchHandle {
   let followsRead: Promise<readonly FollowName[]> | undefined;
   /** Whether the follows step's first ask of the run has settled - an answer, a load error or the cut: until then the
    * news step is not ticked, so its first poll takes the follows for none only after a load error or the cut (none is
-   * held yet), never for want of an ask; the wait is bounded by the cut. */
+   * held yet), never for want of an ask; the wait is the cut plus up to one tick at most. */
   let followsSettled = false;
   /** The Account's holdings as last asked, for the status: `ok`, or why the names are none or kept ones; none until the
    * Account is asked, and none again once the news rule no longer says `holdings`. */

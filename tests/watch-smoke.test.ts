@@ -1463,6 +1463,10 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
       ["2026-12-01T17:31:30.000Z", "proposed", tencentProposal.id, undefined], ["2026-12-01T17:31:30.000Z", "confirmed", tencentProposal.id, tencent.id],
       ["2026-12-01T17:33:10.000Z", "removed", undefined, openai.id], ["2026-12-01T17:33:10.000Z", "removed", undefined, tencent.id],
     ], "follows.jsonl: a line an act, on the file's clock - each confirm among them");
+    assert.deepEqual(busAsks.slice(busAsksBefore), [
+      { after: 9, symbols: ["NVDA"] }, { after: 0, symbols: [] }, { after: 11, symbols: [] }, { after: 0, symbols: [] }, { after: 12, symbols: [] },
+      { after: 13, symbols: [] },
+    ], "the bus's asks across the case: read from 0 once for each new follow, on after the last answer at every other poll");
     assert.deepEqual(judged.slice(7), [["cls:9012"], ["futu:9013"], ["cls:9014"]], "three judge calls, one candidate each: the backlog never reached the judge");
     assert.deepEqual(judgedLocal.slice(7), [["c1"], ["c1"], ["c1"]], "each candidate by its local id");
     assert.deepEqual((await itemDecisions()).slice(newsBefore), [["futu:9010", "seeded"], ["cls:9012", "push"], ["futu:9013", "push"], ["cls:9014", "push"]],

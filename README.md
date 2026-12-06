@@ -4699,10 +4699,10 @@ gravit proposes a follow; it counts once you confirm it. The page's part — the
 Messages and the Desk's Following list — is built in a later task; until then a proposal is
 confirmed, dismissed or stopped through the routes below.
 
-**What a follow is** (src/follow-shape.ts). A `name`, 1 to 60 characters, which the phone's first
-line calls it; a `kind`, `company`, `share`, `index` or `person`; and a `listing` paired with it: a
-company `US`, `HK`, `KR`, `TW`, `CN` or `unlisted`, a share one of the five markets, an index
-`index`, a person none. A listed follow names its `symbol` as the Market writes it — a US ticker in
+**What a follow is** (src/follow-shape.ts). A `name`, 1 to 60 characters (the phone's first line
+calls a follow by its label: the name, or a US share's ticker); a `kind`, `company`, `share`,
+`index` or `person`; and a `listing` paired with it: a company `US`, `HK`, `KR`, `TW`, `CN` or
+`unlisted`, a share one of the five markets, an index `index`, a person none. A listed follow names its `symbol` as the Market writes it — a US ticker in
 capitals, a Hong Kong code of five digits (`700` is `00700`), a Korean code of six characters, a
 Taiwanese one of four to six, an A share's six digits, an index `<region>:<id>` of the Market's world list
 (`jp:n225`) — and an unlisted one names none. `names`, 1 to 10, each 2 to 40 characters on one line
@@ -4735,7 +4735,7 @@ follow's id) or a stop (`replaces` with `remove: true`). It refuses, and stores 
 your message did not open; when a text holds what the face's secret check takes for a key (`the
 follow carries a secret; say it without the key`); when the version fails the store's check; when
 the Market does not list a listed symbol (`the Market lists no HK 99999: …`) or could not be asked
-(`… nothing was proposed. Try again shortly.`) — a US share asked of its explore read, any other
+(`… nothing was proposed. Try again shortly.`) — a US listing asked of its explore read, any other
 listing of its quotes read —, or the face was given no Market reads to ask; and when the store
 refuses (a name already followed, ten waiting, an unknown `replaces`, an unreadable store). A new
 follow listed outside the US gains the Market's name for it among its names when there is room and
@@ -4822,8 +4822,8 @@ OpenAI · 财报与指引 · 媒体报道
 未上市
 ```
 
-Its alert in `alerts.jsonl` has the follow's name as its `symbol`, the follow's key as its
-trigger's `about`, and `market: "us"`, as every news alert has.
+Its alert in `alerts.jsonl` has the follow's label — the name, or a US share's ticker — as its
+`symbol`, the follow's key as its trigger's `about`, and `market: "us"`, as every news alert has.
 
 **The Account's holdings** (src/news-holdings.ts). `holdings` in the news rule's `symbols` is
 `desk/holdings.yml` joined with what the Account holds (the price rules' `holdings` stays the
@@ -4837,9 +4837,11 @@ event contracts count; cash, stablecoins and money in an earn product do not; an
 perpetual or a dated future is no holding on the Account's route, so it never becomes a name. Only
 the US shares among them become names (the rest are for the brief, plan 4). gravit's own seat's
 paper positions are left out: the paper venues named in its seat's `venues`, `trade` and `earn`
-limits are taken as gravit's (a `*` names none), so your own paper positions on such a venue are
-left out with them, and a venue the seat's limits no longer name (revoked, re-keyed) counts as
-yours again. A failed read before any good one leaves the file's names alone; after a good one, a
+limits are taken as gravit's, so your own paper positions on such a venue are left out with them,
+and a venue the seat's limits no longer name (revoked, re-keyed) counts as yours again. The Account
+writes an owner's `*` on a `venues` or `trade` approval (an `earn` one refuses it) out as every
+venue then on the account, paper venues included, so a seat approved that way leaves every paper
+position of yours out of the names; a real position is never left out. A failed read before any good one leaves the file's names alone; after a good one, a
 failed refresh keeps the last good holdings, still judged, until a read succeeds, and the status's
 `holdings` gives the reason (`ok` otherwise).
 
@@ -4853,18 +4855,20 @@ sentence (`follows.json is not JSON: …`), and the phone hears one line a New Y
 | The watch holds | Line |
 |---|---|
 | follows from an earlier read | `关注列表 follows.json 读不了（<why>），读得到之前沿用此前读到的 <n> 个关注；规则里的名字照常` |
-| none (the run's first read failed) | `关注列表 follows.json 读不了（<why>），读得到之前不判断任何关注的名字；规则里的名字照常` |
+| none (the run's first read failed, or the last good read held none) | `关注列表 follows.json 读不了（<why>），读得到之前不判断任何关注的名字；规则里的名字照常` |
 
 The follows held stay judged until the file reads again (one the same hand edit removed among
 them); every act refuses meanwhile, and nothing writes over the file. The step's first poll of a
-run waits for the store's first answer, its load error or its cut, 10 s at most.
+run waits for the store's first answer, its load error or its cut: the cut (10 s) plus up to one
+watch tick (5 s) at most.
 
 **Where to look.** `news` in `/data/desk/status`: `follows` (`ok`, the load's sentence or the
 cut's) and `holdings` (`ok`, or the reason, beside kept names or with none), each absent until first
 read (`holdings` also while the rule does not say `holdings`); each follow's row, with its `follow`
-id. `GET /data/desk/follows` for the store as the page reads it; `follows.jsonl` for every act, with
-its time and ids; `news.jsonl` and `alerts.jsonl` for what was judged and sent, under the follow's
-key. After the restart onto this code the watch reads
+id. `GET /data/desk/follows` for the store itself, read today as a status (its `load`, the follows
+with their `key` and `last`, the proposals) — the Following list that will read it is a later
+task; `follows.jsonl` for every act, with its time and ids; `news.jsonl` and `alerts.jsonl` for what
+was judged and sent, under the follow's key. After the restart onto this code the watch reads
 `follows.json` (absent: no follow) each tick, and, under the shipped rule, the Account once a
 minute.
 
@@ -4874,8 +4878,9 @@ minute.
   be pushed.
 - A source that turns `ok` in the 30 s before a seed poll, or a flash reader whose first poll
   failed, hands its first page unseeded: its last 30 minutes about the new follow are judged.
-- The follow keys known live in memory, so a follow confirmed in the last poll before a restart is
-  taken as known after it, and its last 30 minutes are judged, not seeded.
+- The follow keys known live in memory, and a restart reads on after its cursor, so a follow
+  confirmed after the last poll before a restart is taken as known after it: what the bus took in
+  after that poll (at most 30 minutes old) is judged about it, not seeded.
 - A name may hold a look-alike of the middle dot (GREEK ANO TELEIA, KATAKANA MIDDLE DOT) with spaces
   beside it, or an invisible mark beside a middle dot, and the phone's first line then reads as if
   it had one more part.
