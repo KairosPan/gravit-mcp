@@ -29,11 +29,14 @@
  * nothing is read from the bus or judged until it reads. No cursor, a torn one or one that cannot be read starts the
  * run seeding: it reads the bus from 0, records `seeded` each item that matches or passes the prefilter and is no copy
  * (a copy is still `dup`), and sends nothing. Seeding lasts while a source that is not `off` says `not read yet` - the
- * Market's readers say it until their first read ends, and start some seconds apart - and in any case ends at the first
- * answer {@link NEWS_SEED_WAIT_MS} or more after the run's first: each answer meanwhile is seeded (its ids and title
- * keys held, the next read after it) and writes no cursor, so a restart seeds again; the answer that ends seeding is
- * seeded too, and the cursor is written after it. A bus whose sources have all read seeds its first answer and ends
- * seeding at once.
+ * Market's readers start some seconds apart, and each says it until its first read ends: Nasdaq's after its first
+ * symbol's read, a flash reader's after its first poll, failed or not - and in any case ends at the first answer
+ * {@link NEWS_SEED_WAIT_MS} or more after the run's first: each answer meanwhile is seeded (its ids and title keys held,
+ * the next read after it) and writes no cursor, so a restart seeds again; the answer that ends seeding is seeded too,
+ * and the cursor is written after it. A bus whose sources have all read seeds its first answer and ends seeding at once.
+ * So what the bus holds by then is seeded, and a first page that comes after - Nasdaq's later symbols, a reader whose
+ * first poll failed, a source still unread at the bound - is read as any answer: its items of the last
+ * {@link NEWS_STALE_MS} are judged and may be pushed.
  *
  * THE NAMES are `buildNewsNames` over the rule, the book, the follows and the Account's symbols (a hook that rejects is
  * none, and one line) and the Market's names - asked again (`names(busSymbols(…))`, never with an empty list) when the US
@@ -55,10 +58,10 @@
  * that are not `off` and have not read - the Market hands a source's first page in the answer where it stops saying
  * `not read yet` - and is new no more: until each has read (that answer included), {@link NEWS_SEED_WAIT_MS} at most,
  * an item of one of them is seeded when every name it matches is a key that kept its source; every other item is read
- * as any. A seed read that fails records nothing: the poll reads on after its position as any poll does, and the key
- * stays new for the next. A poll whose follows read rejected keeps the keys known as they were, so a torn read never
- * makes every follow new; a follow left out of an answer's names leaves them, so one followed again is seeded again.
- * What the step keeps here is at most the follows'.
+ * as any. A seed read that fails records nothing and is one failure line (`news seed`): the poll reads on after its
+ * position as any poll does, and the key stays new for the next. A poll whose follows read rejected keeps the keys
+ * known as they were, so a torn read never makes every follow new; a follow left out of an answer's names leaves them,
+ * so one followed again is seeded again. What the step keeps here is at most the follows'.
  *
  * THE POLL asks the bus after the last answer's `next` (the cursor's at a run's first poll), and again after 0 when the
  * answer is of another epoch (a Market restart); a seed read asks once, after 0. The status's `bus` is `not read yet`
@@ -1472,9 +1475,14 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     const fresh = built.followsRead ? newFollowKeys(before) : [];
     let answer = await readBus(at, busSymbols(names), fresh.length > 0);
     if (stopped) return;
-    /* a seed read that failed: the poll reads on after its position, every other name served, and the keys stay new */
+    /* a seed read that failed: one failure line, its reason readBus's (a read from 0 that keeps failing while the reads
+     * after the position answer is never silent); the poll reads on after its position, every other name served, and
+     * the keys stay new */
     const seededKeys = answer === undefined ? [] : fresh;
-    if (answer === undefined && fresh.length > 0) answer = await readBus(at, busSymbols(names), false);
+    if (answer === undefined && fresh.length > 0) {
+      deps.fail("news seed", bus);
+      answer = await readBus(at, busSymbols(names), false);
+    }
     if (answer === undefined || stopped) return;
     firstAnswerAt ??= at;
     sightItems(answer, rule, at, seedOf(seededKeys, answer, at));

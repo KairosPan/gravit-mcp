@@ -2257,9 +2257,9 @@ test("follows: the run's first poll seeds nothing new; a follow removed and foll
   assert.deepEqual(r.out.texts, []);
 });
 
-test("follows: two new in one poll are seeded by one read; a seed read that fails reads on after the position, and leaves them new", async () => {
+test("follows: two new in one poll are seeded by one read; a seed read that fails says so, reads on after the position, and leaves them new", async () => {
   const followed: FollowName[] = [];
-  const r = await makeRig({ start: "2026-12-04T08:00:00Z", more: { follows: async () => [...followed] } });
+  const r = await makeRig({ start: "2026-12-04T08:00:00Z", expectFails: true, more: { follows: async () => [...followed] } });
   r.bus.add(
     item({ id: "cls:530", title: "OpenAI 11月营收增长停滞", time: "2026-12-04T07:50:00Z" }),
     item({ id: "futu:531", title: "腾讯控股回购股份", time: "2026-12-04T07:51:00Z" }),
@@ -2276,6 +2276,9 @@ test("follows: two new in one poll are seeded by one read; a seed read that fail
   assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:532", "em:533"]], "judged in that same poll");
   assert.equal(r.out.texts.length, 2);
   assert.deepEqual(await r.items().then((x) => x.filter((i) => i.decision === "seeded")), [], "nothing seeded");
+  /* a read from 0 that keeps failing while the reads after the position answer is never silent: one failure line a
+   * failed seed read (the watch says each distinct one once) */
+  assert.deepEqual(r.fails, ["news seed: the Market answered 503"], "the failed seed read is a failure line");
   /* the keys stayed new: the next poll reads from 0 */
   r.bus.downFromZero = undefined;
   await r.pollAt("2026-12-04T08:01:30Z");
