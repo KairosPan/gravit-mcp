@@ -44,7 +44,7 @@ import { VIEW_1027 } from './lunhui-view.js';
 import { EVENT_VIEW, EVENT_VIEW_ID, EVENT_VIEW_WITH_B, EVENT_VIEW_V2, EVENT_VIEW_V2_ID, EVENT_VIEW_V2_RAW } from './event-view.js';
 import { stockDrawerHtml } from '../../../client/js/render/lunhui/stock.js';
 import { deskStatus, DESK_NOW } from './desk-status.js';
-import { deskPageStatus, deskRoutines, deskFollows, followProposal } from './desk-page.js';
+import { deskPageStatus, deskRoutines, deskFollows, followProposal, deskFollow, followingNews, FOLLOWING } from './desk-page.js';
 import {
   memoryLessons, memoryNotConnected, memoryWaiting, memoryProposals, armedLesson, changedLesson, unarmedLesson, retiredLesson, refusedLesson, brokenLesson, memoryReseal,
   memoryDecisions, memoryDecisionRows, memoryWaitingProposals, memoryHealthFull,
@@ -520,6 +520,37 @@ export function namedStates() {
     // the follow card in Messages (followed-news plan 3 Task 9): OpenAI pending, the turn's closing words left out; 腾讯控股
     // pending, listed in Hong Kong; OpenAI's stop pending; OpenAI followed, with View on Desk; a confirm refused for the limit
     ...followCardStates(),
+    // the Following list (followed-news plan 3 Task 10), the approved mockups' boards: the four follows, the rule's, a holding,
+    // a level and market-wide; the sources opened; Stop asked; the store and the Account's holdings unreadable; then the
+    // refusal under a row, the follows held through an unreadable store, the Market's names failed, the news ledger unreadable,
+    // the head before the bus's first read and with the bus down, nothing followed yet, and the desk off
+    ...followingStates(),
+  ];
+}
+
+// the Following list's states (followed-news plan 3 Task 10), on #/desk/following under a desk status carrying the news step's
+// status, read at the desk status' own clock
+function followingStates() {
+  const { OPENAI, TENCENT, ALTMAN, NIKKEI } = FOLLOWING;
+  const four = deskFollows({ follows: [OPENAI, TENCENT, ALTMAN, NIKKEI].map(deskFollow) });
+  const at = ({ news = followingNews(), follows = four, status = deskPageStatus({ news }) } = {}) =>
+    R.deskFollowsLoaded(deskAt({ id: 'following', status }), { data: follows, at: DESK_NOW });
+  const book = followingNews().names.slice(4);
+  const unreadable = deskFollows({ load: { ok: false, error: 'follows.json is not JSON: Unexpected end of JSON input' } });
+  const { watch: _watch, ...off } = deskPageStatus({ desk: { enabled: false } });
+  return [
+    ['desk-page-following', at()],
+    ['desk-page-following-sources', R.deskFollowSources(at())],
+    ['desk-page-following-stop', R.deskFollowAsk(at(), { id: OPENAI.id })],
+    ['desk-page-following-unreadable', at({ follows: unreadable, news: followingNews({ names: book, follows: 'follows.json is not JSON: Unexpected end of JSON input', holdings: 'the Account did not answer: ECONNREFUSED' }) })],
+    ['desk-page-following-refused', R.deskFollowSaid(at(), { id: TENCENT.id, message: `No follow ${TENCENT.id}.` })],
+    ['desk-page-following-held', at({ follows: unreadable, news: followingNews({ follows: 'follows.json is not JSON: Unexpected end of JSON input' }) })],
+    ['desk-page-following-names', at({ news: followingNews({ namesError: 'the Market answered 503', names: [...followingNews().names.slice(0, 4), ...book.map(r => ({ ...r, matchedBy: [r.key], noChineseName: true }))] }) })],
+    ['desk-page-following-ledger', at({ news: followingNews({ names: [], ledgerError: 'EACCES: permission denied', marketLast: undefined }) })],
+    ['desk-page-following-unread', at({ news: followingNews({ bus: 'not read yet', sources: [] }) })],
+    ['desk-page-following-bus', at({ news: followingNews({ bus: 'the Market did not answer: ECONNREFUSED' }) })],
+    ['desk-page-following-none', at({ follows: deskFollows(), news: followingNews({ names: book }) })],
+    ['desk-page-following-off', at({ status: off })],
   ];
 }
 
@@ -1557,7 +1588,9 @@ const CONTENT_FIELDS = new Set([
 // task as the face read them (the worker's and web pages' words); the desk's news as the face answered it (its ledgers' and
 // gravit's words), and a routine's when line and instruction (the face's line, the operator's words), a routine card's too
 // (gravit's call and the face's when line) and a proposal's the read holds, and the names a follow card's proposal is matched
-// by (gravit's and the Market's, as the store holds them); the gate the face kept for an order card's call
+// by (gravit's and the Market's, as the store holds them), a follow's names on the Following list, a Stop's refusal (the route's
+// words), what the news step matches each name by and its reasons (the store's, the Account's, the Market's, the ledger's, the
+// bus's); the gate the face kept for an order card's call
 // (the face's order words and sentences, the memory's lessons), and of a Lunhui run's leaders the memory's words: a lesson's
 // words, what an untold lesson needs, a leader's fault; and of a Memory screen's read not connected the face's words and the
 // command that makes the home, and of a failed read the memory's own why; of its lessons read the memory's texts - each card's
@@ -1574,6 +1607,8 @@ const CONTENT = [['memoryGate', '*', 'gate'], ['memoryLunhui', '*', 'lessons', '
   ['deskPage', 'feed', 'items'], ['deskPage', 'feed', 'arrived'], ['desk', 'data', 'watch', 'markets', 'us', 'lastError'],
   ['deskPage', 'routines', 'data', 'routines', 'when'], ['deskPage', 'routines', 'data', 'routines', 'instruction'],
   ['conversations', 'messages', 'data', 'when'], ['conversations', 'messages', 'data', 'instruction'], ['conversations', 'messages', 'data', 'names'],
+  ['deskPage', 'follows', 'data', 'follows', 'names'], ['deskPage', 'fSaid', '*'], ['desk', 'data', 'news', 'names', 'matchedBy'], ['desk', 'data', 'news', 'follows'],
+  ['desk', 'data', 'news', 'holdings'], ['desk', 'data', 'news', 'bus'], ['desk', 'data', 'news', 'namesError'], ['desk', 'data', 'news', 'ledgerError'],
   ['deskPage', 'routines', 'data', 'proposals', 'when'], ['deskPage', 'routines', 'data', 'proposals', 'instruction'], ['deskPage', 'routines', 'data', 'proposals', 'replacesName'],
   ['memoryPage', '*', 'data', 'say'], ['memoryPage', '*', 'data', 'command'], ['memoryPage', '*', 'why'], ['memoryPage', 'lessons', 'data', 'reseal'],
   ['memoryPage', 'lessons', 'data', 'lessons', 'id'], ['memoryPage', 'lessons', 'data', 'lessons', 'fault'], ['memoryPage', 'lessons', 'data', 'lessons', '*', 'text'], ['memoryPage', 'lessons', 'data', 'lessons', '*', 'fault'],

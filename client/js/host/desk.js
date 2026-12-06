@@ -56,6 +56,11 @@ export function startDesk({ store, getJson, schedule, cancelTimer, now = Date.no
       arm();
       void read();
     },
+    /** The status read now, one read in flight at a time: after an act on the page that changes what it says (the Following
+     *  list's Stop, host/desk-follows.js). */
+    read() {
+      return read();
+    },
     dispose() {
       closed = true;
       shown = false;

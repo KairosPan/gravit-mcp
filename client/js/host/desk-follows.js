@@ -7,7 +7,9 @@
 // for any other) for the card to word, and the follows read again after it too, so a proposal settled elsewhere settles on the
 // card. A follow card that arrives in a conversation (the store's, watched here) has the follows read again at once - the
 // cards of one turn one read - and waits (`fpWait`) until a read taken after it answers: the read on screen may predate its
-// proposal, and a card is never called Closed by it (Task 9 fix round F1). Nothing here touches the DOM.
+// proposal, and a card is never called Closed by it (Task 9 fix round F1). And the Following list's Stop (Task 10): POST
+// { id } to remove, then the follows and the desk's status (`readStatus`, host/desk.js) read again; one Stop of a follow in
+// flight at a time; a refusal kept by the follow's id as the route words it. Nothing here touches the DOM.
 import { said } from '../i18n/words.js';
 
 export const DESK_FOLLOWS_POLL_MS = 15_000;
@@ -15,13 +17,14 @@ export const DESK_FOLLOWS_POLL_MS = 15_000;
 const FOLLOWS = '/data/desk/follows';
 const CONFIRM = '/data/desk/follows/confirm';
 const DISMISS = '/data/desk/follows/dismiss';
+const REMOVE = '/data/desk/follows/remove';
 const messageOf = err => (err instanceof Error ? err.said ?? err.message : err == null ? said('desk.requestFailed') : String(err));
 // a call made now, at once, its throw a rejection
 const attempt = fn => { try { return Promise.resolve(fn()); } catch (err) { return Promise.reject(err); } };
 // a follow card's proposal id, or null for any other message
 const cardOf = m => (m?.kind === 'follow' && typeof m.data?.proposal === 'string' && m.data.proposal !== '' ? m.data.proposal : null);
 
-export function startDeskFollows({ store, getJson, postJson, schedule, cancelTimer, now = Date.now }) {
+export function startDeskFollows({ store, getJson, postJson, schedule, cancelTimer, now = Date.now, readStatus = () => Promise.resolve() }) {
   let closed = false;
   let shown = false;
   let timer = null;
@@ -91,6 +94,7 @@ export function startDeskFollows({ store, getJson, postJson, schedule, cancelTim
   // its keys hidden and its line cleared, the post, then the follows read again - after a refusal too - the keys back only once
   // that read settles
   const answering = new Set();
+  const removing = new Set();   // the follows whose Stop is in flight
   function respond(proposal, path) {
     if (closed || typeof proposal !== 'string' || proposal === '' || answering.has(proposal)) return Promise.resolve();
     answering.add(proposal);
@@ -130,6 +134,23 @@ export function startDeskFollows({ store, getJson, postJson, schedule, cancelTim
     /** A follow card's Dismiss (or a removal's Keep): POST { proposal } to dismiss, then the follows read again. */
     dismiss(proposal) {
       return respond(proposal, DISMISS);
+    },
+    /** The Following list's Stop of follow `id` (asked once more on the page first): the question closed and the row's line
+     *  cleared, the post, then the follows and the desk's status read again; a refusal is the route's words under the row,
+     *  nothing read. A second Stop of `id` while one is in flight does nothing. */
+    remove(id) {
+      if (closed || typeof id !== 'string' || id === '' || removing.has(id)) return Promise.resolve();
+      removing.add(id);
+      store.dispatch('deskFollowAskOff');
+      store.dispatch('deskFollowSaid', { id, message: null });
+      store.dispatch('deskFollowBusy', { id, busy: true });
+      return attempt(() => postJson(REMOVE, { id })).then(
+        () => (closed ? undefined : Promise.all([reread(), attempt(readStatus).catch(() => {})])),
+        err => { if (!closed) store.dispatch('deskFollowSaid', { id, message: messageOf(err) }); },
+      ).finally(() => {
+        removing.delete(id);
+        if (!closed) store.dispatch('deskFollowBusy', { id, busy: false });
+      });
     },
     dispose() {
       closed = true;

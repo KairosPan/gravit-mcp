@@ -9,7 +9,7 @@ import { reducers } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
 import { startDeskFollows, DESK_FOLLOWS_POLL_MS } from '../../client/js/host/desk-follows.js';
 import { sayOf } from '../../client/js/i18n/words.js';
-import { deskFollows, followProposal } from './helpers/desk-page.js';
+import { deskFollows, followProposal, deskFollow, FOLLOWING } from './helpers/desk-page.js';
 
 const P = 'fp_0a1b2c3d';
 const tick = () => new Promise(r => setTimeout(r, 0));
@@ -21,7 +21,7 @@ const PUT = { put: (s, messages) => ({ ...s, conversations: [{ id: 's1', message
 const followCard = (proposal, seq = 41) => ({ id: `f${proposal}`, seq, at: 1000, from: 'gravit', kind: 'follow', text: 'OpenAI', data: { callId: 'c1', proposal, sha256: 'c'.repeat(64) } });
 const words = seq => ({ id: `w${seq}`, seq, at: 1000, from: 'gravit', kind: 'text', text: 'Proposing it as a follow.', data: {} });
 
-function rig({ answer = deskFollows({ proposals: [followProposal()] }) } = {}) {
+function rig({ answer = deskFollows({ proposals: [followProposal()] }), readStatus } = {}) {
   const store = createStore({ initial: emptyState(), reducers: { ...reducers, ...PUT } });
   const reads = [];
   const posted = [];
@@ -42,7 +42,7 @@ function rig({ answer = deskFollows({ proposals: [followProposal()] }) } = {}) {
   const cancelTimer = t => { timers.delete(t); };
   const clock = { t: 1000 };
   const fire = () => { clock.t += DESK_FOLLOWS_POLL_MS; const due = [...timers.values()]; timers.clear(); for (const t of due) t.fn(); };
-  const df = startDeskFollows({ store, getJson, postJson, schedule, cancelTimer, now: () => clock.t });
+  const df = startDeskFollows({ store, getJson, postJson, schedule, cancelTimer, now: () => clock.t, readStatus });
   return { store, df, reads, posted, answers, timers, clock, fire, s: () => store.get().deskPage, put: messages => store.dispatch('put', messages) };
 }
 
@@ -210,6 +210,42 @@ test('a follow card that arrives reads the follows again at once, one read for t
   assert.equal(r.reads.length, 4, 'disposed: nothing read');
 });
 
+// the Following list's Stop (Task 10): POST { id } to remove, then the follows and the desk status read again; one Stop of a
+// follow in flight at a time; a refusal kept by the follow's id, as the route words it
+test('Stop posts { id } to remove and reads the follows and the status again; a refusal is kept by the id; a second Stop in flight does nothing', async () => {
+  const statusReads = [];
+  const r = rig({ answer: deskFollows({ follows: [deskFollow(FOLLOWING.OPENAI)] }), readStatus: () => { statusReads.push(1); return Promise.resolve(); } });
+  r.store.dispatch('deskFollowAsk', { id: 'f_7c1e04b9' });
+  let release;
+  r.answers.post = () => new Promise(res => { release = () => res({ ok: true, follow: { id: 'f_7c1e04b9' } }); });
+  const first = r.df.remove('f_7c1e04b9');
+  assert.equal(r.s().fAsk, '', 'the question closes');
+  assert.deepEqual(r.s().fBusy, { f_7c1e04b9: true });
+  void r.df.remove('f_7c1e04b9');
+  assert.deepEqual(r.posted, [['/data/desk/follows/remove', { id: 'f_7c1e04b9' }]], 'a second Stop in flight posts nothing');
+  r.answers.follows = deskFollows();
+  release();
+  await first;
+  await settle();
+  assert.deepEqual(r.reads, ['/data/desk/follows'], 'the follows read again');
+  assert.equal(statusReads.length, 1, 'and the status');
+  assert.deepEqual(r.s().follows.data.follows, []);
+  assert.deepEqual(r.s().fBusy, {});
+  // refused (stopped elsewhere): the route's words under the row, nothing read; the next Stop clears them
+  r.answers.post = Object.assign(new Error('No follow f_2b3c4d5e.'), { status: 404, code: 'No follow f_2b3c4d5e.' });
+  await r.df.remove('f_2b3c4d5e');
+  assert.deepEqual(r.s().fSaid, { f_2b3c4d5e: 'No follow f_2b3c4d5e.' });
+  assert.equal(r.reads.length, 1);
+  assert.equal(statusReads.length, 1);
+  r.answers.post = { ok: true };
+  await r.df.remove('f_2b3c4d5e');
+  await settle();
+  assert.deepEqual(r.s().fSaid, {});
+  assert.equal(r.posted.length, 3, 'settled: a Stop posts again');
+  await r.df.remove('');
+  assert.equal(r.posted.length, 3, 'no id, no post');
+});
+
 test('the reducers: a read kept, a failure keeping it, busy and said by proposal', () => {
   let s = reducers.deskFollowsLoaded(emptyState(), { data: deskFollows(), at: 5 });
   assert.deepEqual(s.deskPage.follows, { status: 'ready', data: deskFollows(), at: 5, message: null });
@@ -230,4 +266,27 @@ test('the reducers: a read kept, a failure keeping it, busy and said by proposal
   s = reducers.deskFollowsLoaded(s, { data: deskFollows(), at: 7, settled: [P] });
   assert.deepEqual([s.deskPage.fpWait, s.deskPage.follows.at], [{ fp_1b2c3d4e: true }, 7], 'a read asked after a card settles it');
   assert.deepEqual(reducers.deskFollowsLoaded(s, { data: deskFollows(), at: 8 }).deskPage.fpWait, { fp_1b2c3d4e: true }, 'any other read settles nothing');
+});
+
+test("the list's reducers: Stop asked and closed, a Stop in flight and a refusal by id, the sources opened; a read drops an id it no longer holds", () => {
+  const p = emptyState().deskPage;
+  assert.deepEqual([p.fAsk, p.fBusy, p.fSaid, p.fSources], ['', {}, {}, false]);
+  let s = reducers.deskFollowAsk(emptyState(), { id: 'f_7c1e04b9' });
+  assert.equal(s.deskPage.fAsk, 'f_7c1e04b9');
+  assert.equal(reducers.deskFollowAsk(s, { id: '' }), s);
+  assert.equal(reducers.deskFollowAskOff(s).deskPage.fAsk, '');
+  s = reducers.deskFollowBusy(s, { id: 'f_7c1e04b9', busy: true });
+  s = reducers.deskFollowSaid(s, { id: 'f_2b3c4d5e', message: 'No follow f_2b3c4d5e.' });
+  assert.deepEqual([s.deskPage.fBusy, s.deskPage.fSaid], [{ f_7c1e04b9: true }, { f_2b3c4d5e: 'No follow f_2b3c4d5e.' }]);
+  assert.deepEqual(reducers.deskFollowBusy(s, { id: 'f_7c1e04b9', busy: false }).deskPage.fBusy, {});
+  assert.deepEqual(reducers.deskFollowSaid(s, { id: 'f_2b3c4d5e', message: null }).deskPage.fSaid, {});
+  assert.equal(reducers.deskFollowSources(s).deskPage.fSources, true);
+  assert.equal(reducers.deskFollowSources(reducers.deskFollowSources(s)).deskPage.fSources, false);
+  // a read holding f_7c1e04b9 alone drops f_2b3c4d5e's line; one whose store cannot be read says nothing of which are gone
+  const unreadable = reducers.deskFollowsLoaded(s, { data: deskFollows({ load: { ok: false, error: 'x' } }), at: 9 });
+  assert.deepEqual([unreadable.deskPage.fAsk, unreadable.deskPage.fBusy, unreadable.deskPage.fSaid], [s.deskPage.fAsk, s.deskPage.fBusy, s.deskPage.fSaid]);
+  const held = reducers.deskFollowsLoaded(s, { data: deskFollows({ follows: [deskFollow(FOLLOWING.OPENAI)] }), at: 9 });
+  assert.deepEqual([held.deskPage.fAsk, held.deskPage.fBusy, held.deskPage.fSaid], ['f_7c1e04b9', { f_7c1e04b9: true }, {}]);
+  const none = reducers.deskFollowsLoaded(s, { data: deskFollows(), at: 9 });
+  assert.deepEqual([none.deskPage.fAsk, none.deskPage.fBusy, none.deskPage.fSaid], ['', {}, {}]);
 });

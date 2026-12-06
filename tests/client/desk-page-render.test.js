@@ -9,7 +9,7 @@ import { emptyState } from '../../client/js/data/empty.js';
 import { renderDeskScreen } from '../../client/js/render/desk-page.js';
 import { withTable } from '../../client/js/i18n/words.js';
 import { ZH } from '../../client/js/i18n/zh.js';
-import { deskPageStatus, deskRoutines } from './helpers/desk-page.js';
+import { deskPageStatus, deskRoutines, deskFollows, deskFollow, followingNews, FOLLOWING } from './helpers/desk-page.js';
 import { deskFeed, feedAlert, feedRow } from './helpers/desk-feed.js';
 import { DESK_NOW } from './helpers/desk-status.js';
 
@@ -48,6 +48,28 @@ test("#/desk/routines: Routines selected, its panel without a column head, its f
   assert.doesNotMatch(html, /<h2|dk-col-head|Run on a schedule or a trigger/, 'no column head: the tab names it');
   assert.doesNotMatch(html, /fd-card/, "the Feed's cards are not drawn");
   assert.match(html, /Confirm the card and the routine appears here\. Each run's report lands in the Feed\.<\/p><\/div><\/section>/);
+});
+
+test('#/desk/following: Following selected with its count, its panel; Feed and Routines unchanged', () => {
+  const follows = deskFollows({ follows: [FOLLOWING.OPENAI, FOLLOWING.TENCENT].map(deskFollow) });
+  const on = R.deskFollowsLoaded(onDesk({ id: 'following', status: deskPageStatus({ news: followingNews() }) }), { data: follows, at: DESK_NOW });
+  const html = draw(on);
+  assert.match(html, /<button type="button" role="tab" class="dk-tab" id="dk-tab-feed" aria-selected="false" aria-controls="dk-panel" data-action="deskTab" data-value="feed">Feed<\/button>/);
+  assert.match(html, /<button type="button" role="tab" class="dk-tab" id="dk-tab-routines" aria-selected="false" aria-controls="dk-panel" data-action="deskTab" data-value="routines">Routines<\/button>/);
+  assert.match(html, /<button type="button" role="tab" class="dk-tab" id="dk-tab-following" aria-selected="true" aria-controls="dk-panel" data-action="deskTab" data-value="following">Following<span class="dk-count">2<\/span><\/button><\/div><\/header>/, 'the third position, with the follows\' count');
+  assert.match(html, /role="tabpanel" aria-labelledby="dk-tab-following"><div class="dk-following">/);
+  assert.match(html, /data-action="dkFollowStop" data-id="f_7c1e04b9"/);
+  assert.doesNotMatch(html, /fd-card|dk-routines/, "neither the Feed's cards nor the routines");
+  // the count on every tab, none with no follow or an unreadable store; the Feed and Routines panels as before
+  const feed = draw(R.deskFollowsLoaded(onDesk(), { data: follows, at: DESK_NOW }));
+  assert.match(feed, /data-value="following">Following<span class="dk-count">2<\/span><\/button>/);
+  assert.match(feed, /aria-labelledby="dk-tab-feed"><div class="fd-filters"/);
+  assert.match(draw(R.deskRoutinesLoaded(onDesk({ id: 'routines' }), { data: deskRoutines(), at: DESK_NOW })), /aria-labelledby="dk-tab-routines"><div class="dk-routines">/);
+  assert.match(draw(onDesk()), /data-value="following">Following<\/button>/, 'no read: no count');
+  assert.match(draw(R.deskFollowsLoaded(onDesk(), { data: deskFollows({ load: { ok: false, error: 'x' } }), at: DESK_NOW })), /data-value="following">Following<\/button>/);
+  // under ZH: 动态 · 例行任务 · 关注
+  const zh = withTable(ZH, () => draw(on));
+  assert.match(zh, /data-value="feed">动态<\/button>.*data-value="routines">例行任务<\/button>.*data-value="following">关注<span class="dk-count">2<\/span><\/button>/);
 });
 
 test("the Feed tab's badge counts unseen cards and arrivals, also from Routines; Routines its count", () => {

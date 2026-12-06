@@ -8,7 +8,7 @@ import { landingOf } from './reducers/messages.js';
 import { emptyState } from './data/empty.js';
 import { sizeOf, cleanFont, seenMarkOf, applyPrefs } from './prefs.js';
 import { langOf, tableOf, htmlLangOf } from './i18n/langs.js';
-import { parseHash, toHash } from './router.js';
+import { parseHash, toHash, DESK_TABS } from './router.js';
 import { renderRail } from './render/rail.js';
 import { renderMessagesScreen, currentConversation } from './render/messages.js';
 import { renderTaskScreen } from './render/task.js';
@@ -517,14 +517,15 @@ export function boot(win, host = {}) {
   // shows at its top (R3), else wait behind the pill
   const atTop = () => {
     const r = store.get().route;
-    return r.screen === 'desk' && r.id !== 'routines' && (root.querySelector('main')?.scrollTop ?? 0) <= FEED_TOP_PX;
+    return r.screen === 'desk' && r.id == null && (root.querySelector('main')?.scrollTop ?? 0) <= FEED_TOP_PX;
   };
   const deskFeed = startDeskFeed({ store, getJson, schedule, cancelTimer, now, atTop });
   // the Desk page's routines: read while the Desk shows; a switch, a Test and a Delete, each read again after it answers
   const deskRoutines = startDeskRoutines({ store, getJson, postJson, schedule, cancelTimer, now });
   // the follows (followed-news plan 3 Task 9): read while the Desk or Messages, where the follow cards are, shows; a card's
-  // Follow and Dismiss, the follows read again after each answers
-  const deskFollows = startDeskFollows({ store, getJson, postJson, schedule, cancelTimer, now });
+  // Follow and Dismiss, the follows read again after each answers; the Following list's Stop (Task 10), the follows and the
+  // desk's status read again after it
+  const deskFollows = startDeskFollows({ store, getJson, postJson, schedule, cancelTimer, now, readStatus: () => desk.read() });
   // the Memory screen's reads: its open tab's and what waits, read while it shows
   const memoryPage = startMemoryPage({ store, getJson, schedule, cancelTimer, now });
   // the owner's acts on the Memory screen: prepared at the face and the Account, signed by the owner device, posted through
@@ -739,7 +740,7 @@ export function boot(win, host = {}) {
     // the anchor's place is read (a layout) only when earlier pages can have landed: the same conversation, its start fallen
     // the Feed's keep (desk-feed R3): on the Feed, scrolled below its top, the first card still in view is noted with where it
     // stood, so a card above it that grows (a reply, a picture, a fold line) never moves what is read; the pill asks for the top
-    const feedKeepOn = s.route.screen === 'desk' && s.route.id !== 'routines' && last.screen === screenOf(s) && !feedToTop && (scrolls.main ?? 0) > FEED_TOP_PX;
+    const feedKeepOn = s.route.screen === 'desk' && s.route.id == null && last.screen === screenOf(s) && !feedToTop && (scrolls.main ?? 0) > FEED_TOP_PX;
     const feedAnchor = feedKeepOn ? (() => {
       for (const c of root.querySelectorAll('.fd-card')) {
         if (c.offsetTop + c.offsetHeight > scrolls.main) return { id: c.dataset?.id, off: c.offsetTop - scrolls.main };
@@ -1106,7 +1107,7 @@ export function boot(win, host = {}) {
   // or the page hidden, moves the mark
   function syncFeedVisit() {
     const r = store.get().route;
-    const want = r.screen === 'desk' && r.id !== 'routines' && !doc.hidden;
+    const want = r.screen === 'desk' && r.id == null && !doc.hidden;
     if (want && !feedVisiting) { feedVisiting = true; store.dispatch('deskFeedVisit'); }
     else if (!want && feedVisiting) { feedVisiting = false; store.dispatch('deskFeedLeave'); }
   }
@@ -2076,7 +2077,7 @@ export function boot(win, host = {}) {
     mkBack: () => endSearch(),
     mkSort: el => marketsChoice('setMarketsSort', el.dataset.value),
     // the Desk's switch (R1): its tab is the route's id, so the address bar and a reload keep it
-    deskTab: el => go({ screen: 'desk', id: el.dataset.value === 'routines' ? 'routines' : null }),
+    deskTab: el => go({ screen: 'desk', id: DESK_TABS.includes(el.dataset.value) ? el.dataset.value : null }),
     // the Feed's keys: a filter chip, More on a card, its sources unfolded, the pill (every arrival, under All), Earlier
     feedFilter: el => store.dispatch('deskFeedFilter', { value: el.dataset.value }),
     feedMore: el => store.dispatch('deskFeedMore', { id: el.dataset.id }),
@@ -2104,6 +2105,11 @@ export function boot(win, host = {}) {
     // the card settles on the read after
     followYes: el => { void deskFollows.confirm(el.dataset.proposal); },
     followNo: el => { void deskFollows.dismiss(el.dataset.proposal); },
+    // the Following list (Task 10): its sources head opened or closed; a follow's Stop asked once more, answered Stop or Keep
+    dkSources: () => store.dispatch('deskFollowSources'),
+    dkFollowStop: el => store.dispatch('deskFollowAsk', { id: el.dataset.id }),
+    dkFollowStopYes: el => { void deskFollows.remove(el.dataset.id); },
+    dkFollowStopNo: () => store.dispatch('deskFollowAskOff'),
     // the star, on or off as it is drawn: an Account key in the Account's own list (signed, on a page that signs) or store, a cn
     // id on the face's list
     toggleWatch: el => {

@@ -1,7 +1,8 @@
 // face/client/js/render/desk-page.js — the Desk page (#/desk, spec 2026-11-23 §6.1, desk-feed plan 3 Task 5): no head bar - a
-// hidden h1 and, in the 76 px top row, the switch: Feed with its badge (the dotted cards and the arrivals waiting) and Routines
-// with its count; under it the notice line (host/desk-page-view.js deskNoticeOf: the desk off, paused, muted, its watch
-// stopped, no prices, its status unavailable), then the tab's panel: the Feed (render/desk-feed.js) or Routines (desk-page
+// hidden h1 and, in the 76 px top row, the switch: Feed with its badge (the dotted cards and the arrivals waiting), Routines
+// with its count and Following with its follows' count (followed-news plan 3 Task 10: render/desk-following.js); under it the
+// notice line (host/desk-page-view.js deskNoticeOf: the desk off, paused, muted, its watch
+// stopped, no prices, its status unavailable), then the tab's panel: the Feed (render/desk-feed.js), Following or Routines (desk-page
 // plan 2 Task 7: the cap's line, each routine's row with its switch, opened to its instruction, when it runs, its run history,
 // Test, Edit with gravit and Delete; then the standing orders as read-only rows, made in a terminal; the foot saying where
 // routines are created and that each run's report lands in the Feed). The tab is the route's id (R1). Every text from the ledgers is drawn escaped, as
@@ -11,7 +12,10 @@ import { t, th, tn, rawHtml, sayOf } from '../i18n/words.js';
 import { routinesViewOf, deskNoticeOf, routineCountOf } from '../host/desk-page-view.js';
 import { feedBadgeOf } from '../host/desk-feed-view.js';
 import { scheduledOf } from '../host/rail-view.js';
+import { followCountOf } from '../host/follow-view.js';
+import { DESK_TABS } from '../router.js';
 import { renderFeed } from './desk-feed.js';
+import { renderFollowing } from './desk-following.js';
 
 const chip = (tone, text, dot = false) => `<span class="chip ${tone}">${dot ? '<span class="status-dot"></span>' : ''}${esc(text)}</span>`;
 const dim = text => `<p class="dk-dim">${esc(text)}</p>`;
@@ -78,20 +82,22 @@ function notice(n) {
 }
 
 /** The Desk screen at `now` (ms): the hidden h1 and the switch in the top row, the notice line, then the tab's panel - the Feed
- *  (`#/desk`) or Routines (`#/desk/routines`). The Feed's badge counts its dotted cards and the arrivals waiting, also from
- *  Routines; Routines counts its routines while there are any. The status not read yet draws no notice, its failure Desk status
- *  unavailable with its sentence (kept until a read answers); the panel stands either way. */
+ *  (`#/desk`), Routines (`#/desk/routines`) or Following (`#/desk/following`, followed-news plan 3 Task 10). The Feed's badge
+ *  counts its dotted cards and the arrivals waiting, also from the other tabs; Routines counts its routines and Following its
+ *  follows while there are any. The status not read yet draws no notice, its failure Desk status unavailable with its sentence
+ *  (kept until a read answers); the panel stands either way. */
 export function renderDeskScreen(state, now) {
   const route = state.route ?? {};
-  const onRoutines = route.screen === 'desk' && route.id === 'routines';
-  const badge = feedBadgeOf(state.deskPage.feed, { onFeed: !onRoutines, seen: state.feedSeen ?? null });
-  const count = routineCountOf(state.deskPage.routines.data);
+  const on = route.screen === 'desk' && DESK_TABS.includes(route.id) ? route.id : 'feed';
+  const badge = feedBadgeOf(state.deskPage.feed, { onFeed: on === 'feed', seen: state.feedSeen ?? null });
+  const count = n => (n > 0 ? `<span class="dk-count">${n}</span>` : '');
   const tabs = `<div class="dk-tabs" role="tablist" aria-label="${th('desk.page.title')}">` +
-    tab('feed', !onRoutines, th('desk.feed.title'), badge > 0 ? `<span class="dk-badge"><span aria-hidden="true">${badge}</span><span class="sr-only">${esc(tn('desk.feed.newCount', badge))}</span></span>` : '') +
-    tab('routines', onRoutines, th('desk.routines.title'), count > 0 ? `<span class="dk-count">${count}</span>` : '') + '</div>';
+    tab('feed', on === 'feed', th('desk.feed.title'), badge > 0 ? `<span class="dk-badge"><span aria-hidden="true">${badge}</span><span class="sr-only">${esc(tn('desk.feed.newCount', badge))}</span></span>` : '') +
+    tab('routines', on === 'routines', th('desk.routines.title'), count(routineCountOf(state.deskPage.routines.data))) +
+    tab('following', on === 'following', th('desk.following.title'), count(followCountOf(state.deskPage.follows.data))) + '</div>';
   const head = `<header class="head dk-head"><h1 class="sr-only">${th('desk.page.title')}</h1>${tabs}</header>`;
   const d = state.desk;
-  const panel = `<section class="dk-panel" id="dk-panel" role="tabpanel" aria-labelledby="dk-tab-${onRoutines ? 'routines' : 'feed'}">` +
-    `${onRoutines ? routines(state, now) : renderFeed(state, now)}</section>`;
+  const body = on === 'routines' ? routines(state, now) : on === 'following' ? renderFollowing(state, now) : renderFeed(state, now);
+  const panel = `<section class="dk-panel" id="dk-panel" role="tabpanel" aria-labelledby="dk-tab-${on}">${body}</section>`;
   return `<main class="main dk">${head}<div class="dk-body">${notice(deskNoticeOf(d.data, d.message, new Date(now).toISOString()))}${panel}</div></main>`;
 }

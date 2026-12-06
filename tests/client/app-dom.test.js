@@ -22,7 +22,7 @@ import { rebuildQuery } from '../../src/account-proxy.ts';
 import { sayOf, setTable, said as wordLine, wordsEpoch } from '../../client/js/i18n/words.js';
 import { EN } from '../../client/js/i18n/en.js';
 import { ZH } from '../../client/js/i18n/zh.js';
-import { deskPageStatus, deskRoutines, deskFollows, followProposal } from './helpers/desk-page.js';
+import { deskPageStatus, deskRoutines, deskFollows, followProposal, deskFollow, followingNews, FOLLOWING } from './helpers/desk-page.js';
 import { deskFeed, feedAlert, feedRow, feedReason, FEED_ITEMS } from './helpers/desk-feed.js';
 import { memoryDecisions, memoryDecisionRows, memoryLessons, armedLesson, changedLesson, memoryWaiting, memoryWaitingProposals } from './helpers/memory-page.js';
 
@@ -904,6 +904,68 @@ test('the switch: Routines puts #/desk/routines in the bar and its panel on scre
   g.win.location.hash = '#/desk/x';
   await settle();
   assert.equal(g.win.location.hash, '#/desk', 'any other tab is the Feed, the bar set back');
+  store.timers.clear();
+  again.timers.clear();
+});
+
+// the Desk's third position (followed-news plan 3 Task 10): #/desk/following in the bar and its panel, Following counting the
+// follows; the Feed-only checks read the route's id as none, so a Feed poll's arrival waits behind the pill while Following
+// shows; the sources pressed open; Stop asked once more, Keep closing it, Stop posting { id } and the follows and the desk's
+// status read again; a boot there keeps it (the follow card's View on Desk)
+test("the switch: Following puts #/desk/following in the bar and its panel on screen; the Feed's arrivals wait while Following shows", async () => {
+  const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
+  const h = host({ rows: [row('s1')] });
+  h.inventory['/data/desk/status'] = deskPageStatus({ news: followingNews() });
+  h.inventory['/data/desk/feed'] = deskFeed();
+  h.inventory['/data/desk/follows'] = deskFollows({ follows: [FOLLOWING.OPENAI, FOLLOWING.TENCENT].map(deskFollow) });
+  const timers = new HeldTimers(() => true);
+  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers, now: () => 1_000_000 });
+  await h.ready();
+  await settle();
+  assert.match(f.html(), /data-value="following">Following<span class="dk-count">2<\/span><\/button>/, 'the count from the Feed too');
+  f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'following' } });
+  await settle();
+  assert.equal(f.win.location.hash, '#/desk/following');
+  assert.deepEqual(store.get().route, { screen: 'desk', id: 'following' });
+  assert.match(f.html(), /id="dk-tab-following" aria-selected="true"/);
+  assert.match(f.html(), /role="tabpanel" aria-labelledby="dk-tab-following"><div class="dk-following">/);
+  assert.match(f.html(), /<span class="dk-n">6 ok · 2 off<\/span>/);
+  assert.doesNotMatch(f.html(), /fd-card/);
+  // a Feed poll's arrival while Following shows: it waits behind the pill, as on Routines
+  const arrival = feedAlert({ id: 'p-9', t: '2026-11-02T15:20:00.000Z', updatedAt: '2026-11-02T15:20:00.000Z', alerts: [feedRow({ id: 'a-9', t: '2026-11-02T15:20:00.000Z', symbol: 'QQQ', movePct: 1.53 })] });
+  h.inventory['/data/desk/feed'] = deskFeed([arrival, ...FEED_ITEMS()]);
+  for (const [id, t] of [...timers.held]) if (t.ms === DESK_FEED_POLL_MS) { timers.held.delete(id); t.fn(); }
+  await settle();
+  assert.deepEqual(store.get().deskPage.feed.arrived.map(it => it.id), ['p-9'], 'it waits: Following is not the Feed');
+  // the sources opened
+  f.click({ tagName: 'BUTTON', dataset: { action: 'dkSources' } });
+  assert.match(f.html(), /<div class="fw-sources"><span class="fw-src">Benzinga<\/span>/);
+  // Stop asked once more; Keep closes it
+  f.click({ tagName: 'BUTTON', dataset: { action: 'dkFollowStop', id: 'f_7c1e04b9' } });
+  assert.match(f.html(), /<strong>Stop following OpenAI\?<\/strong>/);
+  f.click({ tagName: 'BUTTON', dataset: { action: 'dkFollowStopNo' } });
+  assert.doesNotMatch(f.html(), /dk-ask/);
+  // Stop: { id } posted, the follows and the status read again; the step's last poll still names OpenAI, drawn with no Stop
+  f.click({ tagName: 'BUTTON', dataset: { action: 'dkFollowStop', id: 'f_7c1e04b9' } });
+  h.inventory['/data/desk/follows'] = deskFollows({ follows: [deskFollow(FOLLOWING.TENCENT)] });
+  const count = path => h.reads.filter(p => p === path).length;
+  const [follows, status] = [count('/data/desk/follows'), count('/data/desk/status')];
+  f.click({ tagName: 'BUTTON', dataset: { action: 'dkFollowStopYes', id: 'f_7c1e04b9' } });
+  await settle();
+  assert.deepEqual(h.posted.filter(([p]) => p === '/data/desk/follows/remove').map(([, b]) => b), [{ id: 'f_7c1e04b9' }]);
+  assert.equal(count('/data/desk/follows'), follows + 1, 'the follows read again');
+  assert.equal(count('/data/desk/status'), status + 1, 'and the status');
+  assert.doesNotMatch(f.html(), /data-id="f_7c1e04b9"|dk-ask/);
+  assert.match(f.html(), /<strong class="fw-name">OpenAI<\/strong>/, 'still judged until the step polls: a row, no Stop');
+  assert.match(f.html(), /data-value="following">Following<span class="dk-count">1<\/span><\/button>/);
+  // a boot on Following keeps it
+  const g = fakeWindow({ hash: '#/desk/following', storage: memoryStorage() });
+  const h2 = host({ rows: [row('s1')] });
+  const again = boot(g.win, { editor: valueEditor, openMux: h2.openMux, call: h2.call, getJson: h2.getJson, postJson: h2.postJson, markdown: h2.markdown, timers: new HeldTimers(() => true), now: () => 1_000_000 });
+  await h2.ready();
+  await settle();
+  assert.equal(g.win.location.hash, '#/desk/following');
+  assert.match(g.html(), /role="tabpanel" aria-labelledby="dk-tab-following"/);
   store.timers.clear();
   again.timers.clear();
 });

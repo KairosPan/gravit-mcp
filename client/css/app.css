@@ -834,6 +834,27 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .dk-run .chip { padding: 1px 8px; }
 .dk-ask { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; background: var(--down-fill); color: var(--down); font-size: calc(13px * var(--fs)); }
 .dk-spent { margin: 0; font-size: calc(13px * var(--fs)); font-weight: 600; color: var(--warn-text); }
+/* the Following list (followed-news plan 3 Task 10, the approved mockups): the sources head a pill at the top of the panel
+   (pressed while open, its chevron turned; the warn tone with the bus down) over a grid of each source's name, state and
+   reason; the lines above the rows in the warn text; each name a routine's row (.dk-rt): its label and listing word, what it
+   is matched by with the no-Chinese-name chip beside it, its last story's time and line, Stop or where it comes from */
+.dk-following { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.fw-head { align-self: flex-start; max-width: 100%; }
+.fw-k { color: var(--dim); }
+.fw-head.pressed .fw-k, .fw-head.warn .fw-k { color: inherit; opacity: .8; }
+.fw-head.warn { background: var(--warn-fill); color: var(--warn-text); white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.fw-head[aria-expanded="true"] svg { transform: rotate(180deg); }
+.fw-sources { display: grid; grid-template-columns: 120px 64px minmax(0, 1fr); gap: 8px 12px; align-items: center; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; font-size: calc(13px * var(--fs)); }
+.fw-sources .chip { justify-self: start; }
+.fw-src { font-weight: 600; }
+.fw-why { color: var(--dim); overflow-wrap: anywhere; }
+.fw-warn { margin: 0; font-size: calc(13px * var(--fs)); color: var(--warn-text); overflow-wrap: anywhere; }
+.fw-b { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.fw-t { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+.fw-name { font-size: calc(15px * var(--fs)); overflow-wrap: anywhere; }
+.fw-names { font-size: calc(13px * var(--fs)); color: var(--dim); overflow-wrap: anywhere; }
+.fw-last { display: flex; align-items: baseline; gap: 10px; font-size: calc(13px * var(--fs)); overflow-wrap: anywhere; }
+.fw-time { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* the Desk's Feed (desk-feed plan 3): no positioned element between main.dk and a card (the scroll keep reads offsetTop against main) */
 .fd-filters { display: flex; flex-wrap: wrap; gap: 8px; }
 .fd-pill-row { position: sticky; top: 0; z-index: 2; display: flex; justify-content: center; padding: 6px 0; }

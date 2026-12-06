@@ -257,6 +257,10 @@
     "Install App",
     "Bot User OAuth Token",
     "Basic Information",
-    "App-Level Tokens"
+    "App-Level Tokens",
+    "Benzinga",
+    "Finnhub",
+    "Nasdaq",
+    "rules.yml"
   ]
 }

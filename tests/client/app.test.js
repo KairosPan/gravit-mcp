@@ -47,6 +47,9 @@ test('parseHash and toHash round-trip; Messages and Markets route, every other s
   // its tab is its id (desk-feed plan 3 R1): Routines at #/desk/routines; any other id is the Feed, written back as #/desk
   assert.deepEqual(routeOf('#/desk/routines'), { screen: 'desk', id: 'routines' });
   assert.equal(toHash(routeOf('#/desk/routines')), '#/desk/routines');
+  // Following at #/desk/following (followed-news plan 3 Task 10): the third position, the follow card's View on Desk
+  assert.deepEqual(routeOf('#/desk/following'), { screen: 'desk', id: 'following' });
+  assert.equal(toHash(routeOf('#/desk/following')), '#/desk/following');
   assert.deepEqual(routeOf('#/desk/x'), { screen: 'desk', id: null });
   assert.equal(toHash(routeOf('#/desk/x')), '#/desk');
   // the Memory screen (memory screen plan Task 2): its tab in the hash, as the Account keeps its own; Lessons the default

@@ -97,7 +97,7 @@ function reportCard(c) {
 /** The Feed panel's inner HTML from state.deskPage.feed, state.feedSeen, the route and whether the gravit box stands. */
 export function renderFeed(state, now) { // eslint-disable-line no-unused-vars
   const route = state.route ?? {};
-  const onFeed = route.screen === 'desk' && route.id !== 'routines';
+  const onFeed = route.screen === 'desk' && route.id == null;
   const view = feedViewOf(state.deskPage.feed, { onFeed, seen: state.feedSeen ?? null, ask: boxShown(state) });
   if (view.status === 'loading') return line('dim', t('common.loading'));
   if (view.status === 'failed') return `${line('warn', t('desk.feed.unavailable'))}${view.failure ? line('dim', view.failure) : ''}`;
