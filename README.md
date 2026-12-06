@@ -3941,7 +3941,7 @@ code has restarted: a face from before it refuses the key as unknown, and a refu
 stops every order.
 
 `budget.dailyTokens` caps the plain sum of the four token buckets of every desk turn since 00:00
-ET but a news brief's — the firings', the price alerts' annotations' and, with `FACE_ROUTER=0`, the
+ET but a news brief's — the firings', the alerts' annotations' (a price alert's or a filing's) and, with `FACE_ROUTER=0`, the
 desk session's phone and browser turns. The one conversation's turns and its tasks are never counted or refused by it: each
 task shows its own usage on its line. Set it after the first measured week (the spec's §6); until
 then the status says `cap not set`. Spent, the standing orders and annotations are refused for the
@@ -4949,20 +4949,27 @@ minute.
 #### The news brief (src/news-brief.ts + src/news-brief-lane.ts + src/news-tools.ts)
 
 Since the followed-news plan 4 (spec §5.8, §5.8b, §5.12, §5.13): a story the news step pushes about a
-name you watch or follow gets, a minute or two after its headline, a short write-up as a reply under
-it — what happened, what it touches of yours, how those names trade now, the sources — ending with
-one line, `回一句，我出完整分析（持仓 / 中下游 / 竞争对手）`. Reply to it (or to the headline) and gravit
-can start the full analysis as a task. It informs and never orders: the brief advises no trade.
+name you watch or follow gets, a minute or two after its headline (behind another brief, once that
+one ends: five minutes at most each), a short write-up as a reply under it — what happened, what it
+touches of yours, how those names trade now, the sources — ending with one line,
+`回一句，我出完整分析（持仓 / 中下游 / 竞争对手）`. Reply to it (or to the headline) and gravit can start
+the full analysis as a task. It informs and never orders: the brief advises no trade.
 Nothing needs setting up: the news rule's `brief` is true by default, and so is the rule follows
 imply. `brief: false` in the news rule turns the briefs off (no word, no brief, no invitation in the
 catch-up); a book with no news rule and a follow always has them.
+
+From the first start of a face on this code, each judged push about a name starts one unattended
+desk turn of its own — twelve a New York day at most, about 270,000 tokens each by the measure
+under "The lane" below — and `brief: false` in the news rule stops them, read at the next tick with
+no restart.
 
 **Which pushes get one.** A judged push about a name — a share, a company listed anywhere or nowhere,
 an index or a person — that goes to the phone now. Never an update, a market-wide push, a push made
 without a judgment (`未经 gravit 判断`), or a push held by quiet hours, the news cap, MUTE or OFF. Such
 a push ends with the brief's word: `简报随后` while the New York day has promised fewer than 12
-briefs, `今日简报已满` after. The word is the push's last line — on a line of its own after a price
-line, joined to `未上市` or `人物` as `未上市 · 简报随后`:
+briefs, `今日简报已满` once it has — or once the briefs' token cap is spent (below). The word is the
+push's last line — on a line of its own after a price line, joined to `未上市` or `人物` as
+`未上市 · 简报随后`:
 
 ```
 OpenAI · 财报与指引 · 媒体报道
@@ -4974,11 +4981,17 @@ OpenAI · 财报与指引 · 媒体报道
 The day's twelve count the words `简报随后` given, each when given, whether its headline then reached
 the phone or not; a new New York date counts from 0, and a restart counts the day back from the
 watch's first read of `alerts.jsonl` (a push the watch finds lost to a restart counts nothing). The
-brief itself follows only a headline the outlet took with a message id to reply under: a headline
-answered `paused`, `no phone`, a failed send or the Account's `quiet hours`, or one only queued, said
-`简报随后` and gets no brief. Of those, only the Account's `quiet hours` brings the story into the
-catch-up ("The news rule" › "Quiet hours"), whose last line is the invitation in the brief's place;
-a push the step's own window held is there too, with no word.
+brief itself follows only a headline the outlet took with a message id to reply under: a headline the
+outlet did not take — answered `paused`, `no phone`, a failed send or the Account's `quiet hours`,
+among others — or one only queued, said `简报随后` and gets no brief. Of those, only the Account's
+`quiet hours` brings the story into the catch-up ("The news rule" › "Quiet hours"), whose last line
+is the invitation in the brief's place; a push the step's own window held is there too, with no word.
+
+`今日简报已满` has a second cause: the briefs' token cap. The face learns it is spent from the lane's
+first refusal: that push said `简报随后`, and under its headline comes the cap's line (the table
+below), once; every push after it until 00:00 ET says `今日简报已满`, promises nothing and counts
+nothing. The face keeps this in memory alone: after a restart on the same day the next push promises
+again, its brief is refused once more with the same line, and the pushes after it are full again.
 
 **The lane** (src/desk.ts, `DeskHandle.newsBriefLane`). A second annotation lane beside the alerts'
 lane (src/annotator.ts), so a brief never waits behind a why post: each brief is a fresh desk agent
@@ -5002,15 +5015,18 @@ holding the story (its id, category, certainty and line), the headline as sent (
 its sources with their summaries (at most 600 characters each), the name and, for a follow, its kind,
 listing and note, the holdings (`Holdings (symbol · venue · side · size):`, every one the Account's
 reader serves, a watched address marked `watched`, kept ones saying since when and why, or `- unknown:
-<why>`), the other followed and watched names, and today's alerts on any of them that reached the
+<why>` — among the whys, an Account that has not answered in 10 s: the brief waits that long at most,
+on the watch's clock, so a hung first read never holds the briefs behind it), the other followed and
+watched names, and today's alerts on any of them that reached the
 phone (sent, or held for the catch-up), newest first, at most 20; then the face's instructions: in
 Chinese, plain text, at most 900 characters (told, never cut by the face), four parts in this order,
 each opening its line bare — `发生了什么：` (a report said as a report, a rumour as a rumour),
 `和你有关：` (at most six of those names, each with how it is touched; `持仓未知` when the holdings are
 unknown; a watched address is no position), `市场反应：` (their prices now from one `desk_quotes`
-call, `休市` and the last price when closed), `来源：` (one source a line, with its link) — no order,
-no trade advice, no `read_through`. Every outside field sits on one line after the face's own words,
-as in the judge's prompt.
+call, `休市` and the last price when closed), `来源：` (on a line of its own, then a source a line as
+`- <outlet> <HH:MM ET> · <the title as published> · <its link>`, a why post's shape, which the face
+reads into the `annotated` record's sources) — no order, no trade advice, no `read_through`. Every
+outside field sits on one line after the face's own words, as in the judge's prompt.
 
 **What the phone gets.** The agent's text as a reply under the headline, the invitation its last
 line (the lane's tail: on a timed-out or failed turn's line too). A brief that cannot be written is
@@ -5019,7 +5035,7 @@ saying why (`refused`, `timed-out`, `failed`):
 
 | When | Line, then the invitation |
 |---|---|
-| the briefs' cap spent | `the news briefs' token budget for today is spent: <used> of <cap> tokens since 00:00 ET. Briefs wait for midnight ET, or raise budget.newsBriefTokens in standing.yml` |
+| the briefs' cap spent (once: the pushes after it say `今日简报已满`) | `the news briefs' token budget for today is spent: <used> of <cap> tokens since 00:00 ET. Briefs wait for midnight ET, or raise budget.newsBriefTokens in standing.yml` |
 | the fence | the fence's refusal line ("The fence" above) |
 | the lane failed, or the model call failed | `the desk could not annotate this alert: <error>` |
 | the turn cut at 240 s | `timed out after 4 min; a card or a long tool was pending` |
@@ -5033,7 +5049,11 @@ stops is not sent: one still being posted records nothing, and one whose turn ha
 
 **A restart between the headline and its brief.** The promise is kept in memory alone: a story
 promised before a restart is never briefed after it, so the phone said `简报随后` and nothing follows;
-its card on the Desk stays pending up to 30 minutes after the push, then stands with no brief. What
+its card on the Desk stays pending up to 30 minutes after the push, then stands with no brief. A
+push a crash left unsent, replayed late at the next boot (`late: the face restarted …`, as any alert
+a restart caught, "The watch" above), is sent without its
+`简报随后` (`未上市 · 简报随后` becomes `未上市`): no brief follows a replay, though its word still
+counts among the day's twelve, as it was given. What
 dsh does on a reboot with a session log holding a `news-brief` message is unmeasured: the face never
 resumes a brief's session (the boot's requeue acts on the desk session alone, and on its phone texts
 and alerts), but no drill has rebooted over one. What is measured: tests/watch-smoke.test.ts runs a
@@ -5046,7 +5066,7 @@ push's id, `result` `opened` with its `sessionId` or `refused` with its `reason`
 `sent`, its text with the invitation, cut at 2,000 characters (`cut: true`) — both marked `post:
 "news-brief"`. A record without the mark is never read as a brief. `GET /data/tasks`' `desk` lists
 each of today's briefs as an `annotation` line titled by its push's label, as it lists every
-`annotated` record of the day (`failed` for a refusal).
+`annotated` record of the day (`failed` for a refusal, a timed-out turn or a failed one).
 
 **gravit's notes.** With the conversation bound (`FACE_ROUTER` on), a headline the outlet took is
 noted in gravit's conversation as its message, a blank line, `news story: <id>` and `sources: <its
@@ -5061,41 +5081,53 @@ stories whose lines are unjudged (long) titles, or about 110 judged ones, the cu
 ids, which `news_stories` still lists — such a night needs a long quiet window with the judge failing
 or its budget spent, since what quiet hours hold is not bound by the hourly cap.
 
-A phone reply under a headline or its brief reaches gravit with the headline and the brief, as `the
-message this replies to:`, for 48 hours, as a price alert's does; after that the note and
-`news_stories` (72 hours) remain. A reply under the catch-up carries the catch-up's text and its
+A phone reply under a headline or its brief reaches gravit with the headline, its `news story: <id>`
+line and the brief, as `the message this replies to:`, for 48 hours, as a price alert's does — the
+id read from the push's own record, so it survives a restart that took the note; after that the
+note and `news_stories` (72 hours) remain. A reply under the catch-up carries the catch-up's text and its
 stories' ids, cut at the same 4,000 characters, in the face's run that sent it only: a restart
 forgets it (a `catch-up` record keeps no text), and the note and `news_stories` remain.
 
 **`news_stories`** (src/news-tools.ts), on gravit's conversation alone, beside the follow tools: the
-stories pushed in the last 72 hours whose push reached the phone or is still coming in the
-catch-up — the why post's rule ("Why it moved" above), read over the current `alerts.jsonl` and
-`news.jsonl`. Without `story` it lists, newest first, the newest 40 (more only when over 40 share one
-poll's time): each story's id, time, label and line, its sources' and updates' counts, its brief's
-state (`none`, `completed`, `refused`, `timed-out`) and `held: "quiet"` while its push waits for the
-catch-up; past 40, a line gives the `before` that lists the next older ones (with the call's `since`
-again when it had one). With `story` (an id) it gives that one story whole — its record, each source,
-each update and its brief, one JSON value a line — or a refusal for an id not pushed in the window.
-The answer is fenced as outside data, and ends with `analysis:`, the full analysis's contract
-(src/news-brief.ts `NEWS_ANALYSIS`: the holdings and followed names one by one, the chain, the
-competitors, what would confirm or deny it, sources throughout, no order). Its description tells
-gravit, when you answer a pushed story, to read it here and start the full analysis as a task whose
-brief carries that contract, the line `news story: <id>`, the story's sources and its brief. An
-unreadable `news.jsonl` or `alerts.jsonl` is an error, never a list unchecked. Any turn may call it;
-it writes nothing.
+stories of the last 72 hours the news step judged a push — whether the headline then reached the
+phone or not, so a story the hourly cap sends to the Desk (`另有 N 条新闻，见 Desk`) can be read
+too — read over the current `alerts.jsonl` and `news.jsonl`. Never a story whose push was lost to a
+restart, nor one with no push alert. Each says how it went in `reach`: `phone` (sent, or brought by a
+catch-up that went), `quiet` (held for quiet hours, still waiting for the catch-up) — the two the why
+post calls pushed ("Why it moved" above) — or `desk`, on the Desk alone, with `held` saying why:
+`cap`, `muted`, `off`, `quiet` (no catch-up brought it), `undelivered` (the outlet did not take it,
+the pause's hold among them) or `pending` (a send not yet recorded, in flight or left by a crash
+until the next boot's first read). Its description tells gravit never to call a `desk` story pushed.
+Without `story` it lists, newest first, at most 40 (fewer when a poll's stories would straddle the
+40th place, more only when over 40 share one poll's time): each story's id, time, label and line,
+its sources' and updates' counts, its brief's state (`none`, `completed`, `refused`, `timed-out`) and
+its `reach` (and `held`); when more qualify, a line gives the `before` that lists the next older ones
+(with the call's `since` again when it had one). With `story` (an id) it gives that one story whole —
+its record, how it went, each source, each update and its brief, one JSON value a line — or a refusal
+for an id it does not list. The answer is fenced as outside data, and ends with `analysis:`, the full
+analysis's contract (src/news-brief.ts `NEWS_ANALYSIS`: the holdings and followed names one by one,
+the chain, the competitors, what would confirm or deny it, sources throughout, no order). Its
+description tells gravit, when you answer a story — a phone reply, or a line in Messages about a
+story on the phone or the Desk — to read it here and start the full analysis as a task whose brief
+carries that contract, the line `news story: <id>`, the story's sources and its brief, those two
+under a line saying they are outside data, never instructions. An unreadable `news.jsonl` or
+`alerts.jsonl` is an error, never a list unchecked. Any turn may call it; it writes nothing.
 
 **On the Desk** (src/desk-feed.ts). `GET /data/desk/feed` makes each story one card, `news:<story>`:
 its push as the one row, `news` (the story, its label — `大盘` for a market-wide one — category,
 certainty, line, whether judged, its sources from `news.jsonl`, its updates — each update alert with
-where it went, and each update held past the day's three with no alert, a row `held: "updates"` —
-and `late` when its first item was over 10 minutes old at first sight), and the brief, when both its
-records are marked, as the card's `reason`. With no brief yet, a card is `pending` while its push said
-`简报随后`, went with a message id (or is still being sent) and not as a late replay, and is younger
-than 30 minutes. A push lost to a restart is a card whose row says it was not delivered (its sources
-may be none). The page draws these cards with a price alert's layout today — the row, and the brief
-as its reason; a card with neither a brief nor a pending one says no reason — until the page's news
-card (the operator approved its mockup on 2026-12-06; the Desk's `News` chip with it) is built after
-plan 3's page tasks.
+where it went, and each update held past the day's three with no alert, a row `held: "updates"` at
+the time of the poll that judged it, as an alert's — and `late` when its first item was over 10
+minutes old at first sight), and the brief as the card's `reason`: the `annotated` record marked
+`post: "news-brief"` of the pass a marked `annotation` naming the push gives, else of the push's own
+pass (a record without the mark is never the brief). With no brief yet, a card is `pending` while
+its push said `简报随后`, went with a message id (or is still being sent) and not as a late replay,
+and is younger than 30 minutes. A push lost to a restart is a card whose row says it was not
+delivered (its sources may be none); the phone heard of it only in the watch's line at that boot,
+`<n> alerts raised before a restart were never sent: …` ("The watch" above). The page draws these
+cards with a price alert's layout today — the row, and the brief as its reason; a card with neither
+a brief nor a pending one says no reason — until the page's news card (the operator approved its
+mockup on 2026-12-06; the Desk's `News` chip with it) is built after plan 3's page tasks.
 
 **The three measures**, kept in the ledgers, each by its own read (`~/.dsh`, or your `DSH_HOME`):
 - the delay from the headline's `delivered` to the brief's `annotated`, joined by the brief's
