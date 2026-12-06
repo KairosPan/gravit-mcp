@@ -40,6 +40,17 @@
  *     held and sent in the catch-up once they end, and with the judge down a Benzinga title holding a hard word pushed
  *     as it came (cleaned, and it holds no link), unjudged. Seven calls of the judge, six judged and one failed, each a
  *     `news-judge` line, each candidate by its local id; none of their tokens is the day's budget's.
+ * 14. THE FOLLOWS (src/follows.ts, src/follow-routes.ts, src/follow-listing.ts and the watch's follows step; spec
+ *     2026-12-04 §5.3b, §5.7, §5.15), an hour after case 13's sends: a 富途 item naming 奥特曼 read and passed over while
+ *     case 13's rule stands, so the cursor is past it; `desk/rules.yml` back to case 12's book, its change line said;
+ *     OpenAI (unlisted) proposed through the store's own `propose` and confirmed through the card's route on the booted
+ *     face, its id the route's answer. The follow alone makes the news step watch under the rule follows imply - no
+ *     market-wide news, so a 财联社 item flagged important with a macro word is not even a candidate - and its first poll
+ *     reads the bus from 0 once and seeds 奥特曼's item, never judged; a 财联社 story judged a push is spec §5.7's unlisted
+ *     message, its last line `未上市`; 腾讯控股 (Hong Kong 00700) confirmed the same way is pushed with the Market's Hong
+ *     Kong price under `00700.HK`; the store torn by hand says the phone's line once, that the two follows held go on,
+ *     and a story about OpenAI is still pushed; the store restored reads `ok`; both follows stopped through the list's
+ *     route leave the news step idle. `follows.jsonl` holds a line an act, each on the file's clock.
  *
  * Case 1 also reads `/data/desk/status`: installDesk's watch carries its news step's status there, with no news rule
  * yet - nothing read.
@@ -57,7 +68,8 @@
  * watch's, the brief's and the desk state's. Both market calendars are fakes holding 2026-11-30 and 2026-12-01, the
  * A shares' 2026-12-02 too (Beijing's date in case 13); the watch and the clock row run on one WallClock
  * (tests/desk-fakes.ts) that moves only when told, each with a day-long tick, so only the test's own `tick()` calls
- * tick. SEC is a fake `EdgarFetch` serving a ticker map and NVDA's submissions. The read-through is wired as main.ts
+ * tick; the desk's own clock (installDesk's `now`: its conversation, its lanes, its routes) reads the same WallClock, so
+ * a follow proposed and confirmed in case 14 is timed on it whatever the machine's date. SEC is a fake `EdgarFetch` serving a ticker map and NVDA's submissions. The read-through is wired as main.ts
  * wires it, over the same source and the fixture's root, its record under the harness home, and the re-installed
  * watch of case 3 is given its lane as installDesk gives it. The phone is a recorder set as the conversation's outlet.
  * A long tool is `mcp__smoke__daily_bars`, a global stand-in the desk's `mcp__*__daily_bars` admits, which answers
@@ -70,9 +82,12 @@
  * (src/news-judge.ts `newsJudgeCall`) on the stub route: the stub answers a request whose system prompt is the judge's
  * from the test's verdicts - each under the local id (`c1`, …) the request's user text heads a candidate by, the verdict
  * of the bus item of that candidate's outlet and title - or with an error while the judge is down. From case 3 on, the news step under test is the re-made watch's - case 3 disposes installDesk's own watch, the
- * one the desk's status reads, and case 13 comes after it on the one clock - so the re-made watch is handed the same
- * news seams installDesk builds: the reads, the judge on the desk's route, the news budget (on the file's clock) and
- * the quiet window over the identity fake.
+ * one the desk's status reads, and cases 13 and 14 come after it on the one clock - so the re-made watch is handed the
+ * same news seams installDesk builds: the reads, the judge on the desk's route, the news budget (on the file's clock),
+ * the quiet window over the identity fake, and plan 3's hooks - the follow store's read (src/follows.ts `followNames`
+ * over the test's home, each answer recorded) and a follow's price abroad over the Market's listing reads, a fake whose
+ * `quotes` knows 00700 in Hong Kong alone (installDesk is handed the same reads). Its status is read from
+ * `newsStatus()`, never the route.
  *
  * WHY CASE 7 IS TWO A SHARES. The cases run in order on one clock that only moves forward, and case 6 is at 09:30
  * Beijing on 2026-12-01 while case 9 is at 07:00 ET that day: between them only the A-share afternoon is in session,
@@ -113,6 +128,8 @@ import { EDGAR_SUBMISSIONS, EDGAR_TICKERS_URL, type EdgarFetch } from "../src/ed
 import { bjDate, etClock, etDate } from "../src/et.ts";
 import { isFilingRecord, type FilingRecord } from "../src/filings.ts";
 import { isFiringRecord, type FiringRecord } from "../src/firing.ts";
+import { listingPrice, type ListingReads } from "../src/follow-listing.ts";
+import { FOLLOWS_FILE, FOLLOWS_LEDGER, followNames, followOps, type Follow } from "../src/follows.ts";
 import type { MarketSession } from "../src/market-clock.ts";
 import { alertBlock, createAlertLessons } from "../src/memory-alert.ts";
 import { composedMemoryRow } from "../src/memory-row.ts";
@@ -120,7 +137,9 @@ import { FACE_MEMORY_NAME, memoryOpener } from "../src/memory.ts";
 import type { MarketQuote, MarketQuoteIdentity, MarketQuoteSource } from "../src/market-quotes.ts";
 import { NEWS_JUDGE_SYSTEM, newsJudgeCall } from "../src/news-judge.ts";
 import { isNewsRecord, NEWS_FILE, readCursor, type NewsItemRecord, type NewsRecord } from "../src/news-ledger.ts";
+import type { FollowName } from "../src/news-match.ts";
 import type { NewsBusRead, NewsNamesRead } from "../src/news-read.ts";
+import type { NewsStepDeps } from "../src/news-step.ts";
 import type { BusItem } from "../src/news-wire.ts";
 import { quietOfIdentity, type QuietWindow } from "../src/quiet-hours.ts";
 import { setupFaceProfile } from "../src/setup.ts";
@@ -270,6 +289,24 @@ const WHY_MARKET = "油价与美债收益率或大幅波动";
 const LINE_QUIET = "英伟达宣布收购一家以色列网络芯片公司";
 /** The title pushed while the judge is down: it holds a hard word (SEC) and no link, so cleaning leaves it as it came. */
 const UNJUDGED_TITLE = "Nvidia faces SEC probe over accounting, Reuters says";
+
+/* ---------- the follows ---------- */
+
+/** Case 14's first follow, spec §5.3b's own: an unlisted company, matched by its people and products too. */
+const OPENAI_FOLLOW = { name: "OpenAI", kind: "company", listing: "unlisted", names: ["OpenAI", "奥特曼", "Sam Altman", "ChatGPT"] } as const;
+/** Its second: a company listed in Hong Kong, as the Market writes its code. */
+const TENCENT_FOLLOW = { name: "腾讯控股", kind: "company", listing: "HK", symbol: "00700", names: ["腾讯控股", "腾讯", "Tencent"] } as const;
+/** 00700's market as the Market's Hong Kong quote gives it (tests/follow-listing.test.ts' TENCENT): the close printed at
+ * 16:08 Hong Kong on 2026-12-01, 03:08 ET. */
+const TENCENT_QUOTE = {
+  symbol: "00700", name: "TENCENT", kind: "stock", base: "00700", quote: "HKD", open: false, price: 512.5, change24h: -6.22, changePct24h: -1.2,
+  quoteAt: "2026-12-01T08:08:00Z", quoteFrom: "Tencent",
+};
+/** The judge's lines: OpenAI's push (spec §5.7's unlisted example's own line), Tencent's, and OpenAI's while the store
+ * cannot be read. */
+const LINE_OPENAI = "据华尔街日报，OpenAI 11 月年化营收约 500 亿美元，与 9 月持平，比内部目标低约 20%";
+const LINE_TENCENT = "腾讯控股公布第三季度业绩，营收同比增长 15%";
+const LINE_OPENAI_CFO = "据报道，OpenAI 首席财务官将离职";
 
 /** The long tool: a global stand-in that the desk's `mcp__*__daily_bars` admits. */
 const BARS = "mcp__smoke__daily_bars";
@@ -570,6 +607,40 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
       seq, id: `${source}:${9000 + seq}`, source, outlet, time, seenAt: time, title, summary: "", url: null, symbols: [], lang: "zh", importance: null, ...extra,
     });
 
+    /* The follows (case 14): the store read as the desk's hook reads it (src/follows.ts `followNames`) over the test's
+     * home, each answer recorded - the ids it held, or the load's error; and the Market's two listing reads, a fake whose
+     * `quotes` knows 00700 in Hong Kong alone, every ask recorded. */
+    const storeReads: (string[] | { error: string })[] = [];
+    const follows = async (): Promise<readonly FollowName[]> => {
+      try {
+        const held = await followNames(HOME);
+        storeReads.push(held.map((f) => f.id));
+        return held;
+      } catch (err) {
+        storeReads.push({ error: (err as Error).message });
+        throw err;
+      }
+    };
+    const listingAsks: string[] = [];
+    const listing: ListingReads = {
+      explore: async (query) => {
+        listingAsks.push(`explore ${query}`);
+        return { status: 404, body: "not found" };
+      },
+      quotes: async (query) => {
+        listingAsks.push(`quotes ${query}`);
+        return query === "pairs=hk%7C00700"
+          ? { status: 200, body: JSON.stringify({ ok: true, quotes: [{ venue: "hk", symbol: "00700", market: TENCENT_QUOTE }] }) }
+          : { status: 404, body: "not found" };
+      },
+    };
+    /** A follow's price abroad, as src/desk.ts `newsSeams` builds it over the Market's reads. */
+    const followPrice: NonNullable<NewsStepDeps["followPrice"]> = async ({ listing: on, symbol }) => {
+      if (on === null || on === "US" || on === "unlisted") return { unavailable: `no price read for ${on ?? "a person"}` };
+      if (symbol === undefined) return { unavailable: `no symbol on ${on}` };
+      return listingPrice(listing, on, symbol);
+    };
+
     /* The owner's lessons on a price alert, as main.ts builds them over the row the tree composed; the bars a stub. */
     const loader = ctx.get("loader") as { entries(): Iterable<SeatEntryLike> };
     const lessons = createAlertLessons({
@@ -582,7 +653,7 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     const sessionCtx = ctx as unknown as DeskConversationCtxLike;
     const install: NonNullable<DeskSessionDeps["installModelSelection"]> = (agentCtx, ref) => installModelSelection(agentCtx as unknown as Context, ref);
     desk = installDesk(ctx.webServer, {
-      home: HOME, enabled: true, root: ROOT, route: STUB, sessionCtx, installModelSelection: install, ctx, quotes,
+      home: HOME, enabled: true, now: () => wall.now(), root: ROOT, route: STUB, sessionCtx, installModelSelection: install, ctx, quotes,
       python: process.execPath, alertDeadlineMs: ALERT_DEADLINE_MS,
       schedule: { clock: wall, calendars, tickMs: TICK_MS },
       /* a why post's headline read stands in here, and the news bus and names: no test reaches the Market */
@@ -591,6 +662,7 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
         bus, newsNames,
       },
       identity,
+      listing,
       log: (line) => { faceLog.push(line); },
       lessons,
     });
@@ -741,11 +813,13 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
       tickMs: TICK_MS,
       log: (line) => { faceLog.push(line); },
       lessons,
-      /* the news step's seams, as installDesk builds them (see THE NEWS' STAND-INS): the news budget on the file's clock */
+      /* the news step's seams, as installDesk builds them (see THE NEWS' STAND-INS): the news budget on the file's clock;
+       * the follow store's read and a follow's price abroad, plan 3's hooks */
       newsRead: { bus, names: newsNames },
       judge: newsJudgeCall(ctx.llm, STUB),
       newsBudget: () => readNewsBudget(HOME, wall.now(), schedule.newsTokens()),
       quiet: async () => quietOfIdentity(await identity()),
+      newsHooks: { follows, followPrice },
     });
     watch = rewatch;
     conversation.setState(() => rewatch!.stateText());
@@ -1225,6 +1299,174 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     ], "news.jsonl: one line an item, each with its decision");
     assert.deepEqual(newsWatch.newsStatus()?.budget, { newsTokens: 5_000_000, used: 480, narrowed: false, spent: false }, "the judge's tokens on its own cap, read before the last call");
     assert.equal(await dayTokens(), tokensBefore, "and none of them on the day's budget");
+
+    /* ---------- 14. THE FOLLOWS ---------- */
+    type FollowAnswer = { ok: boolean; follow?: Follow; error?: string };
+    /** A POST to one of the follows' routes on the booted face, with the headers the routine smoke's card sends: no
+     * Origin, so the fence passes it on its loopback Host. */
+    const followsPost = async (act: string, body: Record<string, unknown>): Promise<{ status: number; json: FollowAnswer }> => {
+      const res = await fetch(`http://127.0.0.1:${ctx.webServer.port}/data/desk/follows/${act}`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+      return { status: res.status, json: (await res.json()) as FollowAnswer };
+    };
+    /** The store's own acts on the file's clock: the case proposes as `follow_propose` does, through `propose`. */
+    const followStore = followOps({ home: HOME, now: () => wall.now(), log: (line) => { faceLog.push(line); } });
+    const newsBefore = (await itemDecisions()).length;
+    const busAsksBefore = busAsks.length;
+    const namesAskedBefore = namesAsked.length;
+    /* every read of the store since case 3 answered none, and the status says so */
+    assert.ok(storeReads.length > 0 && storeReads.every((r) => Array.isArray(r) && r.length === 0), `the re-made watch read the store each tick, none held; saw ${JSON.stringify(storeReads)}`);
+    assert.equal(newsWatch.newsStatus()?.follows, "ok", "and the status says the store read");
+    judgeDown = false;
+
+    /* a. an hour after case 13's sends (the news cap's hour empty again), a 富途 item naming 奥特曼 while case 13's rule
+     * still stands: it names no watched name and is no market-wide item, so it is passed over unrecorded and the cursor
+     * moves past it */
+    newsItems.push(busItem(10, "futu", "富途", "2026-12-01T17:29:30Z", "奥特曼称明年将发布新一代模型"));
+    await newsTick("2026-12-01T17:30:00Z", 7);
+    heard([], "an item naming no watched name sends nothing");
+    assert.deepEqual([busAsks.slice(busAsksBefore), (await itemDecisions()).length], [[{ after: 9, symbols: ["NVDA"] }], newsBefore],
+      "the bus read on after the cursor, and nothing recorded");
+
+    /* b. the book's rules back to case 12's, with no news rule: the change line, and no news watched */
+    await writeFile(join(ROOT, "desk", "rules.yml"), RULES_YML);
+    await tickAt("2026-12-01T17:30:10Z");
+    await phoneAt(expected.length + 1);
+    heard([{ text: `desk/rules.yml changed (sha256 ${sha(RULES_YML).slice(0, 8)}): 3 loaded` }], "the rules file's change line, its bytes' hash");
+    assert.deepEqual([newsWatch.newsStatus()?.rule, newsWatch.newsStatus()?.names], [false, []], "no news rule and no follow: no rule, no names");
+
+    /* c. OpenAI proposed through the store's own act and confirmed through the card's route */
+    const openaiProposal = await followStore.propose({ ...OPENAI_FOLLOW, origin: { kind: "web" } });
+    assert.match(openaiProposal.id, /^fp_[0-9a-f]{8}$/, "a proposal's id, the store's");
+    const openaiConfirmed = await followsPost("confirm", { proposal: openaiProposal.id });
+    assert.equal(openaiConfirmed.status, 200, `the card's confirm; saw ${JSON.stringify(openaiConfirmed.json)}`);
+    const openai = openaiConfirmed.json.follow!;
+    assert.match(openai.id, /^f_[0-9a-f]{8}$/, "the follow's id, the route's answer");
+    assert.deepEqual([openai.name, openai.kind, openai.listing, openai.names, openai.proposal, openai.confirmedAt],
+      ["OpenAI", "company", "unlisted", [...OPENAI_FOLLOW.names], openaiProposal.id, "2026-12-01T17:30:10.000Z"], "the follow as proposed, confirmed on the desk's clock - the file's");
+
+    /* d. the follow alone makes the news step watch, under the rule follows imply: no market-wide news, a brief. The tick
+     * reads the store 20 s after the last poll, so the step cannot poll at it, whenever the read answers */
+    await tickAt("2026-12-01T17:30:20Z");
+    await waitFor("the follow held", () => newsWatch.newsStatus()?.rule === true);
+    const implied = newsWatch.newsStatus();
+    assert.deepEqual([implied?.marketWide, implied?.brief, implied?.lastPollAt], [false, true, "2026-12-01T17:30:00.000Z"],
+      "the implied rule: no market-wide news, a brief; and no poll yet");
+
+    /* e. the next poll seeds the follow: the bus read once from 0, 奥特曼's item below the read position recorded seeded and
+     * never judged; a 财联社 item flagged important with a macro word, which case 13's rule judged market-wide, is not
+     * even a candidate under the implied rule */
+    newsItems.push(busItem(11, "cls", "财联社", "2026-12-01T17:30:40Z", "美联储官员暗示12月或再次降息", { importance: "high" }));
+    await newsTick("2026-12-01T17:31:00Z", 7);
+    heard([], "a new follow's backlog sends nothing");
+    assert.deepEqual(busAsks.slice(busAsksBefore + 1), [{ after: 0, symbols: [] }], "one read of the bus from 0, for no symbol: OpenAI has no US listing");
+    assert.equal(namesAsked.length, namesAskedBefore, "and no names asked: no US symbol to ask about");
+    assert.deepEqual((await itemDecisions()).slice(newsBefore), [["futu:9010", "seeded"]], "奥特曼's item seeded; the market-wide item unrecorded");
+    assert.deepEqual(newsWatch.newsStatus()?.names, [{ key: openai.id, label: "OpenAI", from: "follow", follow: openai.id, matchedBy: [...OPENAI_FOLLOW.names], noChineseName: false }],
+      "one row, the follow's: keyed and labelled by it, matched by its names, no warning for an unlisted name");
+
+    /* f. a 财联社 story about OpenAI, judged a push about the follow's key: spec §5.7's unlisted message, its last line
+     * `未上市` alone - no brief is wired, so no `简报随后` - and no price asked */
+    verdicts.set("cls:9012", { about: openai.id, decision: "push", story: "new", category: "财报与指引", certainty: "媒体报道", line: LINE_OPENAI, why: "", fact: "" });
+    newsItems.push(busItem(12, "cls", "财联社", "2026-12-01T17:31:10Z", "OpenAI 11月营收增长停滞"));
+    await newsTick("2026-12-01T17:31:30Z", 8);
+    const openaiHit = (await hitsSettled(21))[20];
+    const openaiStory = await storyOf("cls:9012");
+    assert.deepEqual([openaiStory.about, openaiStory.label, openaiStory.category, openaiStory.certainty, openaiStory.line], [openai.id, "OpenAI", "财报与指引", "媒体报道", LINE_OPENAI],
+      "the story about the follow's key, labelled by its name");
+    assert.deepEqual([openaiHit.symbol, openaiHit.label, openaiHit.key, openaiHit.decision, openaiHit.market, (openaiHit.trigger as NewsTrigger).about],
+      ["OpenAI", "news", `news:${openaiStory.id}`, "send", "us", openai.id], "one alert: its symbol the follow's label, about its key, sent");
+    await phoneAt(expected.length + 1);
+    heard([{ text: ["OpenAI · 财报与指引 · 媒体报道", LINE_OPENAI, "来源：财联社 12:31 (ET)", "未上市"].join("\n") }], "the unlisted push: its head, the judge's line, its source, 未上市");
+    assert.deepEqual(listingAsks, [], "an unlisted company's price is never asked");
+
+    /* g. 腾讯控股 in Hong Kong, confirmed through the card's route: seeded by its own read from 0 (nothing on the bus names
+     * it), then a 富途 story judged a push, its last line the Market's Hong Kong price for it */
+    const tencentProposal = await followStore.propose({ ...TENCENT_FOLLOW, origin: { kind: "web" } });
+    const tencentConfirmed = await followsPost("confirm", { proposal: tencentProposal.id });
+    assert.equal(tencentConfirmed.status, 200, `the card's confirm; saw ${JSON.stringify(tencentConfirmed.json)}`);
+    const tencent = tencentConfirmed.json.follow!;
+    assert.match(tencent.id, /^f_[0-9a-f]{8}$/, "the follow's id, the route's answer");
+    const readsBefore = storeReads.length;
+    await tickAt("2026-12-01T17:31:40Z");
+    await waitFor("the store read holding both follows", () => storeReads.slice(readsBefore).some((r) => Array.isArray(r) && r.includes(tencent.id)));
+    await newsTick("2026-12-01T17:32:00Z", 8);
+    assert.deepEqual(busAsks.slice(busAsksBefore + 3), [{ after: 0, symbols: [] }], "its own read from 0");
+    assert.equal((await itemDecisions()).length, newsBefore + 2, "with nothing about it to seed");
+    assert.deepEqual(newsWatch.newsStatus()?.names.map((n) => [n.key, n.label, n.follow, n.matchedBy, n.noChineseName]), [
+      [openai.id, "OpenAI", openai.id, [...OPENAI_FOLLOW.names], false],
+      [tencent.id, "腾讯控股", tencent.id, [...TENCENT_FOLLOW.names, "00700.HK", "0700.HK"], false],
+    ], "two rows in the store's order; the Hong Kong one matched by its listing's forms too");
+    verdicts.set("futu:9013", { about: tencent.id, decision: "push", story: "new", category: "财报与指引", certainty: "公司公告", line: LINE_TENCENT, why: "", fact: "" });
+    newsItems.push(busItem(13, "futu", "富途", "2026-12-01T17:32:10Z", "腾讯控股：第三季度营收同比增长15%"));
+    await newsTick("2026-12-01T17:32:30Z", 9);
+    const tencentHit = (await hitsSettled(22))[21];
+    assert.deepEqual([tencentHit.symbol, tencentHit.decision, tencentHit.market, (tencentHit.trigger as NewsTrigger).about], ["腾讯控股", "send", "us", tencent.id],
+      "one alert: its symbol the follow's label, about its key, its market us as every news alert's");
+    await phoneAt(expected.length + 1);
+    heard([{ text: ["腾讯控股 · 财报与指引 · 公司公告", LINE_TENCENT, "来源：富途 12:32 (ET)", "00700.HK 512.5 −1.20% · TENCENT 03:08 ET"].join("\n") }],
+      "the push priced in Hong Kong under its listing's label");
+    assert.deepEqual(listingAsks, ["quotes pairs=hk%7C00700"], "one quotes read of 00700, no US quote of it");
+
+    /* h. the store torn by hand with both follows held and no news rule: the phone line once, saying the two held go on;
+     * the status the load's sentence; a story about OpenAI still judged and pushed; no line on the next tick */
+    const storePath = join(deskDir(HOME), FOLLOWS_FILE);
+    const storeText = await readFile(storePath, "utf8");
+    let tornWords = "";
+    try {
+      JSON.parse("{ cut");
+    } catch (err) {
+      tornWords = (err as Error).message;
+    }
+    const torn = `follows.json is not JSON: ${tornWords}`;
+    await writeFile(storePath, "{ cut");
+    const tornFrom = storeReads.length;
+    await tickAt("2026-12-01T17:32:40Z");
+    await phoneAt(expected.length + 1);
+    heard([{ text: `关注列表 follows.json 读不了（${torn}），读得到之前沿用此前读到的 2 个关注；规则里的名字照常` }], "the store's line, saying the two follows held go on");
+    assert.equal(newsWatch.newsStatus()?.follows, torn, "the status: the load's sentence");
+    verdicts.set("cls:9014", { about: openai.id, decision: "push", story: "new", category: "高管变动", certainty: "传闻", line: LINE_OPENAI_CFO, why: "", fact: "" });
+    newsItems.push(busItem(14, "cls", "财联社", "2026-12-01T17:32:50Z", "OpenAI首席财务官据报将离职"));
+    await newsTick("2026-12-01T17:33:00Z", 10);
+    await waitFor("the next tick's read of the torn store", () => storeReads.length >= tornFrom + 2);
+    assert.deepEqual(storeReads.slice(tornFrom), [{ error: torn }, { error: torn }], "both ticks read the store, and it failed both times");
+    const cfoHit = (await hitsSettled(23))[22];
+    assert.deepEqual([cfoHit.symbol, cfoHit.decision, (cfoHit.trigger as NewsTrigger).about], ["OpenAI", "send", openai.id], "a follow held is still judged");
+    await phoneAt(expected.length + 1);
+    heard([{ text: ["OpenAI · 高管变动 · 传闻", LINE_OPENAI_CFO, "来源：财联社 12:32 (ET)", "未上市"].join("\n") }], "its push, and the store's line not said again this New York day");
+    /* the store back as it was: it reads, and says nothing */
+    await writeFile(storePath, storeText);
+    await tickAt("2026-12-01T17:33:10Z");
+    await waitFor("the store read again", () => newsWatch.newsStatus()?.follows === "ok");
+    heard([], "a store that reads again sends nothing");
+
+    /* i. both follows stopped through the list's route: no follow and no news rule, and the step is idle again */
+    for (const f of [openai, tencent]) {
+      const stopped = await followsPost("remove", { id: f.id });
+      assert.deepEqual([stopped.status, stopped.json.follow?.id], [200, f.id], `the list's Stop of ${f.name}; saw ${JSON.stringify(stopped.json)}`);
+    }
+    await tickAt("2026-12-01T17:33:20Z");
+    await waitFor("no follow held", () => newsWatch.newsStatus()?.rule === false);
+    const asksIdle = busAsks.length;
+    await tickAt("2026-12-01T17:34:00Z");
+    const idle = newsWatch.newsStatus();
+    assert.deepEqual([idle?.rule, idle?.names, idle?.lastPollAt, busAsks.length], [false, [], "2026-12-01T17:33:00.000Z", asksIdle],
+      "no rule, no names, and no poll 60 s after the last");
+    heard([], "and nothing sent");
+
+    /* across the case */
+    const ledger = (await readFile(join(deskDir(HOME), FOLLOWS_LEDGER), "utf8")).trim().split("\n")
+      .map((l) => JSON.parse(l) as { t: string; kind: string; proposal?: string; follow?: string });
+    assert.deepEqual(ledger.map((l) => [l.t, l.kind, l.proposal, l.follow]), [
+      ["2026-12-01T17:30:10.000Z", "proposed", openaiProposal.id, undefined], ["2026-12-01T17:30:10.000Z", "confirmed", openaiProposal.id, openai.id],
+      ["2026-12-01T17:31:30.000Z", "proposed", tencentProposal.id, undefined], ["2026-12-01T17:31:30.000Z", "confirmed", tencentProposal.id, tencent.id],
+      ["2026-12-01T17:33:10.000Z", "removed", undefined, openai.id], ["2026-12-01T17:33:10.000Z", "removed", undefined, tencent.id],
+    ], "follows.jsonl: a line an act, on the file's clock - each confirm among them");
+    assert.deepEqual(judged.slice(7), [["cls:9012"], ["futu:9013"], ["cls:9014"]], "three judge calls, one candidate each: the backlog never reached the judge");
+    assert.deepEqual(judgedLocal.slice(7), [["c1"], ["c1"], ["c1"]], "each candidate by its local id");
+    assert.deepEqual((await itemDecisions()).slice(newsBefore), [["futu:9010", "seeded"], ["cls:9012", "push"], ["futu:9013", "push"], ["cls:9014", "push"]],
+      "news.jsonl: the seeded backlog and the three pushes");
 
     /* ---------- ACROSS THE FILE ---------- */
     assert.deepEqual(phone, expected, "every text the desk sent went through the recorder, in order, and nothing else did");
