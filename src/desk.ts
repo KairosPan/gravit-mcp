@@ -87,6 +87,8 @@ import { linksOf } from "./desk-sources.ts";
 import type { DeskClock, DeskSessionCtxLike, DeskSessionDeps, DeskSessionPersistenceLike, SessionEventsOn } from "./desk-session.ts";
 import { deskToolDefinitions, installDeskGuard, installDeskTools, type DeskFetch, type DeskGuardCtxLike } from "./desk-tools.ts";
 import { etDate, etDayStart, etTime } from "./et.ts";
+import { registerFollowRoutes } from "./follow-routes.ts";
+import { followOps } from "./follows.ts";
 import { fencedGet, fencedPost, HttpError, isTrustedDataRequest } from "./http.ts";
 import type { MarketQuoteSource } from "./market-quotes.ts";
 import type { AlertLessonsAnswer } from "./memory-alert.ts";
@@ -2080,6 +2082,8 @@ export function installDesk(
    * the store's alone and a test is `paused` (src/routine-routes.ts). The acts are the store's, the desk on or off. */
   let routineClock: RoutineClock | undefined;
   registerRoutineRoutes(webServer, { ops: routineOps({ home, now, log }), clock: () => routineClock, home, now });
+  /* the follows' read, the card's two answers and the list's Stop (src/follow-routes.ts), the desk on or off */
+  registerFollowRoutes(webServer, { ops: followOps({ home, now, log }), home, now });
   /* every desk web_fetch that reaches dispatch is a desk-fetch line, the desk on or off (spec 2026-11-07 §5.6) */
   const recordFetch = ({ sessionId, url }: DeskFetch): Promise<void> =>
     appendEvent(home, { t: new Date(now()).toISOString(), kind: "desk-fetch", sessionId, url }, { log });
