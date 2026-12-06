@@ -24,6 +24,7 @@ import type { DeliverOpts } from "../src/desk-conversation.ts";
 import type { DeskClock } from "../src/desk-session.ts";
 import { etDate } from "../src/et.ts";
 import type { MarketQuoteSource } from "../src/market-quotes.ts";
+import { NEWS_BRIEF_INVITE } from "../src/news-brief.ts";
 import { createNewsBriefs, type NewsBriefs } from "../src/news-brief-lane.ts";
 import type { AccountHoldings } from "../src/news-holdings.ts";
 import { CATCH_UP_MAX_AGE_MS } from "../src/news-gate.ts";
@@ -482,6 +483,50 @@ test("after a restart an orphan the watch finds lost counts nothing in the day's
   await r.watch.dispose();
   await briefs.dispose();
   assert.equal(posts.length, 1, "one brief, under the twelfth");
+});
+
+test("a phone reply under the catch-up gets its text and its stories' ids; a reply under a price alert is as before; a catch-up the outlet refused gives none", async () => {
+  /* a push held by the 09:00-10:00 ET window, caught up at the first check after it; NVDA under its stop as well */
+  const heldAt = "2026-11-30T14:30:00.000Z";
+  /* what the refusing outlet was handed */
+  const refusedTexts: string[] = [];
+  const caughtUp = async (refuse: boolean): Promise<Rig> => {
+    const news = new FakeNews();
+    const r = await rig({
+      files: { "desk/rules.yml": NEWS_RULE, "desk/levels.yml": NVDA_STOP }, quotes: priced(169, "2026-11-30T15:20:44Z"), cursor: true, news: news.read,
+      ledger: [newsAlert("a-held", heldAt, "s-00000000000e", { decision: "suppressed", suppressed: "quiet" })], newsLedger: storyLines("s-00000000000e", heldAt),
+      more: {
+        quiet: async () => ({ ok: true, quiet: { from: "09:00", to: "10:00" } }),
+        ...(refuse ? {
+          deliver: async (text: string) => {
+            refusedTexts.push(text);
+            return text.startsWith("静默时段") ? { undelivered: "paused" } : { sent: [`telegram:${200 + refusedTexts.length}`] };
+          },
+        } : {}),
+      },
+    });
+    await r.wall.advance(0);
+    await until("the first poll", () => r.watch.newsStatus()?.lastPollAt !== undefined);
+    await r.wall.advance(5_000);
+    if (!refuse) await until("the catch-up", () => r.sent.some((s) => s.text.startsWith("静默时段")));
+    else await until("the catch-up's record", async () => existsSync(join(deskDir(r.home), NEWS_FILE)) && (await readFile(join(deskDir(r.home), NEWS_FILE), "utf8")).includes('"kind":"catch-up"'));
+    return r;
+  };
+  const r = await caughtUp(false);
+  const idOf = (prefix: string): string => `telegram:${101 + r.sent.findIndex((s) => s.text.startsWith(prefix))}`;
+  const text = `静默时段的新闻 · 1 条\n09:30 NVDA · L\n${NEWS_BRIEF_INVITE}`;
+  assert.equal(r.sent.find((s) => s.text.startsWith("静默时段"))?.text, text);
+  assert.equal(r.watch.contextFor(idOf("静默时段")), `${text}\n\nnews story: s-00000000000e`, "the catch-up's text, then its stories' ids");
+  await until("NVDA's price alert", () => r.sent.some((s) => s.text.startsWith("NVDA 169")));
+  const price = r.watch.contextFor(idOf("NVDA 169"));
+  assert.ok(price !== undefined && price.startsWith("NVDA 169") && !price.includes("静默时段"), String(price));
+  await r.watch.dispose();
+
+  /* refused by the outlet (paused): no id went out, and no message the watch sent answers with the catch-up */
+  const refused = await caughtUp(true);
+  assert.equal(refusedTexts.filter((t) => t.startsWith("静默时段")).length, 1);
+  for (let n = 201; n <= 200 + refusedTexts.length; n++) assert.equal(refused.watch.contextFor(`telegram:${n}`)?.includes("静默时段") ?? false, false, String(n));
+  await refused.watch.dispose();
 });
 
 test("the status's news is the step's, and none without a bus read", async () => {

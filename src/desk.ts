@@ -2506,7 +2506,8 @@ export function installDesk(
         log,
       });
       newsBriefs = briefs;
-      return { briefWord: briefs.briefWord, onPushed: briefs.onPushed, rebuilt: (records) => { void briefs.load(records); } };
+      /* `rebuilt` answers the load, so the step's guard would see a rejection (load never rejects) */
+      return { briefWord: briefs.briefWord, onPushed: briefs.onPushed, rebuilt: (records) => briefs.load(records) };
     } catch (err) {
       log(`${BIN}: desk: the news briefs could not be wired: ${reasonOf(err)}; the pushes go without a brief`);
       return undefined;

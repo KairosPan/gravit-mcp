@@ -137,7 +137,10 @@
  * the rule in force says `brief` and a held story is about a name (its label not `NEWS_MARKET_LABEL`) - counted
  * (`countSend`) unless refused, and its `catch-up` record in the same job, right after the answer - a crash between the
  * two sends it once more after the restart; one not refused is then noted in gravit's conversation, `label "news
- * catch-up"` under the catch-up's id: its text and, a blank line before each, `newsNoteLines` of each held story.
+ * catch-up"` under the catch-up's id: its text, every held story's id line (oldest first, as the text lists them), then
+ * their sources lines while the note stays within {@link NEWS_NOTE_MAX} - the last ones left out past it, one line saying
+ * how many, so no cut takes an id - and, when it went out with message ids, handed the watch (`caughtUp`: those ids, its
+ * text and the id lines) for a reply's context.
  * THE CAP'S LINE, when due: `newsBatchLine` as `alert` (`urgent` when any held alert was), or dropped under OFF or MUTE,
  * and a `news-batch` record.
  *
@@ -215,6 +218,14 @@ export const NEWS_SEED_WAIT_MS = 180_000;
 /** The most code points of a title pushed without a judgment, cleaned as the judge's strings are (src/news-judge.ts
  * `cleanText`): no link or markup survives. */
 export const NEWS_UNJUDGED_TITLE_MAX = 200;
+/** The longest note gravit's conversation keeps whole: src/conversation.ts `NOTE_TEXT_MAX`, mirrored (that module is the
+ * router conversation's, with dsh's agent behind it: too heavy for the step) and pinned equal by tests/news-step.test.ts. */
+export const NEWS_NOTE_MAX = 4_000;
+/** A held story's sources line in the catch-up's note when the records no longer hold the story. */
+const STORY_GONE = "story no longer held";
+/** The catch-up note's last line when the sources of its last `n` stories did not fit. */
+const sourcesLeftOut = (n: number): string =>
+  `the sources of the last ${n} ${n === 1 ? "story" : "stories"} above are left out: news_stories with story returns them`;
 
 /** A story's push or update as it was sent or held. Plan 4's brief starts from one. */
 export interface NewsPush {
@@ -275,6 +286,10 @@ export interface NewsStepDeps {
    * records (the watch's first read, each alert it found lost left out) - the news briefs' count of the day reads them.
    * Called synchronously and never awaited; one that throws or rejects is one `fail` line. */
   rebuilt?: (alerts: readonly (AlertHit | AlertDelivered)[]) => void;
+  /** Plan 4: a catch-up `deliver` sent with message ids - those ids and its text, a blank line and every held story's
+   * id line - for the watch's context of a reply under it. Called once, synchronously, never awaited; a throw is one
+   * `fail` line. Never for a catch-up refused, dropped or queued with no id. */
+  caughtUp?: (c: { sent: readonly string[]; text: string }) => void;
 }
 
 /** The step as the Desk's status reads it. A follow's row carries its id (`follow`); `marketLast` is the last
@@ -1571,7 +1586,17 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     }
     if (!("undelivered" in delivery)) countSend(day, at);
     write({ ...base, delivery });
-    if (!("undelivered" in delivery)) noteLine({ kind: "alert", alert: base.id, symbol: "news", label: "news catch-up", text: catchUpNote(text, held, at) });
+    if ("undelivered" in delivery) return;
+    const lines = catchUpLines(held, at);
+    noteLine({ kind: "alert", alert: base.id, symbol: "news", label: "news catch-up", text: catchUpNote(text, lines) });
+    /* the ids it went out as, for a reply's context in the watch: none for one queued with no id */
+    const sent = "sent" in delivery ? delivery.sent : [];
+    if (sent.length === 0 || deps.caughtUp === undefined) return;
+    try {
+      deps.caughtUp({ sent, text: `${text}\n\n${lines.ids.join("\n")}` });
+    } catch (err) {
+      deps.fail("news caught up", err);
+    }
   }
 
   /** Whether the rule in force says `brief` (what the status's `brief` reports); a rule that cannot be read does not. */
@@ -1584,12 +1609,40 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     }
   }
 
-  /** The catch-up as gravit's conversation notes it: its text, then, a blank line before each, every held story's
-   * id and links (src/news-brief.ts `newsNoteLines`; a story the records no longer hold, its id alone). */
-  function catchUpNote(text: string, held: readonly HeldStory[], at: number): string {
+  /** Each held story's two note lines (src/news-brief.ts `newsNoteLines`), in the catch-up text's order - oldest first,
+   * a time `Date` cannot read first, as src/news-text.ts `catchUpText` lists them: its id line, and its sources line or,
+   * for a story the records no longer hold, {@link STORY_GONE}. */
+  function catchUpLines(held: readonly HeldStory[], at: number): { ids: string[]; sources: string[] } {
     const views = storiesWithSourceIdsOf(records, NEWS_STORY_WINDOW_MS, at);
-    const lines = held.map((h) => newsNoteLines(views.find((v) => v.story.id === h.story)?.story ?? { id: h.story, sources: [] }));
-    return [text, ...lines].join("\n\n");
+    const ms = (t: string): number => (Number.isNaN(Date.parse(t)) ? Number.NEGATIVE_INFINITY : Date.parse(t));
+    const oldest = [...held].sort((a, b) => (ms(a.t) === ms(b.t) ? 0 : ms(a.t) - ms(b.t)));
+    const ids: string[] = [];
+    const sources: string[] = [];
+    for (const h of oldest) {
+      const view = views.find((v) => v.story.id === h.story)?.story;
+      const [id, links] = newsNoteLines(view ?? { id: h.story, sources: [] }).split("\n");
+      ids.push(id!);
+      sources.push(view === undefined ? STORY_GONE : links!);
+    }
+    return { ids, sources };
+  }
+
+  /** The catch-up as gravit's conversation notes it (the rule the brief's note keeps, A29): its text; then every held
+   * story's id line, which no cut may take; then the stories' sources lines in the same order while the whole stays
+   * within {@link NEWS_NOTE_MAX}, those of the last stories left out past it, with one line saying how many and where
+   * they are. */
+  function catchUpNote(text: string, lines: { ids: string[]; sources: string[] }): string {
+    const n = lines.sources.length;
+    const noteOf = (kept: number): string => [
+      text,
+      lines.ids.join("\n"),
+      [...lines.sources.slice(0, kept), ...(kept < n ? [sourcesLeftOut(n - kept)] : [])].join("\n"),
+    ].join("\n\n");
+    for (let kept = n; kept > 0; kept--) {
+      const note = noteOf(kept);
+      if (note.length <= NEWS_NOTE_MAX) return note;
+    }
+    return noteOf(0);
   }
 
   /** The cap's line: the held alerts as one line, or dropped under OFF or MUTE. */

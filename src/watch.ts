@@ -426,8 +426,10 @@ const isWatchRecord = (x: unknown): x is WatchRecord => isAlertRecord(x) || isAn
  * the last {@link MEMORY_MS}, an alert's message gives that alert's text, as sent with no note, and the annotation of
  * its pass when there is one (a news push's: its brief), then its lessons note (`lessons:` and the note) when one was
  * made for it; a lessons block's message gives its alert's text, as sent, and the note; an annotation's message gives
- * its pass's alerts and the annotation - at most {@link CONTEXT_MAX} characters, and `undefined` for a message the watch
- * did not send. The lessons are kept in memory alone, not in `alerts.jsonl`, and a restart forgets them. `newsStatus`
+ * its pass's alerts and the annotation; a message no alert record sent that the news step's catch-up went out as gives
+ * the catch-up's text and its stories' id lines - at most {@link CONTEXT_MAX} characters, and `undefined` for a message
+ * the watch did not send. The lessons and the catch-ups are kept in memory alone, not in `alerts.jsonl`, and a restart
+ * forgets them. `newsStatus`
  * is the news step's status (src/news-step.ts `NewsStatus`) with the follow store's state (`follows`) once the store was
  * read and the Account's (`holdings`) once it was asked (see THE FOLLOWS), `undefined` until the step is made and in a
  * watch with no news step.
@@ -662,6 +664,10 @@ export function installWatch(deps: WatchDeps): WatchHandle {
    * each message id a block went out as against its alert's id and that note ---- */
   const lessonsNotes = new Map<string, { text: string; at: number }>();
   const lessonsSent = new Map<string, { alert: string; text: string; at: number }>();
+  /* ---- the news step's catch-ups this run, by each message id one went out as: its text and its stories' id lines, a
+   * reply's context. In memory alone and lost at a restart: the watch's boot read is alerts.jsonl and filings.jsonl, not
+   * news.jsonl, and a `catch-up` record keeps no text, so after a restart a reply under one carries no context ---- */
+  const catchUps = new Map<string, { text: string; at: number }>();
 
   /* ---- the chains: sends in order, posts on their own, and every pass and poll in flight ---- */
   let sendChain: Promise<void> = Promise.resolve();
@@ -1824,6 +1830,13 @@ export function installWatch(deps: WatchDeps): WatchHandle {
       ...(hooks?.briefWord === undefined ? {} : { briefWord: hooks.briefWord }),
       ...(hooks?.onPushed === undefined ? {} : { onPushed: hooks.onPushed }),
       ...(hooks?.rebuilt === undefined ? {} : { rebuilt: hooks.rebuilt }),
+      /* a catch-up sent: a reply under it answers its text (see `catchUps`) */
+      caughtUp: ({ sent, text }) => {
+        for (const id of sent) {
+          const messageId = messageIdOf(id);
+          if (messageId !== undefined) catchUps.set(messageId, { text, at: clock.now() });
+        }
+      },
     };
   }
 
@@ -1956,6 +1969,7 @@ export function installWatch(deps: WatchDeps): WatchHandle {
     for (const [key, t] of saidOn) if (at - t > MEMORY_MS) saidOn.delete(key);
     for (const [id, n] of lessonsNotes) if (at - n.at > MEMORY_MS) lessonsNotes.delete(id);
     for (const [id, s] of lessonsSent) if (at - s.at > MEMORY_MS) lessonsSent.delete(id);
+    for (const [id, c] of catchUps) if (at - c.at > MEMORY_MS) catchUps.delete(id);
     records = records.filter((r) => at - Date.parse(r.t) <= MEMORY_MS);
     for (const [id, d] of deliveries) if (at - Date.parse(d.t) > MEMORY_MS) deliveries.delete(id);
   }
@@ -2294,7 +2308,11 @@ export function installWatch(deps: WatchDeps): WatchHandle {
         break;
       }
     }
-    if (parts === undefined || parts.length === 0) return undefined;
+    if (parts === undefined || parts.length === 0) {
+      /* no alert record sent it: a catch-up of the news step's, this run, answers its text and its stories' ids */
+      const caught = catchUps.get(messageId);
+      return caught === undefined || at - caught.at > MEMORY_MS ? undefined : cutAt(caught.text, CONTEXT_MAX);
+    }
     return cutAt(parts.join("\n\n"), CONTEXT_MAX);
   }
 
