@@ -35,11 +35,13 @@
  *     and none of them sent anything more: the card is scoped to ORCL. No desk agent was offered a memory tool.
  * 13. THE NEWS (src/news-step.ts, spec 2026-12-04 §5.5-§5.12): `desk/rules.yml` gains a news rule on NVDA with
  *     `market: true`, and the first poll seeds the one item the bus holds, silently; then a 富途 story judged a push is
- *     one message, a copy and a `same` nothing, the company's answer an update as a reply under the push, a commentary
+ *     one message ending `简报随后` (the rule says brief by default), its news brief a reply under it ending with the
+ *     invitation, a copy and a `same` nothing, the company's answer an update as a reply under the push, a commentary
  *     piece a skip, a 财联社 attack flagged important with no name the market-wide message, a push inside quiet hours
- *     held and sent in the catch-up once they end, and with the judge down a Benzinga title holding a hard word pushed
- *     as it came (cleaned, and it holds no link), unjudged. Seven calls of the judge, six judged and one failed, each a
- *     `news-judge` line, each candidate by its local id; none of their tokens is the day's budget's.
+ *     held and sent in the catch-up once they end, the invitation its last line, and with the judge down a Benzinga
+ *     title holding a hard word pushed as it came (cleaned, and it holds no link), unjudged - none of these last four
+ *     with a brief. Seven calls of the judge, six judged and one failed, each a `news-judge` line, each candidate by its
+ *     local id; none of their tokens is the day's budget's.
  * 14. THE FOLLOWS (src/follows.ts, src/follow-routes.ts, src/follow-listing.ts and the watch's follows step; spec
  *     2026-12-04 §5.3b, §5.7, §5.15), an hour after case 13's sends: a 富途 item naming 奥特曼 read and passed over while
  *     case 13's rule stands, so the cursor is past it; `desk/rules.yml` back to case 12's book, its change line said;
@@ -47,10 +49,24 @@
  *     face, its id the route's answer. The follow alone makes the news step watch under the rule follows imply - no
  *     market-wide news, so a 财联社 item flagged important with a macro word is not even a candidate - and its first poll
  *     reads the bus from 0 once and seeds 奥特曼's item, never judged; a 财联社 story judged a push is spec §5.7's unlisted
- *     message, its last line `未上市`; 腾讯控股 (Hong Kong 00700) confirmed the same way is pushed with the Market's Hong
- *     Kong price under `00700.HK`; the store torn by hand says the phone's line once, that the two follows held go on,
- *     and a story about OpenAI is still pushed; the store restored reads `ok`; both follows stopped through the list's
- *     route leave the news step idle. `follows.jsonl` holds a line an act, each on the file's clock.
+ *     message, its last line `未上市 · 简报随后` (the rule follows imply says brief), its brief under it; 腾讯控股 (Hong
+ *     Kong 00700) confirmed the same way is pushed with the Market's Hong Kong price under `00700.HK` and `简报随后` on a
+ *     line after it, its brief under it; the store torn by hand says the phone's line once, that the two follows held go
+ *     on, and a story about OpenAI is still pushed, its brief under it (its names without their follows' kinds, one
+ *     line); the store restored reads `ok`; both follows stopped through the list's route leave the news step idle.
+ *     `follows.jsonl` holds a line an act, each on the file's clock.
+ * 15. THE NEWS BRIEF (src/news-brief.ts, src/news-brief-lane.ts, the briefs' lane of src/desk.ts; spec §5.8, §5.13), at
+ *     T0, the minute after case 14's last tick: OpenAI proposed again and confirmed by its card, read back from the
+ *     store under its new id; `desk/rules.yml` gains a `move_pct` rule on CRWV, flat; T0's tick reads the store - its
+ *     answer held until the tick ran, so no news poll there - and the next poll seeds the follow from 0, recording
+ *     nothing; at T0 + 1 min a 财联社 story judged a push about it is the headline ending `未上市 · 简报随后` and the brief
+ *     as a reply under it, from the briefs' lane in an annotation session of its own, whose post holds the outside-data
+ *     line, the follow's name line and the holdings' head (unknown: no Account read here); `alerts.jsonl` holds the
+ *     brief's `annotation` (opened) and `annotated` (ended, the reply) records, both marked `post: "news-brief"` with the
+ *     push's pass; `events.jsonl` one more `desk-turn` of source `news-brief` - through real dsh - the day's budget
+ *     unmoved and the briefs' own cap above what it was; at T0 + 5 min CRWV 8% down is its alert and its reason under
+ *     it, its why post listing the story among the stories gravit pushed; the Desk's Feed, on the file's clock, holds
+ *     the story's card under `news:<story>`, labelled OpenAI, the brief its reason.
  *
  * Case 1 also reads `/data/desk/status`: installDesk's watch carries its news step's status there, with no news rule
  * yet - nothing read.
@@ -87,7 +103,14 @@
  * the quiet window over the identity fake, and plan 3's hooks - the follow store's read (src/follows.ts `followNames`
  * over the test's home, each answer recorded) and a follow's price abroad over the Market's listing reads, a fake whose
  * `quotes` knows 00700 in Hong Kong alone (installDesk is handed the same reads). Its status is read from
- * `newsStatus()`, never the route.
+ * `newsStatus()`, never the route. Plan 4's hooks - the brief's word, the push and the day's count - are a news briefs'
+ * runner the test makes at case 3 as installDesk makes its own (src/news-brief-lane.ts `createNewsBriefs`, src/desk.ts
+ * `newsBriefsOf`): over the desk's briefs' lane (`DeskHandle.newsBriefLane`), the conversation's deliver, the re-made
+ * watch's news status and records, no Account read, the file's clock. A brief's agent is answered by the stub as a
+ * message whose provenance line's rule is `news` (its source kind `news-brief`): the four parts of a brief for its
+ * label. The lane's opened brief's `annotated` record goes through installDesk's own watch, disposed at case 3, as
+ * every annotation after it does, and is read in `alerts.jsonl`. This file binds no conversation (no `router`), so the
+ * notes beside a headline and a brief are pinned by tests/news-brief-lane.test.ts and tests/desk.test.ts, not here.
  *
  * WHY CASE 7 IS TWO A SHARES. The cases run in order on one clock that only moves forward, and case 6 is at 09:30
  * Beijing on 2026-12-01 while case 9 is at 07:00 ET that day: between them only the A-share afternoon is in session,
@@ -117,25 +140,28 @@ import { installModelSelection } from "@deepseek-ai/dsh-agent";
 import type { GenerateOptions, StreamChunk } from "@deepseek-ai/dsh-llm";
 import { initHome, openMemory } from "gravit-memory";
 import type { SeatEntryLike } from "../src/account-seat.ts";
+import { WHY_PUSHED_HEAD } from "../src/alert-text.ts";
 import { bootFace, type BootedFace } from "../src/boot.ts";
 import {
-  ALERTS_FILE, deskDir, FILINGS_FILE, FIRINGS_FILE, installDesk, MUTE_FILE, readBudget, readEvents, readNewsBudget, readRecords,
+  ALERTS_FILE, deskDir, FILINGS_FILE, FIRINGS_FILE, installDesk, MUTE_FILE, readBudget, readEvents, readNewsBriefBudget, readNewsBudget, readRecords,
   type DeskEvent, type DeskHandle, type DeskStatus,
 } from "../src/desk.ts";
 import type { DeskConversationCtxLike } from "../src/desk-conversation.ts";
+import { deskFeed } from "../src/desk-feed.ts";
 import { deskJournalDir, type DeskSessionDeps } from "../src/desk-session.ts";
 import { EDGAR_SUBMISSIONS, EDGAR_TICKERS_URL, type EdgarFetch } from "../src/edgar.ts";
 import { bjDate, etClock, etDate } from "../src/et.ts";
 import { isFilingRecord, type FilingRecord } from "../src/filings.ts";
 import { isFiringRecord, type FiringRecord } from "../src/firing.ts";
 import { listingPrice, type ListingReads } from "../src/follow-listing.ts";
-import { FOLLOWS_FILE, FOLLOWS_LEDGER, followNames, followOps, type Follow } from "../src/follows.ts";
+import { FOLLOWS_FILE, FOLLOWS_LEDGER, followNames, followOps, loadFollows, type Follow } from "../src/follows.ts";
 import type { MarketSession } from "../src/market-clock.ts";
 import { alertBlock, createAlertLessons } from "../src/memory-alert.ts";
 import { composedMemoryRow } from "../src/memory-row.ts";
 import { FACE_MEMORY_NAME, memoryOpener } from "../src/memory.ts";
 import type { MarketQuote, MarketQuoteIdentity, MarketQuoteSource } from "../src/market-quotes.ts";
-import { NEWS_BRIEF_INVITE } from "../src/news-brief.ts";
+import { NEWS_BRIEF_INVITE, NEWS_BRIEF_OUTSIDE_LINE } from "../src/news-brief.ts";
+import { createNewsBriefs, type NewsBriefs } from "../src/news-brief-lane.ts";
 import { NEWS_JUDGE_SYSTEM, newsJudgeCall } from "../src/news-judge.ts";
 import { isNewsRecord, NEWS_FILE, readCursor, type NewsItemRecord, type NewsRecord } from "../src/news-ledger.ts";
 import type { FollowName } from "../src/news-match.ts";
@@ -149,7 +175,7 @@ import { renderOrder, writeStanding, type ArmEntry } from "../src/standing.ts";
 import type { Market } from "../src/symbols.ts";
 import { readThroughLane, wireReadThrough } from "../src/readthrough.ts";
 import { installWatch, isAnnotatedRecord, type AnnotatedRecord, type WatchHandle } from "../src/watch.ts";
-import { isAlertRecord, type AlertDelivered, type AlertHit, type AlertRecord, type NewsTrigger } from "../src/watch-eval.ts";
+import { isAlertRecord, type AlertAnnotation, type AlertDelivered, type AlertHit, type AlertRecord, type NewsTrigger } from "../src/watch-eval.ts";
 import { createRecord } from "../plugins/readthrough/lib/record.mjs";
 import { GRAVIT_PLUGIN_ABS, populateBotsRoot } from "./bots-fixture.ts";
 import { fakeCalendar, WallClock } from "./desk-fakes.ts";
@@ -309,6 +335,17 @@ const LINE_OPENAI = "据华尔街日报，OpenAI 11 月年化营收约 500 亿�
 const LINE_TENCENT = "腾讯控股公布第三季度业绩，营收同比增长 15%";
 const LINE_OPENAI_CFO = "据报道，OpenAI 首席财务官将离职";
 
+/* ---------- the news brief ---------- */
+
+/** A news brief as the stub writes one for `symbol`, the push's label: spec §5.8's four parts, each opening its line. */
+const briefText = (symbol: string): string => `发生了什么：${symbol} 一事\n和你有关：CRWV（算力供应商）\n市场反应：CRWV 0.00%\n来源：财联社`;
+/** Case 15's watched name: a move rule of its own, the why post of whose fall lists the story pushed. */
+const CRWV = "CRWV";
+const CRWV_RULE_YML = ["- id: watch-crwv", "  kind: move_pct", `  symbols: [${CRWV}]`, "  move_pct: 5", ""].join("\n");
+/** Case 15's 财联社 title, and the judge's line for it. */
+const BRIEF_TITLE = "OpenAI 11月年化营收约500亿美元，低于内部目标";
+const LINE_BRIEF = "据财联社报道，OpenAI 11 月年化营收约 500 亿美元，低于内部目标";
+
 /** The long tool: a global stand-in that the desk's `mcp__*__daily_bars` admits. */
 const BARS = "mcp__smoke__daily_bars";
 
@@ -330,8 +367,8 @@ class MeteredStub extends StubAdapter {
 type Message = GenerateOptions["messages"][number];
 const sourceKind = (m: Message): string => String(((m.source ?? {}) as { kind?: unknown }).kind);
 const textOf = (m: Message): string => m.content.map((b) => ("text" in b ? b.text : "")).join("\n");
-/** The kinds of message the face posts: the ones a turn answers. */
-const POSTED: ReadonlySet<string> = new Set(["alert", "telegram", "schedule"]);
+/** The kinds of message the face posts: the ones a turn answers - a news brief's post among them. */
+const POSTED: ReadonlySet<string> = new Set(["alert", "telegram", "schedule", "news-brief"]);
 /** The message a request answers - the last one the face posted - its first line, its text, its place, and how many
  *  tool results have come back since. */
 function postedOf(r: GenerateOptions): { kind: string; first: string; text: string; index: number; tools: number } | undefined {
@@ -391,6 +428,8 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
   let booted: BootedFace | undefined;
   let desk: DeskHandle | undefined;
   let rewatch: WatchHandle | undefined;
+  /** The news briefs' runner the test makes for the re-made watch (case 3). */
+  let briefs: NewsBriefs | undefined;
   let passed = false;
   const faceLog: string[] = [];
   /** The lessons ask's own log: a fault is one line here. */
@@ -500,6 +539,8 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
       if (symbol === RT && posted.text.endsWith(`It may be called for: ${RT}.`)) {
         return posted.tools === 0 ? { kind: "tool", name: "read_through", args: RT_ARGS } : { kind: "text", text: RT_REASON };
       }
+      /* a news brief's post: its provenance line's rule is `news` */
+      if (symbol !== undefined && ALERT_LINE.exec(posted.first)?.[2] === "news") return { kind: "text", text: briefText(symbol) };
       return { kind: "text", text: `${symbol ?? "?"}: annotated` };
     };
     ctx.llm.registerAdapter([STUB.provider], new MeteredStub(script));
@@ -612,7 +653,10 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
      * home, each answer recorded - the ids it held, or the load's error; and the Market's two listing reads, a fake whose
      * `quotes` knows 00700 in Hong Kong alone, every ask recorded. */
     const storeReads: (string[] | { error: string })[] = [];
+    /** While set, a read of the store waits for it before it reads (case 15 holds one tick's read until that tick ran). */
+    let storeHold: Promise<void> | undefined;
     const follows = async (): Promise<readonly FollowName[]> => {
+      await storeHold;
       try {
         const held = await followNames(HOME);
         storeReads.push(held.map((f) => f.id));
@@ -804,6 +848,23 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     await watch.dispose();
     print("us", "NVDA", 168.4, "2026-11-30T14:30:25Z");
     wall.set("2026-11-30T14:30:30Z");
+    /* the news briefs' runner, made as installDesk makes it for its own watch (src/desk.ts `newsBriefsOf`), over the desk's
+     * briefs' lane and bound late to the re-made watch: the rule's `brief` and the names from its news status, the brief's
+     * records through it; installDesk is handed no Account read here, so the holdings are unknown, as its own runner's are */
+    const briefLane = desk.newsBriefLane;
+    assert.ok(briefLane !== undefined, "an enabled desk has a news briefs' lane beside the alerts' lane");
+    const runner = createNewsBriefs({
+      home: HOME,
+      lane: briefLane,
+      deliver: (text, opts) => conversation.deliver(text, opts),
+      record: { annotation: (r) => { rewatch?.noteAnnotation(r); }, annotated: (r) => { rewatch?.noteAnnotated(r); } },
+      briefOn: () => rewatch?.newsStatus()?.brief === true,
+      names: () => rewatch?.newsStatus()?.names ?? [],
+      holdings: async () => ({ ok: false, reason: "the face has no Account read" }),
+      now: () => wall.now(),
+      log: (line) => { faceLog.push(line); },
+    });
+    briefs = runner;
     rewatch = installWatch({
       home: HOME, root: ROOT, quotes, calendars, clock: wall,
       deliver: (text, opts) => conversation.deliver(text, opts),
@@ -815,12 +876,13 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
       log: (line) => { faceLog.push(line); },
       lessons,
       /* the news step's seams, as installDesk builds them (see THE NEWS' STAND-INS): the news budget on the file's clock;
-       * the follow store's read and a follow's price abroad, plan 3's hooks */
+       * the follow store's read and a follow's price abroad, plan 3's hooks; the briefs' runner's word, push and count,
+       * plan 4's, merged into them as installDesk merges them */
       newsRead: { bus, names: newsNames },
       judge: newsJudgeCall(ctx.llm, STUB),
       newsBudget: () => readNewsBudget(HOME, wall.now(), schedule.newsTokens()),
       quiet: async () => quietOfIdentity(await identity()),
-      newsHooks: { follows, followPrice },
+      newsHooks: { follows, followPrice, briefWord: runner.briefWord, onPushed: runner.onPushed, rebuilt: (records) => runner.load(records) },
     });
     watch = rewatch;
     conversation.setState(() => rewatch!.stateText());
@@ -1185,7 +1247,8 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     assert.deepEqual([busAsks, namesAsked], [[{ after: 0, symbols: ["NVDA"] }], [["NVDA"]]], "the bus read from 0 for NVDA, and NVDA's names asked");
     assert.equal((await hits()).length, 15, "NVDA at 175, over its stop and flat, makes no record");
 
-    /* b. a 富途 story, judged a push */
+    /* b. a 富途 story, judged a push: the rule says brief (its default), so the push ends 简报随后 and its brief follows as
+     * a reply under it, from the briefs' lane, the invitation its last line */
     verdicts.set("futu:9002", { about: "NVDA", decision: "push", story: "new", category: "监管与诉讼", certainty: "媒体报道", line: LINE_PUSH, why: "", fact: "" });
     newsItems.push(busItem(2, "futu", "富途", "2026-12-01T16:00:30Z", "英伟达遭SEC调查会计问题"));
     await newsTick("2026-12-01T16:01:00Z", 1);
@@ -1196,8 +1259,11 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     assert.deepEqual([pushHit.symbol, pushHit.label, pushHit.key, pushHit.decision, pushHit.market, (pushHit.trigger as NewsTrigger).decision],
       ["NVDA", "news", `news:${pushStory.id}`, "send", "us", "push"], "one alert: label news, symbol the message's label, keyed by its story, sent");
     const pushAt = `telegram:${expected.length + 1}`;
-    await phoneAt(expected.length + 1);
-    heard([{ text: ["NVDA · 监管与诉讼 · 媒体报道", LINE_PUSH, "来源：富途 11:00 (ET)", "NVDA 175 0.00% · ROBINHOOD 11:00 ET"].join("\n") }], "the push: its head, the judge's line, its source, NVDA's price");
+    await phoneAt(expected.length + 2);
+    heard([
+      { text: ["NVDA · 监管与诉讼 · 媒体报道", LINE_PUSH, "来源：富途 11:00 (ET)", "NVDA 175 0.00% · ROBINHOOD 11:00 ET", "简报随后"].join("\n") },
+      { text: `${briefText("NVDA")}\n${NEWS_BRIEF_INVITE}`, replyTo: pushAt },
+    ], "the push: its head, the judge's line, its source, NVDA's price, the brief's word; then the brief under it, the invitation last");
     const afterPush = newsWatch.newsStatus();
     assert.deepEqual([afterPush?.rule, afterPush?.bus], [true, "ok"], `the step's status: the rule, the bus read; saw ${JSON.stringify(afterPush)}`);
     assert.deepEqual(afterPush?.names, [{
@@ -1369,7 +1435,7 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
       "one row, the follow's: keyed and labelled by it, matched by its names, no warning for an unlisted name");
 
     /* f. a 财联社 story about OpenAI, judged a push about the follow's key: spec §5.7's unlisted message, its last line
-     * `未上市` alone - no brief is wired, so no `简报随后` - and no price asked */
+     * `未上市 · 简报随后` - the rule follows imply says brief - then its brief as a reply under it; and no price asked */
     verdicts.set("cls:9012", { about: openai.id, decision: "push", story: "new", category: "财报与指引", certainty: "媒体报道", line: LINE_OPENAI, why: "", fact: "" });
     newsItems.push(busItem(12, "cls", "财联社", "2026-12-01T17:31:10Z", "OpenAI 11月营收增长停滞"));
     await newsTick("2026-12-01T17:31:30Z", 8);
@@ -1379,12 +1445,17 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
       "the story about the follow's key, labelled by its name");
     assert.deepEqual([openaiHit.symbol, openaiHit.label, openaiHit.key, openaiHit.decision, openaiHit.market, (openaiHit.trigger as NewsTrigger).about],
       ["OpenAI", "news", `news:${openaiStory.id}`, "send", "us", openai.id], "one alert: its symbol the follow's label, about its key, sent");
-    await phoneAt(expected.length + 1);
-    heard([{ text: ["OpenAI · 财报与指引 · 媒体报道", LINE_OPENAI, "来源：财联社 12:31 (ET)", "未上市"].join("\n") }], "the unlisted push: its head, the judge's line, its source, 未上市");
+    const openaiAt = `telegram:${expected.length + 1}`;
+    await phoneAt(expected.length + 2);
+    heard([
+      { text: ["OpenAI · 财报与指引 · 媒体报道", LINE_OPENAI, "来源：财联社 12:31 (ET)", "未上市 · 简报随后"].join("\n") },
+      { text: `${briefText("OpenAI")}\n${NEWS_BRIEF_INVITE}`, replyTo: openaiAt },
+    ], "the unlisted push: its head, the judge's line, its source, 未上市 with the brief's word; then its brief under it");
     assert.deepEqual(listingAsks, [], "an unlisted company's price is never asked");
 
     /* g. 腾讯控股 in Hong Kong, confirmed through the card's route: seeded by its own read from 0 (nothing on the bus names
-     * it), then a 富途 story judged a push, its last line the Market's Hong Kong price for it */
+     * it), then a 富途 story judged a push, the Market's Hong Kong price for it, then the brief's word on a line of its
+     * own, and its brief under it */
     const tencentProposal = await followStore.propose({ ...TENCENT_FOLLOW, origin: { kind: "web" } });
     const tencentConfirmed = await followsPost("confirm", { proposal: tencentProposal.id });
     assert.equal(tencentConfirmed.status, 200, `the card's confirm; saw ${JSON.stringify(tencentConfirmed.json)}`);
@@ -1406,9 +1477,12 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     const tencentHit = (await hitsSettled(22))[21];
     assert.deepEqual([tencentHit.symbol, tencentHit.decision, tencentHit.market, (tencentHit.trigger as NewsTrigger).about], ["腾讯控股", "send", "us", tencent.id],
       "one alert: its symbol the follow's label, about its key, its market us as every news alert's");
-    await phoneAt(expected.length + 1);
-    heard([{ text: ["腾讯控股 · 财报与指引 · 公司公告", LINE_TENCENT, "来源：富途 12:32 (ET)", "00700.HK 512.5 −1.20% · TENCENT 03:08 ET"].join("\n") }],
-      "the push priced in Hong Kong under its listing's label");
+    const tencentAt = `telegram:${expected.length + 1}`;
+    await phoneAt(expected.length + 2);
+    heard([
+      { text: ["腾讯控股 · 财报与指引 · 公司公告", LINE_TENCENT, "来源：富途 12:32 (ET)", "00700.HK 512.5 −1.20% · TENCENT 03:08 ET", "简报随后"].join("\n") },
+      { text: `${briefText("腾讯控股")}\n${NEWS_BRIEF_INVITE}`, replyTo: tencentAt },
+    ], "the push priced in Hong Kong under its listing's label, the brief's word last; then its brief under it");
     assert.deepEqual(listingAsks, ["quotes pairs=hk%7C00700"], "one quotes read of 00700, no US quote of it");
 
     /* h. the store torn by hand with both follows held and no news rule: the phone line once, saying the two held go on;
@@ -1435,8 +1509,14 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     assert.deepEqual(storeReads.slice(tornFrom), [{ error: torn }, { error: torn }], "both ticks read the store, and it failed both times");
     const cfoHit = (await hitsSettled(23))[22];
     assert.deepEqual([cfoHit.symbol, cfoHit.decision, (cfoHit.trigger as NewsTrigger).about], ["OpenAI", "send", openai.id], "a follow held is still judged");
-    await phoneAt(expected.length + 1);
-    heard([{ text: ["OpenAI · 高管变动 · 传闻", LINE_OPENAI_CFO, "来源：财联社 12:32 (ET)", "未上市"].join("\n") }], "its push, and the store's line not said again this New York day");
+    const cfoAt = `telegram:${expected.length + 1}`;
+    await phoneAt(expected.length + 2);
+    heard([
+      { text: ["OpenAI · 高管变动 · 传闻", LINE_OPENAI_CFO, "来源：财联社 12:32 (ET)", "未上市 · 简报随后"].join("\n") },
+      { text: `${briefText("OpenAI")}\n${NEWS_BRIEF_INVITE}`, replyTo: cfoAt },
+    ], "its push and its brief, and the store's line not said again this New York day");
+    assert.ok(faceLog.includes(`gravit-face: desk: news brief: the follows could not be read (${torn}); the names go without their follows`),
+      `the brief's names went without their follows' kinds while the store was torn, said in one line; saw ${JSON.stringify(faceLog.filter((l) => l.includes("news brief")))}`);
     /* the store back as it was: it reads, and says nothing */
     await writeFile(storePath, storeText);
     await tickAt("2026-12-01T17:33:10Z");
@@ -1474,6 +1554,121 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     assert.deepEqual((await itemDecisions()).slice(newsBefore), [["futu:9010", "seeded"], ["cls:9012", "push"], ["futu:9013", "push"], ["cls:9014", "push"]],
       "news.jsonl: the seeded backlog and the three pushes");
 
+    /* ---------- 15. THE NEWS BRIEF ---------- */
+    /* a. T0, the minute after case 14's last tick: OpenAI proposed again and confirmed by its card (case 14 stopped it),
+     * read back from the store; CRWV joins the rules under a move rule of its own, flat; the two budgets noted */
+    const T0 = "2026-12-01T17:35:00Z";
+    wall.set(T0);
+    const againProposal = await followStore.propose({ ...OPENAI_FOLLOW, origin: { kind: "web" } });
+    const againConfirmed = await followsPost("confirm", { proposal: againProposal.id });
+    assert.equal(againConfirmed.status, 200, `the card's confirm; saw ${JSON.stringify(againConfirmed.json)}`);
+    const followed = againConfirmed.json.follow!;
+    const stored = await loadFollows(HOME);
+    assert.ok(stored.ok, `the store reads; saw ${JSON.stringify(stored)}`);
+    assert.deepEqual(stored.store.follows.map((f) => [f.id, f.name, f.kind, f.listing, f.names, f.confirmedAt]),
+      [[followed.id, "OpenAI", "company", "unlisted", [...OPENAI_FOLLOW.names], "2026-12-01T17:35:00.000Z"]], "the store holds OpenAI alone, followed again under a new id, confirmed at T0");
+    assert.notEqual(followed.id, openai.id, "a follow stopped and followed again is a new follow");
+    const briefRules = `${RULES_YML}${CRWV_RULE_YML}`;
+    await writeFile(join(ROOT, "desk", "rules.yml"), briefRules);
+    tables.us.set(CRWV, { price: 100, prevClose: 100, asOf: "2026-12-01T17:34:58Z", changePct: 0 });
+    const dayBefore = (await readBudget(HOME, wall.now())).used.total;
+    const briefsBefore = (await readNewsBriefBudget(HOME, wall.now())).used;
+    assert.ok(briefsBefore > 0, `cases 13 and 14's briefs are on the briefs' own cap already; saw ${briefsBefore}`);
+    /* T0's tick reads the store, and the follow is held only once that read answers - which nothing waits for. The answer
+     * is held here until the tick has run, so the step, idle since case 14, cannot poll at it */
+    let releaseStore: () => void = () => {};
+    storeHold = new Promise<void>((done) => { releaseStore = done; });
+    const itemsBefore = (await itemDecisions()).length;
+    await tickAt(T0);
+    await phoneAt(expected.length + 1);
+    heard([{ text: `desk/rules.yml changed (sha256 ${sha(briefRules).slice(0, 8)}): 4 loaded` }], "the rules file's change line, and nothing else: CRWV flat");
+    assert.ok(asked.at(-1)!.symbols.includes(CRWV), `T0's poll asked for CRWV; saw ${JSON.stringify(asked.at(-1))}`);
+    assert.deepEqual([newsWatch.newsStatus()?.rule, newsWatch.newsStatus()?.lastPollAt], [false, "2026-12-01T17:33:00.000Z"], "no follow held yet, so no news poll at T0");
+    releaseStore();
+    storeHold = undefined;
+    await waitFor("the follow held again", () => newsWatch.newsStatus()?.rule === true);
+    /* the seed poll: the bus read from 0 once for the new key; every item naming OpenAI is held already, so none is recorded */
+    const busAt = busAsks.length;
+    await newsTick("2026-12-01T17:35:20Z", 10);
+    await waitFor("the seed poll's read", () => busAsks.length > busAt);
+    heard([], "the follow's seed sends nothing");
+    assert.deepEqual(busAsks.slice(busAt), [{ after: 0, symbols: [] }], "one read of the bus from 0: the follow's key is new");
+    assert.equal((await itemDecisions()).length, itemsBefore, "and nothing recorded: what names OpenAI on the bus is held already");
+
+    /* b. T0 + 1 min: a 财联社 story about OpenAI, first seen at T0 + 30 s, judged a push about the follow: its headline ends
+     * 未上市 · 简报随后, and its brief - posted into the briefs' lane, in an annotation session of its own - comes as a
+     * reply under it */
+    verdicts.set("cls:9015", { about: followed.id, decision: "push", story: "new", category: "财报与指引", certainty: "媒体报道", line: LINE_BRIEF, why: "", fact: "" });
+    newsItems.push(busItem(15, "cls", "财联社", "2026-12-01T17:35:30Z", BRIEF_TITLE));
+    const turnsBefore = (await deskTurns()).length;
+    await newsTick("2026-12-01T17:36:00Z", 11);
+    const briefHit = (await hitsSettled(24))[23];
+    const briefStory = await storyOf("cls:9015");
+    assert.deepEqual([briefHit.symbol, briefHit.key, briefHit.decision, (briefHit.trigger as NewsTrigger).about, briefStory.line],
+      ["OpenAI", `news:${briefStory.id}`, "send", followed.id, LINE_BRIEF], "one alert about the follow, sent");
+    const headlineAt = `telegram:${expected.length + 1}`;
+    await phoneAt(expected.length + 2);
+    heard([
+      { text: ["OpenAI · 财报与指引 · 媒体报道", LINE_BRIEF, "来源：财联社 12:35 (ET)", "未上市 · 简报随后"].join("\n") },
+      { text: `${briefText("OpenAI")}\n${NEWS_BRIEF_INVITE}`, replyTo: headlineAt },
+    ], "the headline, its last line 未上市 · 简报随后; then the brief as a reply under it, the invitation its last line");
+    /* the brief's two records in alerts.jsonl, both marked a news brief's and carrying the push's pass: the runner's
+     * annotation naming the push, and the lane's annotated with the reply */
+    let briefAnnotation: AlertAnnotation | undefined;
+    let briefAnnotated: AnnotatedRecord | undefined;
+    await waitFor("the brief's annotation and annotated records", async () => {
+      briefAnnotation = (await alerts()).find((r): r is AlertAnnotation => r.kind === "annotation" && r.alerts.includes(briefHit.id));
+      briefAnnotated = (await annotated()).find((r) => r.pass === briefHit.pass);
+      return briefAnnotation !== undefined && briefAnnotated !== undefined;
+    });
+    const briefSession = briefAnnotation!.sessionId;
+    assert.deepEqual([briefAnnotation!.pass, briefAnnotation!.result, briefAnnotation!.post], [briefHit.pass, "opened", "news-brief"],
+      "the brief's annotation: the push's pass, opened, marked a news brief's");
+    assert.ok(briefSession !== undefined && briefSession !== deskId && created.includes(briefSession), "in a session of its own, never the desk conversation's");
+    assert.deepEqual([briefAnnotated!.sessionId, briefAnnotated!.outcome, briefAnnotated!.post, briefAnnotated!.sent, briefAnnotated!.text],
+      [briefSession, "ended", "news-brief", [`telegram:${expected.length}`], `${briefText("OpenAI")}\n${NEWS_BRIEF_INVITE}`],
+      "and its annotated record: the session, ended, marked, the message it went out as, the reply with its invitation");
+    /* what the brief's agent was handed: the outside-data line, the follow's names, the holdings' head */
+    const briefPosted = postedOf((requests.get(briefSession!) ?? [])[0]!);
+    assert.deepEqual([briefPosted?.kind, briefPosted?.first], ["news-brief", "[alert · OpenAI · news]"], "the brief's post: a news-brief message under its provenance line");
+    const briefLines = briefPosted!.text.split("\n");
+    assert.ok(briefLines.includes(NEWS_BRIEF_OUTSIDE_LINE), "it holds the outside-data line");
+    assert.ok(briefLines.includes(`Name: OpenAI (${followed.id}) · company · unlisted · matched by ${OPENAI_FOLLOW.names.join(" · ")}`),
+      `the follow's name line, its kind, listing and names; saw ${JSON.stringify(briefLines.filter((l) => l.startsWith("Name:")))}`);
+    assert.ok(briefLines.includes("Holdings (symbol · venue · side · size):") && briefLines.includes("- unknown: the face has no Account read"),
+      "and the holdings' head, unknown here: this face has no Account read");
+    /* its turn on the ledger, source news-brief: on the briefs' own cap, never the day's */
+    await waitFor("the brief's desk-turn", async () => (await deskTurns()).length > turnsBefore);
+    assert.deepEqual((await deskTurns()).slice(turnsBefore).map((e) => [e.sessionId, e.source, e.outcome]), [[briefSession, "news-brief", "ended"]],
+      "one more desk-turn, the brief's, its source news-brief");
+    assert.equal((await readBudget(HOME, wall.now())).used.total, dayBefore, "the day's budget is what it was at T0");
+    const briefsAfter = (await readNewsBriefBudget(HOME, wall.now())).used;
+    assert.ok(briefsAfter > briefsBefore, `the briefs' own cap took the turn: ${briefsAfter} after ${briefsBefore}`);
+
+    /* c. T0 + 5 min: CRWV 8% under its close, past its 5% rule: the alert, then gravit's reason as a reply under it, its
+     * why post listing the story pushed at b */
+    tables.us.set(CRWV, { price: 92, prevClose: 100, asOf: "2026-12-01T17:39:58Z", changePct: -8 });
+    await tickAt("2026-12-01T17:40:00Z");
+    const crwvHit = (await hitsSettled(25))[24];
+    assert.deepEqual([crwvHit.symbol, crwvHit.label, crwvHit.decision], [CRWV, "watch-crwv", "send"], "CRWV's rule fires, sent");
+    const crwvAt = `telegram:${expected.length + 1}`;
+    await phoneAt(expected.length + 2);
+    assert.ok(phone[expected.length].text.startsWith(`${CRWV} 92 · ROBINHOOD 12:39:58 ET\n`), `its alert; saw ${JSON.stringify(phone[expected.length].text)}`);
+    heard([phone[expected.length], { text: `${CRWV}: annotated`, replyTo: crwvAt }], "the alert, then its reason under it");
+    const whyRequest = [...requests.values()].flat().find((r) => postedOf(r)?.first === `[alert · ${CRWV} · watch-crwv]`);
+    assert.ok(whyRequest !== undefined, "the stub answered CRWV's why post");
+    const whyLines = postedOf(whyRequest)!.text.split("\n");
+    assert.ok(whyLines.includes(WHY_PUSHED_HEAD), "the why post lists the stories gravit pushed");
+    assert.ok(whyLines.some((l) => l.startsWith("- ") && l.endsWith(` · OpenAI · ${LINE_BRIEF}`)),
+      `among them the story pushed at b; saw ${JSON.stringify(whyLines.filter((l) => l.includes("OpenAI")))}`);
+
+    /* d. the Desk's Feed, on the file's clock: the story's card, its brief as its reason */
+    const feed = await deskFeed({ home: HOME, now: () => wall.now() });
+    const card = feed.items.find((i) => i.id === `news:${briefStory.id}`);
+    assert.ok(card !== undefined && card.kind === "alert", `the Feed holds the story's card; saw ${JSON.stringify(feed.items.map((i) => i.id))}`);
+    assert.deepEqual([card.news?.label, card.reason?.headline, card.pending], ["OpenAI", "发生了什么：OpenAI 一事", false],
+      "labelled OpenAI, its reason the brief, nothing pending");
+
     /* ---------- ACROSS THE FILE ---------- */
     assert.deepEqual(phone, expected, "every text the desk sent went through the recorder, in order, and nothing else did");
     const all = await alerts();
@@ -1489,6 +1684,7 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     if (!passed && faceLog.length > 0) console.error(`watch smoke: the desk's log -\n${faceLog.join("\n")}`);
     await unwind("watch smoke", passed, [
       ["the re-installed watch", () => rewatch?.dispose()],
+      ["the news briefs' runner", () => briefs?.dispose()],
       ["the desk", () => desk?.dispose(0)],
       ["the face", () => booted?.dispose()],
       ["the fixture", () => rm(BASE, { recursive: true, force: true })],

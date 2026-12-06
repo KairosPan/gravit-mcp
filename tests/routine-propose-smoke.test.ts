@@ -6,7 +6,11 @@
  * the desk bound to it. One boot, on Monday 2026-11-16 by the injected clock:
  * 1. an operator prompt over the browser's Remote wire has the stub call `routine_propose` - a daily 09:30 ET schedule, so
  *    no market calendar decides it -; the tool answers `{ ok, proposal, when, runsPerDay }` with the face's when line,
- *    and `routines.json` holds one pending proposal, from the web, and no routine;
+ *    and `routines.json` holds one pending proposal, from the web, and no routine; that turn's request offered the
+ *    conversation's ten tools of its own - the five task tools, `routine_propose`, `routine_list`, `follow_propose`,
+ *    `follow_list` and `news_stories` - so each passed real dsh's registration (a refused one is one log line, and it
+ *    leaves every later tool unregistered), and the log holds no refused registration: the smoke that checks the conversation's
+ *    tool list;
  * 2. `GET /data/desk/routines` lists the proposal pending; `POST /data/desk/routines/confirm { proposal }` - the card's
  *    ✓, the real route - at 08:00 ET, before the slot, makes the routine;
  * 3. the injected clock reaches 09:30:10 ET and the routines' clock row ticks: one run, `started`, `finished` (ended,
@@ -153,6 +157,8 @@ interface Face {
   cookie: string;
   clock: WallClock;
   lines: string[];
+  /** The tool names each of the conversation's requests offered the model, in order. */
+  offered: string[][];
 }
 
 const made: string[] = [];
@@ -179,6 +185,7 @@ after(async () => {
 async function boot(bots: string): Promise<Face> {
   const booted = await bootFace({ profileName: "face", port: 0, dshHome: home, botsRoot: bots });
   const { ctx } = booted;
+  const offered: string[][] = [];
   const script = (r: GenerateOptions): StubReply => {
     if (r.purpose !== undefined) return { kind: "text", text: "routine propose smoke" }; // titles, compaction
     const header = ctx.sessions.get(r.sessionId!)?.header;
@@ -190,6 +197,7 @@ async function boot(bots: string): Promise<Face> {
     const { message, results } = trigger(r);
     const kind = message === undefined ? undefined : sourceOf(message).kind;
     if (header?.agentPreset === CONVERSATION_PRESET) {
+      offered.push((r.tools ?? []).map((t) => t.name));
       if (kind === "user" && textOf(message!).includes(PROPOSE)) {
         return results === 0
           ? { kind: "tool", name: "routine_propose", args: { name: NAME, schedule: SCHEDULE, instruction: INSTRUCTION } }
@@ -254,7 +262,7 @@ async function boot(bots: string): Promise<Face> {
   const base = `http://127.0.0.1:${ctx.webServer.port}`;
   mountClient(ctx);
   const cookie = await signIn(ctx, base);
-  return { booted, desk, routines, conversation: router.conversation, tasks: router.tasks, sessionId: router.sessionId, base, cookie, clock, lines };
+  return { booted, desk, routines, conversation: router.conversation, tasks: router.tasks, sessionId: router.sessionId, base, cookie, clock, lines, offered };
 }
 
 const held = (): Face => {
@@ -312,6 +320,12 @@ test("a browser message has gravit propose a routine; the card's confirm adds it
   await idle(f);
   const [result] = resultsAfter(f, at);
   assert.notEqual(result!.isError, true, result!.text);
+  /* the conversation's ten tools of its own, each registered through real dsh (its ToolRuntime checks every schema, and
+   * one refusal leaves every later tool unregistered, with one log line) */
+  const own = ["task_start", "task_steer", "task_stop", "task_read", "task_list", "routine_propose", "routine_list", "follow_propose", "follow_list", "news_stories"];
+  assert.ok(f.offered.length > 0, "the conversation's turn reached the model");
+  assert.deepEqual(own.filter((name) => !f.offered[0]!.includes(name)), [], `the conversation offers its ten tools; saw ${JSON.stringify(f.offered[0])}`);
+  assert.deepEqual(f.lines.filter((l) => l.includes("were not registered")), [], "and no registration was refused");
   const answer = JSON.parse(result!.text) as { ok: boolean; proposal: string; when: string; runsPerDay: number };
   const when = whenText(SCHEDULE);
   assert.deepEqual([answer.ok, answer.when, answer.runsPerDay], [true, when, runsPerDay(SCHEDULE)], "the tool answers ok, the face's when line, one run a day");
