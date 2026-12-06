@@ -52,6 +52,10 @@ export interface FeedAlertRow {
   /** A news push's row alone: its text promised a brief (it ends {@link NEWS_BRIEF_FOLLOWS}, as src/news-brief.ts
    * `briefsToday` reads it) and it was not replayed (a replay goes without the promise); absent otherwise. */
   promised?: true;
+  /** A news push's row alone, held `quiet`: a `catch-up` of `news.jsonl` that went - neither dropped nor answered
+   * undelivered - names it, so the phone got its line when the quiet hours ended (the final review's I3); absent
+   * otherwise. */
+  caughtUp?: true;
 }
 /** `sourcesHead` a news brief's alone: the head of its sources part as the brief wrote it (`来源：`, `**来源**：`), the line
  * src/desk-sources.ts `splitSources` takes out of the text with the sources; absent when the brief wrote none. */
@@ -61,9 +65,9 @@ export interface FeedReason {
 }
 export interface FeedDirection { peers: string[]; verdict: string; logic: string }
 /** A news card's later alert of its story: its own delivery word and network (as the push row has them, but none at all
- * when held), and the line the phone showed (its `trigger.line`); or an update the step held with no alert,
- * `held: "updates"`, its line the fact, no network. */
-export interface FeedNewsUpdate { id: string; t: string; line: string; delivery: FeedAlertRow["delivery"]; held?: FeedHeld; network?: FeedAlertRow["network"] }
+ * when held; `caughtUp` as the push row's), and the line the phone showed (its `trigger.line`); or an update the step
+ * held with no alert, `held: "updates"`, its line the fact, no network. */
+export interface FeedNewsUpdate { id: string; t: string; line: string; delivery: FeedAlertRow["delivery"]; held?: FeedHeld; network?: FeedAlertRow["network"]; caughtUp?: true }
 /** A news card's story, from its push's trigger (src/watch-eval.ts `NewsTrigger`) and `news.jsonl`. */
 export interface FeedNews {
   /** `about`: a US ticker, a follow's id or `market`; `label`: what the phone's first line names - `NVDA`, `OpenAI`, `大盘`. */
@@ -75,7 +79,8 @@ export interface FeedNews {
   sources: FeedSource[];
   updates: FeedNewsUpdate[];
   /** The pushed item's age at first sight in whole minutes, past {@link NEWS_LATE_MS}; absent otherwise, and for a push
-   * held back. */
+   * that did not go - held back, undelivered (lost to a restart, refused by the outlet, held by the Account's quiet
+   * hours): only a push sent, queued or still being sent says it (the final review's M1). */
   late?: number;
 }
 export interface FeedAlertItem {
@@ -465,13 +470,16 @@ function itemHeldOf(reason: string | undefined): FeedHeld | undefined {
  * in time order, are one card under `news:<story>` ({@link FeedNews}). Its push is the first that is one (else its
  * first alert), its `t` the card's and its row the card's one, `promised` when its text promised a brief and it was not
  * replayed. A news alert
- * the Account answered with its quiet hours is held `quiet`, as the gate's own hold is (the catch-up brings it). Its
+ * the Account answered with its quiet hours is held `quiet`, as the gate's own hold is (the catch-up brings it), and a
+ * row held `quiet` - the push's or an update's - is `caughtUp` once a `catch-up` of `news.jsonl` that went (neither
+ * dropped nor answered undelivered) names its alert. Its
  * `updates`, in one time order: the other alerts, each line its trigger's (what the phone showed), its delivery and
  * network the alert's (no network when held), and each update the step held with no alert - a `held` item of the story
  * with a fact that no alert of the story was made of and that did not open it (past the day's three, spec §5.5) -, its
  * `t` the item record's own (the poll that judged it, as an alert's is), its line the fact, held `updates`. The story's
  * sources are `news.jsonl`'s, none when it holds
- * no such story; its `late`, the age at first sight of the item the story was opened by, when that item was pushed. The
+ * no such story; its `late`, the age at first sight of the item the story was opened by, when that item was pushed and
+ * the push was sent, queued or is still being sent. The
  * news brief is the `annotated` line of the pass the last `annotation` naming the push names - else of the push's own
  * pass -, both marked `post: "news-brief"`, read as a reason under the card's label (`no-text` when its first line is the
  * lane's no-text line, the invitation after it; `sourcesHead` its sources part's head as written); until it is there the card is
@@ -732,6 +740,14 @@ function build(input: FeedInput): { items: FeedItem[]; turnsAt: number } {
         else held.push(r);
       }
     }
+    /* the alerts a catch-up that went brought: neither dropped under MUTE or OFF nor answered undelivered (the final
+     * review's I3; src/news-tools.ts `catchUpsOf` reads the same records). A row held `quiet` among them says so */
+    const broughtBy = new Set<string>();
+    for (const r of newsRecords) {
+      if (r.kind === "catch-up" && r.dropped === undefined && r.delivery !== undefined && !("undelivered" in r.delivery)) for (const a of r.alerts) broughtBy.add(a);
+    }
+    const caughtUpOf = (id: string, dv: { delivery: FeedAlertRow["delivery"]; held?: FeedHeld }): { caughtUp?: true } =>
+      (dv.delivery === "held" && dv.held === "quiet" && broughtBy.has(id) ? { caughtUp: true } : {});
     /* only a push's item: the phone said 发布于 of no headline held back */
     const lateOf = (story: NewsStory | undefined): number | undefined => {
       const first = story === undefined ? undefined : itemOf.get(`${story.id}\n${story.firstItem}`);
@@ -747,7 +763,7 @@ function build(input: FeedInput): { items: FeedItem[]; turnsAt: number } {
         const dv = newsDeliveryOf(a, d);
         /* a held update went nowhere: no network at all; any other, the push row's rule */
         const network = dv.delivery === "held" ? {} : { network: dv.delivery === "sent" ? networkOf(d) : null };
-        return { ms: ms(a), row: { id: a.id, t: a.t, line: a.trigger.line, ...dv, ...network } };
+        return { ms: ms(a), row: { id: a.id, t: a.t, line: a.trigger.line, ...dv, ...caughtUpOf(a.id, dv), ...network } };
       });
       const named = new Set<string>();
       for (const a of list) if (Array.isArray(a.trigger.items)) for (const item of a.trigger.items) if (isText(item)) named.add(item);
@@ -776,6 +792,7 @@ function build(input: FeedInput): { items: FeedItem[]; turnsAt: number } {
         label: push.label,
         threshold: null,
         ...(promised ? { promised: true as const } : {}),
+        ...caughtUpOf(push.id, dv),
       };
       /* the brief: both its records marked as a news brief's */
       const named = briefAnnotationOf.get(push.id);
@@ -786,7 +803,8 @@ function build(input: FeedInput): { items: FeedItem[]; turnsAt: number } {
       const pending = brief === undefined && push.decision === "send" && promised
         && (d === undefined || (hasSentId(d) && d.replayed !== true)) && young(ms(push));
       const story = stories.get(id);
-      const late = lateOf(story);
+      /* how late only for a push that went, or is still going: one undelivered or held went nowhere (the final review's M1) */
+      const late = dv.delivery === "sent" || dv.delivery === "queued" || dv.delivery === "pending" ? lateOf(story) : undefined;
       const updates = updatesOf(list, push, story, id);
       items.push({
         kind: "alert", id: `news:${id}`, t: push.t,

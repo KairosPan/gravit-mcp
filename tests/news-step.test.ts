@@ -2723,6 +2723,28 @@ test("follows: a source that had not read at the seed answer has its first page 
   assert.equal(s.bus.asks.filter((a) => a.after === 0).length, 2, "the run's first read and the seed read");
 });
 
+test("follows: a slow source's first page seeds its item about the new follow alone; its item that names an old follow too is judged", async () => {
+  /* the final review's pin for Task 7's reading of fix round 1's F1: an item from a source still unread at the seed
+   * answer is seeded only when it matches no name already judged */
+  const ANTHROPIC: FollowName = { id: "f_anthropic", name: "Anthropic", kind: "company", listing: "unlisted", names: ["Anthropic"] };
+  const followed: FollowName[] = [ANTHROPIC];
+  const r = await slowSourceRig(followed);
+  followed.push(OPENAI);
+  r.judge.verdicts.set("em:561", pushOn("f_openai", "L", { category: "并购与重大交易" }));
+  const asked = r.bus.asks.length;
+  await r.pollAt("2026-12-04T15:01:00Z");
+  /* 东方财富's first page, in the answer where it has read */
+  r.bus.sources = [{ id: "cls", state: "ok" }, { id: "em", state: "ok" }];
+  r.bus.add(
+    item({ id: "em:560", title: "OpenAI据报寻求新一轮融资", time: "2026-12-04T15:01:40Z" }),
+    item({ id: "em:561", title: "OpenAI与Anthropic联合发布安全标准", time: "2026-12-04T15:01:45Z" }),
+  );
+  await r.pollAt("2026-12-04T15:02:00Z");
+  assert.deepEqual(r.bus.asks.slice(asked).map((a) => a.after), [0, 1], "the bus is read from 0 once");
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision]), [["em:560", "seeded"], ["em:561", "push"]]);
+  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["em:561"]]);
+});
+
 test("follows: a seed answer of another epoch seeds each item of the new follow alone; one that names an old name too, and the rest, are read as after any Market restart", async () => {
   const followed: FollowName[] = [];
   const r = await makeRig({ more: { follows: async () => [...followed] } });

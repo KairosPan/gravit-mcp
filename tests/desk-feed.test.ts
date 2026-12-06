@@ -12,7 +12,7 @@ import { RECORD_FILE } from "../plugins/readthrough/lib/record.mjs";
 import { splitSources } from "../src/desk-sources.ts";
 import { HttpError } from "../src/http.ts";
 import { recorder } from "./route-recorder.ts";
-import { buildFeed, deskFeed, DIRECTIONS_FILE, FEED_BAD_QUERY, FEED_LIMIT_DEFAULT, FEED_LIMIT_MAX, isAlertsLine, NEWS_LATE_MS, pageOf, parseFeedQuery, READ_THROUGH_DIR, registerDeskFeedRoute, type DirectionLine, type FeedAlertItem, type FeedReportItem, type FeedAlertRow, type FeedItem, type FeedSource, type PictureLookup } from "../src/desk-feed.ts";
+import { buildFeed, deskFeed, DIRECTIONS_FILE, FEED_BAD_QUERY, FEED_LIMIT_DEFAULT, FEED_LIMIT_MAX, isAlertsLine, NEWS_LATE_MS, pageOf, parseFeedQuery, READ_THROUGH_DIR, registerDeskFeedRoute, type DirectionLine, type FeedAlertItem, type FeedReportItem, type FeedAlertRow, type FeedItem, type FeedNews, type FeedSource, type PictureLookup } from "../src/desk-feed.ts";
 import { NEWS_BRIEF_FOLLOWS, NEWS_BRIEF_INVITE, NEWS_BRIEF_SOURCE } from "../src/news-brief.ts";
 import { NEWS_FILE } from "../src/news-ledger.ts";
 import { NEWS_MARKET_LABEL } from "../src/news-text.ts";
@@ -635,6 +635,51 @@ test("an answer of the Account's quiet hours holds a news push or update for the
   assert.deepEqual([price.alerts[0]!.delivery, "held" in price.alerts[0]!], ["undelivered", false]);
 });
 
+/** A `catch-up` line of `news.jsonl` at 07:30 New York the next morning (src/news-ledger.ts `NewsCatchUpRecord`). */
+const catchUp = (id: string, alerts: string[], stories: string[], more: Record<string, unknown>): Record<string, unknown> =>
+  ({ t: "2026-11-14T12:30:00.000Z", kind: "catch-up", id, alerts, stories, ...more });
+
+test("a news push or update held for quiet hours and brought by a catch-up that went is caughtUp; one not yet caught up, dropped, undelivered or held otherwise is not (the final review's I3)", () => {
+  const now = Date.parse("2026-11-14T13:00:00.000Z");
+  const update = (id: string, more: Record<string, unknown>): Record<string, unknown> =>
+    newsAlert("s-w", "2026-11-13T19:31:00.000Z", { id, ...more, trigger: { decision: "update", line: id, text: `NVDA · 更新\n${id}` } });
+  const records = [
+    /* held by the step's own window, a push and an update */
+    newsAlert("s-w", PUSH_T, { id: "nw-1", decision: "suppressed", suppressed: "quiet" }),
+    update("nw-2", { decision: "suppressed", suppressed: "quiet" }),
+    /* an update held by the hour's cap: a catch-up never brings one */
+    update("nw-3", { decision: "suppressed", suppressed: "cap" }),
+    /* a send the Account held for its quiet hours */
+    newsAlert("s-v", PUSH_T, { id: "nv-1" }), delivered("nv-1", { undelivered: "quiet hours" }),
+  ];
+  const went = catchUp("c-went", ["nw-1", "nw-2", "nw-3", "nv-1"], ["s-w", "s-v"], { delivery: { sent: ["imessage:m-c"] } });
+  const items = buildFeed({ records, fetches: [], news: [went], now });
+  const w = byId(items, "news:s-w");
+  assert.deepEqual(w.alerts[0], { ...w.alerts[0], delivery: "held", held: "quiet", network: null, caughtUp: true });
+  assert.deepEqual(w.news!.updates, [
+    { id: "nw-2", t: "2026-11-13T19:31:00.000Z", line: "nw-2", delivery: "held", held: "quiet", caughtUp: true },
+    { id: "nw-3", t: "2026-11-13T19:31:00.000Z", line: "nw-3", delivery: "held", held: "cap" },
+  ]);
+  assert.equal(byId(items, "news:s-v").alerts[0]!.caughtUp, true, "the Account's own hold, brought by the catch-up");
+
+  /* not yet caught up, dropped under MUTE, or tried and undelivered: held, and no word of a catch-up */
+  for (const [what, news] of [
+    ["no catch-up yet", []],
+    ["dropped", [catchUp("c-muted", ["nw-1", "nw-2", "nv-1"], ["s-w", "s-v"], { dropped: "muted" })]],
+    ["undelivered", [catchUp("c-failed", ["nw-1", "nw-2", "nv-1"], ["s-w", "s-v"], { delivery: { undelivered: "send failed: timeout" } })]],
+    ["another alert's", [catchUp("c-other", ["nx-9"], ["s-x"], { delivery: { sent: ["imessage:m-x"] } })]],
+  ] as const) {
+    const built = buildFeed({ records, fetches: [], news: [...news], now });
+    const card = byId(built, "news:s-w");
+    assert.deepEqual([card.alerts[0]!.delivery, card.alerts[0]!.held, "caughtUp" in card.alerts[0]!], ["held", "quiet", false], what);
+    assert.ok(card.news!.updates.every((u) => !("caughtUp" in u)), what);
+    assert.ok(!("caughtUp" in byId(built, "news:s-v").alerts[0]!), what);
+  }
+  /* a price alert is never caught up */
+  const price = byId(buildFeed({ records: [alert("NVDA", PUSH_T, { id: "pq-2", decision: "suppressed", suppressed: "quiet" })], fetches: [], news: [catchUp("c-p", ["pq-2"], [], { delivery: { sent: ["imessage:m-p"] } })], now }), "pq-2");
+  assert.ok(!("caughtUp" in price.alerts[0]!));
+});
+
 test("an update folds into its story's card with its own delivery word; price and news cards never fold into each other", () => {
   const UPDATE_1 = "英伟达回应：尚未收到 SEC 的正式通知（公司声明）";
   const UPDATE_2 = "SEC 发言人：不评论个案";
@@ -807,6 +852,16 @@ test("held for quiet hours, a push without a judgment and a late push say so", (
   const heldNews = [newsStory("s-h", "benzinga:h"), newsItem("benzinga:h", "s-h", "Benzinga", at(SEEN - 11 * 60_000), title, null, { decision: "held", reason: "quiet" })];
   const heldPush = byId(buildFeed({ records: [newsAlert("s-h", PUSH_T, { decision: "suppressed", suppressed: "quiet" })], fetches: [], news: heldNews, now }), "news:s-h");
   assert.ok(!("late" in heldPush.news!));
+  /* the final review's M1: only a push that went, or is still going, says how late - one lost to a restart, one the
+   * outlet refused and one the Account held for its quiet hours say nothing of it, though their item says push */
+  const oldNews = [newsStory("s-o", "benzinga:o"), newsItem("benzinga:o", "s-o", "Benzinga", at(SEEN - 14 * 60_000), title, null, { decision: "push" })];
+  const lateWith = (d?: object): FeedNews => byId(buildFeed({
+    records: [newsAlert("s-o", PUSH_T, { id: "no-1" }), ...(d === undefined ? [] : [delivered("no-1", d)])], fetches: [], news: oldNews, now,
+  }), "news:s-o").news!;
+  assert.equal(lateWith().late, 14, "still sending");
+  assert.equal(lateWith({ sent: ["imessage:m-o"] }).late, 14);
+  assert.equal(lateWith({ queued: true }).late, 14);
+  for (const why of ["lost to a restart", "send failed: outlet down", "quiet hours"]) assert.ok(!("late" in lateWith({ undelivered: why })), why);
 });
 
 test("a push lost to a restart is a card saying it was not delivered, from its trigger alone", () => {
