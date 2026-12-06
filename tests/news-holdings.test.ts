@@ -1,7 +1,7 @@
 // face/tests/news-holdings.test.ts
 /** The Account's holdings for the news rule's `holdings` (src/news-holdings.ts; spec 2026-12-04 §5.3, plan 3 decision
- * 10): the real rows and the paper rows joined, gravit's own seat's paper venues left out (the venues its venue,
- * trade and earn limits name), the classes kept, a short and a US share told; a failed read and why; and the reader that
+ * 10): the real rows and the paper rows joined, gravit's own seat's paper venues left out (the venues its trade limits
+ * name), the classes kept, a short and a US share told; a failed read and why; and the reader that
  * asks the Account at most once a minute, answers its last settled read meanwhile, keeps the last good holdings through
  * a failed refresh with the reason beside them, and is never held by a hung refresh. Fakes answer by query: no Account
  * is reached. */
@@ -148,13 +148,16 @@ test("a seat holding only a payees approval with allow * leaves the operator's p
   });
 });
 
-test("seatPaperVenues: the paper venue ids its venues, trade and earn limits name; a payees approval and a * name none", () => {
+test("seatPaperVenues: the paper venue ids its trade limits name; a venues, earn or payees approval and a * name none", () => {
   assert.deepEqual(seatPaperVenues(ACCOUNT, "gravit", NOW), new Set(["alpaca-paper"]));
   const two = { ...ACCOUNT, spend: [limit(SEAT, ["alpaca", "alpaca-paper"]), limit(SEAT, ["my-paper"])] };
   assert.deepEqual(seatPaperVenues(two, "gravit", NOW), new Set(["alpaca-paper", "my-paper"]), "a real venue in allow is not paper");
   assert.deepEqual(seatPaperVenues({ ...ACCOUNT, spend: [limit(SEAT, ["my-paper"], "trade")] }, "gravit", NOW), new Set(["my-paper"]), "a trading limit names its venue ids");
-  assert.deepEqual(seatPaperVenues({ ...ACCOUNT, spend: [limit(SEAT, ["my-paper"], "venues")] }, "gravit", NOW), new Set(["my-paper"]), "so does a venues approval");
-  assert.deepEqual(seatPaperVenues({ ...ACCOUNT, spend: [limit(SEAT, ["alpaca-paper"], "earn")] }, "gravit", NOW), new Set(["alpaca-paper"]), "and an earn limit");
+  /* the final review's M11: a venues approval moves money and an earn one supplies it; neither lets the seat open a
+   * position that is a name, and an owner's * on venues is written out as every venue: the operator's own paper
+   * positions there stay names */
+  assert.deepEqual(seatPaperVenues({ ...ACCOUNT, spend: [limit(SEAT, ["my-paper", "alpaca-paper"], "venues")] }, "gravit", NOW), new Set(), "a venues approval names none");
+  assert.deepEqual(seatPaperVenues({ ...ACCOUNT, spend: [limit(SEAT, ["alpaca-paper"], "earn")] }, "gravit", NOW), new Set(), "nor an earn limit");
   assert.deepEqual(seatPaperVenues({ ...ACCOUNT, spend: [limit(SEAT, ["my-paper"], "payees")] }, "gravit", NOW), new Set(), "a payees approval names payees, not venues");
   assert.deepEqual(seatPaperVenues({ ...ACCOUNT, spend: [limit(SEAT, ["*"], "trade")] }, "gravit", NOW), new Set(), "a * is never every venue");
   assert.deepEqual(seatPaperVenues({ ...ACCOUNT, spend: [limit(OTHER, ["my-paper"])] }, "gravit", NOW), new Set(), "another agent's limit is not the seat's");

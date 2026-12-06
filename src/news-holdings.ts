@@ -25,14 +25,15 @@
  *
  * GRAVIT'S SEAT. Found by name as the seat box finds it (src/seat.ts `seatView`, the seat's name the composed row's or
  * src/account-seat.ts `ACCOUNT_SEAT_NAME`): the paper venue ids named in the `allow` of its limits whose scope is
- * {@link VENUE_SCOPES} (`venues`, `trade`, `earn`), and nothing else; a `payees` approval names payees, not venues. A
- * limit's `allow` names venue ids, as a holdings line's `venue` does: the Account checks a limit by
- * `allow.includes(target)` (account/src/portfolio/account/state.ts) and writes a line's `venue` as the venue's id
- * (account/src/portfolio/account/holdings.ts `byAsset`), so the two are compared as they are. The Account never stores
- * a `*` on those three scopes: the owner's `*` is written out, when the owner signs, as the venues on the account then
- * (state.ts `approveSpend`); the `*` it keeps is a `payees` approval's, "any payee". So a `*` is never read as every
- * venue. An earn limit's `<venue>:<product>` entry names a product and is not matched (money in an earn product is no
- * holding here anyway).
+ * {@link VENUE_SCOPES} (`trade` alone: the one limit that lets the seat open a position that is a name), and nothing
+ * else. A `venues` approval moves money and an `earn` one supplies it - and the owner's `*` on `venues` is written out
+ * as every venue on the account, which would leave every paper position of the operator's out -; a `payees` approval
+ * names payees, not venues (the final review's M11). A limit's `allow` names venue ids, as a holdings line's `venue`
+ * does: the Account checks a limit by `allow.includes(target)` (account/src/portfolio/account/state.ts) and writes a
+ * line's `venue` as the venue's id (account/src/portfolio/account/holdings.ts `byAsset`), so the two are compared as
+ * they are. The Account never stores a `*` on a trade limit: the owner's `*` is written out, when the owner signs, as
+ * the venues on the account then (state.ts `approveSpend`); the `*` it keeps is a `payees` approval's, "any payee". So a
+ * `*` is never read as every venue.
  * A paper position of gravit's seat still becomes a name wherever the Account's read no longer ties its venue to the
  * seat: a limit revoked (the read lists no revoked limit); a seat re-keyed (the limits are the admitted key's, by
  * address, and an earlier key's are not) or knocking (a new key waiting and none admitted: no limits); no seat by that
@@ -78,8 +79,11 @@ export const ACCOUNT_HOLDINGS_EVERY_MS = 60_000;
 /** The row classes that are names for news: shares, coins, issuer-backed tokens and event contracts. */
 export const HOLDING_CLASSES: readonly string[] = ["equity", "crypto", "rwa", "event"];
 
-/** The limit scopes whose `allow` names venues of the operator's own; a `payees` approval's names payees. */
-const VENUE_SCOPES: ReadonlySet<string> = new Set(["venues", "trade", "earn"]);
+/** The limit scopes whose `allow` names the venues gravit's seat opens positions at: a `trade` limit's alone. A `venues`
+ * approval moves money and an `earn` one supplies it (account/src/portfolio/account/state.ts): neither opens a position
+ * that is a name, and the owner's `*` on `venues` is written out as every venue on the account (the final review's M11);
+ * a `payees` approval names payees. */
+const VENUE_SCOPES: ReadonlySet<string> = new Set(["trade"]);
 
 /** The holdings as read, or why they could not be. */
 type HoldingsAnswer = { ok: true; holdings: Holding[] } | { ok: false; reason: string };

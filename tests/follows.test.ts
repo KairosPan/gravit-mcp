@@ -1,7 +1,9 @@
 // face/tests/follows.test.ts
 /** The follow store (src/follows.ts) and its pure shapes (src/follow-shape.ts, re-exported by the store): each
- * listing's symbol in the Market's form, the version check word for word, a proposal confirmed into a follow - once,
- * however often and from however many windows it is confirmed -, the caps, a name or key followed twice, a change that
+ * listing's symbol in the Market's form, the version check word for word (a name kept in the matcher's NFKC form, an
+ * invisible filler and the judge's dots refused, no follow named 大盘), a proposal confirmed into a follow - once,
+ * however often and from however many windows it is confirmed, every other card for its name superseded -, the caps, a
+ * name or key followed twice, a change that
  * keeps its follow's id, a removal and the list's Stop superseding the cards still waiting on that follow, the sweep's
  * two clocks run by every act, an unreadable store that refuses every act and is never written over, real interleavings
  * under the file lock (the test holds it while the acts queue), the key, the implied news rule, the phone line, and the
@@ -25,6 +27,7 @@ import {
   followsUnreadableLine, IMPLIED_NEWS_RULE, isFollowId, isFollowProposalId, listingSymbol, loadFollows,
   type Follow, type FollowInput, type FollowOps, type FollowVersion,
 } from "../src/follows.ts";
+import { NEWS_MARKET_LABEL } from "../src/news-text.ts";
 import type { Origin } from "../src/routines.ts";
 
 /* ---------- fixtures, inside the repository ---------- */
@@ -301,36 +304,87 @@ test("limits count characters by code point", async () => {
 test("a name, a matched name or a note holding a control or format character is refused", async () => {
   const home = freshHome();
   const ops = followOps({ home, now: clock().now });
-  const NAME_PLAIN = "A follow's name holds no control or format character and no line break.";
-  const NOTE_PLAIN = "A follow's note holds no control or format character and no line break.";
-  /* each built by its code point: a tab, a zero-width space, a right-to-left override, a line separator */
-  const odd: readonly [string, number][] = [["a tab", 0x9], ["a zero-width space", 0x200b], ["a right-to-left override", 0x202e], ["a line separator", 0x2028]];
+  const NAME_PLAIN = "A follow's name holds no control, format or invisible character and no line break.";
+  const NOTE_PLAIN = "A follow's note holds no control, format or invisible character and no line break.";
+  /* each built by its code point: a tab, a zero-width space, a right-to-left override, a line separator; and the
+   * invisible fillers a name could hide in (the final review's M2): the Hangul filler, its halfwidth form, a combining
+   * grapheme joiner, a variation selector */
+  const odd: readonly [string, number][] = [
+    ["a tab", 0x9], ["a zero-width space", 0x200b], ["a right-to-left override", 0x202e], ["a line separator", 0x2028],
+    ["a Hangul filler", 0x3164], ["a halfwidth Hangul filler", 0xffa0], ["a combining grapheme joiner", 0x34f], ["a variation selector", 0xfe0f],
+  ];
   for (const [what, cp] of odd) {
     const text = `Open${String.fromCodePoint(cp)}AI`;
     await refuses(ops.propose(input({ name: text })), "invalid", NAME_PLAIN);
     await refuses(ops.propose(input({ names: ["OpenAI", text] })), "invalid", NAMES_REFUSAL);
     assert.deepEqual(checkFollowVersion({ ...OPENAI, name: text }), { ok: false, error: NAME_PLAIN }, `${what} in the name`);
   }
-  for (const cp of [0xa, 0x202e]) {
+  for (const cp of [0xa, 0x202e, 0x3164]) {
     await refuses(ops.propose(input({ note: `the maker of${String.fromCodePoint(cp)}ChatGPT` })), "invalid", NOTE_PLAIN);
   }
+  /* a name of fillers alone, which drew as an empty slot */
+  const fillers = String.fromCodePoint(0x3164).repeat(2);
+  await refuses(ops.propose(input({ names: ["OpenAI", fillers] })), "invalid", NAMES_REFUSAL);
   assert.deepEqual(await lines(home), [], "nothing was proposed");
 
-  /* ordinary names in other scripts still pass, and a note may hold a middle dot */
-  for (const name of ["腾讯控股", "삼성전자", "Société Générale", `Socie${String.fromCodePoint(0x301)}te${String.fromCodePoint(0x301)} Ge${String.fromCodePoint(0x301)}ne${String.fromCodePoint(0x301)}rale`]) {
+  /* ordinary names in other scripts still pass, a decomposed accent kept in its composed form, and a note may hold a
+   * middle dot */
+  const composed = "Société Générale";
+  for (const name of ["腾讯控股", "삼성전자", composed, `Socie${String.fromCodePoint(0x301)}te${String.fromCodePoint(0x301)} Ge${String.fromCodePoint(0x301)}ne${String.fromCodePoint(0x301)}rale`]) {
     const p = await ops.propose(input({ name, names: [name], note: "OpenAI · Microsoft" }));
-    assert.equal(p.name, name);
-    assert.deepEqual(p.names, [name]);
+    assert.equal(p.name, name.normalize("NFKC"));
+    assert.deepEqual(p.names, [name.normalize("NFKC")]);
     assert.equal(p.note, "OpenAI · Microsoft");
   }
+  assert.equal(composed.normalize("NFKC"), composed);
 });
+
+test("a name and its matched names are kept in the form the matcher reads (NFKC): the card shows what is matched", async () => {
+  const home = freshHome();
+  const ops = followOps({ home, now: clock().now });
+  /* each built by its code points: circled a and i, the mathematical bold F e d, a full-width OpenAI, the ligature fi */
+  const circled = String.fromCodePoint(0x24d0, 0x24d8);
+  const boldFed = String.fromCodePoint(0x1d405, 0x1d41e, 0x1d41d);
+  const wide = [..."OpenAI"].map((ch) => String.fromCodePoint(ch.codePointAt(0)! + 0xfee0)).join("");
+  const p = await ops.propose(input({ name: wide, names: [wide, circled, boldFed, `${String.fromCodePoint(0xfb01)}nance`, "OpenAI"] }));
+  assert.equal(p.name, "OpenAI");
+  assert.deepEqual(p.names, ["OpenAI", "ai", "Fed", "finance"], "the full-width and plain OpenAI are one name, the first kept");
+  assert.deepEqual((await store(home)).proposals[0]?.names, p.names, "stored as the card shows it");
+  assert.equal(p.sha256, followSha({ ...OPENAI, names: p.names }));
+  /* a note is not matched: it keeps its own punctuation (a full-width comma is no ASCII one) */
+  const sam = checkFollowVersion({ ...SAM, note: "OpenAI 的 CEO，关联 MSFT" });
+  assert.equal(sam.ok ? sam.version.note : undefined, "OpenAI 的 CEO，关联 MSFT");
+});
+
+test("a follow is not named 大盘 or market: the market-wide story goes by those", async () => {
+  const home = freshHome();
+  const ops = followOps({ home, now: clock().now });
+  const MARKET_NAME = "A follow is not named 大盘 or market: the market-wide news goes by those.";
+  const wideMarket = [..."MARKET"].map((ch) => String.fromCodePoint(ch.codePointAt(0)! + 0xfee0)).join("");
+  for (const name of ["大盘", " 大盘 ", "market", "Market", wideMarket]) {
+    assert.deepEqual(checkFollowVersion({ ...OPENAI, name }), { ok: false, error: MARKET_NAME }, name);
+    await refuses(ops.propose(input({ name })), "invalid", MARKET_NAME);
+  }
+  /* copied from src/news-text.ts, which is heavy: pinned here */
+  assert.equal(NEWS_MARKET_LABEL, "大盘");
+  assert.equal(checkFollowVersion({ ...OPENAI, name: "大盘股基金" }).ok, true, "a name holding the word is a name");
+  assert.equal(checkFollowVersion({ ...OPENAI, names: ["OpenAI", "大盘"] }).ok, true, "a matched name is the operator's choice");
+});
+
+/** The judge's dots, read from src/news-judge.ts as text: the code points its `SEPARATOR_DOTS_RE` is built from. */
+const JUDGE_DOTS: readonly number[] = await (async () => {
+  const text = await readFile(join(FACE, "src", "news-judge.ts"), "utf8");
+  const list = /const SEPARATOR_DOTS_RE = new RegExp\(\s*`\[\$\{\[([^\]]+)\]/.exec(text)?.[1];
+  assert.ok(list !== undefined, "news-judge.ts builds SEPARATOR_DOTS_RE from a list of code points");
+  return list.split(",").map((s) => Number(s.trim()));
+})();
 
 test("a middle dot joining two parts passes in a name and a matched name; one a space touches, or at either end, is refused", async () => {
   const home = freshHome();
   const ops = followOps({ home, now: clock().now });
   const dot = String.fromCodePoint(0xb7);
-  const NAME_DOT = `A follow's name must not hold " ${dot} " (a middle dot with a space beside it, or at either end).`;
-  const NAMES_DOT = `A name a follow is matched by must not hold " ${dot} " (a middle dot with a space beside it, or at either end).`;
+  const NAME_DOT = `A follow's name must not hold " ${dot} " (a middle dot or a dot like it, with a space beside it or at either end).`;
+  const NAMES_DOT = `A name a follow is matched by must not hold " ${dot} " (a middle dot or a dot like it, with a space beside it or at either end).`;
 
   /* the dotted Chinese form of a foreign name, as headlines write it */
   const altman = `萨姆${dot}奥尔特曼`;
@@ -343,7 +397,21 @@ test("a middle dot joining two parts passes in a name and a matched name; one a 
     await refuses(ops.propose(input({ name: text })), "invalid", NAME_DOT);
     await refuses(ops.propose(input({ names: ["OpenAI", text] })), "invalid", NAMES_DOT);
   }
+  /* the final review's M2: every dot the judge's field() makes a space is a separator here too - the Greek ano teleia,
+   * the bullet, the hyphenation point, the bullet operator, the dot operator, the katakana middle dot and its halfwidth
+   * form, each built from its code point - and one joining two parts with no space stays */
+  for (const cp of JUDGE_DOTS) {
+    const other = String.fromCodePoint(cp);
+    await refuses(ops.propose(input({ name: `Open ${other} AI` })), "invalid", NAME_DOT);
+    await refuses(ops.propose(input({ names: ["OpenAI", `${other}OpenAI`] })), "invalid", NAMES_DOT);
+    assert.equal(checkFollowVersion({ ...OPENAI, name: `Open${other}AI` }).ok, true, `U+${cp.toString(16)} joining two parts`);
+  }
   assert.equal((await store(home)).proposals.length, 1, "only the joining dot was proposed");
+});
+
+test("the store's dots are the judge's: one list, read from both", () => {
+  assert.deepEqual([...shape.SEPARATOR_DOT_CODE_POINTS], JUDGE_DOTS);
+  assert.ok(JUDGE_DOTS.includes(0xb7) && JUDGE_DOTS.includes(0x387) && JUDGE_DOTS.length === 8);
 });
 
 /* ---------- propose and confirm ---------- */
@@ -465,16 +533,70 @@ test("a name or key already followed is refused at propose and at confirm", asyn
   await ops.propose(input({ names: ["OpenAI", "Sora"], replaces: openai.id }));
   await refuses(ops.propose({ ...NVDA, name: "OpenAI", replaces: nvda.id, origin: WEB }), "state", twice);
 
-  /* two cards for one name: the second confirm is refused and stays pending */
+  /* two cards for one name: the first confirmed supersedes the second (the final review's I1), whose confirm is refused */
   const other = freshHome();
   const ops2 = followOps({ home: other, now: clock().now });
   const a = await ops2.propose(input());
   const b = await ops2.propose(input({ names: ["OpenAI"] }));
-  const { follow: made } = await ops2.confirm(a.id);
-  await refuses(ops2.confirm(b.id), "state", `OpenAI is already followed (${made.id}); change it with replaces`);
+  await ops2.confirm(a.id);
+  await refuses(ops2.confirm(b.id), "state", `Proposal ${b.id} is superseded, not pending.`);
   const s = await store(other);
   assert.equal(s.follows.length, 1);
-  assert.equal(s.proposals.find((x) => x.id === b.id)?.state, "pending");
+  assert.equal(s.proposals.find((x) => x.id === b.id)?.state, "superseded");
+});
+
+test("a new follow confirmed supersedes every other card waiting to follow its name or key; a change, a stop and another name's card wait on", async () => {
+  const home = freshHome();
+  const c = clock();
+  const ops = followOps({ home, now: c.now });
+  const nvda = await follow(ops, NVDA);
+  const a = await ops.propose(input());
+  const b = await ops.propose(input({ names: ["OpenAI", "ChatGPT"] }));
+  const lower = await ops.propose(input({ name: "openai", names: ["OpenAI LP"] }));
+  const other = await ops.propose({ ...ANTHROPIC, origin: WEB });
+  /* a change that would rename another follow to the name: it has its own follow, and its confirm says why it cannot */
+  const change = await ops.propose({ ...NVDA, name: "OpenAI", replaces: nvda.id, origin: WEB });
+  const stop = await ops.propose({ replaces: nvda.id, remove: true, origin: WEB });
+  const hk = await ops.propose({ name: "腾讯控股", kind: "company", listing: "HK", symbol: "00700", names: ["腾讯"], origin: WEB });
+  const hkTwin = await ops.propose({ name: "Tencent", kind: "company", listing: "HK", symbol: "700", names: ["Tencent"], origin: WEB });
+  const before = (await lines(home)).length;
+
+  c.advance(60_000);
+  const { follow: made } = await ops.confirm(a.id);
+  let s = await store(home);
+  const stateOf = (id: string): string | undefined => s.proposals.find((p) => p.id === id)?.state;
+  assert.deepEqual([a, b, lower, other, change, stop].map((p) => stateOf(p.id)), ["confirmed", "superseded", "superseded", "pending", "pending", "pending"]);
+  assert.equal(s.proposals.find((p) => p.id === b.id)?.settledAt, iso(T0 + 60_000));
+  assert.deepEqual((await lines(home)).slice(before), [
+    { kind: "confirmed", proposal: a.id, follow: made.id, sha256: a.sha256 },
+    { kind: "superseded", proposal: b.id },
+    { kind: "superseded", proposal: lower.id },
+  ]);
+  await refuses(ops.confirm(b.id), "state", `Proposal ${b.id} is superseded, not pending.`);
+
+  /* by key: one HK code under two names */
+  await ops.confirm(hkTwin.id);
+  s = await store(home);
+  assert.deepEqual([stateOf(hkTwin.id), stateOf(hk.id)], ["confirmed", "superseded"]);
+  assert.equal(s.follows.length, 3);
+});
+
+test("two cards for one name confirmed at once: one follow, the other card superseded and refused as state", async () => {
+  const home = freshHome();
+  const ops = followOps({ home, now: clock().now });
+  const a = await ops.propose(input());
+  const b = await ops.propose(input({ names: ["OpenAI", "ChatGPT"] }));
+  const settled = await atOnce(home, () => [ops.confirm(a.id), ops.confirm(b.id)]);
+  const won = settled.findIndex((x) => x.status === "fulfilled");
+  assert.ok(won >= 0 && settled.filter((x) => x.status === "fulfilled").length === 1, "one confirm made the follow");
+  const [winner, loser] = won === 0 ? [a, b] : [b, a];
+  const lost = settled[1 - won];
+  assert.ok(lost?.status === "rejected" && lost.reason instanceof FollowError && lost.reason.code === "state");
+  assert.equal((lost.reason as Error).message, `Proposal ${loser.id} is superseded, not pending.`);
+  const s = await store(home);
+  assert.deepEqual(s.follows.map((f) => f.proposal), [winner.id]);
+  assert.deepEqual(s.proposals.map((p) => [p.id, p.state]), [[a.id, won === 0 ? "confirmed" : "superseded"], [b.id, won === 0 ? "superseded" : "confirmed"]]);
+  assert.deepEqual((await lines(home)).filter((l) => l.kind !== "proposed").map((l) => [l.kind, l.proposal]), [["confirmed", winner.id], ["superseded", loser.id]]);
 });
 
 test("a change whose new name was followed after it was proposed is refused at confirm and stays pending", async () => {
@@ -492,10 +614,13 @@ test("a change whose new name was followed after it was proposed is refused at c
 test("already followed is answered before a cap when both hold: the 40 follows at confirm, the 10 cards at propose", async () => {
   const home = freshHome();
   const ops = followOps({ home, now: clock().now });
-  for (let i = 1; i < FOLLOWS_MAX; i++) await follow(ops, { ...OPENAI, name: `Company ${i}`, names: [`Company ${i}`] });
-  const a = await ops.propose(input());
+  const kept: Follow[] = [];
+  for (let i = 1; i < FOLLOWS_MAX; i++) kept.push(await follow(ops, { ...OPENAI, name: `Company ${i}`, names: [`Company ${i}`] }));
+  /* a new card waits while a change renames a follow to its name: a change supersedes no card of another follow */
   const b = await ops.propose(input({ names: ["OpenAI"] }));
-  const { follow: openai } = await ops.confirm(a.id);
+  const rename = await ops.propose(input({ replaces: kept[0]?.id }));
+  const { follow: openai } = await ops.confirm(rename.id);
+  await follow(ops, ANTHROPIC);
   assert.equal((await store(home)).follows.length, FOLLOWS_MAX);
   const twice = `OpenAI is already followed (${openai.id}); change it with replaces`;
   await refuses(ops.confirm(b.id), "state", twice);

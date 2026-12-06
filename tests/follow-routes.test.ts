@@ -320,6 +320,24 @@ test("news.jsonl is parsed again only when its size or mtime moved: an unchanged
   assert.deepEqual(await lastOf(), { t: SECOND, line: "第三条消息" });
 });
 
+test("the fold of news.jsonl is kept with its parse for a minute: a story leaving the 30 days drops off within it, an append is seen at once", async () => {
+  const home = freshHome();
+  const ops = opsAt(home, ticking(T0 - 2 * DAY));
+  const { follow: f } = await follow(ops, OPENAI);
+  const EDGE = iso(T0 - 30 * DAY); // exactly 30 days old at T0
+  await writeNews(home, [storyRecord("s-a", EDGE, f.id, "第一条消息"), itemRecord("s-a-1", EDGE, "push", { story: "s-a" })]);
+  const lastAt = async (now: number): Promise<FollowView["last"]> => (await followsStatus(home, now)).follows[0]!.last;
+  assert.deepEqual(await lastAt(T0), { t: EDGE, line: "第一条消息" });
+  /* 30 s on, the story is past the 30 days, but the file has not moved: the fold made at T0 still answers */
+  assert.deepEqual(await lastAt(T0 + 30_000), { t: EDGE, line: "第一条消息" }, "folded once for that parse within the minute");
+  /* a minute after the fold, folded again: the story is gone */
+  assert.equal(await lastAt(T0 + 60_000), undefined);
+  /* an append is a new parse, folded at once */
+  const NEW = iso(T0);
+  await writeFile(join(deskDir(home), NEWS_FILE), [storyRecord("s-b", NEW, f.id, "第二条消息"), itemRecord("s-b-1", NEW, "push", { story: "s-b" })].map((r) => `${JSON.stringify(r)}\n`).join(""), { flag: "a" });
+  assert.deepEqual(await lastAt(T0 + 61_000), { t: NEW, line: "第二条消息" });
+});
+
 test("a pending proposal past 7 days reads expired", async () => {
   const home = freshHome();
   const ops = opsAt(home, () => T0);
@@ -472,6 +490,21 @@ test("remove supersedes a waiting card", async () => {
   assert.deepEqual(await call(rec, CONFIRM, { proposal: change.id }),
     { status: 400, body: { ok: false, error: `Proposal ${change.id} is superseded, not pending.` } });
   assert.deepEqual((await store(home)).follows, [], "the superseded change brings nothing back");
+});
+
+test("two cards for one name: the first confirmed supersedes the second, whose answers are 400 in the store's words (the final review's I1)", async () => {
+  const home = freshHome();
+  const ops = opsAt(home, ticking(T0 - DAY));
+  const a = await ops.propose({ ...OPENAI, origin: WEB });
+  const b = await ops.propose({ ...OPENAI, names: ["OpenAI", "ChatGPT"], origin: WEB });
+  const rec = routes(ops, home);
+  assert.equal((await call(rec, CONFIRM, { proposal: a.id })).status, 200);
+  const read = (await call(rec, READ)).body.proposals as FollowProposal[];
+  assert.deepEqual(read.map((p) => [p.id, p.state]), [[b.id, "superseded"], [a.id, "confirmed"]], "the second card reads Replaced at the next read");
+  const words = { status: 400, body: { ok: false, error: `Proposal ${b.id} is superseded, not pending.` } };
+  assert.deepEqual(await call(rec, CONFIRM, { proposal: b.id }), words);
+  assert.deepEqual(await call(rec, DISMISS, { proposal: b.id }), words);
+  assert.equal((await store(home)).follows.length, 1);
 });
 
 /* ---------- refusals ---------- */

@@ -44,7 +44,9 @@ export interface FollowOps {
   propose(input: FollowInput & { origin: Origin }): Promise<FollowProposal>;
   /** A pending proposal confirmed: a follow made, changed in place or stopped; a second call answers the same and
    * changes nothing. A stop answers the follow it stopped as the stop recorded it - its id, version and sha256, with
-   * the stop's own proposal, origin and time - so a second confirm, which finds it gone, answers the same. */
+   * the stop's own proposal, origin and time - so a second confirm, which finds it gone, answers the same. A change or a
+   * stop supersedes every other card waiting on its follow; a new follow, every other card waiting to follow the same
+   * name or key as a new follow (it could only be refused: two cards for one name, the final review's I1). */
   confirm(proposal: string): Promise<{ follow: Follow; proposal: FollowProposal }>;
   /** A pending proposal dismissed; a dismissed one answers itself. */
   dismiss(proposal: string): Promise<FollowProposal>;
@@ -229,17 +231,23 @@ function sweepIn(store: FollowStore, t: string): { changed: boolean; lines: Line
   return { changed: lines.length > 0 || pruned, lines };
 }
 
-/** Every pending proposal that changes or stops the follow `id`, superseded at `t`: their lines. */
-function supersede(store: FollowStore, id: string, t: string): Line[] {
+/** Every pending proposal `which` picks, superseded at `t`: their lines. */
+function supersede(store: FollowStore, t: string, which: (p: FollowProposal) => boolean): Line[] {
   const lines: Line[] = [];
   for (const p of store.proposals) {
-    if (p.state !== "pending" || p.replaces !== id) continue;
+    if (p.state !== "pending" || !which(p)) continue;
     p.state = "superseded";
     p.settledAt = t;
     lines.push({ kind: "superseded", proposal: p.id });
   }
   return lines;
 }
+
+/** A card that changes or stops the follow `id`. */
+const changing = (id: string) => (p: FollowProposal): boolean => p.replaces === id;
+/** A card for a new follow that `made` already follows ({@link followedAs}: its name without case, or its listing and
+ * symbol): its confirm could only be refused (the final review's I1, two cards for one name). */
+const twinOf = (made: Follow) => (p: FollowProposal): boolean => p.replaces === undefined && followedAs([made], p, undefined) !== undefined;
 
 /**
  * The acts on the store in `home`.
@@ -364,7 +372,7 @@ export function followOps(deps: { home: string; now?: () => number; log?: (line:
       const lines: Line[] = [
         { kind: "confirmed", proposal: proposal.id, follow: follow.id, sha256: proposal.sha256, ...(proposal.remove === true ? { remove: true as const } : {}) },
       ];
-      if (target !== undefined) lines.push(...supersede(store, target, t));
+      lines.push(...supersede(store, t, target !== undefined ? changing(target) : twinOf(follow)));
       return { result: { follow, proposal }, write: true, lines };
     }),
 
@@ -381,7 +389,7 @@ export function followOps(deps: { home: string; now?: () => number; log?: (line:
       const follow = store.follows.find((f) => f.id === id);
       if (follow === undefined) throw new FollowError("unknown", `No follow ${id}.`);
       store.follows = store.follows.filter((f) => f.id !== id);
-      return { result: follow, write: true, lines: [{ kind: "removed", follow: id }, ...supersede(store, id, t)] };
+      return { result: follow, write: true, lines: [{ kind: "removed", follow: id }, ...supersede(store, t, changing(id))] };
     }),
 
     sweep: () => act(() => ({ result: undefined, write: false, lines: [] })),

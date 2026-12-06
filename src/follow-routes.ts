@@ -30,7 +30,7 @@ import {
   type Follow, type FollowOps, type FollowProposal,
 } from "./follows.ts";
 import { fencedGet, fencedPost, HttpError, isTrustedDataRequest } from "./http.ts";
-import { lastSentByAbout } from "./news-ledger.ts";
+import { lastSentByAbout, type NewsRecord } from "./news-ledger.ts";
 import { PROPOSAL_TTL_MS } from "./routines.ts";
 import type { RouteRegistrar } from "./static.ts";
 
@@ -83,18 +83,33 @@ function idOf(body: Record<string, unknown>): string {
   return body.id;
 }
 
+/** How long a fold of one parse of `news.jsonl` answers: the 30 days' edge moves by at most this before a story that
+ * left them drops off. */
+const FOLD_KEEP_MS = 60_000;
+/** The last fold of each parse, by the parse's records: src/desk-feed.ts {@link readNewsLines} answers one array while
+ * the file's size and mtime hold, so a fold lives exactly as long as its parse - and is made again once
+ * {@link FOLD_KEEP_MS} has passed since it was made. */
+const folds = new WeakMap<readonly NewsRecord[], { at: number; last: Map<string, Sent> }>();
+
 /**
  * Each key's last line sent, from `news.jsonl` (the plan's decision 8, as the controller's rulings A25 and fix round 1
  * read it): src/news-ledger.ts {@link lastSentByAbout} over {@link FOLLOW_LAST_WINDOW_MS} - the one reading the news
  * status rows' `last` shares - a push, an update, or a story held by the quiet hours and delivered in a catch-up that
  * went; a story held and never sent shows nothing. The records are src/desk-feed.ts {@link readNewsLines}': parsed
  * again only when the file's size or mtime moved (the card's and the list's poll asks every 15 s, and the ledger runs to
- * 50 MB before it rotates), the Feed's news cards sharing the one parse; an absent or unreadable file is no record.
+ * 50 MB before it rotates), the Feed's news cards sharing the one parse; an absent or unreadable file is no record. The
+ * fold is made once a parse and kept for {@link FOLD_KEEP_MS} (the final review's M4: on a full ledger it took 100 ms
+ * of the watch's event loop at every read).
  * @param home - the harness home.
  * @param now - the time of the read, ms since the epoch.
  */
 async function lastSentByKey(home: string, now: number): Promise<Map<string, Sent>> {
-  return lastSentByAbout(await readNewsLines(home), FOLLOW_LAST_WINDOW_MS, now);
+  const records = await readNewsLines(home);
+  const kept = folds.get(records);
+  if (kept !== undefined && now >= kept.at && now - kept.at < FOLD_KEEP_MS) return kept.last;
+  const last = lastSentByAbout(records, FOLLOW_LAST_WINDOW_MS, now);
+  folds.set(records, { at: now, last });
+  return last;
 }
 
 /**
