@@ -71,7 +71,10 @@
  * failures the phone hears `NEWS_LINES.busDown` once an ET date. An answer in which a keyed source (Benzinga, Finnhub)
  * says `refused` puts `NEWS_LINES.keyRefused` on the phone once an ET date a source (one that answers again and is
  * refused again that date says nothing more): of the source's reason, outside text, only an HTTP status is read, as a
- * number; `off` (no key set), `unavailable` and a keyless source say nothing. Each item, in `seq` order, against the memory
+ * number; `off` (no key set), `unavailable` and a keyless source say nothing. While a source's line is owed, the poll
+ * reads the quiet window: one that holds an `alert` now leaves it owed, unsaid, for the first poll after the window
+ * (the Market's hold lapses at 00:00 ET and its reader is refused again at once, inside most windows); one that
+ * cannot be read holds nothing. Each item, in `seq` order, against the memory
  * `newsMemoryOf` rebuilds from the records at each poll and this poll's own sightings: (1) an id the memory, a kept
  * news alert of the last 48 hours or the queue holds is passed over, unrecorded, and so is a seed answer's item at or
  * below the read position that matches no new follow key; (2) an item that matches no name passes only the
@@ -831,17 +834,22 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     bus = "ok";
     busDownSince = undefined;
     sources = got.sources;
-    sayRefused(got.sources, at);
+    await sayRefused(got.sources, at);
     return got;
   }
 
-  /** Each keyed source `states` says `refused`: `NEWS_LINES.keyRefused` once an ET date of `at` a source, its status the
-   * one {@link refusedStatus} reads out of its reason. */
-  function sayRefused(states: readonly SourceState[], at: number): void {
-    for (const s of states) {
-      if (s.state !== "refused" || !Object.hasOwn(KEYED_NEWS_SOURCES, s.id)) continue;
-      sayOnce(`news-refused:${s.id}:${etDate(new Date(at))}`, NEWS_LINES.keyRefused(s.id as KeyedNewsSource, refusedStatus(s.reason)), at);
-    }
+  /** Each keyed source `states` says `refused` whose line the ET date of `at` still owes: `NEWS_LINES.keyRefused`, its
+   * status the one {@link refusedStatus} reads out of its reason - unless the quiet window, read once for them, holds
+   * an `alert` at `at`: then nothing, and nothing marked said, so the first poll after the window says it (the source
+   * stays refused all date: the Market's hold lapses at 00:00 ET, and its reader is refused again within a minute). A
+   * window that cannot be read holds nothing (spec §5.9). */
+  async function sayRefused(states: readonly SourceState[], at: number): Promise<void> {
+    const date = etDate(new Date(at));
+    const owed = states.filter((s) => s.state === "refused" && Object.hasOwn(KEYED_NEWS_SOURCES, s.id) && !said.has(`news-refused:${s.id}:${date}`));
+    if (owed.length === 0) return;
+    const quiet = await readQuiet();
+    if (stopped || (quiet.ok && quietHolds("alert", at, quiet.quiet))) return;
+    for (const s of owed) sayOnce(`news-refused:${s.id}:${date}`, NEWS_LINES.keyRefused(s.id as KeyedNewsSource, refusedStatus(s.reason)), at);
   }
 
   /* ---------- an item's checks ---------- */

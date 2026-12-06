@@ -1446,7 +1446,7 @@ test("readNewsBriefBudget fails open", async () => {
 
 test("the brief cap's line, word for word", () => {
   assert.equal(newsBriefBudgetLine({ newsBriefTokens: 3_000_000, used: 3_012_000, spent: true }),
-    "the news briefs' token budget for today is spent: 3,012,000 of 3,000,000 tokens since 00:00 ET. Briefs wait for midnight ET, or raise budget.newsBriefTokens in standing.yml");
+    "the news briefs' token budget for today is spent: 3,012,000 of 3,000,000 tokens since 00:00 ET. Briefs wait for midnight ET, or raise budget.newsBriefTokens in standing.yml and restart the face");
 });
 
 test("budgetPhoneLine: the fallback's refusal says the text was not taken and when the budget opens again", () => {

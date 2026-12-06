@@ -4659,10 +4659,14 @@ a slow first names read of the day cannot cost the per-symbol headlines.
 | three batches in a row with no judgment (once a run a New York day) | `新闻判断连续 3 次失败：<reason>。恢复之前，含硬消息词的标题不经判断直接推送，大盘消息不推` |
 | the news cap spent (once a run a New York day) | `今天的新闻判断额度已用完：<used> / <cap> tokens（00:00 ET 起）。到 00:00 ET 前，含硬消息词的标题不经判断直接推送，大盘消息不推；额度在 standing.yml 的 budget.newsTokens` |
 | `news.jsonl` unreadable (once a run) | `新闻记录 <path> 读不了（<code>），读得到之前新闻一律不判断` |
-| a keyed source's key refused: the bus says Benzinga or Finnhub `refused` (once a run a New York day per source; its status read out of the Market's reason as a number, none of the reason's text) | `新闻源 Benzinga（Alpaca）的密钥被拒（HTTP <status>），它到 00:00 ET 前不读：改好 .env.news 里的 NEWS_ALPACA_KEY_ID 和 NEWS_ALPACA_SECRET_KEY，再重启 Market`, or Finnhub's with `NEWS_FINNHUB_KEY` |
+| a keyed source's key refused: the bus says Benzinga or Finnhub `refused` (once a run a New York day per source; its status read out of the Market's reason as a number, none of the reason's text; no `（HTTP <status>）` part when the stream refused the keys) | `新闻源 Benzinga（Alpaca）的密钥被拒（HTTP <status>），它在 00:00 ET 前不再读取：改好 .env.news 里的 NEWS_ALPACA_KEY_ID 和 NEWS_ALPACA_SECRET_KEY，再重启 Market`, or Finnhub's with `NEWS_FINNHUB_KEY` |
 
 The step remembers the lines it said in memory alone, so a restart says them again. Each goes as
-an `alert`: one said inside the Account's quiet hours is refused there and not tried again.
+an `alert`: one said inside the Account's quiet hours is refused there and not tried again — but
+the refused key's line, which the Market's hold makes due again just after 00:00 ET each day, is
+held back through the quiet window (the step reads it while that line is owed; a window that
+cannot be read holds nothing) and said at the first poll after it. Every one of them is dropped,
+and counted as said, while the desk is OFF; MUTE does not hold them.
 
 **How to stop it without a restart.**
 - Comment the news rule out of `desk/rules.yml`. The watch reads the file again at its next tick
@@ -5041,7 +5045,7 @@ saying why (`refused`, `timed-out`, `failed`):
 
 | When | Line, then the invitation |
 |---|---|
-| the briefs' cap spent (under each push already promised a brief when it ran out, usually one; the pushes after it say `今日简报已满` until 00:00 ET or a face restart, so a cap raised that day counts only then) | `the news briefs' token budget for today is spent: <used> of <cap> tokens since 00:00 ET. Briefs wait for midnight ET, or raise budget.newsBriefTokens in standing.yml` |
+| the briefs' cap spent (under each push already promised a brief when it ran out, usually one; the pushes after it say `今日简报已满` until 00:00 ET or a face restart, so a cap raised that day counts only then) | `the news briefs' token budget for today is spent: <used> of <cap> tokens since 00:00 ET. Briefs wait for midnight ET, or raise budget.newsBriefTokens in standing.yml and restart the face` |
 | the fence | the fence's refusal line ("The fence" above) |
 | the lane failed, or the model call failed | `the desk could not annotate this alert: <error>` |
 | the turn cut at 240 s | `timed out after 4 min; a card or a long tool was pending` |
@@ -5103,7 +5107,9 @@ catch-up that went), `quiet` (held for quiet hours, still waiting for the catch-
 post calls pushed ("Why it moved" above) — or `desk`, on the Desk alone, with `held` saying why:
 `cap`, `muted`, `off`, `quiet` (no catch-up brought it), `undelivered` (the outlet did not take it,
 the pause's hold among them) or `pending` (a send not yet recorded, in flight or left by a crash
-until the next boot's first read). Its description tells gravit never to call a `desk` story pushed.
+until the next boot's first read). Its description tells gravit never to call a `desk` story pushed,
+with one exception: a `desk` story held `pending` is being sent and may reach the phone within
+seconds.
 Without `story` it lists, newest first, at most 40 (fewer when a poll's stories would straddle the
 40th place, more only when over 40 share one poll's time): each story's id, time, label and line,
 its sources' and updates' counts, its brief's state (`none`, `completed`, `refused`, `timed-out`) and

@@ -272,6 +272,6 @@ export const NEWS_LINES: {
     /* a space after a Latin name, none after a full-width bracket */
     const gap = /[A-Za-z0-9]$/.test(s.name) ? " " : "";
     const code = status === undefined ? "" : `（HTTP ${status}）`;
-    return cut(`新闻源 ${s.name}${gap}的密钥被拒${code}，它到 00:00 ET 前不读：改好 .env.news 里的 ${s.keys}，再重启 Market`);
+    return cut(`新闻源 ${s.name}${gap}的密钥被拒${code}，它在 00:00 ET 前不再读取：改好 .env.news 里的 ${s.keys}，再重启 Market`);
   },
 };

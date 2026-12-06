@@ -1247,12 +1247,14 @@ export async function readNewsBriefBudget(home: string, now: number, newsBriefTo
 /**
  * The line that stands in for a brief once the briefs' budget is spent (spec 2026-12-04 §5.8, "when it fails"): `the
  * news briefs' token budget for today is spent: 3,012,000 of 3,000,000 tokens since 00:00 ET. Briefs wait for midnight
- * ET, or raise budget.newsBriefTokens in standing.yml` - numbers as `en-US` writes them.
+ * ET, or raise budget.newsBriefTokens in standing.yml and restart the face` - numbers as `en-US` writes them. A raise
+ * needs the restart: once the cap has refused a brief, the briefs' runner asks for none until 00:00 ET or a restart
+ * (src/news-brief-lane.ts, THE CAP SPENT).
  * @param state - the briefs' budget.
  */
 export function newsBriefBudgetLine(state: NewsBriefBudgetState): string {
   return `the news briefs' token budget for today is spent: ${state.used.toLocaleString("en-US")} of ${state.newsBriefTokens.toLocaleString("en-US")} `
-    + "tokens since 00:00 ET. Briefs wait for midnight ET, or raise budget.newsBriefTokens in standing.yml";
+    + "tokens since 00:00 ET. Briefs wait for midnight ET, or raise budget.newsBriefTokens in standing.yml and restart the face";
 }
 
 /**
