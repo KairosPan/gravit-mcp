@@ -6,6 +6,7 @@
  * under a fake clock. Nothing leaves the process, and no key ever reaches a state, a reason, a URL, a log line or an item. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CnHttp, CnReply } from "../../src/live/cn-http.ts";
+import type { Pace } from "../../src/live/history.ts";
 import { PAUSE_MS } from "../../src/live/local-http.ts";
 import {
   BENZINGA_BACK_MS,
@@ -15,6 +16,7 @@ import {
   BENZINGA_POLL_MS,
   BENZINGA_READY_MS,
   BENZINGA_RETRY_STREAM_MS,
+  BENZINGA_STEADY_MS,
   BENZINGA_STREAM_URL,
   BENZINGA_WORDS,
   benzingaHeaders,
@@ -55,6 +57,8 @@ const item = (raw: unknown): BusItemIn => benzingaItem(raw)!;
  * live-stream-hub.test.ts's) */
 class FakeWs implements WebSocketLike {
   static all: FakeWs[] = [];
+  /** a socket made while this is set has no binaryType at all (every other starts with Node's "blob") */
+  static bare = false;
   readyState = 0;
   readonly sent: string[] = [];
   closed = false;
@@ -62,6 +66,8 @@ class FakeWs implements WebSocketLike {
   private readonly on = new Map<string, Array<(ev: { data?: unknown }) => void>>();
   constructor(readonly url: string) {
     FakeWs.all.push(this);
+    // set here, not declared as a field, so that a bare socket has no such property for `in` to find
+    if (!FakeWs.bare) (this as unknown as { binaryType: string }).binaryType = "blob";
   }
   addEventListener(type: string, fn: (ev: { data?: unknown }) => void): void {
     this.on.set(type, [...(this.on.get(type) ?? []), fn]);
@@ -108,6 +114,7 @@ class FakeWs implements WebSocketLike {
   }
 }
 const lastWs = (): FakeWs => FakeWs.all.at(-1)!;
+const binaryTypeOf = (ws: FakeWs): unknown => (ws as unknown as { binaryType?: unknown }).binaryType;
 /** the sockets not closed */
 const openSockets = (): FakeWs[] => FakeWs.all.filter((w) => !w.closed);
 const turn = () => vi.advanceTimersByTimeAsync(0);
@@ -143,7 +150,7 @@ const seen: string[] = [];
 
 /** a reader over a fake network that keeps every ask and answers from `queue` (by default 200 and an empty last page), a no-op pace,
  * the fake clock, `random` 0 unless said, and FakeWs; its sink keeps every batch it is handed */
-function make(o: { random?: () => number; WebSocket?: WebSocketMaker | undefined } = {}) {
+function make(o: { random?: () => number; WebSocket?: WebSocketMaker | undefined; pace?: Pace } = {}) {
   const asks: Ask[] = [];
   const queue: Answer[] = [];
   const http: CnHttp = async (url, init) => {
@@ -159,7 +166,7 @@ function make(o: { random?: () => number; WebSocket?: WebSocketMaker | undefined
     keys: KEYS,
     http,
     WebSocket: "WebSocket" in o ? o.WebSocket : FakeWs,
-    pace: async () => undefined,
+    pace: o.pace ?? (async () => undefined),
     clock: () => Date.now(),
     random: o.random ?? (() => 0),
     log: (line) => {
@@ -203,6 +210,7 @@ const NOT_YET = { id: ID, state: "unavailable", reason: NOT_READ_YET };
 
 beforeEach(() => {
   FakeWs.all = [];
+  FakeWs.bare = false;
   seen.length = 0;
   vi.useFakeTimers({ now: T0 });
 });
@@ -220,7 +228,7 @@ afterEach(() => {
 describe("Benzinga's reader: the stream", () => {
   it("the numbers and the words", () => {
     expect([BENZINGA_PAGES_MOST, BENZINGA_BACK_MS, BENZINGA_POLL_MS, BENZINGA_CHECK_MS]).toEqual([4, 1_800_000, 60_000, 300_000]);
-    expect([BENZINGA_RETRY_STREAM_MS, BENZINGA_READY_MS, BENZINGA_OPEN_FAILS]).toEqual([900_000, 10_000, 3]);
+    expect([BENZINGA_RETRY_STREAM_MS, BENZINGA_READY_MS, BENZINGA_OPEN_FAILS, BENZINGA_STEADY_MS]).toEqual([900_000, 10_000, 3, 60_000]);
     // the hub's own, exported for this reader with their values unchanged
     expect([LOOK_MS, SLEEP_MS, BACKOFF_MIN_MS, BACKOFF_MAX_MS]).toEqual([500, 5_000, 500, 30_000]);
     expect(BENZINGA_WORDS.limit).toBe("Alpaca's one news stream is held by another connection (406); reading by REST every minute");
@@ -348,8 +356,15 @@ describe("Benzinga's reader: the stream", () => {
     ws.sayRaw(JSON.stringify([{ ...nv(12, 0), content: "é".repeat(FLASH_MAX_BYTES / 2) }]));
     ws.sayRaw(enc(big).slice().buffer);
     expect(b.items()).toEqual([]);
+    // the count's line is said at the 1st, the 10th, the 100th dropped, and no other
     const line = (n: number) => `${iso(T0)} news benzinga: a stream message over 2 MiB was dropped unread (${n} so far)`;
-    expect(b.lines).toEqual([line(1), line(2), line(3)]);
+    expect(b.lines).toEqual([line(1)]);
+    for (let n = 4; n <= 9; n++) ws.sayRaw(big);
+    expect(b.lines).toEqual([line(1)]);
+    ws.sayRaw(big);
+    expect(b.lines).toEqual([line(1), line(10)]);
+    for (let n = 11; n <= 101; n++) ws.sayRaw(big);
+    expect(b.lines).toEqual([line(1), line(10), line(100)]);
     ws.sayRaw(enc(JSON.stringify([nv(13, 0)])).slice().buffer);
     ws.sayRaw(enc(JSON.stringify([nv(14, 0)])));
     // a Blob arrives as nothing: dropped, with no line
@@ -575,30 +590,56 @@ describe("Benzinga's reader: reopening, polling, refusals", () => {
 
   it("the reopen waits as the hub does, its ceiling doubling; an open that fails after a session says so", async () => {
     const b = await subscribed({ random: () => 1 });
+    /** the next socket comes exactly `ms` on */
+    const nextAfter = async (ms: number): Promise<void> => {
+      const n = FakeWs.all.length;
+      await vi.advanceTimersByTimeAsync(ms - 1);
+      expect(FakeWs.all, `not before ${ms}`).toHaveLength(n);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(FakeWs.all, `at ${ms}`).toHaveLength(n + 1);
+    };
     lastWs().drop();
-    await vi.advanceTimersByTimeAsync(BACKOFF_MIN_MS);
-    expect(FakeWs.all).toHaveLength(2);
+    await nextAfter(BACKOFF_MIN_MS);
     expect(b.state().state).toBe("ok");
     lastWs().error();
     expect(b.state()).toEqual({ id: ID, state: "unavailable", reason: BENZINGA_WORDS.reopening, lastOkAt: iso(T0) });
-    await vi.advanceTimersByTimeAsync(2 * BACKOFF_MIN_MS - 1);
-    expect(FakeWs.all).toHaveLength(2);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(FakeWs.all).toHaveLength(3);
-    // a subscription ends it, and the waits start again from the shortest
+    await nextAfter(2 * BACKOFF_MIN_MS);
+    // a session that subscribes and is closed at once does not start the waits again: they go on doubling
     ready(lastWs());
     await turn();
     expect(b.state().state).toBe("ok");
     lastWs().drop();
-    await vi.advanceTimersByTimeAsync(BACKOFF_MIN_MS);
-    expect(FakeWs.all).toHaveLength(4);
+    await nextAfter(4 * BACKOFF_MIN_MS);
+    ready(lastWs());
+    await vi.advanceTimersByTimeAsync(BENZINGA_STEADY_MS - 1);
+    lastWs().drop();
+    await nextAfter(8 * BACKOFF_MIN_MS);
+    // one that stays subscribed a minute does: the next wait is the shortest, then they double again
+    ready(lastWs());
+    await vi.advanceTimersByTimeAsync(BENZINGA_STEADY_MS);
+    lastWs().drop();
+    await nextAfter(BACKOFF_MIN_MS);
     lastWs().error();
-    await vi.advanceTimersByTimeAsync(2 * BACKOFF_MIN_MS);
+    await nextAfter(2 * BACKOFF_MIN_MS);
     lastWs().error();
-    await vi.advanceTimersByTimeAsync(4 * BACKOFF_MIN_MS - 1);
-    expect(FakeWs.all).toHaveLength(5);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(FakeWs.all).toHaveLength(6);
+    await nextAfter(4 * BACKOFF_MIN_MS);
+  });
+
+  it("a session that subscribes and is closed at once, again and again, backs off to the hub's longest wait, never a loop", async () => {
+    const b = await subscribed({ random: () => 1 });
+    const waits: number[] = [];
+    for (let k = 0; k < 9; k++) {
+      const at = Date.now();
+      const n = FakeWs.all.length;
+      lastWs().drop();
+      while (FakeWs.all.length === n) await vi.advanceTimersByTimeAsync(100);
+      waits.push(Date.now() - at);
+      ready(lastWs());
+      await turn();
+    }
+    expect(waits).toEqual([500, 1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000]);
+    expect(BACKOFF_MAX_MS).toBe(30_000);
+    expect(b.state().state).toBe("ok");
   });
 
   it("never two streams at once: through a drop, a sleep and a 404 frame", async () => {
@@ -951,5 +992,224 @@ describe("Benzinga's reader: reopening, polling, refusals", () => {
     }
     // the auth message went on the socket only
     expect(FakeWs.all.flatMap((w) => w.sent).filter((m) => m.includes(KEYS.secret))).toHaveLength(2);
+  });
+});
+
+describe("Benzinga's reader: binary frames, REST's hold at a start, and the transitions", () => {
+  it("asks for binary frames as an ArrayBuffer, and reads one; a socket with no binaryType, or one that will not take it, is left as it is", async () => {
+    const b = make();
+    b.start();
+    const ws = lastWs();
+    // Node's default is a Blob, which would be read as nothing
+    expect(binaryTypeOf(ws)).toBe("arraybuffer");
+    ready(ws);
+    await turn();
+    ws.sayRaw(enc(JSON.stringify([nv(1, 0)])).slice().buffer);
+    expect(b.sunk.at(-1)).toEqual([item(nv(1, 0))]);
+    b.stop();
+
+    FakeWs.bare = true;
+    const c = make();
+    c.start();
+    expect("binaryType" in lastWs()).toBe(false);
+    ready(lastWs());
+    await turn();
+    expect(c.state().state).toBe("ok");
+    c.stop();
+
+    FakeWs.bare = false;
+    class Stubborn extends FakeWs {
+      constructor(url: string) {
+        super(url);
+        Object.defineProperty(this, "binaryType", {
+          get: () => "blob",
+          set: () => {
+            throw new Error("no");
+          },
+        });
+      }
+    }
+    const e = make({ WebSocket: Stubborn });
+    e.start();
+    expect(binaryTypeOf(lastWs())).toBe("blob");
+    ready(lastWs());
+    await turn();
+    expect(e.state().state).toBe("ok");
+  });
+
+  it("REST held when a start begins: the start's first read still asks once, its items sunk before the word turns ok; the reads after it wait", async () => {
+    const b = make();
+    // polling, a 404 holds REST a quarter of an hour (the reader's own hold: the guard pauses a host for a 403, a 429 or a 3xx only)
+    b.queue.push(status(404));
+    b.start();
+    refusedWith(lastWs(), 409);
+    await turn();
+    expect(b.state().reason).toBe(FLASH_WORDS.paused(404));
+    await vi.advanceTimersByTimeAsync(MIN);
+    expect(b.asks).toHaveLength(1);
+    // an idle stop and a start within the hold: the backfill asks all the same, and the word waits for it
+    b.stop();
+    let release!: (r: CnReply) => void;
+    b.queue.push(() => new Promise<CnReply>((go) => (release = go)));
+    b.start();
+    ready(lastWs());
+    await turn();
+    expect(b.asks).toHaveLength(2);
+    expect(b.state()).toEqual(NOT_YET);
+    await vi.advanceTimersByTimeAsync(1_000);
+    release(page([nv(1, 0)]));
+    await turn();
+    expect(b.sunk.at(-1)).toEqual([item(nv(1, 0))]);
+    expect(b.state()).toEqual({ id: ID, state: "ok", lastOkAt: iso(T0 + MIN + 1_000) });
+    // the five-minute check is still held: it asks when the quarter of an hour from the 404 is over
+    await vi.advanceTimersByTimeAsync(PAUSE_MS - MIN - 1_000 - 1);
+    expect(b.asks).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(b.asks).toHaveLength(3);
+  });
+
+  it("the guard's own pause ends a start's first read as a failure, and only when that read ends", async () => {
+    let go: (() => void) | undefined;
+    let held = false;
+    const pace: Pace = () => (held ? new Promise<void>((resume) => (go = resume)) : Promise.resolve());
+    const b = make({ pace });
+    // polling, a 429: the reader holds REST and the guard pauses the host, both a quarter of an hour
+    b.queue.push(status(429));
+    b.start();
+    refusedWith(lastWs(), 409);
+    await turn();
+    expect(b.state().reason).toBe(FLASH_WORDS.paused(429));
+    b.stop();
+    held = true;
+    b.start();
+    ready(lastWs());
+    await turn();
+    // the backfill waits in the line: not read yet
+    expect(b.state()).toEqual(NOT_YET);
+    go!();
+    await turn();
+    // the guard said "paused" without asking: the read ended, a failure, and the stream is the source
+    expect(b.asks).toHaveLength(1);
+    expect(b.state()).toEqual({ id: ID, state: "ok" });
+  });
+
+  it("an unnamed error frame, or an error, after a subscription reopens after the wait, the word ok throughout", async () => {
+    const b = await subscribed();
+    const ws = lastWs();
+    ws.say({ T: "error", code: 500, msg: "internal error" });
+    expect(ws.closed).toBe(true);
+    expect(b.state()).toEqual({ id: ID, state: "ok", lastOkAt: iso(T0) });
+    await vi.advanceTimersByTimeAsync(BACKOFF_MIN_MS);
+    expect(FakeWs.all).toHaveLength(2);
+    ready(lastWs());
+    await turn();
+    lastWs().error();
+    expect(b.state().state).toBe("ok");
+    await vi.advanceTimersByTimeAsync(BACKOFF_MIN_MS);
+    expect(FakeWs.all).toHaveLength(3);
+    expect(openSockets()).toEqual([lastWs()]);
+    // never polling: the REST reads are the two backfills
+    expect(b.asks).toHaveLength(2);
+  });
+
+  it("a send that throws ends the session as a failed open", async () => {
+    const b = make();
+    b.start();
+    const ws = lastWs();
+    // `connected` before the socket is open: the auth message cannot be sent
+    ws.say(CONNECTED);
+    expect(ws.sent).toEqual([]);
+    expect(ws.closed).toBe(true);
+    expect(b.state()).toEqual(NOT_YET);
+    await vi.advanceTimersByTimeAsync(BACKOFF_MIN_MS);
+    expect(FakeWs.all).toHaveLength(2);
+    // the third such is the third failed open in a row
+    lastWs().say(CONNECTED);
+    await vi.advanceTimersByTimeAsync(BACKOFF_MIN_MS);
+    lastWs().say(CONNECTED);
+    await turn();
+    expect(b.state()).toMatchObject({ state: "polling", reason: BENZINGA_WORDS.unopened });
+    expect(b.lines).toEqual([]);
+  });
+
+  it("a wake with only a reopen pending opens at once, and once", async () => {
+    const b = await subscribed();
+    await vi.advanceTimersByTimeAsync(250);
+    // the reopen is due 500 ms after the drop, the look 250 ms after it
+    lastWs().drop();
+    vi.setSystemTime(Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(FakeWs.all).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(FakeWs.all).toHaveLength(2);
+    expect(openSockets()).toEqual([lastWs()]);
+    ready(lastWs());
+    await turn();
+    expect(b.asks).toHaveLength(2);
+  });
+
+  it("the polling stream retry failing three times: the reason moves from the limit's words to unopened", async () => {
+    const b = make();
+    b.start();
+    refusedWith(lastWs(), 406);
+    await turn();
+    await vi.advanceTimersByTimeAsync(BENZINGA_RETRY_STREAM_MS);
+    expect(FakeWs.all).toHaveLength(2);
+    const limit = { id: ID, state: "polling", reason: BENZINGA_WORDS.limit, lastOkAt: iso(T0 + BENZINGA_RETRY_STREAM_MS) };
+    lastWs().error();
+    expect(b.state()).toEqual(limit);
+    await vi.advanceTimersByTimeAsync(BACKOFF_MIN_MS);
+    lastWs().open();
+    lastWs().error();
+    expect(b.state()).toEqual(limit);
+    await vi.advanceTimersByTimeAsync(BACKOFF_MIN_MS);
+    expect(FakeWs.all).toHaveLength(4);
+    lastWs().error();
+    expect(b.state()).toEqual({ ...limit, reason: BENZINGA_WORDS.unopened });
+    // REST went on each minute meanwhile, and the stream comes again a quarter of an hour on
+    expect(b.asks).toHaveLength(16);
+    const failedAt = Date.now();
+    await vi.advanceTimersByTimeAsync(BENZINGA_RETRY_STREAM_MS - 1);
+    expect(FakeWs.all).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(FakeWs.all).toHaveLength(5);
+    expect(Date.now() - failedAt).toBe(BENZINGA_RETRY_STREAM_MS);
+  });
+
+  it("the keys' hold lapsing while polling starts everything over: the stream first", async () => {
+    vi.setSystemTime(Date.parse("2026-12-05T04:00:00Z"));
+    const b = make();
+    b.start();
+    refusedWith(lastWs(), 409);
+    await turn();
+    b.queue.push(status(401));
+    await vi.advanceTimersByTimeAsync(BENZINGA_POLL_MS);
+    expect(b.state()).toEqual({ id: ID, state: "refused", reason: KEYED_WORDS.refused("Alpaca", 401) });
+    await vi.advanceTimersByTimeAsync(Date.parse("2026-12-05T04:59:59Z") - Date.now());
+    expect(b.asks).toHaveLength(2);
+    expect(FakeWs.all).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000 + LOOK_MS);
+    // 409 said no stream until the next start: the New York date's change is one
+    expect(FakeWs.all).toHaveLength(2);
+    expect(b.asks).toHaveLength(2);
+    expect(b.state()).toEqual({ ...NOT_YET, lastOkAt: iso(Date.parse("2026-12-05T04:00:00Z")) });
+    ready(lastWs());
+    await turn();
+    expect(b.asks).toHaveLength(3);
+    expect(b.state().state).toBe("ok");
+  });
+
+  it("a 402 after a subscription refuses the keys; nothing reopens and nothing is asked", async () => {
+    vi.setSystemTime(Date.parse("2026-12-05T16:00:00Z"));
+    const b = await subscribed();
+    const ws = lastWs();
+    ws.say({ T: "error", code: 402, msg: "auth failed" });
+    expect(ws.closed).toBe(true);
+    const refused = { id: ID, state: "refused", reason: KEYED_WORDS.refused("Alpaca", "stream") };
+    expect(b.state()).toEqual(refused);
+    await vi.advanceTimersByTimeAsync(30 * MIN);
+    expect(FakeWs.all).toHaveLength(1);
+    expect(b.asks).toHaveLength(1);
+    expect(b.state()).toEqual(refused);
   });
 });

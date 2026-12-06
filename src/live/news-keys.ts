@@ -2,8 +2,9 @@
  * 2026-12-04-followed-company-news-design.md §5.2, "Keys"). The keys are three names in the Market's environment, which it reads from
  * NEWS_ENV_FILE at the repository's root (newsKeys); its start line says which are set, which are set but not usable and why, and never a
  * value (newsKeysLine). A keyed host is asked through its own guard (keyedHosts: its hosts only, https, a GET with no body, a host paused
- * a quarter of an hour after a 403, a 429 or a redirect). A refusal of the keys (a 401 or a 403, or the stream's) holds its reader until
- * the New York date changes (credentialHold), said in KEYED_WORDS from the status alone; only a restart clears it sooner. An item that
+ * a quarter of an hour after a 403, a 429 or a redirect). A refusal of the keys (Benzinga's: a REST 401, or the stream's authentication
+ * error; Finnhub's: a 401, or a 403 on its general news) holds its reader until the New York date changes (credentialHold), said in
+ * KEYED_WORDS from the status alone; only a restart clears it sooner. An item that
  * would carry a key out of the Market loses its link or is dropped (withoutKeys). A key lives in the Market's memory only: never in a log
  * line, a reason, a thrown error or a URL a reader sees. This module prints nothing. */
 import { et } from "../calendar.ts";

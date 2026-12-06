@@ -190,10 +190,12 @@ export const BENZINGA_PAGES_MOST = 4,
   BENZINGA_POLL_MS = 60_000,
   BENZINGA_CHECK_MS = 300_000;
 /** the stream is asked again BENZINGA_RETRY_STREAM_MS after a 406 or after BENZINGA_OPEN_FAILS failed opens in a row; a session not
- * subscribed BENZINGA_READY_MS after its socket's making is a failed open */
+ * subscribed BENZINGA_READY_MS after its socket's making is a failed open; the reopen's wait starts again from the shortest only after a
+ * session that stayed subscribed BENZINGA_STEADY_MS (one closed sooner keeps backing off) */
 export const BENZINGA_RETRY_STREAM_MS = 900_000,
   BENZINGA_READY_MS = 10_000,
-  BENZINGA_OPEN_FAILS = 3;
+  BENZINGA_OPEN_FAILS = 3,
+  BENZINGA_STEADY_MS = 60_000;
 
 /** the reader's own reasons: why it reads by REST, and a stream that closed and has not opened again */
 export const BENZINGA_WORDS: Readonly<{ limit: string; noStream(code: number): string; unopened: string; reopening: string }> = {
@@ -203,7 +205,8 @@ export const BENZINGA_WORDS: Readonly<{ limit: string; noStream(code: number): s
   reopening: "Alpaca's news stream closed; opening it again",
 };
 
-/** the reader's only log lines: fixed words and a count, nothing Alpaca wrote and nothing sent */
+/** the reader's only log lines: fixed words and a count, nothing Alpaca wrote and nothing sent. The size line is said for the 1st, 10th,
+ * 100th, … message dropped (saidAt), so a stream of them is a few lines */
 const LINES = {
   tooLarge: (n: number): string => `news benzinga: a stream message over ${FLASH_MAX_BYTES / 1_048_576} MiB was dropped unread (${n} so far)`,
   token: "news benzinga: a REST page's next page token was not one this reader takes; the pages after it were not asked",
@@ -224,11 +227,19 @@ export interface BenzingaDeps {
   log?: (line: string) => void;
 }
 
-/** one stream session: its socket, when that was made, and how far the session went */
+/** one stream session: its socket, when that was made, how far the session went, and when it subscribed */
 interface Session {
   ws: WebSocketLike;
   madeAt: number;
   phase: "connecting" | "authenticating" | "subscribing" | "subscribed";
+  subscribedAt?: number;
+}
+
+/** whether the n-th of something is said: the 1st, 10th, 100th, 1000th, … */
+function saidAt(n: number): boolean {
+  let p = 1;
+  while (p < n) p *= 10;
+  return p === n;
 }
 /** how one REST page ended: its articles and next token, the words it failed in, or the keys refused (its status) */
 type Paged = { items: BusItemIn[]; next: string | null; nextRefused: boolean } | { words: string } | { refused: number };
@@ -244,15 +255,16 @@ function messageText(d: unknown): string | null {
 /** BENZINGA'S READER over `d.http` (behind keyedHosts) and `d.WebSocket`. Its start says NOT_READ_YET (or refused, and nothing more, while
  * the keys are held), opens the stream at once and starts the look; its stop closes the socket (1000) and clears every timer.
  *
- * THE STREAM. At most one socket, at BENZINGA_STREAM_URL; one replaced or let go is closed first, and nothing it says is heard again. On
- * `connected` the auth message, on `authenticated` the subscription to all news, on a subscription naming "*" the session is up: the
- * failed opens and the backoff start again, and the backfill runs. A frame out of its turn, or `other`, advances nothing. The articles a
- * subscribed session sends go to the sink, a message's together. An error frame closes the socket: 402 refuses the keys (credentialHold,
- * "stream"); 406 is polling (limit), the stream again BENZINGA_RETRY_STREAM_MS on; 405, 409 and 410 polling (noStream), no stream until
- * the next start; any other a failure. A failed open is an error frame, an error or a close before the subscription, or no subscription
- * BENZINGA_READY_MS after the socket's making: the BENZINGA_OPEN_FAILS-th in a row is polling (unopened), the stream again
- * BENZINGA_RETRY_STREAM_MS on; an earlier one reopens after the hub's jittered wait. A subscribed session that closes, errs or sends
- * another error frame reopens after that wait.
+ * THE STREAM. At most one socket, at BENZINGA_STREAM_URL, asked for binary frames as an ArrayBuffer; one replaced or let go is closed
+ * first, and nothing it says is heard again. On `connected` the auth message, on `authenticated` the subscription to all news, on a
+ * subscription naming "*" the session is up: the failed opens start again, and the backfill runs. A frame out of its turn, or `other`,
+ * advances nothing. The articles a subscribed session sends go to the sink, a message's together. An error frame closes the socket: 402
+ * refuses the keys (credentialHold, "stream"); 406 is polling (limit), the stream again BENZINGA_RETRY_STREAM_MS on; 405, 409 and 410
+ * polling (noStream), no stream until the next start; any other a failure. A failed open is an error frame, an error or a close before
+ * the subscription, or no subscription BENZINGA_READY_MS after the socket's making: the BENZINGA_OPEN_FAILS-th in a row is polling
+ * (unopened), the stream again BENZINGA_RETRY_STREAM_MS on; an earlier one reopens after the hub's jittered wait. A subscribed session
+ * that closes, errs or sends another error frame reopens after that wait, whose ceiling starts again from the shortest only when the
+ * session stayed subscribed BENZINGA_STEADY_MS.
  *
  * THE LOOK, every LOOK_MS while started. SLEEP_MS late (the machine slept): a session open, opening or waiting to reopen is opened again at
  * once, its tries counted afresh, and a polling reader reads by REST at once. The keys' hold lapsed (the New York date changed):
@@ -266,7 +278,8 @@ function messageText(d: unknown): string | null {
  * timeout or a network error. A 401 refuses the keys (credentialHold) and closes the socket. A redirect or any other 4xx (a 403 among them:
  * Alpaca answers one for a time range a plan does not serve) holds REST PAUSE_MS. Any other status, an answer that does not read, a
  * timeout, too many bytes or no answer is a failure, in FLASH_WORDS' words; after SLOW_AFTER in a row REST asks once every PAUSE_MS until
- * one ends ok. The articles read go to the sink keyless (withoutKeys), those of pages read before a failure too.
+ * one ends ok. REST's hold skips the reads after a start's first only: each start's first read asks once. The articles read go to the
+ * sink keyless (withoutKeys), those of pages read before a failure too.
  *
  * Kept for the reader's life, across a stop and a start: the keys' hold, REST's hold and its count of failures, the last read that ended
  * ok, the ids handed on (BUS_MOST, the oldest out). A read or a frame that ends after a stop hands nothing on and changes nothing but a
@@ -310,7 +323,7 @@ export function benzingaReader(d: BenzingaDeps): NewsReader {
   let lastLook = 0;
   /** the keys were held at the last look (or at the start): the look that finds them free starts everything over */
   let heldSeen = false;
-  /** the first REST read of this start has ended (ok or not, or found REST held) */
+  /** the first REST read of this start has ended, ok or not */
   let readOnce = false;
   /** how the last REST read of this start ended: null ok, else its words */
   let lastWords: string | null | undefined;
@@ -380,6 +393,12 @@ export function benzingaReader(d: BenzingaDeps): NewsReader {
     } catch {
       return failedOpen();
     }
+    // Node's WebSocket hands a binary frame over as a Blob unless asked otherwise, and a Blob is read as nothing (messageText)
+    try {
+      if ("binaryType" in ws) (ws as { binaryType: string }).binaryType = "arraybuffer";
+    } catch {
+      // a socket that will not say: its text frames are read all the same
+    }
     const s: Session = { ws, madeAt: clock(), phase: "connecting" };
     session = s;
     ws.addEventListener("message", (e) => {
@@ -392,10 +411,16 @@ export function benzingaReader(d: BenzingaDeps): NewsReader {
   /** the session closed or failed by itself, or was given up: a subscribed one reopens after the wait, any other is a failed open */
   const ended = (s: Session): void => {
     if (session !== s) return;
-    const was = s.phase;
     letGo();
-    if (was === "subscribed") reopenLater();
+    if (s.phase === "subscribed") afterSession(s);
     else failedOpen();
+  };
+
+  /** a subscribed session ended: reopened after the wait, which starts again from the shortest only when the session stayed subscribed
+   * BENZINGA_STEADY_MS (one that subscribes and is closed at once keeps backing off) */
+  const afterSession = (s: Session): void => {
+    if (clock() - (s.subscribedAt ?? clock()) >= BENZINGA_STEADY_MS) attempt = 0;
+    reopenLater();
   };
 
   /** opened again after the hub's jittered wait (stream-hub.ts, StreamHub.gone): between BACKOFF_MIN_MS and a ceiling that doubles with
@@ -442,12 +467,13 @@ export function benzingaReader(d: BenzingaDeps): NewsReader {
     letGo();
   };
 
-  /** a message of the current session: one over the cap dropped unread and counted; its frames in order, its articles handed on together */
+  /** a message of the current session: one over the cap dropped unread and counted (said at the 1st, 10th, 100th, …); its frames in
+   * order, its articles handed on together */
   const heard = (s: Session, data: unknown): void => {
     const text = messageText(data);
     if (text === null) {
       tooLarge++;
-      say(LINES.tooLarge(tooLarge));
+      if (saidAt(tooLarge)) say(LINES.tooLarge(tooLarge));
       return;
     }
     const frames = text === "" ? null : parseBenzingaFrames(text);
@@ -484,25 +510,25 @@ export function benzingaReader(d: BenzingaDeps): NewsReader {
     } else if (f.kind === "error") errorFrame(s, f.code);
   };
 
-  /** the session is up: no longer polling, the failed opens and the backoff start again, and the backfill now */
+  /** the session is up: no longer polling, the failed opens start again (the backoff only once it has stayed up: afterSession), and the
+   * backfill now */
   const subscribed = (s: Session): void => {
     s.phase = "subscribed";
+    s.subscribedAt = clock();
     polling = undefined;
     subscribedOnce = true;
     streamDown = false;
     openFails = 0;
-    attempt = 0;
     rest();
   };
 
   /** an error frame: the socket closed, then what its code says */
   const errorFrame = (s: Session, code: number): void => {
-    const was = s.phase;
     letGo();
     if (code === 402) refuse("stream");
     else if (code === 406) toPolling(BENZINGA_WORDS.limit, clock() + BENZINGA_RETRY_STREAM_MS);
     else if (code === 405 || code === 409 || code === 410) toPolling(BENZINGA_WORDS.noStream(code), undefined);
-    else if (was === "subscribed") reopenLater();
+    else if (s.phase === "subscribed") afterSession(s);
     else failedOpen();
   };
 
@@ -577,8 +603,9 @@ export function benzingaReader(d: BenzingaDeps): NewsReader {
     lastWords = words;
   };
 
-  /** a REST read now; one out already: this one follows it. Nothing while the keys are held; REST held, nothing either, and this start's
-   * first read has ended */
+  /** a REST read now; one out already: this one follows it. Nothing while the keys are held. REST's hold skips only the reads after a
+   * start's first: the first asks once whatever the hold, so its items reach the sink before the word says the source has read (the guard's
+   * own pause of the host still ends it as a failure, at once) */
   const rest = (): void => {
     if (sink === undefined || hold.held()) return;
     if (out) {
@@ -586,10 +613,7 @@ export function benzingaReader(d: BenzingaDeps): NewsReader {
       return;
     }
     const now = clock();
-    if (now < quietUntil) {
-      readOnce = true;
-      return;
-    }
+    if (readOnce && now < quietUntil) return;
     out = true;
     again = false;
     lastAskAt = now;
