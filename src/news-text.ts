@@ -248,7 +248,8 @@ export const KEYED_NEWS_SOURCES: Readonly<Record<"benzinga" | "finnhub", { name:
 };
 export type KeyedNewsSource = keyof typeof KEYED_NEWS_SOURCES;
 
-/** The news step's own phone lines (plan 2's decision 12), each one line cut at 500 characters. */
+/** The news step's own phone lines (plan 2's decision 12), each one line cut at 500 characters; the step says each outside
+ * the quiet window (src/news-step.ts, THE STEP'S OWN LINES). */
 export const NEWS_LINES: {
   busDown(reason: string): string;
   judgeFailing(reason: string): string;

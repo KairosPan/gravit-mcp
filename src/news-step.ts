@@ -27,10 +27,10 @@
  * included, and the file is not rewritten. The catch-up's last try is the time of the newest `catch-up` record that
  * was one (it has a `delivery`; a dropped one tried nothing), so a restart adds no try and waits for none the run would
  * not have. The first poll of each ET date drops what the step keeps of earlier dates: the keys of the lines said, and
- * the stories' update counts. An unreadable `news.jsonl` is `NEWS_LINES.ledgerUnreadable`, said once in the run;
- * nothing is read from the bus or judged until it reads. No cursor, a torn one or one that cannot be read starts the
- * run seeding: it reads the bus from 0, records `seeded` each item that matches or passes the prefilter and is no copy
- * (a copy is still `dup`), and sends nothing. Seeding lasts while a source that is not `off` says `not read yet` - the
+ * the stories' update counts. An unreadable `news.jsonl` is `NEWS_LINES.ledgerUnreadable`, said once in the run
+ * (THE STEP'S OWN LINES, below); nothing is read from the bus or judged until it reads. No cursor, a torn one or one
+ * that cannot be read starts the run seeding: it reads the bus from 0, records `seeded` each item that matches or
+ * passes the prefilter and is no copy (a copy is still `dup`), and sends nothing. Seeding lasts while a source that is not `off` says `not read yet` - the
  * Market's readers start some seconds apart, and each says it until its first read ends: Nasdaq's after its first
  * symbol's read, a flash reader's after its first poll, failed or not - and in any case ends at the first answer
  * {@link NEWS_SEED_WAIT_MS} or more after the run's first: each answer meanwhile is seeded (its ids and title keys held,
@@ -71,10 +71,9 @@
  * failures the phone hears `NEWS_LINES.busDown` once an ET date. An answer in which a keyed source (Benzinga, Finnhub)
  * says `refused` puts `NEWS_LINES.keyRefused` on the phone once an ET date a source (one that answers again and is
  * refused again that date says nothing more): of the source's reason, outside text, only an HTTP status is read, as a
- * number; `off` (no key set), `unavailable` and a keyless source say nothing. While a source's line is owed, the poll
- * reads the quiet window: one that holds an `alert` now leaves it owed, unsaid, for the first poll after the window
- * (the Market's hold lapses at 00:00 ET and its reader is refused again at once, inside most windows); one that
- * cannot be read holds nothing. Each item, in `seq` order, against the memory
+ * number; `off` (no key set), `unavailable` and a keyless source say nothing. The Market's hold lapses at 00:00 ET and
+ * its reader is refused again within a minute, inside most quiet windows, so the line is said by the first poll after
+ * the window (THE STEP'S OWN LINES, below). Each item, in `seq` order, against the memory
  * `newsMemoryOf` rebuilds from the records at each poll and this poll's own sightings: (1) an id the memory, a kept
  * news alert of the last 48 hours or the queue holds is passed over, unrecorded, and so is a seed answer's item at or
  * below the read position that matches no new follow key; (2) an item that matches no name passes only the
@@ -125,8 +124,9 @@
  * its listing's label, `00700.HK`, with no quote asked - `no price read for <LISTING>` with no hook; or SPY and QQQ, or
  * `休市` on a closed US day; each read cut at {@link NEWS_QUOTE_WAIT_MS}; an unlisted company has no price but `未上市`
  * and a person `人物`, the brief's word joined to it by ` · ` (spec §5.7), never a line saying it has no US listing; the
- * alert's `quote` a US quote's alone, its `market` `us`), the quiet window (read once a poll that sends), the sources
- * (the candidate, the batch's candidates in its story, and their copies recorded `dup`) - then one job on the chain:
+ * alert's `quote` a US quote's alone, its `market` `us`), the quiet window (read at most once a poll, the read its own
+ * lines made if they made one: THE STEP'S OWN LINES), the sources (the candidate, the batch's candidates in its story,
+ * and their copies recorded `dup`) - then one job on the chain:
  * the flags (OFF, then MUTE), the window (not for an urgent rule), the cap (`newsGate`), an update's `noteUpdate` when
  * its hold lets it count (src/news-gate.ts `updateCounts`, the rule a restart's rebuild reads); `briefWord` for a
  * name's push or update (told its hold); `newsText` (an update's `上一条` the line the operator last received of the
@@ -149,6 +149,14 @@
  * text and the id lines) for a reply's context.
  * THE CAP'S LINE, when due: `newsBatchLine` as `alert` (`urgent` when any held alert was), or dropped under OFF or MUTE,
  * and a `news-batch` record.
+ *
+ * THE STEP'S OWN LINES - the ledger that does not read, the bus down, a keyed source refused, the budget spent, the
+ * judge failing - are said outside the quiet window, an urgent rule's too: while the window holds an `alert` at the
+ * poll's time a line owed is not said and not marked said, and the first poll after the window that finds it so says
+ * it (each is asked only while it holds: a ledger read that fails, a bus read failed {@link NEWS_BUS_DOWN_MS}, an answer
+ * with the source refused, a batch the spent budget or the failing judge leaves unjudged), so a bus back or a judge
+ * answering again by then says nothing. The window is read only while a line is owed, and at most once a poll, that
+ * read shared with the poll's sends; one that cannot be read holds nothing (spec §5.9).
  *
  * THE CURSOR is one job after the poll's jobs, written once `news.jsonl` has its records, held back to before the
  * oldest candidate still queued (to 0 for one of an earlier epoch), so a restart reads that candidate again.
@@ -418,9 +426,10 @@ type OpenSend = { kind: "open"; c: Candidate; story: NewsStoryRecord; shape: "pu
 type UpdateSend = { kind: "update"; c: Candidate; story: string; about: string; line: string; fact: string };
 type Send = OpenSend | UpdateSend;
 
-/** One poll's context: its time, its rule, whether its names are whole (no hook's read rejected) and the window, read
- * once when it sends. */
-interface PollCtx { at: number; rule: NewsRule; whole: boolean; quiet?: QuietRead }
+/** One poll's context: its time, its rule, whether its names are whole (no hook's read rejected), the quiet window
+ * read at most once in the poll (`quietOnce`: by the first of its own lines owed and its sends to ask), and that read
+ * as its sends hold it. */
+interface PollCtx { at: number; rule: NewsRule; whole: boolean; quietOnce: () => Promise<QuietRead>; quiet?: QuietRead }
 
 /** A send's price: the line, and the quote's snap for the alert. `mark` when the line is no price but what a follow
  * with none is (`未上市`, `人物`): the brief's word is then joined to it, not a line of its own. */
@@ -658,6 +667,18 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
       return { ok: false, reason: errText(err) };
     }
   }
+  /** One of the step's own lines, `text` once for `key` - unless the poll's quiet window holds an `alert` at `at`: then
+   * nothing, and nothing marked said, so a poll after the window says it, if it finds it so then (each caller asks only
+   * while its line holds: a bus read failed ten minutes, a batch the judge failed or the spent budget left unjudged, a
+   * ledger that does not read, a keyed source refused). The window is read only while the line is owed, and once a poll
+   * (`quietOnce`); one that cannot be read holds nothing (spec §5.9). Whether the line has been said. */
+  async function sayOutsideQuiet(key: string, text: string, at: number, quietOnce: () => Promise<QuietRead>): Promise<boolean> {
+    if (said.has(key)) return true;
+    const quiet = await quietOnce();
+    if (stopped || (quiet.ok && quietHolds("alert", at, quiet.quiet))) return false;
+    sayOnce(key, text, at);
+    return true;
+  }
   /** A plan 3 hook's list: none when it is absent; `undefined` when it rejected (one line) or dispose began. */
   async function hookList<T>(step: string, hook: (() => Promise<readonly T[]>) | undefined): Promise<readonly T[] | undefined> {
     if (hook === undefined) return [];
@@ -678,16 +699,13 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   /* ---------- the ledger ---------- */
 
   /** The first read: `news.jsonl`, `news.cursor`, the day, the catch-up's last try. Whether `news.jsonl` read. */
-  async function readLedger(at: number): Promise<boolean> {
+  async function readLedger(at: number, quietOnce: () => Promise<QuietRead>): Promise<boolean> {
     let read: NewsRecord[];
     try {
       read = (await readRecords(home, NEWS_FILE, isNewsRecord)).records;
     } catch (err) {
       ledgerError = reasonOf(err);
-      if (!ledgerSaid) {
-        ledgerSaid = true;
-        sayOnce("news-ledger", NEWS_LINES.ledgerUnreadable(join(deskDir(home), NEWS_FILE), ledgerError), at);
-      }
+      if (!ledgerSaid) ledgerSaid = await sayOutsideQuiet("news-ledger", NEWS_LINES.ledgerUnreadable(join(deskDir(home), NEWS_FILE), ledgerError), at, quietOnce);
       return false;
     }
     if (stopped) return false;
@@ -818,9 +836,9 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   }
 
   /** The bus's answer after where the last one left off - from 0 again under a new epoch; a seed poll's, read once from
-   * 0 - or `undefined` when it could not be read (the status says why, and the phone after ten minutes) or dispose
-   * began. */
-  async function readBus(at: number, symbols: readonly string[], fromZero: boolean): Promise<BusAnswer | undefined> {
+   * 0 - or `undefined` when it could not be read (the status says why, and the phone after ten minutes, outside the
+   * quiet window) or dispose began. */
+  async function readBus(at: number, symbols: readonly string[], fromZero: boolean, quietOnce: () => Promise<QuietRead>): Promise<BusAnswer | undefined> {
     const from = fromZero ? undefined : readFrom;
     let got = await ask(from?.next ?? 0, symbols);
     if (got !== undefined && !("unreachable" in got) && from !== undefined && got.epoch !== from.epoch && from.next !== 0) got = await ask(0, symbols);
@@ -828,28 +846,27 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     if ("unreachable" in got) {
       bus = got.unreachable;
       busDownSince ??= at;
-      if (at - busDownSince >= NEWS_BUS_DOWN_MS) sayOnce(`news-bus:${etDate(new Date(at))}`, NEWS_LINES.busDown(got.unreachable), at);
+      if (at - busDownSince >= NEWS_BUS_DOWN_MS) await sayOutsideQuiet(`news-bus:${etDate(new Date(at))}`, NEWS_LINES.busDown(got.unreachable), at, quietOnce);
       return undefined;
     }
     bus = "ok";
     busDownSince = undefined;
     sources = got.sources;
-    await sayRefused(got.sources, at);
+    await sayRefused(got.sources, at, quietOnce);
     return got;
   }
 
   /** Each keyed source `states` says `refused` whose line the ET date of `at` still owes: `NEWS_LINES.keyRefused`, its
-   * status the one {@link refusedStatus} reads out of its reason - unless the quiet window, read once for them, holds
-   * an `alert` at `at`: then nothing, and nothing marked said, so the first poll after the window says it (the source
-   * stays refused all date: the Market's hold lapses at 00:00 ET, and its reader is refused again within a minute). A
-   * window that cannot be read holds nothing (spec §5.9). */
-  async function sayRefused(states: readonly SourceState[], at: number): Promise<void> {
+   * status the one {@link refusedStatus} reads out of its reason - outside the quiet window ({@link sayOutsideQuiet}: the
+   * source stays refused all date, since the Market's hold lapses at 00:00 ET and its reader is refused again within a
+   * minute, so the first poll after the window says it). */
+  async function sayRefused(states: readonly SourceState[], at: number, quietOnce: () => Promise<QuietRead>): Promise<void> {
     const date = etDate(new Date(at));
-    const owed = states.filter((s) => s.state === "refused" && Object.hasOwn(KEYED_NEWS_SOURCES, s.id) && !said.has(`news-refused:${s.id}:${date}`));
-    if (owed.length === 0) return;
-    const quiet = await readQuiet();
-    if (stopped || (quiet.ok && quietHolds("alert", at, quiet.quiet))) return;
-    for (const s of owed) sayOnce(`news-refused:${s.id}:${date}`, NEWS_LINES.keyRefused(s.id as KeyedNewsSource, refusedStatus(s.reason)), at);
+    for (const s of states) {
+      if (stopped) return;
+      if (s.state !== "refused" || !Object.hasOwn(KEYED_NEWS_SOURCES, s.id)) continue;
+      await sayOutsideQuiet(`news-refused:${s.id}:${date}`, NEWS_LINES.keyRefused(s.id as KeyedNewsSource, refusedStatus(s.reason)), at, quietOnce);
+    }
   }
 
   /* ---------- an item's checks ---------- */
@@ -1089,8 +1106,9 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     const { at } = ctx;
     const date = etDate(new Date(at));
     if (b?.spent === true) {
-      sayOnce(`news-budget:${date}`, NEWS_LINES.budgetSpent(b.used, b.newsTokens), at);
-      return withoutJudgment(batch, SPENT, at);
+      const sends = withoutJudgment(batch, SPENT, at);
+      await sayOutsideQuiet(`news-budget:${date}`, NEWS_LINES.budgetSpent(b.used, b.newsTokens), at, ctx.quietOnce);
+      return sends;
     }
     const given = storiesFor(batch, at);
     const got = await callJudge(batch, given, at);
@@ -1107,8 +1125,9 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
       return sends;
     }
     judgeFails += 1;
-    if (judgeFails >= JUDGE_FAILS_LINE) sayOnce(`news-judge:${date}`, NEWS_LINES.judgeFailing(got.reason), at);
-    return withoutJudgment(batch, got.reason, at);
+    const sends = withoutJudgment(batch, got.reason, at);
+    if (judgeFails >= JUDGE_FAILS_LINE) await sayOutsideQuiet(`news-judge:${date}`, NEWS_LINES.judgeFailing(got.reason), at, ctx.quietOnce);
+    return sends;
   }
 
   /** The stories the judge is given: those of 72 hours on the batch's names; a market-wide batch's, the ET day's
@@ -1479,7 +1498,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   async function queueSend(send: Send, ctx: PollCtx): Promise<void> {
     const price = await priceOf(send.kind === "open" ? send.story.about : send.about, ctx.at);
     if (stopped) return;
-    ctx.quiet ??= await readQuiet();
+    ctx.quiet ??= await ctx.quietOnce();
     if (stopped) return;
     void onChain(async () => {
       try {
@@ -1528,7 +1547,10 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   }
 
   async function poll(at: number, rule: NewsRule): Promise<void> {
-    if (!ledgerRead && !(await readLedger(at))) return;
+    /* the quiet window, read at most once a poll: by the first of its own lines owed and its sends to ask */
+    let quietRead: Promise<QuietRead> | undefined;
+    const quietOnce = (): Promise<QuietRead> => (quietRead ??= readQuiet());
+    if (!ledgerRead && !(await readLedger(at, quietOnce))) return;
     if (stopped) return;
     turnDate(at);
     prune(at);
@@ -1539,7 +1561,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     names = built.names;
     /* a follows read that failed knows no follow: the keys known stay as they were */
     const fresh = built.followsRead ? newFollowKeys(before) : [];
-    let answer = await readBus(at, busSymbols(names), fresh.length > 0);
+    let answer = await readBus(at, busSymbols(names), fresh.length > 0, quietOnce);
     if (stopped) return;
     /* a seed read that failed: one failure line, its reason readBus's (a read from 0 that keeps failing while the reads
      * after the position answer is never silent); the poll reads on after its position, every other name served, and
@@ -1547,7 +1569,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     const seededKeys = answer === undefined ? [] : fresh;
     if (answer === undefined && fresh.length > 0) {
       deps.fail("news seed", bus);
-      answer = await readBus(at, busSymbols(names), false);
+      answer = await readBus(at, busSymbols(names), false, quietOnce);
     }
     if (answer === undefined || stopped) return;
     firstAnswerAt ??= at;
@@ -1561,7 +1583,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
       if (stillReading(answer) && at - firstAnswerAt < NEWS_SEED_WAIT_MS) return;
       seeding = false;
     }
-    const ctx: PollCtx = { at, rule, whole: built.whole };
+    const ctx: PollCtx = { at, rule, whole: built.whole, quietOnce };
     for (const send of await judgeBatches(ctx)) {
       if (stopped) return;
       try {

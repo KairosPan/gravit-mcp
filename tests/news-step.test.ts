@@ -1553,6 +1553,93 @@ test("a refused key's line already said reads no window: the quiet read is asked
   assert.equal(reads, 1, "one read, for the poll that said it");
 });
 
+/* ---------- the step's own lines and the quiet window (plan 5's final review M5) ---------- */
+
+test("the bus down inside the quiet window says nothing and marks nothing said; the first poll at 07:00 ET says it while the bus is still down, and a bus back by then says nothing", async () => {
+  const DOWN = "the Market did not answer: ECONNREFUSED";
+  const downFrom = async (rig: Rig): Promise<void> => {
+    rig.bus.down = DOWN;
+    for (let at = Date.parse("2026-11-21T03:55:00Z"); at <= Date.parse("2026-11-21T04:10:00Z"); at += 30_000) await rig.pollAt(new Date(at).toISOString());
+  };
+  const r = await makeRig({ start: "2026-11-21T03:55:00Z", quiet: QUIET });
+  await downFrom(r);
+  await r.pollAt("2026-11-21T11:59:30Z");
+  assert.equal(r.says.length, 0, "ten minutes down at 23:05 ET: held back");
+  assert.equal(newsStepMemory(r.step)!.said.length, 0, "and not marked said");
+  await r.pollAt("2026-11-21T12:00:00Z");
+  await r.pollAt("2026-11-21T12:00:30Z");
+  assert.deepEqual(r.says, [{ key: "news-bus:2026-11-21", text: NEWS_LINES.busDown(DOWN), at: Date.parse("2026-11-21T12:00:00Z") }]);
+  /* back at 06:00 ET: nothing is owed once the window ends */
+  const back = await makeRig({ start: "2026-11-21T03:55:00Z", quiet: QUIET });
+  await downFrom(back);
+  back.bus.down = undefined;
+  for (const at of ["2026-11-21T11:00:00Z", "2026-11-21T12:00:00Z", "2026-11-21T12:00:30Z"]) await back.pollAt(at);
+  assert.deepEqual(back.says, []);
+  assert.equal(back.step.status().bus, "ok");
+});
+
+test("the judge failing and the news budget spent inside the quiet window say nothing; a batch after it that finds them so says it, and a judge back by then says nothing", async () => {
+  const TITLES = ["英伟达发布新款游戏显卡", "英伟达股东大会召开", "英伟达新品发布会将于下周举行"];
+  /* three failing batches at 22:55-22:57 ET */
+  const failThrice = async (rig: Rig): Promise<void> => {
+    await rig.pollAt("2026-11-21T03:55:00Z");
+    rig.judge.failing = { outcome: "failed", error: "the model is down" };
+    for (const [n, title] of TITLES.entries()) {
+      rig.bus.add(item({ id: `cls:${600 + n}`, title, time: `2026-11-21T03:5${5 + n}:10Z` }));
+      await rig.pollAt(`2026-11-21T03:5${5 + n}:30Z`);
+    }
+  };
+  const r = await makeRig({ start: "2026-11-21T03:55:00Z", quiet: QUIET });
+  await failThrice(r);
+  assert.equal(r.judge.calls.length, 3);
+  assert.equal(r.says.length, 0, "the third failure inside the window: held back");
+  assert.equal(newsStepMemory(r.step)!.said.length, 0, "and not marked said");
+  r.bus.add(item({ id: "cls:610", title: "英伟达宣布新一轮回购", time: "2026-11-21T11:59:50Z" }));
+  await r.pollAt("2026-11-21T12:00:00Z");
+  assert.deepEqual(r.says.map((s) => [s.key, s.text, s.at]), [["news-judge:2026-11-21", NEWS_LINES.judgeFailing("the model is down"), Date.parse("2026-11-21T12:00:00Z")]]);
+  /* the judge answering again before the window ends: nothing is owed */
+  const back = await makeRig({ start: "2026-11-21T03:55:00Z", quiet: QUIET });
+  await failThrice(back);
+  back.judge.failing = undefined;
+  back.bus.add(item({ id: "cls:620", title: "英伟达宣布新一轮回购", time: "2026-11-21T11:59:50Z" }));
+  back.judge.verdicts.set("cls:620", { ...push("回购"), decision: "skip" });
+  await back.pollAt("2026-11-21T12:00:00Z");
+  assert.deepEqual(back.says, []);
+  /* the budget spent at 22:55 ET: said by the first batch after the window, while it is still spent */
+  const SPENT: NewsBudgetState = { newsTokens: 5_000_000, used: 5_000_000, narrowed: true, spent: true };
+  const b = await makeRig({ start: "2026-11-21T03:55:00Z", quiet: QUIET, budget: SPENT });
+  await b.pollAt("2026-11-21T03:55:00Z");
+  b.bus.add(item({ id: "cls:630", title: TITLES[0]!, time: "2026-11-21T03:55:10Z" }));
+  await b.pollAt("2026-11-21T03:55:30Z");
+  assert.equal(b.says.length, 0);
+  b.bus.add(item({ id: "cls:631", title: TITLES[1]!, time: "2026-11-21T11:59:50Z" }));
+  await b.pollAt("2026-11-21T12:00:00Z");
+  assert.deepEqual(b.says.map((s) => [s.key, s.text]), [["news-budget:2026-11-21", NEWS_LINES.budgetSpent(5_000_000, 5_000_000)]]);
+});
+
+test("news.jsonl that cannot be read inside the quiet window is said by the first poll after it that still cannot read it", async () => {
+  const r = await makeRig({ start: "2026-11-21T03:55:00Z", quiet: QUIET });
+  await mkdir(join(deskDir(r.home), NEWS_FILE), { recursive: true });
+  for (const at of ["2026-11-21T03:55:30Z", "2026-11-21T11:59:30Z"]) await r.pollAt(at);
+  assert.equal(r.says.length, 0);
+  for (const at of ["2026-11-21T12:00:00Z", "2026-11-21T12:00:30Z"]) await r.pollAt(at);
+  assert.deepEqual(r.says, [{ key: "news-ledger", text: NEWS_LINES.ledgerUnreadable(join(deskDir(r.home), NEWS_FILE), "EISDIR"), at: Date.parse("2026-11-21T12:00:00Z") }]);
+});
+
+test("a poll that owes a phone line and pushes reads the quiet window once", async () => {
+  let reads = 0;
+  const r = await makeRig({ more: { quiet: async () => { reads += 1; return { ok: true, quiet: null }; } } });
+  await r.pollAt("2026-11-20T19:00:00Z");
+  assert.equal(reads, 0, "a poll that owes nothing and sends nothing reads no window");
+  r.bus.sources = [{ id: "cls", state: "ok" }, { id: "finnhub", state: "refused", reason: REFUSED_FINNHUB }];
+  r.bus.add(item({ id: "cls:640", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }));
+  r.judge.verdicts.set("cls:640", push("L"));
+  await r.pollAt("2026-11-20T19:00:30Z");
+  assert.deepEqual(r.says.map((s) => s.key), ["news-refused:finnhub:2026-11-20"]);
+  assert.equal(r.out.texts.length, 1);
+  assert.equal(reads, 1, "the line and the push share one read");
+});
+
 test("a candidate queued long ago is stale when its batch is taken: the bus down 40 minutes, then back, judges nothing of it", async () => {
   const r = await makeRig();
   await r.pollAt("2026-11-20T19:00:00Z");

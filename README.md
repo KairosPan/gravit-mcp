@@ -4667,14 +4667,21 @@ a slow first names read of the day cannot cost the per-symbol headlines.
 | three batches in a row with no judgment (once a run a New York day) | `新闻判断连续 3 次失败：<reason>。恢复之前，含硬消息词的标题不经判断直接推送，大盘消息不推` |
 | the news cap spent (once a run a New York day) | `今天的新闻判断额度已用完：<used> / <cap> tokens（00:00 ET 起）。到 00:00 ET 前，含硬消息词的标题不经判断直接推送，大盘消息不推；额度在 standing.yml 的 budget.newsTokens` |
 | `news.jsonl` unreadable (once a run) | `新闻记录 <path> 读不了（<code>），读得到之前新闻一律不判断` |
-| a keyed source's key refused: the bus says Benzinga or Finnhub `refused` (once a run a New York day per source; its status read out of the Market's reason as a number, none of the reason's text; no `（HTTP <status>）` part when the stream refused the keys) | `新闻源 Benzinga（Alpaca）的密钥被拒（HTTP <status>），它在 00:00 ET 前不再读取：改好 .env.news 里的 NEWS_ALPACA_KEY_ID 和 NEWS_ALPACA_SECRET_KEY，再重启 Market`, or Finnhub's with `NEWS_FINNHUB_KEY` |
+| a keyed source's key refused: the bus says Benzinga or Finnhub `refused` (once a run a New York day per source; its status read out of the Market's reason as a number, none of the reason's text; no `（HTTP <status>）` part when the stream refused the keys) | `新闻源 Benzinga（Alpaca）的密钥被拒（HTTP <status>），它在 00:00 ET 前不再读取：改好 .env.news 里的 NEWS_ALPACA_KEY_ID 和 NEWS_ALPACA_SECRET_KEY，再重启 Market`, or Finnhub's with `NEWS_FINNHUB_KEY` (in the compose box the Market's restart is `docker compose up -d market`: `docker compose restart` keeps the file's old values) |
+
+A key that is set but not usable says no line: the bus says that source `off`, as with no key, its
+reason naming the variable and why (`set but not usable in .env.news: NEWS_FINNHUB_KEY holds a
+space, …`), and the Market's start line says the same; `off` is no refusal.
 
 The step remembers the lines it said in memory alone, so a restart says them again. Each goes as
-an `alert`: one said inside the Account's quiet hours is refused there and not tried again — but
-the refused key's line, which the Market's hold makes due again just after 00:00 ET each day, is
-held back through the quiet window (the step reads it while that line is owed; a window that
-cannot be read holds nothing) and said at the first poll after it. Every one of them is dropped,
-and counted as said, while the desk is OFF; MUTE does not hold them.
+an `alert`, and none is said inside the Account's quiet window, an urgent rule's included: while
+the window holds, a line owed is neither said nor counted as said, and the first poll after it
+that finds it still so says it — the bus still unreadable, a batch the judge still fails or the
+spent budget leaves unjudged, `news.jsonl` still unreadable, the source still refused (the
+Market's hold makes the refused key's line due again just after 00:00 ET each day) — so a bus back
+or a judge answering again by then says nothing. The step reads the window only while a line is
+owed, at most once a poll, the read its sends use too; a window that cannot be read holds nothing.
+Every one of them is dropped, and counted as said, while the desk is OFF; MUTE does not hold them.
 
 **How to stop it without a restart.**
 - Comment the news rule out of `desk/rules.yml`. The watch reads the file again at its next tick
@@ -9394,13 +9401,21 @@ read below are `~/.dsh/face/desk/<file>` (under your `DSH_HOME` when it is set);
 - **The keys.** `.env.news` at the repository's root holds `NEWS_ALPACA_KEY_ID` and `NEWS_ALPACA_SECRET_KEY` (an
   Alpaca account's market-data keys; a paper account's may be copied from `.env.alpaca`, which the Market never reads)
   and `NEWS_FINNHUB_KEY` (a free Finnhub account's); `../market/README.md` "News keys" says what makes a key usable.
+  Save it as UTF-8 without a byte-order mark (a file saved with one loses its first name to it: the start line says
+  `the file begins with a byte-order mark: …`). An editor makes it with the shell's default mode, readable by every
+  account of the Mac that can reach its folder: `chmod 600 ../.env.news`.
+- **Step C first.** The operator's live recordings of Alpaca's and Finnhub's first answers
+  (`../market/test/fixtures/news/README.md`) are made before the install below: once installed, the Market holds
+  Alpaca's one news stream, and a recording's own stream session would read `406`.
 - **The Market first.** In `../market/`, `npm run market:service -- install`, not `restart`: a plist installed before
   `.env.news` joined the Market's files never reads it. PASS: `install` prints `reads at each start, when they exist:
   <repo>/.env.ifind, <repo>/.env.news`; `npm run market:service -- status` says `com.gravit.market: running (pid N) ·
   answering at http://127.0.0.1:4821` and prints no `the installed LaunchAgent does not read …` line; `npm run
   market:service -- logs` shows the start lines `market at http://127.0.0.1:4821 · public data and keyed news · Ctrl-C
   to stop` and `news keys: Benzinga (Alpaca) set · Finnhub set`. A key `set but not usable` is named with why, never
-  with its value: mend the file, then `restart` (from now on a change of the file needs only that).
+  with its value, on the start line and as the source's `off` reason on the bus and the Following list (`set but not
+  usable in .env.news: NEWS_FINNHUB_KEY holds a space, …`): mend the file, then `restart` (from now on a change of the
+  file needs only that).
 - **Then the face.** Here, `npm run service -- restart`: a face with no `news.cursor` yet seeds what the bus holds at
   its first start, the keyed sources' first pages among them, until no source still says `not read yet` (three minutes
   at most), sends none of it, and writes `news.cursor` only then ("The news rule"). A Market restarted later is a new
@@ -9414,12 +9429,15 @@ read below are `~/.dsh/face/desk/<file>` (under your `DSH_HOME` when it is set);
   `polling`, `finnhub` and the six keyless sources `ok` (every word `unavailable` while the bus is idle, before the
   face's first poll). The same eight with their reasons, as the face last read them:
   `curl -s http://127.0.0.1:3090/data/desk/status | jq -c '.news.sources[] | {id, state, reason}'`; the Desk's
-  Following list draws them in its head (`sources 8 ok`).
+  Following list draws them in its head (`sources 8 ok`). Benzinga `ok` with a reason, `the REST backfill is not
+  read: <words>`, is a stream whose REST page fails or is held (a `403` there is read as a time range this plan does
+  not serve): the stream carries the news, but every reopening's backfill is lost while it lasts. Record the words.
 
 A Market started in a worktree reads no `.env.news`: `../market/README.md` (Run) says how a second Market is passed the
 primary's file by path, and what that costs (Alpaca gives the keys one news stream; both Markets spend the one Finnhub
 key). In the compose box the Market reads `.env.news` through its `env_file`: after editing the file, `docker compose up
--d market` (a `docker compose restart market` keeps the old values), its start lines in `docker compose logs market`.
+-d market` (a `docker compose restart market` keeps the old values), its start lines in `docker compose logs market`;
+never paste `docker compose config` or `docker inspect` of the market's container anywhere: both print the keys' values.
 On the host, gravit's shell can read `../.env.news` as it can every key file ("The desk", charter D20): the desk's guard
 refuses `.env.<anything>`, and the phone client masks only values the face's own environment holds, which holds no news
 key. The compose box mounts no `.env*` file in the agent box.
@@ -9470,8 +9488,8 @@ key. The compose box mounts no `.env*` file in the agent box.
 
    PASS: a median delay of 3 minutes or less, no story pushed twice, every miss and every false match named.
 2. **A night across quiet hours.** Do: keep the phone connected through Account › Identity's quiet window. See: nothing
-   from the news step reaches the phone inside it — no push, no update, no brief, and the refused key's line held back
-   to its end — and at the first check after it ends (once a minute while stories wait) one message: `静默时段的新闻 ·
+   from the news step reaches the phone inside it — no push, no update, no brief, and none of the step's own lines (a
+   refused key's, the bus down, the judge failing) held back to its end — and at the first check after it ends (once a minute while stories wait) one message: `静默时段的新闻 ·
    <n> 条`, then a line a held story, `<HH:MM> <label> · <line>`, oldest first, at most ten, `另有 <n> 条，见 Desk` past
    ten, and, when the rule says `brief` and a held story is a name's (not every one `大盘`), the invitation
    `回一句，我出完整分析（持仓 / 中下游 / 竞争对手）` last. A reply under it reaches gravit with its text and its stories'
@@ -9521,8 +9539,9 @@ key. The compose box mounts no `.env*` file in the agent box.
       NEWS_FINNHUB_KEY in .env.news`, word for word; health's `news` both `off`; the Following list's head, within a
       poll and a status read (about 40 s), `sources 6 ok · 2 off`, each `off` grey with that reason. Nothing reaches
       the phone: `off` is no refusal.
-   2. `cp ../.env.news.off ../.env.news`; in `../.env.news`, change one letter of `NEWS_FINNHUB_KEY`'s value to another
-      letter in your editor (no step here prints a key); `npm run market:service -- restart`. PASS: the start line
+   2. `cp -p ../.env.news.off ../.env.news` (`-p` keeps the file's mode: a plain `cp` makes the copy with the shell's
+      default mode until step 3 puts the true file back); in `../.env.news`, change one letter of `NEWS_FINNHUB_KEY`'s
+      value to another letter in your editor (no step here prints a key); `npm run market:service -- restart`. PASS: the start line
       says `Finnhub set` (a letter for a letter is still a key); within a minute `market.log` has `<time> news finnhub:
       … -> refused (Finnhub refused the key in .env.news (HTTP 401); asked again on the next New York day or at a
       restart)`; the bus, the face's status and health say `refused`, and the head `sources 7 ok · 1 refused` (`6 ok ·
@@ -9540,19 +9559,23 @@ key. The compose box mounts no `.env*` file in the agent box.
       finnhub: … -> ok` and `news benzinga: … -> ok` (or `-> polling (<why>)`), the bus and health say so, and the head
       `sources 8 ok`: the restart ended the refusal. The new epoch is read from 0, so a story the keyed sources carried
       while they were off, under 30 minutes old, may be pushed now.
-   4. The keys in the Market's logs, counted and never printed, from `../market/` (each key looked for as written and
-      URL-encoded; the paths printed, never a value):
+   4. The keys in the Market's logs and in the desk's ledgers and the face's logs (where a bus item would have carried
+      one), counted and never printed, from `../market/` (each key looked for as written and URL-encoded; the paths
+      printed, never a value):
 
       ```bash
-      node --env-file=../.env.news -e 'const fs = require("node:fs"); for (const f of process.argv.slice(1)) { const text = fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null; for (const k of ["NEWS_ALPACA_KEY_ID", "NEWS_ALPACA_SECRET_KEY", "NEWS_FINNHUB_KEY"]) { const v = (process.env[k] ?? "").trim(); const forms = v.length < 8 ? [] : [...new Set([v, encodeURIComponent(v)])]; console.log(f, k, text === null ? "no such file" : forms.length === 0 ? "not set" : forms.reduce((n, s) => n + text.split(s).length - 1, 0)); } }' ~/Library/Logs/gravit-market/market.log ~/Library/Logs/gravit-market/market.err.log
+      node --env-file=../.env.news -e 'const fs = require("node:fs"); for (const f of process.argv.slice(1)) { const text = fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null; for (const k of ["NEWS_ALPACA_KEY_ID", "NEWS_ALPACA_SECRET_KEY", "NEWS_FINNHUB_KEY"]) { const v = (process.env[k] ?? "").trim(); const forms = v.length < 8 ? [] : [...new Set([v, encodeURIComponent(v)])]; console.log(f, k, text === null ? "no such file" : forms.length === 0 ? "not set" : forms.reduce((n, s) => n + text.split(s).length - 1, 0)); } }' ~/Library/Logs/gravit-market/market.log ~/Library/Logs/gravit-market/market.err.log ~/.dsh/face/desk/news.jsonl ~/.dsh/face/desk/alerts.jsonl ~/.dsh/face/desk/events.jsonl ~/.dsh/face/service/face.log ~/.dsh/face/service/face.err.log
       ```
+
+      (Under another `DSH_HOME`, its `face/desk/` and `face/service/` in place of `~/.dsh/`'s.)
 
       PASS: every count `0`.
    5. Optional, a sleep: with the true keys, let the Mac sleep more than ten minutes, wake it, and read `npm run
       market:service -- logs` for Benzinga's lines after the wake. Benzinga opens a new stream after a sleep; whether
-      Alpaca answers it with a 406 (`news benzinga: ok -> polling (Alpaca's one news stream is held by another
-      connection (406); reading by REST every minute)`, the stream asked again 15 minutes on) is unmeasured until
-      then: record what the lines say.
+      Alpaca answers it with a 406 because the Market's own last stream is not let go yet (`news benzinga: ok ->
+      polling (Alpaca's one news stream is held by a connection, another or this Market's last one not yet let go
+      (406); reading by REST every minute)`, the stream asked again 15 minutes on) is unmeasured until then: record
+      what the lines say.
 
    PASS is steps 1 to 4.
 5. **Follow by card.** Do: drill 5's steps 1, 2 and 8 above — `关注 OpenAI` in Messages, **Follow**; then `别再关注
@@ -9648,12 +9671,15 @@ key. The compose box mounts no `.env*` file in the agent box.
   `budget.newsBriefTokens` from it.
 
 **Not staged by hand**, so in no step: the bus unreadable for ten minutes (`新闻总线不可用：…`), three batches in a row
-with no judgment (`新闻判断连续 3 次失败：…`), the judge's cap spent, `news.jsonl` unreadable, the briefs' cap spent
-(`今日简报已满` for the rest of the New York day, a raised cap counting only after a face restart or the next day), a
-day's twelfth brief, a refused key refused again at 00:00 ET (its line held through the quiet window), a restart
-between a headline and its brief, and whether Alpaca's stream sends text or binary frames (the reader takes both and
-logs neither, so no step here shows which). The tests above pin each; record any the live services show during the
-drills, with its line.
+with no judgment (`新闻判断连续 3 次失败：…`), the judge's cap spent, `news.jsonl` unreadable (each of these lines,
+inside a quiet window, held to its end and said then only if it still holds), the briefs' cap spent (`今日简报已满`
+for the rest of the New York day, a raised cap counting only after a face restart or the next day), a day's twelfth
+brief, a refused key refused again at 00:00 ET (its line held through the quiet window), a restart between a headline
+and its brief, a `.env.news` saved with a byte-order mark (the start line's `the file begins with a byte-order mark:
+…`, the bus's `… is lost to a byte-order mark: …`), a REST backfill failing beside a live stream (Benzinga `ok`, `the
+REST backfill is not read: …`), and whether Alpaca's stream sends text or binary frames (the reader takes both and logs
+neither, so no step here shows which). The tests above pin each; record any the live services show during the drills,
+with its line.
 
 **PASS is drills 1–6**; drills 2, 3, 5 and 6 may land on other days than drill 1. Record the date, the commit, each
 drill's outcome, what drills 4 and 6 record of the unmeasured, and the measures in `DEVELOPMENT.md` §7.4's manual
