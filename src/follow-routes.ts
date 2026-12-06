@@ -18,18 +18,19 @@
  * is http.ts's fixed 500. An unreadable store is never written over: src/follows.ts refuses every act on it, and the
  * read says why instead of showing an empty list.
  *
- * Light by rule (tests/desk-weight.test.ts): src/desk.ts imports this module, which imports src/desk.ts,
- * src/follows.ts, src/http.ts, src/news-ledger.ts and src/routines.ts - each light - and types.
+ * Light by rule (tests/desk-weight.test.ts): src/desk.ts imports this module, which imports src/desk-feed.ts (which
+ * src/desk.ts imports itself, for the Feed's route), src/follows.ts, src/http.ts, src/news-ledger.ts and
+ * src/routines.ts - each light - and types.
  * @module
  */
 import type { IncomingMessage } from "node:http";
-import { readRecords } from "./desk.ts";
+import { readNewsLines } from "./desk-feed.ts";
 import {
   FOLLOW_LAST_WINDOW_MS, FollowError, followKey, isFollowId, isFollowProposalId, loadFollows,
   type Follow, type FollowOps, type FollowProposal,
 } from "./follows.ts";
 import { fencedGet, fencedPost, HttpError, isTrustedDataRequest } from "./http.ts";
-import { isNewsRecord, lastSentByAbout, NEWS_FILE } from "./news-ledger.ts";
+import { lastSentByAbout } from "./news-ledger.ts";
 import { PROPOSAL_TTL_MS } from "./routines.ts";
 import type { RouteRegistrar } from "./static.ts";
 
@@ -86,13 +87,14 @@ function idOf(body: Record<string, unknown>): string {
  * Each key's last line sent, from `news.jsonl` (the plan's decision 8, as the controller's rulings A25 and fix round 1
  * read it): src/news-ledger.ts {@link lastSentByAbout} over {@link FOLLOW_LAST_WINDOW_MS} - the one reading the news
  * status rows' `last` shares - a push, an update, or a story held by the quiet hours and delivered in a catch-up that
- * went; a story held and never sent shows nothing. Rejects when the file cannot be read.
+ * went; a story held and never sent shows nothing. The records are src/desk-feed.ts {@link readNewsLines}': parsed
+ * again only when the file's size or mtime moved (the card's and the list's poll asks every 15 s, and the ledger runs to
+ * 50 MB before it rotates), the Feed's news cards sharing the one parse; an absent or unreadable file is no record.
  * @param home - the harness home.
  * @param now - the time of the read, ms since the epoch.
  */
 async function lastSentByKey(home: string, now: number): Promise<Map<string, Sent>> {
-  const { records } = await readRecords(home, NEWS_FILE, isNewsRecord);
-  return lastSentByAbout(records, FOLLOW_LAST_WINDOW_MS, now);
+  return lastSentByAbout(await readNewsLines(home), FOLLOW_LAST_WINDOW_MS, now);
 }
 
 /**

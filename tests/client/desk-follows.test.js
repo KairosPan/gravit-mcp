@@ -16,8 +16,13 @@ const tick = () => new Promise(r => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
 const refusal = (status, error) => Object.assign(new Error(error), { status, code: error });
 
+// a conversation holding `messages`, put in the store as the live layer would land it
+const PUT = { put: (s, messages) => ({ ...s, conversations: [{ id: 's1', messages }] }) };
+const followCard = (proposal, seq = 41) => ({ id: `f${proposal}`, seq, at: 1000, from: 'gravit', kind: 'follow', text: 'OpenAI', data: { callId: 'c1', proposal, sha256: 'c'.repeat(64) } });
+const words = seq => ({ id: `w${seq}`, seq, at: 1000, from: 'gravit', kind: 'text', text: 'Proposing it as a follow.', data: {} });
+
 function rig({ answer = deskFollows({ proposals: [followProposal()] }) } = {}) {
-  const store = createStore({ initial: emptyState(), reducers });
+  const store = createStore({ initial: emptyState(), reducers: { ...reducers, ...PUT } });
   const reads = [];
   const posted = [];
   const answers = { follows: answer, post: { ok: true } };
@@ -38,13 +43,13 @@ function rig({ answer = deskFollows({ proposals: [followProposal()] }) } = {}) {
   const clock = { t: 1000 };
   const fire = () => { clock.t += DESK_FOLLOWS_POLL_MS; const due = [...timers.values()]; timers.clear(); for (const t of due) t.fn(); };
   const df = startDeskFollows({ store, getJson, postJson, schedule, cancelTimer, now: () => clock.t });
-  return { store, df, reads, posted, answers, timers, clock, fire, s: () => store.get().deskPage };
+  return { store, df, reads, posted, answers, timers, clock, fire, s: () => store.get().deskPage, put: messages => store.dispatch('put', messages) };
 }
 
 test('the slice starts empty', () => {
   const p = emptyState().deskPage;
   assert.deepEqual(p.follows, { status: 'idle', data: null, at: null, message: null });
-  assert.deepEqual([p.fpBusy, p.fpSaid], [{}, {}]);
+  assert.deepEqual([p.fpBusy, p.fpSaid, p.fpWait], [{}, {}, {}]);
   assert.equal(DESK_FOLLOWS_POLL_MS, 15_000);
 });
 
@@ -113,15 +118,22 @@ test('Follow posts { proposal } to confirm, Dismiss to dismiss, each read again 
   await r.df.confirm('');
   await r.df.dismiss(undefined);
   assert.equal(r.posted.length, 2, 'no proposal, no post');
-  // a refusal: limit for the follows' limit, failed for any other; nothing read again; the next answer clears it
+  // a refusal: limit for the follows' limit, failed for any other; the follows read again at once all the same (fix round 1),
+  // so a proposal settled elsewhere settles on the card; the next answer clears it
   r.answers.post = refusal(409, 'limit');
+  r.answers.follows = deskFollows({ proposals: [followProposal()] });
   await r.df.confirm(P);
   await settle();
   assert.deepEqual(r.s().fpSaid, { [P]: 'limit' });
-  assert.equal(r.reads.length, 2, 'refused: nothing to read again');
+  assert.equal(r.reads.length, 3, 'refused: read again at once');
+  assert.equal(r.s().follows.data.proposals[0].state, 'pending');
   r.answers.post = refusal(502, 'HTTP 502');
+  r.answers.follows = deskFollows({ proposals: [followProposal({ state: 'confirmed', follow: 'f_7c1e04b9' })] });
   await r.df.dismiss(P);
   assert.deepEqual(r.s().fpSaid, { [P]: 'failed' });
+  assert.equal(r.reads.length, 4);
+  assert.equal(r.s().follows.data.proposals[0].state, 'confirmed', 'confirmed in another tab: the read after the refusal says so');
+  assert.deepEqual(r.s().fpBusy, {}, 'the keys back once that read settled');
   r.answers.post = Object.assign(new Error('refused'), { body: { error: 'limit' } });
   await r.df.confirm(P);
   assert.deepEqual(r.s().fpSaid, { [P]: 'limit' }, "the route's code on the body getJson keeps");
@@ -160,6 +172,44 @@ test('two answers on one card before the first settles post once', async () => {
   assert.equal(r.posted.length, 3, 'settled: a new answer posts');
 });
 
+test('a follow card that arrives reads the follows again at once, one read for the cards of one turn; it waits for a read asked after it', async () => {
+  const r = rig({ answer: deskFollows() });
+  // two cards land in one change, with no read in flight: one read, asked after both
+  r.put([words(40), followCard('fp_aaaaaaaa'), followCard('fp_bbbbbbbb', 42)]);
+  assert.deepEqual(r.reads, ['/data/desk/follows'], 'one read for both cards, at once, not at the poll');
+  assert.deepEqual(r.s().fpWait, { fp_aaaaaaaa: true, fp_bbbbbbbb: true });
+  await settle();
+  assert.deepEqual(r.s().fpWait, {}, 'the read asked after them settles both, whatever it holds');
+  // the same cards again (the conversation drawn anew, or a page of it read again): seen already, nothing read
+  r.put([words(40), followCard('fp_aaaaaaaa'), followCard('fp_bbbbbbbb', 42), words(43)]);
+  r.put([followCard('fp_aaaaaaaa')]);
+  assert.equal(r.reads.length, 1);
+  // a card arriving while a read asked before it is in flight: that read does not settle it, one read owed after it does,
+  // shared by every card arriving meanwhile
+  const releases = [];
+  r.answers.follows = () => new Promise(res => { releases.push(() => res(deskFollows())); });
+  r.put([followCard('fp_cccccccc')]);
+  assert.equal(r.reads.length, 2);
+  r.put([followCard('fp_cccccccc'), followCard('fp_dddddddd', 42)]);
+  r.put([followCard('fp_cccccccc'), followCard('fp_dddddddd', 42), followCard('fp_eeeeeeee', 43)]);
+  assert.equal(r.reads.length, 2, 'the read in flight is not asked twice');
+  releases[0]();
+  await settle();
+  assert.deepEqual(r.s().fpWait, { fp_dddddddd: true, fp_eeeeeeee: true }, 'the read asked before them settles only the card it followed');
+  assert.equal(r.reads.length, 3, 'one read owed for the two that came meanwhile');
+  releases[1]();
+  await settle();
+  assert.deepEqual(r.s().fpWait, {});
+  // a failed read settles nothing; disposed, a card reads nothing
+  r.answers.follows = new Error('HTTP 502');
+  r.put([followCard('fp_ffffffff')]);
+  await settle();
+  assert.deepEqual(r.s().fpWait, { fp_ffffffff: true }, 'a failed read leaves the card waiting');
+  r.df.dispose();
+  r.put([followCard('fp_99999999')]);
+  assert.equal(r.reads.length, 4, 'disposed: nothing read');
+});
+
 test('the reducers: a read kept, a failure keeping it, busy and said by proposal', () => {
   let s = reducers.deskFollowsLoaded(emptyState(), { data: deskFollows(), at: 5 });
   assert.deepEqual(s.deskPage.follows, { status: 'ready', data: deskFollows(), at: 5, message: null });
@@ -174,4 +224,10 @@ test('the reducers: a read kept, a failure keeping it, busy and said by proposal
   s = reducers.deskFollowProposalSaid(s, { proposal: P, said: 'what' });
   assert.deepEqual(s.deskPage.fpSaid, {}, 'only limit or failed is kept');
   assert.equal(reducers.deskFollowProposalSaid(s, { proposal: '', said: 'limit' }), s, 'no proposal: nothing changes');
+  s = reducers.deskFollowCardsArrived(s, { proposals: [P, 'fp_1b2c3d4e', ''] });
+  assert.deepEqual(s.deskPage.fpWait, { [P]: true, fp_1b2c3d4e: true });
+  assert.equal(reducers.deskFollowCardsArrived(s, { proposals: [] }), s);
+  s = reducers.deskFollowsLoaded(s, { data: deskFollows(), at: 7, settled: [P] });
+  assert.deepEqual([s.deskPage.fpWait, s.deskPage.follows.at], [{ fp_1b2c3d4e: true }, 7], 'a read asked after a card settles it');
+  assert.deepEqual(reducers.deskFollowsLoaded(s, { data: deskFollows(), at: 8 }).deskPage.fpWait, { fp_1b2c3d4e: true }, 'any other read settles nothing');
 });

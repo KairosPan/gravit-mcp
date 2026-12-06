@@ -4,7 +4,10 @@
 // tab, one read in flight at a time, a failed read keeping what it had; and a card's answer on its proposal - Follow (or Stop)
 // confirms it, Dismiss (or Keep) dismisses it - one at a time per proposal, its keys hidden from the click until the read
 // after the answer settles, a refusal kept by the proposal's id (`limit` when the face follows forty names already, `failed`
-// for any other) for the card to word. Nothing here touches the DOM.
+// for any other) for the card to word, and the follows read again after it too, so a proposal settled elsewhere settles on the
+// card. A follow card that arrives in a conversation (the store's, watched here) has the follows read again at once - the
+// cards of one turn one read - and waits (`fpWait`) until a read taken after it answers: the read on screen may predate its
+// proposal, and a card is never called Closed by it (Task 9 fix round F1). Nothing here touches the DOM.
 import { said } from '../i18n/words.js';
 
 export const DESK_FOLLOWS_POLL_MS = 15_000;
@@ -15,30 +18,44 @@ const DISMISS = '/data/desk/follows/dismiss';
 const messageOf = err => (err instanceof Error ? err.said ?? err.message : err == null ? said('desk.requestFailed') : String(err));
 // a call made now, at once, its throw a rejection
 const attempt = fn => { try { return Promise.resolve(fn()); } catch (err) { return Promise.reject(err); } };
+// a follow card's proposal id, or null for any other message
+const cardOf = m => (m?.kind === 'follow' && typeof m.data?.proposal === 'string' && m.data.proposal !== '' ? m.data.proposal : null);
 
 export function startDeskFollows({ store, getJson, postJson, schedule, cancelTimer, now = Date.now }) {
   let closed = false;
   let shown = false;
   let timer = null;
   let flight = null;
+  let owed = null;     // a read to start once the one in flight settles: everything asked meanwhile waits on it
   let readAt = null;   // when the last read was asked: a screen shown again within the poll reads at the poll's turn, not at once
+  let reads = 0;       // the reads asked so far
+  const arrived = new Map();   // a card's proposal -> the reads asked before it arrived, until a read asked after it answers
 
   function read() {
     if (closed) return Promise.resolve();
     if (flight) return flight;
     readAt = now();
+    const seq = ++reads;
     const current = attempt(() => getJson(FOLLOWS))
       .then(data => {
         if (closed) return;
-        if (data && data.ok === true) store.dispatch('deskFollowsLoaded', { data, at: now() });
-        else store.dispatch('deskFollowsFailed', { at: now(), message: typeof data?.error === 'string' ? data.error : said('desk.requestFailed') });
+        if (data && data.ok === true) {
+          const settled = [...arrived].filter(([, before]) => seq > before).map(([proposal]) => proposal);
+          for (const proposal of settled) arrived.delete(proposal);
+          store.dispatch('deskFollowsLoaded', { data, at: now(), ...(settled.length ? { settled } : {}) });
+        } else store.dispatch('deskFollowsFailed', { at: now(), message: typeof data?.error === 'string' ? data.error : said('desk.requestFailed') });
       }, err => { if (!closed) store.dispatch('deskFollowsFailed', { at: now(), message: messageOf(err) }); })
       .finally(() => { if (flight === current) flight = null; });
     flight = current;
     return current;
   }
-  // a read asked after an answer: one already in flight was asked before it, so a fresh one follows it
-  const reread = () => (flight ? flight.then(read) : read());
+  // a read asked now: at once, or - one in flight was asked before - one more once it settles, shared by every ask meanwhile
+  function reread() {
+    if (closed) return Promise.resolve();
+    if (!flight) return read();
+    owed ??= flight.then(() => { owed = null; return read(); });
+    return owed;
+  }
   function arm(ms = DESK_FOLLOWS_POLL_MS) {
     timer = schedule(() => { timer = null; if (closed || !shown) return; arm(); void read(); }, ms);
   }
@@ -46,8 +63,33 @@ export function startDeskFollows({ store, getJson, postJson, schedule, cancelTim
     if (timer !== null) { cancelTimer(timer); timer = null; }
   }
 
+  // the follow cards the conversations hold: one this host has not seen arrived - it waits for a read asked after it, and the
+  // cards of one change are one read. A conversation whose messages did not move is not walked again
+  const known = new Set();
+  const walked = new Map();   // a conversation's id -> its messages as last walked
+  function watch() {
+    if (closed) return;
+    const fresh = [];
+    for (const conv of store.get().conversations ?? []) {
+      const messages = conv?.messages;
+      if (!Array.isArray(messages) || walked.get(conv.id) === messages) continue;
+      walked.set(conv.id, messages);
+      for (const m of messages) {
+        const proposal = cardOf(m);
+        if (proposal !== null && !known.has(proposal)) { known.add(proposal); fresh.push(proposal); }
+      }
+    }
+    if (!fresh.length) return;
+    for (const proposal of fresh) arrived.set(proposal, reads);
+    store.dispatch('deskFollowCardsArrived', { proposals: fresh });
+    void reread();
+  }
+  const unwatch = store.subscribe(watch);
+  watch();
+
   // a card's answer on `proposal`, one at a time (a second click, or Dismiss after Follow, while one is in flight does nothing):
-  // its keys hidden and its line cleared, the post, then the follows read again, the keys back only once that read settles
+  // its keys hidden and its line cleared, the post, then the follows read again - after a refusal too - the keys back only once
+  // that read settles
   const answering = new Set();
   function respond(proposal, path) {
     if (closed || typeof proposal !== 'string' || proposal === '' || answering.has(proposal)) return Promise.resolve();
@@ -59,7 +101,7 @@ export function startDeskFollows({ store, getJson, postJson, schedule, cancelTim
       // the route's code, on the body getJson keeps or as the code postJson throws with: a confirm's limit says `limit` alone
       const code = err?.body?.error ?? err?.code;
       store.dispatch('deskFollowProposalSaid', { proposal, said: code === 'limit' ? 'limit' : 'failed' });
-      return undefined;
+      return reread();
     }).finally(() => {
       answering.delete(proposal);
       if (!closed) store.dispatch('deskFollowProposalBusy', { proposal, busy: false });
@@ -93,6 +135,7 @@ export function startDeskFollows({ store, getJson, postJson, schedule, cancelTim
       closed = true;
       shown = false;
       stop();
+      unwatch();
     },
   };
 }

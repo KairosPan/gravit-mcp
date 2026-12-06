@@ -134,8 +134,9 @@ export function emptyState() {
     deskPage: {
       routines: { status: 'idle', data: null, at: null, message: null }, rOpen: '', rAsk: '', rBusy: {}, rSaid: {}, pSaid: {}, pBusy: {},
       // the follows (host/desk-follows.js, followed-news plan 3 Task 9): /data/desk/follows as last read, read while the Desk or
-      // Messages shows; a follow card's answer in flight and its refusal (`limit` or `failed`) by its proposal's id
-      follows: { status: 'idle', data: null, at: null, message: null }, fpBusy: {}, fpSaid: {},
+      // Messages shows; a follow card's answer in flight and its refusal (`limit` or `failed`) by its proposal's id, and the cards
+      // that arrived after the read on screen was taken, waiting for one taken after them
+      follows: { status: 'idle', data: null, at: null, message: null }, fpBusy: {}, fpSaid: {}, fpWait: {},
       // the Desk Feed (host/desk-feed.js): /data/desk/feed as held (items shown, arrivals waiting behind the pill and whether
       // they wait beyond a gap, more behind Earlier), the filter, the cards opened and their sources unfolded by id, the seen mark
       // of this visit and the dots cleared by id

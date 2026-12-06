@@ -52,21 +52,25 @@ function settledChip(p, remove, replaces) {
  *  listing in words; `chip` from the read's proposal of the card's id whose sha256 is the card's - pending `new`, `change` (a
  *  replace) or `stop` (a removal); confirmed `followed`, `changed` or `stopped`; superseded `replaced` (a waiting removal the
  *  Following list's Stop overtook among them); dismissed `dismissed`, or `kept` for a removal; `expired`; `closed` for a
- *  proposal the read does not hold, holds in another version, or a store it cannot read; and null - no chip - before a read has
- *  answered. `settled` once a read has a chip that is not pending: the card is then its head and kind line alone. `keys` only
- *  while pending and no answer of the card's is in flight (`busy`); `line` then a refused answer's (`refused`: `limit`, else
- *  `failed`); `desk` a confirmed follow's View on Desk. */
-export function followCardOf(message, data, { refused = null, busy = false } = {}) {
+ *  proposal a read taken after the card arrived does not hold, or holds in another version; and null - no chip - before a read
+ *  has answered, while the card waits for a read taken after it arrived (`waiting`: the read on screen may predate the
+ *  proposal, Task 9 fix round F1), or under a store that cannot be read (it says nothing of the proposal). `settled` once a
+ *  read has a chip that is not pending: the card is then its head and kind line alone. `keys` only while pending and no answer
+ *  of the card's is in flight (`busy`); `line` then a refused answer's (`refused`: `limit`, else `failed`); `desk` a confirmed
+ *  follow's View on Desk. */
+export function followCardOf(message, data, { refused = null, busy = false, waiting = false } = {}) {
   const d = isRecord(message?.data) ? message.data : {};
   const id = str(d.proposal);
   const remove = d.remove === true;
   const replaces = str(d.replaces) !== '';
-  const held = isRecord(data) && data.ok === true && id ? records(data.proposals).find(x => x.id === id) : undefined;
+  const readable = isRecord(data) && data.ok === true && data.load?.ok !== false;
+  const held = readable && id ? records(data.proposals).find(x => x.id === id) : undefined;
   // what the card shows must be what Follow would confirm: a proposal of another version is not this card's
   const p = held && str(d.sha256) !== '' && held.sha256 === d.sha256 ? held : undefined;
-  // before a follows read has answered there is nothing to say of the proposal: no chip at all, not Closed
+  // nothing to say of the proposal - no read yet, a store that cannot be read, or a read older than the card that lacks it: no
+  // chip at all, not Closed
   const pending = p?.state === 'pending';
-  const chip = !isRecord(data) ? null : !p ? 'closed' : pending ? (remove ? 'stop' : replaces ? 'change' : 'new') : settledChip(p, remove, replaces);
+  const chip = !readable || (!p && waiting) ? null : !p ? 'closed' : pending ? (remove ? 'stop' : replaces ? 'change' : 'new') : settledChip(p, remove, replaces);
   const keys = pending && !busy;
   const card = {
     proposal: id, title: remove ? 'stop' : 'follow', name: str(d.name), kindLine: kindLineOf(d),

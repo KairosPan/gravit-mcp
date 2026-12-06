@@ -192,7 +192,7 @@ function followChip(c) {
     case 'dismissed': return chip(t('thread.follow.dismissed'));
     case 'replaced': return chip(t('thread.follow.replaced'));
     case 'expired': return chip(t('thread.follow.expired'));
-    case null: return '';   // no follows read yet: nothing to say
+    case null: return '';   // no follows read yet, none taken since the card arrived, or a store that cannot be read: nothing to say
     default: return chip(t('thread.follow.closed'));
   }
 }
@@ -200,7 +200,9 @@ const followRow = (label, value) => `<span class="fl-label">${label}</span><span
 function followCard(m, state) {
   const follows = state?.deskPage?.follows;
   const id = m.data?.proposal;
-  const c = followCardOf(m, follows?.data, { refused: state?.deskPage?.fpSaid?.[id] ?? null, busy: state?.deskPage?.fpBusy?.[id] === true });
+  const c = followCardOf(m, follows?.data, {
+    refused: state?.deskPage?.fpSaid?.[id] ?? null, busy: state?.deskPage?.fpBusy?.[id] === true, waiting: state?.deskPage?.fpWait?.[id] === true,
+  });
   const stop = c.title === 'stop';
   const title = stop ? th('thread.follow.stopTitle', { name: c.name }) : th('thread.follow.title', { name: c.name });
   const head = `<div class="card-head"><div class="card-title">${title}</div>${followChip(c.chip)}</div>${c.kindLine ? `<div class="dim">${esc(c.kindLine)}</div>` : ''}`;

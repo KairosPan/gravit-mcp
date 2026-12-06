@@ -1290,6 +1290,47 @@ test('a follow card in Messages: the follows read there; Follow posts to confirm
   store.timers.clear();
 });
 
+// Task 9 fix round 1 (F1): the follows on screen were read before follow_propose stored its proposal; the card that lands is
+// never drawn Closed by that read: the follows are read again at once, and it shows New with its keys without the poll's tick;
+// a later tick, with no click, settles it
+test('a follow card landing after the follows were read is never drawn Closed: read again at once, New with its keys; a tick settles it', async () => {
+  const f = fakeWindow({ hash: '#/messages', storage: memoryStorage() });
+  const h = host({ rows: [row('s1', { agentAvailable: true })], conversation: 's1' });
+  const pending = followProposal();
+  const P = pending.id;
+  h.inventory['/data/desk/follows'] = deskFollows();
+  const timers = new HeldTimers(() => true);
+  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers, now: () => Date.parse('2026-11-02T15:00:00.000Z') });
+  await h.ready();
+  await settle();
+  const reads = () => h.reads.filter(p => p === '/data/desk/follows').length;
+  assert.deepEqual(store.get().deskPage.follows.data.proposals, [], 'the read on screen holds no proposal');
+  const before = reads();
+  const drawnSince = [];
+  store.subscribe(() => drawnSince.push(f.html()));
+  const follow = [...h.streams].reverse().find(x => x.name === 'session/follow' && x.args.request.address.sessionId === 's1');
+  follow.cbs.onItem({ type: 'snapshot', records: [] });
+  const event = e => follow.cbs.onItem({ type: 'event', event: e });
+  // the tool stores the proposal, then its result lands
+  h.inventory['/data/desk/follows'] = deskFollows({ proposals: [pending] });
+  const result = { ok: true, proposal: P, sha256: pending.sha256, name: pending.name, kind: pending.kind, listing: pending.listing, names: pending.names };
+  event({ type: 'tool/call', seq: 41, time: 1756512200041, data: { turn: 4, step: 41, callId: 'f1', name: 'follow_propose', arguments: JSON.stringify({ name: 'OpenAI', kind: 'company', listing: 'unlisted', names: ['OpenAI'] }) } });
+  event({ type: 'tool/result', seq: 42, time: 1756512200042, surfaceOp: 'append', data: { turn: 4, step: 41, message: { id: 'm-42', role: 'tool', source: { kind: 'tool', callId: 'f1' }, toolCallId: 'f1', content: [{ type: 'text', text: JSON.stringify(result) }], isError: false } } });
+  await settle();
+  assert.equal(reads(), before + 1, 'read again at once, without the poll');
+  assert.ok(drawnSince.some(html => /Follow · OpenAI/.test(html)), 'the card was drawn');
+  assert.ok(drawnSince.every(html => !/>Closed</.test(html)), 'never Closed in between');
+  assert.match(f.html(), /<div class="card-title">Follow · OpenAI<\/div><span class="chip grey">New<\/span>/);
+  assert.match(f.html(), /data-action="followYes" data-proposal="fp_0a1b2c3d">Follow<\/button>/);
+  // confirmed in another tab: the poll's tick, no click here, settles the card
+  h.inventory['/data/desk/follows'] = deskFollows({ proposals: [followProposal({ state: 'confirmed', settledAt: '2026-11-02T15:00:00.000Z', follow: 'f_7c1e04b9' })] });
+  for (const [id, t] of [...timers.held]) if (t.ms === DESK_FOLLOWS_POLL_MS) { timers.held.delete(id); t.fn(); }
+  await settle();
+  assert.match(f.html(), /<span class="chip up">Following<\/span>/);
+  assert.doesNotMatch(f.html(), /data-action="followYes"/);
+  store.timers.clear();
+});
+
 // the Feed's keys (desk-feed plan 3 Task 5): a symbol's chip, More on a card, its sources unfolded, Earlier - each redrawing the
 // screen; Earlier asks for the page before the oldest t held, in the form toISOString writes
 test("the Feed's keys: a symbol's chip narrows it, More opens a card, More sources shows five rows, Earlier asks before the oldest t", async () => {

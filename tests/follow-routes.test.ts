@@ -10,7 +10,7 @@
  * memory home. */
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -281,6 +281,43 @@ test("an unreadable news.jsonl leaves every last out, and the read still answers
 
   const bare = freshHome();
   assert.deepEqual(await call(routes(opsAt(bare, () => T0), bare), READ), { status: 200, body: { ok: true, load: { ok: true }, follows: [], proposals: [] } });
+});
+
+test("news.jsonl is parsed again only when its size or mtime moved: an unchanged file is read once, an append is seen, an unreadable one as before", async () => {
+  const home = freshHome();
+  const ops = opsAt(home, ticking(T0 - 2 * DAY));
+  const { follow: f } = await follow(ops, OPENAI);
+  const path = join(deskDir(home), NEWS_FILE);
+  const FIRST = "2026-12-04T02:14:00.000Z";
+  await writeNews(home, [storyRecord("s-a", FIRST, f.id, "第一条消息"), itemRecord("s-a-1", FIRST, "push", { story: "s-a" })]);
+  const mtime = 1_764_000_000;
+  await utimes(path, mtime, mtime);
+  const lastOf = async (): Promise<FollowView["last"]> => ((await call(routes(ops, home), READ)).body.follows as FollowView[])[0]!.last;
+  assert.deepEqual(await lastOf(), { t: FIRST, line: "第一条消息" });
+
+  /* another line of the same length, the mtime put back: the file is not parsed again, the last read stands */
+  const text = await readFile(path, "utf8");
+  const swapped = text.replace("第一条消息", "改过的消息");
+  assert.equal(Buffer.byteLength(swapped), Buffer.byteLength(text), "the same size");
+  await writeFile(path, swapped);
+  await utimes(path, mtime, mtime);
+  assert.deepEqual(await lastOf(), { t: FIRST, line: "第一条消息" }, "an unchanged size and mtime: no second parse");
+
+  /* an append moves the size: it is read */
+  const SECOND = "2026-12-05T02:00:00.000Z";
+  await writeFile(path, [storyRecord("s-b", SECOND, f.id, "第二条消息"), itemRecord("s-b-1", SECOND, "push", { story: "s-b" })].map((r) => `${JSON.stringify(r)}\n`).join(""), { flag: "a" });
+  assert.deepEqual(await lastOf(), { t: SECOND, line: "第二条消息" }, "an append is seen");
+
+  /* unreadable: every last left out, the read still answering, as before the cache */
+  await rm(path);
+  await mkdir(path);
+  const read = await call(routes(ops, home), READ);
+  assert.equal(read.status, 200);
+  assert.deepEqual(read.body.follows, [{ ...f, key: f.id }]);
+  /* readable again: read afresh */
+  await rm(path, { recursive: true });
+  await writeNews(home, [storyRecord("s-c", SECOND, f.id, "第三条消息"), itemRecord("s-c-1", SECOND, "push", { story: "s-c" })]);
+  assert.deepEqual(await lastOf(), { t: SECOND, line: "第三条消息" });
 });
 
 test("a pending proposal past 7 days reads expired", async () => {

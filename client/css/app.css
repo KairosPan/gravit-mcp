@@ -609,7 +609,7 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
    label and value; its text keys centred on one line; a settled card's View on Desk at its right */
 .fl-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; align-items: baseline; }
 .fl-label { font-size: calc(12px * var(--fs)); font-weight: 600; color: var(--dim); white-space: nowrap; }
-.fl-value { font-size: calc(13px * var(--fs)); line-height: 1.55; overflow-wrap: anywhere; }
+.fl-value { font-size: calc(13px * var(--fs)); line-height: 1.55; }
 .fl-keys { align-items: center; }
 .fl-done { display: flex; justify-content: flex-end; font-size: calc(13px * var(--fs)); }
 .fl-done a { font-weight: 600; white-space: nowrap; }

@@ -85,10 +85,36 @@ test('the card in each chip, from the proposal the read holds by id and sha256',
   const superseded = of(STOP, { state: 'superseded', settledAt: '2026-11-02T15:00:00.000Z' });
   assert.deepEqual([superseded.chip, superseded.keys, superseded.title], ['replaced', false, 'stop']);
   assert.deepEqual([of(RESULT, { state: 'expired' }).chip, of(RESULT, { state: 'expired' }).keys], ['expired', false]);
-  for (const data of [read(proposalOf(RESULT, { sha256: 'f'.repeat(64) })), read(proposalOf(RESULT, { id: 'fp_ffffffff' })), read(), deskFollows({ load: { ok: false, error: 'follows.json is not JSON' } })]) {
+  for (const data of [read(proposalOf(RESULT, { sha256: 'f'.repeat(64) })), read(proposalOf(RESULT, { id: 'fp_ffffffff' })), read()]) {
     const c = followCardOf(card(), data);
-    assert.deepEqual([c.chip, c.keys, c.desk], ['closed', false, false], 'another version, a proposal the read lacks, or a store that cannot be read');
+    assert.deepEqual([c.chip, c.keys, c.desk], ['closed', false, false], 'another version, or a proposal the read lacks');
   }
+  // fix round 1: a store that cannot be read says nothing of the proposal - as before a read, not Closed
+  const unreadable = followCardOf(card(), deskFollows({ load: { ok: false, error: 'follows.json is not JSON' }, proposals: [] }));
+  assert.deepEqual([unreadable.chip, unreadable.keys, unreadable.settled], [null, false, false]);
+});
+
+test('fix round 1: a card that arrived after the read on screen waits for a read taken after it - never Closed by an older one', () => {
+  const waiting = followCardOf(card(), read(), { waiting: true });
+  assert.deepEqual([waiting.chip, waiting.keys, waiting.settled, waiting.names], [null, false, false, NAMES], 'the card whole, no chip, no keys');
+  const held = followCardOf(card(), read(proposalOf(RESULT)), { waiting: true });
+  assert.deepEqual([held.chip, held.keys], ['new', true], 'a read that already holds it says New at once');
+  assert.equal(followCardOf(card(), read(proposalOf(RESULT, { state: 'confirmed' })), { waiting: true }).chip, 'followed');
+  assert.equal(followCardOf(card(), read(), { waiting: false }).chip, 'closed', 'a read taken after it that lacks it: Closed');
+  const html = renderMessage(card(), conv(), R.deskFollowCardsArrived(stateWith(read()), { proposals: [P] }));
+  assert.match(html, /OpenAI · 奥特曼 · Sam Altman · ChatGPT/);
+  assert.doesNotMatch(html, /class="chip|Closed|data-action="follow(Yes|No)"/);
+  const settled = R.deskFollowsLoaded(R.deskFollowCardsArrived(stateWith(read()), { proposals: [P] }), { data: read(proposalOf(RESULT)), at: 2000, settled: [P] });
+  assert.match(renderMessage(card(), conv(), settled), /<span class="chip grey">New<\/span>[\s\S]*data-action="followYes" data-proposal="fp_0a1b2c3d"/);
+});
+
+test('fix round 1: a hostile proposal id comes out escaped in the keys', () => {
+  const evil = 'fp_"><img src=x onerror=alert(1)>';
+  const result = { ...RESULT, proposal: evil };
+  const html = drawn(result, proposalOf(result));
+  assert.match(html, /data-action="followNo" data-proposal="fp_&quot;&gt;&lt;img src=x onerror=alert\(1\)&gt;">Dismiss<\/button>/);
+  assert.match(html, /data-action="followYes" data-proposal="fp_&quot;&gt;&lt;img src=x onerror=alert\(1\)&gt;">Follow<\/button>/);
+  assert.doesNotMatch(html, /<img/);
 });
 
 test('before the first read, no chip and no keys', () => {
