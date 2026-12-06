@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
-import { answers, ENV_FILES, LABEL, plan, staleEnvFiles, staleEnvLine } from "../../src/market-service.ts";
+import { answers, ENV_FILES, envFileLines, LABEL, plan, staleEnvFiles, staleEnvLine } from "../../src/market-service.ts";
 
 /** The LaunchAgent that keeps the market up: what launchd is told to run, and what it is not given */
 describe("the market as a background service", () => {
@@ -54,9 +54,20 @@ describe("the market as a background service", () => {
 
   it("status names an env file the installed plist does not read", () => {
     // a plist installed before .env.news joined the flags: restart keeps its arguments, so status says install again
-    expect(staleEnvFiles(["/n", "--env-file-if-exists=/r/.env.ifind", "/t", "/r/market/src/server.ts"], p.args)).toEqual(["/r/.env.news"]);
+    const before = ["/n", "--env-file-if-exists=/r/.env.ifind", "/t", "/r/market/src/server.ts"];
+    expect(staleEnvFiles(before, p.args)).toEqual(["/r/.env.news"]);
     expect(staleEnvFiles(p.args, p.args)).toEqual([]);
     expect(staleEnvLine("/r/.env.news")).toBe("the installed LaunchAgent does not read /r/.env.news: run npm run market:service -- install (restart keeps its old arguments)");
+    // what status and restart print beside their own line, from the checkout the plist runs
+    expect(envFileLines(before, p.args)).toEqual([staleEnvLine("/r/.env.news")]);
+    expect(envFileLines(p.args, p.args)).toEqual([]);
+  });
+
+  it("from another checkout than the installed one, status and restart name that checkout and no file", () => {
+    // a worktree or a clone has no env files of its own: an install from it would move the service there
+    const there = ["/n", "--env-file-if-exists=/primary/.env.ifind", "/primary/market/node_modules/tsx/dist/cli.mjs", "/primary/market/src/server.ts", "--port", "4821"];
+    expect(envFileLines(there, p.args)).toEqual(["the installed LaunchAgent runs another checkout, /primary: it reads that checkout's env files, and install is run from there (/primary/market)"]);
+    expect(envFileLines([...there.slice(0, 2), "--env-file-if-exists=/primary/.env.news", ...there.slice(2)], p.args)).toEqual(["the installed LaunchAgent runs another checkout, /primary: it reads that checkout's env files, and install is run from there (/primary/market)"]);
   });
 
   it("writes what it is given as XML text", () => {

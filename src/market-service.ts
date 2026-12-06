@@ -11,8 +11,10 @@
  * What it runs is the code in this folder: a change here reaches it on the next restart. The market keeps no state: a restart reads its
  * sources again. The iFinD token and the news keys stay in the repo's gitignored .env.ifind and .env.news (ENV_FILES): the LaunchAgent
  * names those files' paths (node's --env-file-if-exists, each read at each start when it exists), never their contents, and this
- * installer never reads them. A restart keeps the plist's old arguments, so a plist installed before a file joined ENV_FILES does not
- * read it: status names that file, and install writes the plist again.
+ * installer never reads them. They are the files of the checkout it is installed from: a worktree or a clone has none of its own. A
+ * restart keeps the plist's old arguments, so a plist installed before a file joined ENV_FILES does not read it: status and restart name
+ * that file, and install writes the plist again. Run from another checkout than the installed one, they name the installed checkout
+ * instead, from which install is run.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -137,14 +139,29 @@ function installed(): { args: string[]; all: string[] } | undefined {
 
 /** the env files the planned arguments pass (`--env-file-if-exists=<path>`) and the installed ones (a plist's ProgramArguments) do not:
  * restart keeps a plist's old arguments, so a file added to ENV_FILES after the install is not read until install writes the plist again */
-export function staleEnvFiles(installed: readonly string[], planned: readonly string[]): string[] {
-  const read = new Set(envFilesOf(installed));
+export function staleEnvFiles(installedArgs: readonly string[], planned: readonly string[]): string[] {
+  const read = new Set(envFilesOf(installedArgs));
   return envFilesOf(planned).filter((f) => !read.has(f));
 }
 
 /** status's line for one such file */
 export function staleEnvLine(path: string): string {
   return `the installed LaunchAgent does not read ${path}: run npm run market:service -- install (restart keeps its old arguments)`;
+}
+
+/** the market package whose server a list of node's arguments runs (the folder above its src/server.ts), if it names one */
+const packageOf = (args: readonly string[]): string | undefined => {
+  const server = args.find((a) => a.endsWith("/src/server.ts"));
+  return server === undefined ? undefined : dirname(dirname(server));
+};
+
+/** what status and restart print of the installed LaunchAgent's env files, after their own line. A plist installed from another checkout
+ * (the primary, while this is a worktree or a clone) reads that checkout's files, and an install from here would move the service to this
+ * checkout, whose files may not exist: one line names that checkout, and no file is compared. Otherwise a line for each stale file. */
+export function envFileLines(installedArgs: readonly string[], planned: readonly string[]): string[] {
+  const there = packageOf(installedArgs);
+  if (there !== undefined && there !== packageOf(planned)) return [`the installed LaunchAgent runs another checkout, ${dirname(there)}: it reads that checkout's env files, and install is run from there (${there})`];
+  return staleEnvFiles(installedArgs, planned).map(staleEnvLine);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
@@ -165,8 +182,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     rmSync(p.path, { force: true });
     console.log("uninstalled: the market no longer runs in the background (it kept no state; its logs stay where they were)");
   } else if (cmd === "restart") {
+    // kickstart throws when the job is not loaded, so past it the job is really installed
     launchctl(["kickstart", "-k", `${domain()}/${LABEL}`]);
     console.log("restarted: it reads its sources again (the market keeps no state)");
+    const inst = installed();
+    if (inst) for (const line of envFileLines(inst.all, p.args)) console.log(line);
   } else if (cmd === "logs") {
     for (const f of [p.log, p.errLog]) if (existsSync(f)) console.log(`== ${f}\n${readFileSync(f, "utf8").split("\n").slice(-40).join("\n")}`);
   } else {
@@ -176,6 +196,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const inst = installed();
     const port = portOf(inst?.args ?? rest);
     console.log(info ? `${LABEL}: ${state ?? "loaded"}${pid ? ` (pid ${pid})` : ""} · ${(await answers(port)) ? `answering at http://127.0.0.1:${port}` : `not answering on ${port} yet`}` : `${LABEL}: not installed (npm run market:service -- install)`);
-    if (inst) for (const f of staleEnvFiles(inst.all, p.args)) console.log(staleEnvLine(f));
+    // only for a job launchd holds (`info`) and a plist on disk: never after "not installed"
+    if (info && inst) for (const line of envFileLines(inst.all, p.args)) console.log(line);
   }
 }
