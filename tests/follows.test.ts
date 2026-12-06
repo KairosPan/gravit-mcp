@@ -291,13 +291,13 @@ test("limits count characters by code point", async () => {
   assert.equal(checkFollowVersion({ ...OPENAI, note: "📈".repeat(201) }).ok, false);
 });
 
-test("a name, a matched name or a note holding a control or format character is refused; a middle dot only in a name", async () => {
+test("a name, a matched name or a note holding a control or format character is refused", async () => {
   const home = freshHome();
   const ops = followOps({ home, now: clock().now });
-  const NAME_PLAIN = "A follow's name holds no control or format character, no line break and no ·.";
+  const NAME_PLAIN = "A follow's name holds no control or format character and no line break.";
   const NOTE_PLAIN = "A follow's note holds no control or format character and no line break.";
-  /* each built by its code point: a tab, a zero-width space, a right-to-left override, a line separator, a middle dot */
-  const odd: readonly [string, number][] = [["a tab", 0x9], ["a zero-width space", 0x200b], ["a right-to-left override", 0x202e], ["a line separator", 0x2028], ["a middle dot", 0xb7]];
+  /* each built by its code point: a tab, a zero-width space, a right-to-left override, a line separator */
+  const odd: readonly [string, number][] = [["a tab", 0x9], ["a zero-width space", 0x200b], ["a right-to-left override", 0x202e], ["a line separator", 0x2028]];
   for (const [what, cp] of odd) {
     const text = `Open${String.fromCodePoint(cp)}AI`;
     await refuses(ops.propose(input({ name: text })), "invalid", NAME_PLAIN);
@@ -316,6 +316,27 @@ test("a name, a matched name or a note holding a control or format character is 
     assert.deepEqual(p.names, [name]);
     assert.equal(p.note, "OpenAI · Microsoft");
   }
+});
+
+test("a middle dot joining two parts passes in a name and a matched name; one a space touches, or at either end, is refused", async () => {
+  const home = freshHome();
+  const ops = followOps({ home, now: clock().now });
+  const dot = String.fromCodePoint(0xb7);
+  const NAME_DOT = `A follow's name must not hold " ${dot} " (a middle dot with a space beside it, or at either end).`;
+  const NAMES_DOT = `A name a follow is matched by must not hold " ${dot} " (a middle dot with a space beside it, or at either end).`;
+
+  /* the dotted Chinese form of a foreign name, as headlines write it */
+  const altman = `萨姆${dot}奥尔特曼`;
+  const p = await ops.propose({ ...SAM, name: altman, names: [altman, "Sam Altman", `Jean${dot}Paul`], origin: WEB });
+  assert.equal(p.name, altman);
+  assert.deepEqual(p.names, [altman, "Sam Altman", `Jean${dot}Paul`]);
+
+  /* the shape of the phone's and the judge's own separator */
+  for (const text of [`OpenAI ${dot} 奥特曼`, `OpenAI${dot} 奥特曼`, `OpenAI ${dot}奥特曼`, `OpenAI${dot}${String.fromCodePoint(0x3000)}奥特曼`, `${dot}OpenAI`, `OpenAI${dot}`, `  ${dot}OpenAI `]) {
+    await refuses(ops.propose(input({ name: text })), "invalid", NAME_DOT);
+    await refuses(ops.propose(input({ names: ["OpenAI", text] })), "invalid", NAMES_DOT);
+  }
+  assert.equal((await store(home)).proposals.length, 1, "only the joining dot was proposed");
 });
 
 /* ---------- propose and confirm ---------- */

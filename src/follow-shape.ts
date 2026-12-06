@@ -163,13 +163,14 @@ export function followKey(f: Pick<FollowName, "id" | "listing" | "symbol">): str
 
 /* ---------- the version check ---------- */
 
-/** What a note may not hold: a control character (CR, LF, VT, FF, NEL, a tab, NUL, ESC, DEL and the rest), a format
- * character (a direction override or isolate, a zero-width character) or the Unicode line or paragraph separator - so a
- * note is one line of what it shows. */
-const NOTE_UNSAFE_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
-/** What a name and each matched name may not hold: what a note may not, and the middle dot (U+00B7 MIDDLE DOT), which
- * separates the parts of the phone's first line and of the judge's lines. */
-const NAME_UNSAFE_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\xB7]/u;
+/** What a name, a matched name and a note may not hold: a control character (CR, LF, VT, FF, NEL, a tab, NUL, ESC, DEL
+ * and the rest), a format character (a direction override or isolate, a zero-width character) or the Unicode line or
+ * paragraph separator - so each is one line of what it shows. */
+const TEXT_UNSAFE_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+/** The shape of the separator between the parts of the phone's first line and of the judge's lines, ` · ` (U+00B7
+ * MIDDLE DOT): a middle dot with whitespace beside it, or one at either end of a text. A name or a matched name may not
+ * hold it; a dot joining two parts with no space, as Chinese writes a foreign name, is no separator and stays. */
+const DOT_SEPARATOR_RE = /^\xB7|\xB7$|\s\xB7|\xB7\s/u;
 
 /** Whether `s` is `min` to `max` characters long, counted by code point as src/routines.ts counts its limits. */
 const within = (s: string, min: number, max: number): boolean => {
@@ -187,19 +188,25 @@ const isBlank = (v: unknown): boolean => isAbsent(v) || (typeof v === "string" &
 const NAME_REFUSAL = `A follow's name is 1 to ${FOLLOW_NAME_MAX} characters.`;
 const NAMES_REFUSAL = `A follow is matched by 1 to ${FOLLOW_NAMES_MAX} names, each ${FOLLOW_MATCH_MIN} to ${FOLLOW_MATCH_MAX} characters on one line.`;
 const NOTE_REFUSAL = `A follow's note is at most ${FOLLOW_NOTE_MAX} characters.`;
-const NAME_PLAIN_REFUSAL = "A follow's name holds no control or format character, no line break and no ·.";
+const NAME_PLAIN_REFUSAL = "A follow's name holds no control or format character and no line break.";
 const NOTE_PLAIN_REFUSAL = "A follow's note holds no control or format character and no line break.";
+/** The refusal of a separator's middle dot ({@link DOT_SEPARATOR_RE}) in `field`. */
+const dotRefusal = (field: string): string => `${field} must not hold " · " (a middle dot with a space beside it, or at either end).`;
+const NAME_DOT_REFUSAL = dotRefusal("A follow's name");
+const NAMES_DOT_REFUSAL = dotRefusal("A name a follow is matched by");
 
 /**
  * A follow's version checked and in its one form, or the sentence refusing it - in this order: the name (trimmed, 1 to
- * 60 characters, none of them a control or format character, a line or paragraph separator or a middle dot); the kind;
- * the listing, which pairs with the kind (a company any but `index`, a share a market, an index `index`, a person none:
- * `null`); the symbol, absent when there is no listing and of the listing's shape ({@link listingSymbol}) when there
- * is; the names it is matched by (1 to 10, each trimmed, 2 to 40 characters held to the name's characters, each once -
- * compared without case, the first kept - in order); the note (trimmed, at most 200 characters, held to the name's
- * characters but that a middle dot may stand in it, a blank one absent), which a person's follow needs. These texts
- * reach the judge's input and the phone's lines, so none holds what would break a line, hide or reorder what it shows,
- * or forge a part of the phone's first line. A character is a code point; null is absent, and so is a blank symbol.
+ * 60 characters, none of them a control or format character or a line or paragraph separator, and no middle dot in the
+ * shape of the separator ` · `); the kind; the listing, which pairs with the kind (a company any but `index`, a share a
+ * market, an index `index`, a person none: `null`); the symbol, absent when there is no listing and of the listing's
+ * shape ({@link listingSymbol}) when there is; the names it is matched by (1 to 10, each trimmed, 2 to 40 characters
+ * held to the name's characters, each once - compared without case, the first kept - in order); the note (trimmed, at
+ * most 200 characters held to the name's characters but that any middle dot may stand in it, a blank one absent), which
+ * a person's follow needs. These texts reach the judge's input and the phone's lines, so none holds what would break a
+ * line, hide or reorder what it shows, or forge a part of the phone's first line; a middle dot joining two parts, as
+ * Chinese writes a foreign name (as headlines write it too), stays. A character is a code point; null is absent, and so
+ * is a blank symbol.
  * @param input - the fields as handed in.
  */
 export function checkFollowVersion(input: FollowInput): { ok: true; version: FollowVersion } | { ok: false; error: string } {
@@ -208,7 +215,8 @@ export function checkFollowVersion(input: FollowInput): { ok: true; version: Fol
   if (typeof input.name !== "string") return refuse(NAME_REFUSAL);
   const name = input.name.trim();
   if (!within(name, 1, FOLLOW_NAME_MAX)) return refuse(NAME_REFUSAL);
-  if (NAME_UNSAFE_RE.test(name)) return refuse(NAME_PLAIN_REFUSAL);
+  if (TEXT_UNSAFE_RE.test(name)) return refuse(NAME_PLAIN_REFUSAL);
+  if (DOT_SEPARATOR_RE.test(name)) return refuse(NAME_DOT_REFUSAL);
 
   const kind = FOLLOW_KINDS.find((k) => k === input.kind);
   if (kind === undefined) return refuse("kind must be company, share, index or person.");
@@ -244,7 +252,8 @@ export function checkFollowVersion(input: FollowInput): { ok: true; version: Fol
   for (const raw of input.names as unknown[]) {
     if (typeof raw !== "string") return refuse(NAMES_REFUSAL);
     const text = raw.trim();
-    if (!within(text, FOLLOW_MATCH_MIN, FOLLOW_MATCH_MAX) || NAME_UNSAFE_RE.test(text)) return refuse(NAMES_REFUSAL);
+    if (!within(text, FOLLOW_MATCH_MIN, FOLLOW_MATCH_MAX) || TEXT_UNSAFE_RE.test(text)) return refuse(NAMES_REFUSAL);
+    if (DOT_SEPARATOR_RE.test(text)) return refuse(NAMES_DOT_REFUSAL);
     const folded = text.toLowerCase();
     if (seen.has(folded)) continue;
     seen.add(folded);
@@ -256,7 +265,7 @@ export function checkFollowVersion(input: FollowInput): { ok: true; version: Fol
     if (typeof input.note !== "string") return refuse(NOTE_REFUSAL);
     const text = input.note.trim();
     if (!within(text, 0, FOLLOW_NOTE_MAX)) return refuse(NOTE_REFUSAL);
-    if (NOTE_UNSAFE_RE.test(text)) return refuse(NOTE_PLAIN_REFUSAL);
+    if (TEXT_UNSAFE_RE.test(text)) return refuse(NOTE_PLAIN_REFUSAL);
     note = text === "" ? undefined : text;
   }
   if (kind === "person" && note === undefined) return refuse("A person's follow needs a note naming the companies it bears on.");
