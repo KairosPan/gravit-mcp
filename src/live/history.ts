@@ -286,9 +286,9 @@ export const HOST_LIMITS: Readonly<Record<HistoryHost, { max: number; perMs: num
   "news-em": { max: 2, perMs: 10_000 },
   "news-sina": { max: 2, perMs: 10_000 },
   "news-ths": { max: 2, perMs: 10_000 },
-  // Alpaca's market-data host, Benzinga's news read by key (news-keys.ts): a twentieth of the 200 asks a minute Alpaca's Basic plan allows
+  // Alpaca's market-data host, asked by Benzinga's keyed reader (news-benzinga.ts): a twentieth of the 200 asks a minute of Alpaca's Basic plan
   "alpaca-news": { max: 10, perMs: 60_000 },
-  // Finnhub, its news read by key (news-keys.ts): half the 60 asks a minute its free tier allows
+  // Finnhub's host, asked by its keyed reader (news-finnhub.ts): half the 60 asks a minute of Finnhub's free tier
   finnhub: { max: 30, perMs: 60_000 },
 };
 const LANES = new Map<HistoryHost, Lane>();
