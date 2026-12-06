@@ -63,7 +63,10 @@ iFinD token (`.env.ifind`) and the news keys (`.env.news`: `NEWS_ALPACA_KEY_ID`,
 `NEWS_ALPACA_SECRET_KEY`, `NEWS_FINNHUB_KEY`; `../market/README.md` "News") are the market's,
 read by the market's own start (`npm run market` passes `--env-file-if-exists=../.env.ifind`,
 then `--env-file-if-exists=../.env.news`), so neither the face's nor the account's line in an
-operator's untracked `.claude/launch.json` sources them. Beside the face run the Account
+operator's untracked `.claude/launch.json` sources them. They are the files of the checkout the
+market starts in: a market started in a worktree or a clone has none, its keyed news sources say
+`off`, and node writes `<path> not found. Continuing without it.` to stderr at each start
+(`../market/README.md`, Run). Beside the face run the Account
 (`cd account && npm run account`, 127.0.0.1:4820) and the market (`cd market && npm run market`,
 127.0.0.1:4821), both from this tree: the Markets screens, gravit's `market_*` tools, the desk's
 prices and the Lunhui freezes read the market (`FACE_MARKET_URL`), and a market from before plan
