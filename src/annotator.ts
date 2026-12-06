@@ -12,6 +12,11 @@
  * spent, it refuses with src/desk.ts `budgetReplyLine`, and one that cannot be read lets the post go on, with a line;
  * the instruction-chain fence (src/desk-session.ts `findDeskFenceViolation`) - a violation refuses and is a
  * `desk-refused` event. A refusal makes no agent and sends nothing: the watch answers it (src/watch.ts `queuePost`).
+ * A lane given `spentLine` reads its own cap there in the day's budget's place, never the budget: the news brief's lane
+ * (spec §5.8), whose `budget.newsBriefTokens` is kept apart so a brief never waits behind a why post and neither
+ * starves the other. Its line refuses as the budget does, so a spent cap costs no model call; one that rejects, or is
+ * not read in {@link SPENT_LINE_MS} on the clock, lets the post go on, with a line - a read that hangs never holds the
+ * lane.
  *
  * THE RUN. A fresh desk agent (src/desk-session.ts `createDeskAgent`) in `desk/journal`, on the desk's route - no
  * `desk-session` record, so it never becomes the phone's conversation; its turns supervised with the alert deadline
@@ -34,12 +39,15 @@
  *   one blank line between; after it, the blocks closed are marked sent, or not sent - any other end, or a reply not
  *   delivered - so a later alert of the event asks again, as it does for a block whose mark never lands (the lane
  *   counts a direction given only once the record says it was sent); every lane call guarded, a failure one
- *   `desk: read-through` line and the run going on as if the lane had answered nothing;
+ *   `desk: read-through` line and the run going on as if the lane had answered nothing; a lane given a `tail` puts it
+ *   last, after one line break, under whichever reply it is - after the cut line, the blocks and the lane's lines -
+ *   so the phone, the note and the record all hold it: the news brief's lane, whose last line is the face's
+ *   invitation, appended however the brief ended (spec §5.8);
  * - the note: `onAnnotated` with the pass, the session, the outcome, the ids `deliver` sent, the reply, cut at
- *   {@link ANNOTATED_TEXT_MAX}, and the ids of the blocks appended to it, when any - the watch's `annotated` record in
- *   `alerts.jsonl`; also `sources`, the refs of gravit's own 来源 blocks (src/desk-sources.ts), parsed from its reply
- *   before the blocks and the lane's lines join it and before the cut - none from a watchdog end - and `cut: true`
- *   when the reply was longer than the cut;
+ *   {@link ANNOTATED_TEXT_MAX} - a tail past it is cut with it - and the ids of the blocks appended to it, when any -
+ *   the watch's `annotated` record in `alerts.jsonl`; also `sources`, the refs of gravit's own 来源 blocks
+ *   (src/desk-sources.ts), parsed from its reply before the blocks, the lane's lines and the tail join it and before
+ *   the cut - none from a watchdog end - and `cut: true` when the reply was longer than the cut;
  * - letting go: the agent's dispose, then the supervision's end, so a turn the dispose drains is still recorded; the
  *   dispose is awaited at most src/firing.ts `FIRING_DISPOSE_MS`, past which one line and it goes on alone.
  *
@@ -88,6 +96,9 @@ export const ANNOTATED_TEXT_MAX = 2_000;
 /** What {@link Annotator.dispose} waits past src/firing.ts `FIRING_DISPOSE_MS` - the bound on letting an agent go - for
  * the runs under way before it resolves: the whole stays well inside launchd's 20 s `ExitTimeOut`. */
 const SHUTDOWN_MARGIN_MS = 2_000;
+/** The longest a post waits for its lane's own cap (`spentLine`) before it goes on as if the cap were not spent, with a
+ * line: a read that hangs must not hold the lane. Inside what {@link Annotator.dispose} waits for the chain. */
+const SPENT_LINE_MS = 10_000;
 /** The journal, repo-relative: the label a refusal without a violation names, and every annotation's cwd. */
 const JOURNAL = "desk/journal";
 
@@ -102,7 +113,8 @@ type MadeAgent = { agent: AgentLike; sessionId: string; dispose(): Promise<void>
 
 /** What {@link createAnnotator} needs. `session` is src/desk-session.ts's deps, as the conversation's ensure gets them -
  * its `route` the desk's; `home` the ledger's, `root` the repository the journal is in; `on` the root bus; `deliver` the
- * desk conversation's; `budget` the day's, as a post reads it - none, no check; `deadlineMs` the annotation's turn
+ * desk conversation's; `budget` the day's, as a post reads it - none, no check, and never read when `spentLine` is
+ * given; `spentLine` and `tail` a second lane's own (the module header); `deadlineMs` the annotation's turn
  * deadline, src/desk.ts `ALERT_DEADLINE_MS` when absent; `onAnnotated` where each run's note goes (the watch's
  * `noteAnnotated`); `readThrough` the read-through lane a post's directions run on - none, no run; `clock` the timers
  * and stamps; `log` where a line goes (stderr); `createAgent`, a test seam for src/desk-session.ts `createDeskAgent`
@@ -117,6 +129,11 @@ export interface AnnotatorDeps {
    * src/desk.ts); none when absent. */
   note?: (line: DeskLine) => void;
   budget?: () => Promise<BudgetState>;
+  /** The lane's own cap, in place of `budget` when given: the refusal's line when it is spent, `undefined` when not; a
+   * rejection lets the post go on, with one line. */
+  spentLine?: () => Promise<string | undefined>;
+  /** A line put under every reply the lane sends, after a line break, whatever its end. */
+  tail?: string;
   deadlineMs?: number;
   onAnnotated?: (r: AnnotatedRecord) => void;
   readThrough?: ReadThroughLane;
@@ -234,6 +251,27 @@ export function createAnnotator(deps: AnnotatorDeps): Annotator {
     }
   };
 
+  /** The lane's own cap: its refusal's line when it is spent, else `undefined` - and `undefined`, with a line, when it
+   * cannot be read, or is not read in {@link SPENT_LINE_MS} on the clock (a late answer is dropped). */
+  const spentLaneLine = async (read: () => Promise<string | undefined>, m: Machinery): Promise<string | undefined> => {
+    const unread = (reason: string): undefined => {
+      log(`${BIN}: desk: the lane's token budget could not be read (${reason}); the desk goes on`);
+      return undefined;
+    };
+    try {
+      const within = await new Promise<{ line: string | undefined } | undefined>((done, fail) => {
+        const timer = clock.setTimeout(() => { done(undefined); }, SPENT_LINE_MS);
+        Promise.resolve().then(() => read()).then(
+          (line) => { clock.clearTimeout(timer); done({ line }); },
+          (err: unknown) => { clock.clearTimeout(timer); fail(err); },
+        );
+      });
+      return within === undefined ? unread(`not read in ${m.session.formatDuration(SPENT_LINE_MS)}`) : within.line;
+    } catch (err) {
+      return unread(errText(err));
+    }
+  };
+
   /** Whether `p` settles within `ms` on the clock; never rejects. */
   const settlesWithin = (ms: number, p: Promise<unknown>): Promise<boolean> => new Promise((done) => {
     const timer = clock.setTimeout(() => { done(false); }, ms);
@@ -263,8 +301,13 @@ export function createAnnotator(deps: AnnotatorDeps): Annotator {
       m = await loadMachinery();
       const paused = await pause(m);
       if (paused !== undefined) return open({ refused: "paused", line: m.conversation.pausedLine(paused, new Date(clock.now()), m.desk.deskTime) });
-      const spent = await spentBudget();
-      if (spent !== undefined) return open({ refused: "budget", line: m.desk.budgetReplyLine(spent) });
+      if (deps.spentLine !== undefined) {
+        const line = await spentLaneLine(deps.spentLine, m);
+        if (line !== undefined) return open({ refused: "budget", line });
+      } else {
+        const spent = await spentBudget();
+        if (spent !== undefined) return open({ refused: "budget", line: m.desk.budgetReplyLine(spent) });
+      }
       const path = await m.session.findDeskFenceViolation(root);
       if (path !== undefined) {
         await m.desk.appendEvent(home, { t: stamp(), kind: "desk-refused", reason: "fence", path }, { log });
@@ -481,6 +524,8 @@ export function createAnnotator(deps: AnnotatorDeps): Annotator {
         outcome = "timed-out";
         reply = ending.started ? m.conversation.timedOutLine(deadlineMs, m.session.formatDuration) : NO_CHECK;
       }
+      /* the lane's tail last, under whichever reply it is; gravit's own words, kept above, never hold it */
+      if (deps.tail !== undefined) reply = `${reply}\n${deps.tail}`;
       let sent: string[] = [];
       let delivered = false;
       try {
