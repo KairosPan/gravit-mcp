@@ -1384,20 +1384,22 @@ test("delivered: a late send that went joins its alert, and an update replies to
 });
 
 /** A first run's send on NVDA, stopped: its first poll reads an empty bus (the cursor `{ e1, 0 }`), its second, at
- * 14:01:30 ET, judges `items` as `verdicts` say and sends the first one's push. Returned: the bus, the home, the push's
- * alert, and `news.jsonl` as the run left it cut where the send job's records begin - `before`, what the poll wrote as
- * it read the bus, and `story`, the job's story record - so a test writes the files as a kill inside the job leaves
- * them. */
-async function sentThenKilled(items: BusItem[], verdicts: [string, VerdictOf][]): Promise<{ bus: ScriptedBus; home: string; alert: AlertHit; before: NewsRecord[]; story: NewsStoryRecord }> {
+ * 14:01:30 ET, judges `items` as `verdicts` say and sends the first one's push (or holds it, as `opts` say). Returned:
+ * the bus, the home, the push's alert, and `news.jsonl` as the run left it cut where the send job's records begin -
+ * `before`, what the poll wrote as it read the bus, and `story`, the job's story record - so a test writes the files as
+ * a kill inside the job leaves them. */
+async function sentThenKilled(
+  items: BusItem[], verdicts: [string, VerdictOf][], opts: RigOpts = {},
+): Promise<{ bus: ScriptedBus; home: string; alert: AlertHit; before: NewsRecord[]; story: NewsStoryRecord }> {
   const bus = new ScriptedBus();
-  const first = await makeRig({ bus });
+  const first = await makeRig({ ...opts, bus });
   await first.pollAt("2026-11-20T19:00:00Z");
   bus.add(...items);
   for (const [id, v] of verdicts) first.judge.verdicts.set(id, v);
   await first.pollAt("2026-11-20T19:01:30Z");
   first.step.dispose();
   await first.step.settled();
-  assert.equal(first.out.texts.length, 1);
+  assert.equal(first.hits().length, 1);
   const records = await first.news();
   const opened = records.findIndex((x) => x.kind === "story");
   const story = records[opened];
@@ -1451,7 +1453,7 @@ test("a kill after the story's append, before the alert's and the items': a stor
   assert.deepEqual(news.flatMap((x) => (x.kind === "item" ? [[x.id, x.decision, x.story]] : [])), [["cls:410", "push", opened]]);
 });
 
-test("a kill after the story's and the alert's appends, before the items': their ids are held while the alert is kept, 72 hours", async () => {
+test("a kill after the story's and the alert's appends, before the items': their ids are held while the alert is within 48 hours, as a record's are", async () => {
   const sec = (): BusItem[] => [
     item({ id: "cls:420", title: "英伟达遭SEC调查", time: "2026-11-20T19:01:00Z" }), item({ id: "futu:421", title: "英伟达被美国证监会调查", time: "2026-11-20T19:01:10Z" }),
   ];
@@ -1468,16 +1470,103 @@ test("a kill after the story's and the alert's appends, before the items': their
   assert.deepEqual(r.out.texts, []);
   assert.deepEqual(await r.news(), [...before, story], "nothing written: the story is there, the items get no record");
 
-  /* the hold is the alert's: a Market restart hands both again the minute before the alert's 72 hours end, then after */
+  /* the hold is the alert's, for an id's 48 hours (spec §5.12): a Market restart hands both again the minute before the
+   * alert's 48 hours end, then after, while the alert and its story are still kept */
   bus.restart("e2");
   bus.add(...sec());
-  await r.pollAt("2026-11-23T19:01:00Z");
+  await r.pollAt("2026-11-22T19:01:00Z");
   assert.equal(r.judge.calls.length, 0);
   assert.deepEqual(await r.items(), [], "still held");
   bus.restart("e3");
   bus.add(...sec());
-  await r.pollAt("2026-11-23T19:02:00Z");
-  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision]), [["cls:420", "stale"], ["futu:421", "stale"]], "the alert gone, its items are read as new: three days old");
+  await r.pollAt("2026-11-22T19:02:00Z");
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision]), [["cls:420", "stale"], ["futu:421", "stale"]], "past them, its items are read as new: two days old");
+});
+
+/** The delivered record src/watch.ts writes for an alert its first read found lost: sent more than ten minutes before
+ * the restart and never delivered. */
+const LOST = { undelivered: "lost to a restart" };
+/** `alert`'s delivered record answered `delivery` at `t`, as the watch writes one. */
+const deliveredOf = (alert: AlertHit, t: string, delivery: AlertDelivered["delivery"], replayed = false): AlertDelivered => ({
+  t, kind: "delivered", id: alert.id, delivery, latency: { tradeMs: null, receivedMs: null }, ...(replayed ? { replayed: true as const } : {}),
+});
+
+test("an alert the watch found lost holds no id and writes no story, at any restart: its item is judged as new", async () => {
+  const watch = await readFile(join(HERE, "..", "src", "watch.ts"), "utf8");
+  assert.ok(watch.includes(`{ undelivered: "${LOST.undelivered}" }`), "the watch's own words");
+  const { bus, home, alert, before } = await sentThenKilled([item({ id: "cls:430", title: "英伟达遭SEC调查", time: "2026-11-20T19:01:00Z" })], [["cls:430", push("L")]]);
+  await writeKilled(home, before);
+
+  /* a first restart after ten minutes: the watch left the alert out of its rebuild and wrote its lost record, and this
+   * run stopped before it read the bus; the next restart is handed both */
+  const r = await makeRig({ home, bus, start: "2026-11-20T19:15:00Z", ledger: [alert, deliveredOf(alert, "2026-11-20T19:12:00.000Z", LOST)] });
+  r.judge.verdicts.set("cls:430", (stories) => (stories.length > 0 ? { ...push("L"), decision: "same", story: stories[0]! } : push("L again")));
+  await r.pollAt("2026-11-20T19:15:00Z");
+  assert.deepEqual(r.judge.calls.map((c) => [c.ids, c.stories]), [[["cls:430"], []]], "judged as new, given no story");
+  assert.equal(r.out.texts.length, 1, "the story never sent is sent");
+  const stories = (await r.news()).filter((x) => x.kind === "story");
+  assert.deepEqual(stories.map((x) => x.id), [triggerOf(r.hits()[0]!).story], "no story written from the lost alert");
+  assert.notEqual(stories[0]!.id, triggerOf(alert).story);
+});
+
+test("a kill after the alert's append of a push held by the quiet hours: the restart writes its story, and the hold reaches the catch-up", async () => {
+  const WINDOW: QuietRead = { ok: true, quiet: { from: "14:00", to: "14:30" } };
+  const { bus, home, alert, before, story } = await sentThenKilled([item({ id: "cls:440", title: "英伟达遭SEC调查", time: "2026-11-20T19:01:00Z" })], [["cls:440", push("L")]], { quiet: WINDOW });
+  assert.deepEqual([alert.decision, alert.suppressed], ["suppressed", "quiet"]);
+  await writeKilled(home, before);
+
+  const r = await makeRig({ home, bus, start: "2026-11-20T19:05:00Z", quiet: WINDOW, ledger: [alert] });
+  r.judge.verdicts.set("cls:440", push("a second push"));
+  await r.pollAt("2026-11-20T19:05:00Z");
+  assert.equal(r.judge.calls.length, 0, "its item is held");
+  assert.deepEqual((await r.news()).filter((x) => x.kind === "story"), [story], "its story written from the alert");
+  await r.pollAt("2026-11-20T19:31:00Z");
+  assert.deepEqual(r.out.texts, ["静默时段的新闻 · 1 条\n14:01 NVDA · L"]);
+  const [catchUp] = (await r.news()).filter((x) => x.kind === "catch-up");
+  assert.deepEqual([catchUp!.alerts, (catchUp as { stories?: unknown }).stories], [[alert.id], [story.id]]);
+});
+
+test("a kill after an update's alert, before its item: its story is there and none is written; its item is held", async () => {
+  const bus = new ScriptedBus();
+  const first = await makeRig({ bus });
+  await first.pollAt("2026-11-20T19:00:00Z");
+  bus.add(item({ id: "cls:450", title: "英伟达遭SEC调查", time: "2026-11-20T19:01:00Z" }));
+  first.judge.verdicts.set("cls:450", push("L"));
+  await first.pollAt("2026-11-20T19:01:30Z");
+  bus.add(item({ id: "futu:451", title: "英伟达回应SEC调查", time: "2026-11-20T19:02:00Z" }));
+  first.judge.verdicts.set("futu:451", (stories) => ({ ...push("U"), decision: "update", story: stories[0]!, fact: "F" }));
+  await first.pollAt("2026-11-20T19:02:30Z");
+  first.step.dispose();
+  await first.step.settled();
+  const [pushAlert, pushDelivered, update] = first.alerts;
+  assert.ok(pushAlert?.kind === "alert" && pushDelivered?.kind === "delivered" && update?.kind === "alert");
+  assert.deepEqual([triggerOf(update).decision, triggerOf(update).items], ["update", ["futu:451"]]);
+  /* the update's job wrote its alert, then was killed: news.jsonl without its item record, the cursor its poll's before */
+  const kept = (await first.news()).filter((x) => !(x.kind === "item" && x.id === "futu:451"));
+  await writeFile(join(deskDir(first.home), NEWS_FILE), kept.map((x) => `${JSON.stringify(x)}\n`).join(""));
+  await writeFile(join(deskDir(first.home), NEWS_CURSOR_FILE), `${JSON.stringify({ epoch: "e1", next: 1 })}\n`);
+
+  const r = await makeRig({ home: first.home, bus, start: "2026-11-20T19:05:00Z", ledger: [pushAlert, pushDelivered, update] });
+  r.judge.verdicts.set("futu:451", push("a push of the update"));
+  await r.pollAt("2026-11-20T19:05:00Z");
+  assert.equal(bus.asks.at(-1)!.after, 1);
+  assert.equal(r.judge.calls.length, 0, "the update's item is held");
+  assert.deepEqual(r.out.texts, []);
+  assert.deepEqual(await r.news(), kept, "nothing written: no story for an update, no record for its item");
+});
+
+test("two restarts in a row over a kill after the alert's append: the story is written once", async () => {
+  const { bus, home, alert, before, story } = await sentThenKilled([item({ id: "cls:460", title: "英伟达遭SEC调查", time: "2026-11-20T19:01:00Z" })], [["cls:460", push("L")]]);
+  await writeKilled(home, before);
+  const first = await makeRig({ home, bus, start: "2026-11-20T19:05:00Z", ledger: [alert] });
+  await first.pollAt("2026-11-20T19:05:00Z");
+  first.step.dispose();
+  await first.step.settled();
+  /* the watch replayed the young orphan at the first restart: the second is handed its delivered record */
+  const second = await makeRig({ home, bus, start: "2026-11-20T19:08:00Z", ledger: [alert, deliveredOf(alert, "2026-11-20T19:05:00.000Z", { sent: ["telegram:9"] }, true)] });
+  await second.pollAt("2026-11-20T19:08:00Z");
+  assert.deepEqual((await second.news()).filter((x) => x.kind === "story"), [story], "once");
+  assert.equal(first.judge.calls.length + second.judge.calls.length, 0);
 });
 
 test("an empty title key is never held: each such item is a candidate", async () => {

@@ -29,7 +29,9 @@
  *
  * ROTATION. The reads take the current `news.jsonl` only (src/desk.ts `readRecords`). Past `LEDGER_ROTATE_BYTES` the
  * next append moves the file aside to `news.<t>.jsonl` and starts a fresh one, which no read here takes, so a restart
- * after a rotation forgets the ids, title keys and stories the moved file held.
+ * after a rotation forgets the ids, title keys and stories the moved file held - but for what the news alerts the watch
+ * keeps name: src/news-step.ts writes back the story of each kept push alert, and holds the ids of each kept alert's
+ * items for 48 hours from the alert.
  *
  * MODULE WEIGHT. Light: node built-ins, the atomic writer, src/desk.ts and src/news-wire.ts, and types.
  * @module

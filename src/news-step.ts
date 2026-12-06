@@ -16,10 +16,11 @@
  * handed it - kept, with each alert and delivered record the step makes since, and each delivered record of a kept alert
  * the watch hands it after (`delivered`, its orphan replay's), for `heldForCatchUp` and an update's reply. The read
  * squares `news.jsonl` with those alerts, which a kill between the send job's appends to the two files leaves out of
- * step: each item a kept news alert names is held as seen while the alert is kept, with no record written for it, and
- * the story a push alert names is written from its trigger when the file holds none. A story record that no item record
- * and no kept alert names (its job cut before both) is left out of what the step keeps, the judge's stories included,
- * and the file is not rewritten. The catch-up's last
+ * step: each item a kept news alert names is held as seen for 48 hours from the alert, as a recorded id is, with no
+ * record written for it, and the story a push alert names is written from its trigger when the file holds none; an
+ * alert the watch found lost (its delivered record says `lost to a restart`: never sent) holds and writes nothing. A
+ * story record that no item record and no kept alert names (its job cut before both) is left out of what the step
+ * keeps, the judge's stories included, and the file is not rewritten. The catch-up's last
  * try is the time of the newest `catch-up` record that was one (it has a `delivery`; a dropped one tried nothing), so a
  * restart adds no try and waits for none the run would not have. The first poll of each ET date drops what the step
  * keeps of earlier dates: the keys of the lines said, and the stories' update counts. An unreadable `news.jsonl` is
@@ -44,9 +45,10 @@
  * that cannot be read leaves it its reason; after
  * {@link NEWS_BUS_DOWN_MS} of failures the phone hears `NEWS_LINES.busDown` once an ET date. Each item, in `seq` order,
  * against the memory `newsMemoryOf` rebuilds from the records at each poll and this poll's own sightings: (1) an id the
- * memory, a kept news alert or the queue holds is passed over, unrecorded; (2) an item that matches no name passes only
- * the market-wide prefilter - the rule's `market`, a market-wide source, a macro word in its title, and a second signal: `importance
- * "high"`, a Finnhub or Benzinga source, or another source's item of the same title key first seen within
+ * memory, a kept news alert of the last 48 hours or the queue holds is passed over, unrecorded; (2) an item that
+ * matches no name passes only the market-wide prefilter - the rule's `market`, a market-wide source, a macro word in
+ * its title, and a second signal: `importance "high"`, a Finnhub or Benzinga source, or another source's item of the
+ * same title key first seen within
  * {@link NEWS_SECOND_SIGNAL_MS} (every market-wide item with a macro word that is not stale is remembered for it - a
  * restart's backlog, re-read with a fresh first sight, is no one's signal - and the copies that failed it alone are
  * then recorded `dup` of the key's first) - else it is unrecorded; (3) an item whose title key is
@@ -130,7 +132,7 @@ import {
   checkVerdicts, cleanText, JUDGE_BATCH_MAX, judgeInput, localId, NEWS_JUDGE_SYSTEM, type JudgeCallResult, type JudgeVerdict, type NewsJudgeCall,
 } from "./news-judge.ts";
 import {
-  catchUpId, isNewsRecord, NEWS_FILE, NEWS_STORY_WINDOW_MS, newsBatchId, newsMemoryOf, readCursor, storiesOf, storyId, writeCursor,
+  catchUpId, isNewsRecord, NEWS_FILE, NEWS_ID_WINDOW_MS, NEWS_STORY_WINDOW_MS, newsBatchId, newsMemoryOf, readCursor, storiesOf, storyId, writeCursor,
   type NewsCursor, type NewsItemRecord, type NewsRecord, type NewsStory, type NewsStoryRecord,
 } from "./news-ledger.ts";
 import { hardWordOf, isMarketWideSource, macroWordOf, matchItem, titleKey, type FollowName, type NewsMatch, type NewsName } from "./news-match.ts";
@@ -355,6 +357,9 @@ type Hold = NonNullable<NewsPush["held"]>;
 /** What the Market's news bus says of a source whose reader has not ended its first read (market/src/live/news-bus.ts
  * `NOT_READ_YET`). */
 const SOURCE_NOT_READ_YET = "not read yet";
+/** What src/watch.ts records as the delivery of an alert its first read found lost (`queueOrphans`): sent more than ten
+ * minutes before the restart and never delivered. */
+const LOST_TO_A_RESTART = "lost to a restart";
 /** Whether some source of `answer` that is not `off` has not ended its first read: the Market's readers run only for a
  * while after a read and start some seconds apart, so at a first start their first pages come over several answers. */
 const stillReading = (answer: BusAnswer): boolean => answer.sources.some((s) => s.state !== "off" && s.reason === SOURCE_NOT_READ_YET);
@@ -607,17 +612,26 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     return true;
   }
 
-  /** At the first read, `news.jsonl` squared with the kept news alerts, which a kill between the send job's appends to
-   * the two files can leave out of step: the story record a push alert names written from its trigger when the file
-   * holds none (`t` the alert's, `firstItem` its first item; a trigger that cannot make one, none), and each story
-   * record that no item record and no kept alert names left out of the records kept. Run over the whole file as read,
-   * before the cut to 72 hours, so it answers as the whole ledger does. The alerts' items are held by
-   * {@link sightItems}. */
-  function reconcile(): void {
-    const triggers = alertRecords.flatMap((r) => {
+  /** The kept news alerts, each with its trigger, but each the watch found lost - its delivered record
+   * {@link LOST_TO_A_RESTART}, which the watch hands from the restart after the one that found it: never sent, it
+   * holds no id, writes no story and names none, at every restart as at the first, whose rebuild left it out. */
+  function keptNews(): { t: string; trigger: NewsTrigger }[] {
+    const lost = new Set<string>();
+    for (const r of alertRecords) if (r.kind === "delivered" && (r.delivery as { undelivered?: unknown }).undelivered === LOST_TO_A_RESTART) lost.add(r.id);
+    return alertRecords.flatMap((r) => {
       const trigger = newsTriggerOf(r);
-      return trigger === undefined ? [] : [{ t: r.t, trigger }];
+      return trigger === undefined || lost.has(r.id) ? [] : [{ t: r.t, trigger }];
     });
+  }
+
+  /** At the first read, `news.jsonl` squared with the kept news alerts ({@link keptNews}), which a kill between the
+   * send job's appends to the two files can leave out of step: the story record a push alert names written from its
+   * trigger when the file holds none (`t` the alert's, `firstItem` its first item; a trigger that cannot make one,
+   * none), and each story record that no item record and no kept alert names left out of the records kept. Run over
+   * the whole file as read, before the cut to 72 hours, so it answers as the whole ledger does. The alerts' items are
+   * held by {@link sightItems}. */
+  function reconcile(): void {
+    const triggers = keptNews();
     const opened = new Set(records.flatMap((r) => (r.kind === "story" ? [r.id] : [])));
     for (const { t, trigger } of triggers) {
       const firstItem = trigger.items[0];
@@ -719,10 +733,11 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   /** Each item of `answer`, in `seq` order, through its checks (see the module header). */
   function sightItems(answer: BusAnswer, rule: NewsRule, at: number): void {
     const memory = newsMemoryOf(records, at);
-    /* what is held beside the memory: the ids a kept news alert names, while it is kept (a kill inside the send job
-     * can leave an alert whose items have no record); the ids and the title keys of the candidates still queued, and
-     * of this poll's sightings as they are recorded or queued - the empty key never */
-    const alerted = new Set(alertRecords.flatMap((r) => newsTriggerOf(r)?.items ?? []));
+    /* what is held beside the memory: the ids a kept news alert names, for an id's 48 hours from the alert as from an
+     * item record (a kill inside the send job can leave an alert whose items have no record); the ids and the title
+     * keys of the candidates still queued, and of this poll's sightings as they are recorded or queued - the empty key
+     * never */
+    const alerted = new Set(keptNews().flatMap(({ t, trigger }) => (at - Date.parse(t) <= NEWS_ID_WINDOW_MS ? trigger.items : [])));
     const idsNow = new Set<string>();
     const keysNow = new Map<string, string>();
     for (const c of [...queue.names, ...queue.market]) {
