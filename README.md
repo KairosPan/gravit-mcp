@@ -5231,7 +5231,11 @@ minutes old at first sight), and the brief as the card's `reason`: the `annotate
 `post: "news-brief"` of the pass a marked `annotation` naming the push gives, else of the push's own
 pass (a record without the mark is never the brief). With no brief yet, a card is `pending` while
 its push said `简报随后`, went with a message id (or is still being sent) and not as a late replay,
-and is younger than 30 minutes. A push lost to a restart is a card whose row says it was not
+and is younger than 30 minutes. An update alert carries its `network` as the push row does (none at
+all when held); a news alert the Account answered `quiet hours` is held `quiet`; the push row is
+`promised` when its text ends `简报随后` and it was not replayed after a restart; the brief's reason
+carries `sourcesHead`, its sources part's head as written, and is `no-text` when its first line is the
+lane's no-text line. A push lost to a restart is a card whose row says it was not
 delivered (its sources may be none); the phone heard of it only in the watch's line at that boot,
 `<n> alerts raised before a restart were never sent: …` ("The watch" above).
 
@@ -5253,22 +5257,31 @@ own, never in a price card's layout, top to bottom:
 - **The story's line**, as the phone showed it, and under it, dim, `pushed <n> minutes after it was
   published` when the item that opened the story was over 10 minutes old at first sight.
 - **The brief's first line**: `gravit is writing the brief` while the card is pending; `gravit's
-  brief did not come` for a brief that was refused, timed out, failed or ended with no text, and for
-  a promised brief that never came — a restart cut it — once the card's 30 minutes have passed;
-  nothing for a push no brief was promised to.
-- **Each update, a row**: `Update`, its time, its line and its own delivery word — `Sent to
-  <network>` as the push's, `Held back: quiet hours`, `Held back: cap`, or `Held back: past 3 updates
-  today` for one the day's three had already used, at the time of the poll that judged it.
+  brief did not come` for a brief record that did not end with gravit's text (refused, timed out,
+  cancelled, failed or ended with no text), and, with no record, for a push that promised one and
+  reached the phone or the Account's queue: once the card's 30 minutes have passed for one sent with a
+  message id (a restart cut its turn), at once for one only queued; never for a push held back or
+  `Undelivered`, nor for one still `Sending`, however long, nor for one replayed after a restart (sent
+  without its `简报随后`); nothing for a push no brief was promised to.
+- **Each update, a row**: `Update`, its time, its line and its own delivery word, as the push's —
+  `Sent to <network>`, `Queued`, `Sending`, `Held back: <why>` (`quiet hours`, from the step's window
+  or the Account's answer; `cap`, `muted`, `paused`), `Undelivered` — or `Held back: past 3 updates
+  today` for one the day's three had already used, recorded with no alert, at the time of the poll
+  that judged it.
 - **The story's sources** as source rows (outlet and `HH:MM ET`, title, host), the first three, then
   `More sources (n)`.
 - **The keys**: **Ask gravit** (where the box stands; it quotes `<label> · <HH:MM> ET · <the story's
-  line>`), **More** (only when More holds something), and the chart of a US ticker's story.
+  line>`), **More** (only when More holds something: none while the brief is being written, nor on a
+  market-wide, unjudged, lost or held push, nor on a promise that never came; a brief record with its
+  session, even a failed one, keeps it for **Open its session**), and the chart of a US ticker's story.
 - **More**: the brief after its first line — its `和你有关` and `市场反应` parts, as gravit wrote them —,
-  then the brief's own `来源` part as the brief wrote it: its head on a line of its own, then one line
-  a source, `<outlet> <time> · <title>`, a link where the source has an http(s) one; then the
-  invitation, `回一句，我出完整分析（持仓 / 中下游 / 竞争对手）`; under them `<n> pages read` when the brief read
-  any, and **Open its session**, the brief's session in History. A brief cut at 2,000 characters ends
-  where it was cut, with no invitation, and the line saying so.
+  then the brief's own `来源` part: its head as the brief wrote it (`来源：`, `**来源**：`; none when it
+  wrote none) on a line of its own, then one line for each source the face read out of it (at most
+  twelve), `<outlet> <time> · <title>` (the title only when it has one), the whole line a link where
+  the source has an http(s) one; then the invitation, `回一句，我出完整分析（持仓 / 中下游 / 竞争对手）`; under
+  them `<n> pages read` when the brief read any, and **Open its session**, the brief's session in
+  History. A brief cut at 2,000 characters shows its text up to the cut, then its sources (read whole
+  before the cut; no head if the cut took it), no invitation, and the line saying so.
 
 The Feed's chips are `All`, `Alerts` (price and filing cards only), `News` (the news cards: drawn on
 every Feed, `News 0` with none), `Reports`, then each name, a news card filed under its label. In
@@ -9263,9 +9276,9 @@ step 6 needs a story pushed, a US session's the likeliest.
    name, the price at the push; the story's line as the phone's second line; the sources as rows; and, for a judged
    push about a name (the phone's message ending `简报随后`), `gravit is writing the brief` until the brief lands under
    the phone's headline (a minute or two, five minutes at most behind another brief), then the brief's first line in
-   its place, without the card moving. **More**: the rest of the brief (`和你有关`, `市场反应`), its `来源` part as the
-   brief wrote it, one line a source with its link, the invitation, and **Open its session**, which opens the brief's
-   session in History. An update (the company's answer, a new fact) is one `Update` row under the brief's line, with
+   its place, without the card moving. **More**: the rest of the brief (`和你有关`, `市场反应`), its `来源` head as the
+   brief wrote it, then one line a source, the line a link where the source has one, the invitation, and **Open its
+   session**, which opens the brief's session in History. An update (the company's answer, a new fact) is one `Update` row under the brief's line, with
    its time, its line and `Sent to <your network>`, and a reply under the headline on the phone. The `News` chip shows the
    news cards alone and `Alerts` none of them; **Ask gravit**, with the box standing, quotes `<label> · <HH:MM> ET ·
    <the story's line>`. On Following, the name's row shows the story as its last. An update cannot be asked for:
@@ -9288,12 +9301,13 @@ step 6 needs a story pushed, a US session's the likeliest.
 
 **Not staged by hand**, so not in the steps: what the live face reaches only through an outage, a crash, a day's
 count or a week's wait — a push lost to a restart (`Undelivered`, the warning tone), a brief that did not come
-(refused, timed out, or cut by a restart and shown so after its 30 minutes), the late line, an update held past the day's three, a push held by the news cap; the store unreadable (both of its
+(refused, timed out, cut by a restart and shown so after its 30 minutes, or promised to a push the Account queued,
+shown at once), the late line, an update held past the day's three, a push held by the news cap; the store unreadable (both of its
 lines), the bus down, the Market's names or the Account's holdings unreadable, the news ledger unreadable; a card
 `Expired`, `Closed` or `Replaced`, and the 40-follow limit's line. The golden states above pin each as drawn; record
 any the live face shows during the drill, with what the page drew. Two can be staged when the day allows: a story
-during `/mute 30m` reads `Held back: muted`, and one inside the Account's quiet hours `Held back: quiet hours` until
-the catch-up.
+during `/mute 30m` reads `Held back: muted`, and one inside the Account's quiet hours reads `Held back: quiet hours`,
+and keeps that word after the catch-up brings it (the Feed reads no catch-up).
 
 **PASS is steps 1–10**; step 6 may land on another day. Record the date, the commit, each step's outcome and any
 wording to change in `DEVELOPMENT.md` §7.4's manual **Desk** rows.
