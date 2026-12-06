@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import type { MarketQuote } from "../src/market-quotes.ts";
 import {
   CATCH_UP_LINES, NEWS_LINES, NEWS_MARKET_LABEL, NEWS_SOURCES_SHOWN, NEWS_UNJUDGED, catchUpText, marketPriceLine, newsBatchLine, newsText, newsTime,
-  priceLine, sourcesLine, type NewsStamp,
+  priceLine, sourcesLine, type NewsStamp, type PriceRead,
 } from "../src/news-text.ts";
 
 const NOW = Date.parse("2026-11-20T19:13:30Z");
@@ -151,6 +151,14 @@ test("the price line", () => {
   assert.equal(marketPriceLine(spy, qqq, true, at), "SPY / QQQ 休市");
   assert.equal(marketPriceLine({ unavailable: "busy" }, qqq, false, at), `SPY 价格不可用：busy · QQQ 510.3 ${MINUS}1.80% · NASDAQ 15:21 ET`);
   assert.equal(marketPriceLine(spy, { unavailable: "busy" }, false, at), `SPY 600.12 ${MINUS}1.20% · ROBINHOOD 15:20 ET · QQQ 价格不可用：busy`);
+});
+
+test("a foreign listing's quote facts make plan 2's price line", () => {
+  /* a Hong Kong quote, which no MarketQuote can carry: the facts a price line reads, and nothing else */
+  const read: PriceRead = { quote: { price: 512.5, change: -6.22, change_pct: -1.2, prev_close: 518.72, as_of: "2026-12-04T07:59:00Z", feed: "tencent" } };
+  const line = priceLine("00700.HK", read, Date.parse("2026-12-04T08:00:00Z"));
+  assert.equal(line, "00700.HK 512.5 −1.20% · TENCENT 02:59 ET");
+  assert.equal(line.split(" ")[2]?.codePointAt(0), 0x2212, "the change's sign is U+2212 MINUS SIGN");
 });
 
 test("the brief's word is the last line", () => {

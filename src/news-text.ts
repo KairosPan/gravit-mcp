@@ -50,8 +50,12 @@ const MINUS = "−";
 /** One source of a message: its outlet and the item's own time (ISO). */
 export interface NewsStamp { outlet: string; time: string }
 
+/** What a price line reads of a quote: every {@link MarketQuote} is one, and so is a foreign listing's price
+ * (src/follow-listing.ts), which no `MarketQuote` can carry. */
+export type QuoteFacts = Pick<MarketQuote, "price" | "prev_close" | "change" | "change_pct" | "as_of" | "feed">;
+
 /** A price as the Market's read gave it, or why it gave none. */
-export type PriceRead = { quote: MarketQuote } | { unavailable: string };
+export type PriceRead = { quote: QuoteFacts } | { unavailable: string };
 
 /** A news message in one of its four shapes. `age` is the item's age at first sight, in minutes; `price` is the price
  * line as rendered; `briefWord`, when a string, is the last line. */

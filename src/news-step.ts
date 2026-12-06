@@ -113,7 +113,7 @@ import type { DeliverResult, DeskConversation } from "./desk-conversation.ts";
 import type { DeskClock } from "./desk-session.ts";
 import { etDate } from "./et.ts";
 import type { MarketCalendar } from "./market-clock.ts";
-import { NO_QUOTES, type MarketQuotePayload, type MarketQuoteSource } from "./market-quotes.ts";
+import { NO_QUOTES, type MarketQuote, type MarketQuotePayload, type MarketQuoteSource } from "./market-quotes.ts";
 import {
   catchUpDue, countSend, emptyNewsDay, heldForCatchUp, NEWS_PER_HOUR, NEWS_UPDATES_PER_DAY, newsBatchDue, newsGate, noteUpdate, rebuildNewsDay, takeNewsBatch,
   updateCounts, updatesToday, type NewsDay,
@@ -128,7 +128,7 @@ import {
 import { hardWordOf, isMarketWideSource, macroWordOf, matchItem, titleKey, type FollowName, type NewsMatch, type NewsName } from "./news-match.ts";
 import { buildNewsNames, busSymbols, NEWS_SYMBOLS_MAX } from "./news-names.ts";
 import type { NewsBusRead, NewsNamesRead } from "./news-read.ts";
-import { catchUpText, marketPriceLine, NEWS_LINES, NEWS_MARKET_LABEL, newsBatchLine, newsText, priceLine, type NewsMessage, type NewsStamp, type PriceRead } from "./news-text.ts";
+import { catchUpText, marketPriceLine, NEWS_LINES, NEWS_MARKET_LABEL, newsBatchLine, newsText, priceLine, type NewsMessage, type NewsStamp } from "./news-text.ts";
 import type { BusAnswer, BusItem, NamesAnswer, NewsSourceId, SourceState } from "./news-wire.ts";
 import { quietHolds, type QuietRead } from "./quiet-hours.ts";
 import { idOf } from "./symbols.ts";
@@ -323,6 +323,10 @@ interface PollCtx { at: number; rule: NewsRule; quiet?: QuietRead }
 
 /** A send's price: the line, and the quote's snap for the alert. */
 interface Price { line: string; snap: QuoteSnap | null }
+
+/** One symbol's read from a quotes snapshot: the whole quote - its price line reads its facts, the alert's snap the
+ * rest - or why there is none. A `PriceRead` (src/news-text.ts) wherever a price line takes it. */
+type QuoteRead = { quote: MarketQuote } | { unavailable: string };
 
 /** Why a hold kept a push from the phone. */
 type Hold = NonNullable<NewsPush["held"]>;
@@ -942,8 +946,8 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   /* ---------- a send ---------- */
 
   /** One snapshot of `symbols`, cut at {@link NEWS_QUOTE_WAIT_MS}: each one's read. */
-  async function readQuotes(symbols: readonly string[]): Promise<Map<string, PriceRead>> {
-    const each = (read: PriceRead): Map<string, PriceRead> => new Map(symbols.map((s) => [s, read]));
+  async function readQuotes(symbols: readonly string[]): Promise<Map<string, QuoteRead>> {
+    const each = (read: QuoteRead): Map<string, QuoteRead> => new Map(symbols.map((s) => [s, read]));
     const source = deps.quotes;
     if (source === undefined) return each({ unavailable: NO_QUOTES });
     let got: MarketQuotePayload | typeof LATE | typeof STOPPED;
@@ -955,7 +959,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     if (got === LATE) return each({ unavailable: `it did not answer in ${NEWS_QUOTE_WAIT_MS / 1_000} s` });
     if (got === STOPPED) return each({ unavailable: "the face shut down" });
     const payload = got;
-    return new Map(symbols.map((s): [string, PriceRead] => {
+    return new Map(symbols.map((s): [string, QuoteRead] => {
       const q = payload.quotes.find((x) => x.market === "us" && x.symbol === s);
       return [s, q === undefined ? { unavailable: "the Market named no quote for it" } : { quote: q }];
     }));
