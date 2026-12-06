@@ -62,3 +62,10 @@ test("the bus read stays light", async () => {
   assert.ok(urls.some((url) => url.endsWith("/src/news-headlines.ts")), "the probe saw the bus read load");
   assert.deepEqual(heavyOf(urls), []);
 });
+
+test("the news brief's words stay light", async () => {
+  const urls = await resolvedBy(["src/news-brief.ts"]);
+  assert.ok(urls.some((url) => url.endsWith("/src/news-brief.ts")), "the probe saw the news brief load");
+  assert.ok(!urls.some((url) => url.endsWith("/src/desk.ts")), "nor src/desk.ts, which imports it");
+  assert.deepEqual(heavyOf(urls), []);
+});
