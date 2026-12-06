@@ -88,6 +88,13 @@ describe("an Alpaca article", () => {
     expect(benzingaItem({ ...NV, id: "49210001" })?.id).toBe("benzinga:49210001");
   });
 
+  it("an article's symbols stop at twenty", () => {
+    const many = Array.from({ length: 25 }, (_, k) => `T${String.fromCharCode(65 + k)}`);
+    expect(benzingaItem({ ...NV, symbols: many })?.symbols).toEqual(many.slice(0, 20));
+    // what is left out, or a copy, does not count toward the twenty
+    expect(benzingaItem({ ...NV, symbols: ["<b>", "TA", "ta", ...many.slice(1)] })?.symbols).toEqual(many.slice(0, 20));
+  });
+
   it("an id is a positive whole number, or a string of its 1 to 20 digits", () => {
     for (const id of [1, Number.MAX_SAFE_INTEGER, "1", "12345678901234567890"]) expect(benzingaItem({ ...NV, id })?.id, String(id)).toBe(`benzinga:${id}`);
     for (const id of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, Infinity, NaN, "0", "007", "123456789012345678901", "-1", "1.5", "1e3", " 1", "1\n", "", null, undefined, true, [1], { id: 1 }]) {
@@ -142,15 +149,23 @@ describe("an Alpaca article", () => {
 
 describe("a REST page", () => {
   it("a REST page: its items and the next token", () => {
-    expect(parseBenzingaRest({ news: [NV, { ...NV, id: 0 }], next_page_token: "MTcz" })).toEqual({ items: [benzingaItem(NV)], next: "MTcz" });
-    expect(parseBenzingaRest({ news: [] })).toEqual({ items: [], next: null });
+    expect(parseBenzingaRest({ news: [NV, { ...NV, id: 0 }], next_page_token: "MTcz" })).toEqual({ items: [benzingaItem(NV)], next: "MTcz", nextRefused: false });
+    expect(parseBenzingaRest({ news: [] })).toEqual({ items: [], next: null, nextRefused: false });
     for (const json of [{}, { news: "x" }, null, undefined, [], "x", { news: { 0: NV } }]) expect(parseBenzingaRest(json), JSON.stringify(json)).toBeNull();
   });
 
-  it("the next token is a token or none", () => {
-    const next = (next_page_token: unknown) => parseBenzingaRest({ news: [NV], next_page_token })?.next;
-    expect(next("MTY0MDk0ODkyMjAwMDAwMDAwMHwyNDg0MzE3MQ==")).toBe("MTY0MDk0ODkyMjAwMDAwMDAwMHwyNDg0MzE3MQ==");
-    for (const t of [null, undefined, "", 173, "a b", "a\nb", "<b>", "x".repeat(501)]) expect(next(t), String(t)).toBeNull();
+  it("the next token: one of 1 to 500 characters with no whitespace, control or format character is taken; one that is not is refused, told apart from none", () => {
+    const next = (next_page_token: unknown) => {
+      const page = parseBenzingaRest({ news: [NV], next_page_token })!;
+      return { next: page.next, refused: page.nextRefused };
+    };
+    // base64, its URL-safe form, and anything else URLSearchParams encodes as it is
+    for (const t of ["MTY0MDk0ODkyMjAwMDAwMDAwMHwyNDg0MzE3MQ==", "a-b_c", "<b>", "a=b&c", "x".repeat(500), "é"]) expect(next(t), t).toEqual({ next: t, refused: false });
+    // none: the last page
+    for (const t of [null, undefined, ""]) expect(next(t), String(t)).toEqual({ next: null, refused: false });
+    // refused: not a string, too long, whitespace, a control or a format character, a lone surrogate
+    const refused = [173, true, {}, ["a"], "x".repeat(501), "a b", "a\nb", "a\tb", `a${String.fromCodePoint(0)}b`, `a${String.fromCodePoint(0x7f)}b`, `a${String.fromCodePoint(0xa0)}b`, `a${String.fromCodePoint(0x2028)}b`, `a${String.fromCodePoint(0x200b)}b`, `a${String.fromCodePoint(0x202e)}b`, `a${String.fromCharCode(0xd800)}b`];
+    for (const t of refused) expect(next(t), JSON.stringify(t)).toEqual({ next: null, refused: true });
   });
 });
 
@@ -171,15 +186,13 @@ describe("the stream's frames", () => {
     expect(kinds(parseBenzingaFrames(message(
       { T: "success", msg: "welcome" },
       { ...NV, id: 0 },
-      { T: "error", msg: "no code" },
-      { T: "error", code: "406", msg: "a code that is not a number" },
       { msg: "no T" },
       { T: 7 },
       1,
       null,
       [NV],
       "n",
-    )))).toEqual(Array(10).fill("other"));
+    )))).toEqual(Array(8).fill("other"));
     expect(parseBenzingaFrames("[]")).toEqual([]);
     for (const text of ["", "null", "42", '"[]"', "[1,", "{}"]) expect(parseBenzingaFrames(text), text).toBeNull();
     // what is not text is no message
@@ -196,6 +209,23 @@ describe("the stream's frames", () => {
     expect(msg.startsWith("auth failed z")).toBe(true);
     expect(Array.from(msg)).toHaveLength(200);
     expect(parseBenzingaFrames(message({ T: "error", code: 500 }))).toEqual([{ kind: "error", code: 500, msg: "" }]);
+    // a subscription's news stops at twenty too
+    const many = Array.from({ length: 25 }, (_, k) => `T${String.fromCharCode(65 + k)}`);
+    expect(parseBenzingaFrames(message({ T: "subscription", news: ["*", ...many] }))).toEqual([{ kind: "subscribed", news: ["*", ...many.slice(0, 19)] }]);
+  });
+
+  it("an error frame with any code is an error, its code 0 when it is not a whole number: the session ends at once", () => {
+    expect(parseBenzingaFrames(message(
+      { T: "error", msg: "no code" },
+      { T: "error", code: "406", msg: "a code that is not a number" },
+      { T: "error", code: 1.5 },
+      { T: "error", code: null, msg: 7 },
+    ))).toEqual([
+      { kind: "error", code: 0, msg: "no code" },
+      { kind: "error", code: 0, msg: "a code that is not a number" },
+      { kind: "error", code: 0, msg: "" },
+      { kind: "error", code: 0, msg: "" },
+    ]);
   });
 });
 
