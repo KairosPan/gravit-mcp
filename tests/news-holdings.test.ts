@@ -1,8 +1,10 @@
 // face/tests/news-holdings.test.ts
 /** The Account's holdings for the news rule's `holdings` (src/news-holdings.ts; spec 2026-12-04 §5.3, plan 3 decision
- * 10): the real rows and the paper rows joined, gravit's own seat's paper venues left out, the classes kept, a short
- * and a US share told; a failed read and why; and the reader that asks the Account at most once a minute, answers
- * its last settled read meanwhile and is never held by a hung refresh. Fakes answer by query: no Account is reached. */
+ * 10): the real rows and the paper rows joined, gravit's own seat's paper venues left out (the venues its venue,
+ * trade and earn limits name), the classes kept, a short and a US share told; a failed read and why; and the reader that
+ * asks the Account at most once a minute, answers its last settled read meanwhile, keeps the last good holdings through
+ * a failed refresh with the reason beside them, and is never held by a hung refresh. Fakes answer by query: no Account
+ * is reached. */
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -16,9 +18,9 @@ const SEC = 1_000;
 const SEAT = "0x00000000000000000000000000000000000000a1";
 const OTHER = "0x00000000000000000000000000000000000000b2";
 
-/** A limit of the Account's read's `spend`, the agent's by address. */
-const limit = (agent: string, allow: unknown) => ({
-  agent, scope: "trade", allow, perPaymentUsd: 100, budgetUsd: 1_000, spentUsd: 0, reservedUsd: 0, validUntil: "2026-12-31T00:00:00Z", expired: false,
+/** A limit of the Account's read's `spend`, the agent's by address; a trading limit unless `scope` says another. */
+const limit = (agent: string, allow: unknown, scope = "trade") => ({
+  agent, scope, allow, perPaymentUsd: 100, budgetUsd: 1_000, spentUsd: 0, reservedUsd: 0, validUntil: "2026-12-31T00:00:00Z", expired: false,
 });
 
 /** The Account's read (`GET /api/account`): gravit's seat admitted, its one limit trading at `alpaca-paper`; `alpaca`
@@ -130,11 +132,31 @@ test("a paper position of gravit's seat never becomes a name; a real position at
   assert.deepEqual(usSymbolsOf(((await readAccountHoldings(renamed.read, NOW)) as { holdings: Holding[] }).holdings), ["NVDA", "AAPL"]);
 });
 
-test("seatPaperVenues: every limit's allow of the seat's standing that the Account marks paper; * is every paper venue", () => {
+test("a seat holding only a payees approval with allow * leaves the operator's paper positions among the holdings", async () => {
+  /* the Account keeps a `*` only on a payees approval ("any payee"): it names no venue */
+  const seats = { ...ACCOUNT, spend: [limit(SEAT, ["*"], "payees")] };
+  const { read } = accountRead({ account: async () => json(seats) });
+  assert.deepEqual(seatPaperVenues(seats, "gravit", NOW), new Set());
+  assert.deepEqual(await readAccountHoldings(read, NOW), {
+    ok: true,
+    holdings: [
+      hold("NVDA", "alpaca", "long", 10, true),
+      hold("BTC", "OKX", "long", 0.5, false),
+      hold("AAPL", "My paper", "long", 5, true),
+      hold("TSLA", "Alpaca paper", "long", 3, true),
+    ],
+  });
+});
+
+test("seatPaperVenues: the paper venue ids its venues, trade and earn limits name; a payees approval and a * name none", () => {
   assert.deepEqual(seatPaperVenues(ACCOUNT, "gravit", NOW), new Set(["alpaca-paper"]));
   const two = { ...ACCOUNT, spend: [limit(SEAT, ["alpaca", "alpaca-paper"]), limit(SEAT, ["my-paper"])] };
   assert.deepEqual(seatPaperVenues(two, "gravit", NOW), new Set(["alpaca-paper", "my-paper"]), "a real venue in allow is not paper");
-  assert.deepEqual(seatPaperVenues({ ...ACCOUNT, spend: [limit(SEAT, ["*"])] }, "gravit", NOW), new Set(["alpaca-paper", "my-paper"]), "* is every venue on the account");
+  assert.deepEqual(seatPaperVenues({ ...ACCOUNT, spend: [limit(SEAT, ["my-paper"], "trade")] }, "gravit", NOW), new Set(["my-paper"]), "a trading limit names its venue ids");
+  assert.deepEqual(seatPaperVenues({ ...ACCOUNT, spend: [limit(SEAT, ["my-paper"], "venues")] }, "gravit", NOW), new Set(["my-paper"]), "so does a venues approval");
+  assert.deepEqual(seatPaperVenues({ ...ACCOUNT, spend: [limit(SEAT, ["alpaca-paper"], "earn")] }, "gravit", NOW), new Set(["alpaca-paper"]), "and an earn limit");
+  assert.deepEqual(seatPaperVenues({ ...ACCOUNT, spend: [limit(SEAT, ["my-paper"], "payees")] }, "gravit", NOW), new Set(), "a payees approval names payees, not venues");
+  assert.deepEqual(seatPaperVenues({ ...ACCOUNT, spend: [limit(SEAT, ["*"], "trade")] }, "gravit", NOW), new Set(), "a * is never every venue");
   assert.deepEqual(seatPaperVenues({ ...ACCOUNT, spend: [limit(OTHER, ["my-paper"])] }, "gravit", NOW), new Set(), "another agent's limit is not the seat's");
   assert.deepEqual(seatPaperVenues(ACCOUNT, "GRAVIT", NOW), new Set(["alpaca-paper"]), "the seat's name as seat.ts reads it");
   assert.deepEqual(seatPaperVenues(ACCOUNT, "desk", NOW), new Set(), "no seat by that name");
@@ -251,7 +273,7 @@ test("once a minute, and a hung read never holds a later call", async () => {
   assert.equal(reads(), 3, "the settled read began 140 s ago: one more refresh");
 });
 
-test("a failed read is kept for the minute too, then asked again", async () => {
+test("a first read that fails is kept for the minute too, then asked again", async () => {
   let now = NOW;
   let down = true;
   const { read, asked } = accountRead({ real: async () => (down ? { unreachable: "ECONNREFUSED" } : json(REAL)) });
@@ -266,6 +288,79 @@ test("a failed read is kept for the minute too, then asked again", async () => {
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(await h.usSymbols(), ["NVDA", "AAPL"]);
   assert.equal(asked.filter((a) => a === "holdings?").length, 2);
+});
+
+test("the last good holdings are kept through a failed refresh, the reason beside them, until a good one replaces them", async () => {
+  let now = NOW;
+  let seats: () => UpstreamAnswer = () => json(ACCOUNT);
+  let real = REAL;
+  const { read, asked } = accountRead({ real: async () => json(real), account: async () => seats() });
+  const reads = (): number => asked.filter((a) => a === "account").length;
+  const h = createAccountHoldings(read, { now: () => now });
+  const GOOD = [hold("NVDA", "alpaca", "long", 10, true), hold("BTC", "OKX", "long", 0.5, false), hold("AAPL", "My paper", "long", 5, true)];
+  const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+  assert.deepEqual(await h.read(), { ok: true, holdings: GOOD }, "a good read carries no stale");
+
+  /* the slow /api/account times out on the next refresh */
+  seats = () => ({ unreachable: "timeout" });
+  now = NOW + 61 * SEC;
+  assert.deepEqual(await h.read(), { ok: true, holdings: GOOD }, "the refresh is not waited for");
+  await tick();
+  now = NOW + 62 * SEC;
+  const since = new Date(NOW).toISOString();
+  assert.deepEqual(await h.read(), { ok: true, holdings: GOOD, stale: { reason: "the Account did not answer: timeout", since } });
+  assert.deepEqual(await h.usSymbols(), ["NVDA", "AAPL"], "the kept names are still answered");
+  now = NOW + 120 * SEC;
+  assert.deepEqual(await h.read(), { ok: true, holdings: GOOD, stale: { reason: "the Account did not answer: timeout", since } });
+  assert.equal(reads(), 2, "no extra read inside the minute");
+
+  /* a second failure: its own words, the same good read's time */
+  seats = () => json({ ok: false, error: "the account layer is not mounted (--classic)" }, 404);
+  now = NOW + 122 * SEC;
+  await h.read();
+  await tick();
+  assert.deepEqual(await h.read(), { ok: true, holdings: GOOD, stale: { reason: "the Account answered 404", since } });
+  assert.equal(reads(), 3);
+
+  /* a good refresh replaces them, and the reason is gone */
+  seats = () => json(ACCOUNT);
+  real = view([...REAL.rows, row("equity:MSFT", [line("alpaca", 1, "Alpaca")])]);
+  now = NOW + 183 * SEC;
+  await h.read();
+  await tick();
+  now = NOW + 184 * SEC;
+  assert.deepEqual(await h.read(), { ok: true, holdings: [GOOD[0], GOOD[1], hold("MSFT", "Alpaca", "long", 1, true), GOOD[2]] });
+  assert.deepEqual(await h.usSymbols(), ["NVDA", "MSFT", "AAPL"]);
+  assert.equal(reads(), 4);
+});
+
+test("a read that rejects is a failure and clears the flight: the next minute starts another", async () => {
+  let now = NOW;
+  let broken = true;
+  const { read: base, asked } = accountRead();
+  /* a reader fake that throws past the reads' own guard, where the seat's name is read */
+  const read: AccountRead = {
+    holdings: base.holdings,
+    account: base.account,
+    get seatName(): string | undefined {
+      if (broken) throw new Error("the reader broke");
+      return undefined;
+    },
+  };
+  const reads = (): number => asked.filter((a) => a === "holdings?").length;
+  const h = createAccountHoldings(read, { now: () => now });
+  assert.deepEqual(await h.read(), { ok: false, reason: "the Account did not answer: unreachable" });
+  await assert.rejects(h.usSymbols(), { message: "the Account did not answer: unreachable" });
+  broken = false;
+  now = NOW + 59 * SEC;
+  assert.deepEqual(await h.read(), { ok: false, reason: "the Account did not answer: unreachable" });
+  assert.equal(reads(), 1, "inside the minute: no read");
+  now = NOW + 60 * SEC;
+  assert.deepEqual(await atOnce(h.read()), { ok: false, reason: "the Account did not answer: unreachable" });
+  assert.equal(reads(), 2, "the rejected read left no flight behind: another starts");
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(await h.usSymbols(), ["NVDA", "AAPL"]);
 });
 
 test("usSymbols rejects with the reason of a failed read", async () => {

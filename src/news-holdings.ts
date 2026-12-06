@@ -24,18 +24,33 @@
  * the US shares are matched for news ({@link usSymbolsOf}); the others are for the brief's context.
  *
  * GRAVIT'S SEAT. Found by name as the seat box finds it (src/seat.ts `seatView`, the seat's name the composed row's or
- * src/account-seat.ts `ACCOUNT_SEAT_NAME`): the venue ids in every limit's `allow` of its standing that the Account's
- * read marks paper among its venues. A limit's `allow` names venue ids, as a holdings line's `venue` does: the Account
- * checks a limit by `allow.includes(venue.id)` (account/src/portfolio/account/exchange.ts) and writes a line's `venue`
- * as the venue's id (account/src/portfolio/account/holdings.ts `byAsset`), so the two are compared as they are. The one
- * mapping is `*`, which the Account reads as every venue on the account: then every paper venue is the seat's.
+ * src/account-seat.ts `ACCOUNT_SEAT_NAME`): the paper venue ids named in the `allow` of its limits whose scope is
+ * {@link VENUE_SCOPES} (`venues`, `trade`, `earn`), and nothing else; a `payees` approval names payees, not venues. A
+ * limit's `allow` names venue ids, as a holdings line's `venue` does: the Account checks a limit by
+ * `allow.includes(target)` (account/src/portfolio/account/state.ts) and writes a line's `venue` as the venue's id
+ * (account/src/portfolio/account/holdings.ts `byAsset`), so the two are compared as they are. The Account never stores
+ * a `*` on those three scopes: the owner's `*` is written out, when the owner signs, as the venues on the account then
+ * (state.ts `approveSpend`); the `*` it keeps is a `payees` approval's, "any payee". So a `*` is never read as every
+ * venue. An earn limit's `<venue>:<product>` entry names a product and is not matched (money in an earn product is no
+ * holding here anyway).
+ * A paper position of gravit's seat still becomes a name wherever the Account's read no longer ties its venue to the
+ * seat: a limit revoked (the read lists no revoked limit); a seat re-keyed (the limits are the admitted key's, by
+ * address, and an earlier key's are not) or knocking (a new key waiting and none admitted: no limits); no seat by that
+ * name; a venue the seat traded at that its limits no longer name. And the read tells venues, not owners: at a paper
+ * venue the seat's limits name, the operator's own paper positions are left out with gravit's.
  *
  * THE CADENCE ({@link createAccountHoldings}). The first call awaits a read (a call before it settles shares it); every
  * later call answers the last settled read at once, and starts one refresh, never two at once, when that read began
  * {@link ACCOUNT_HOLDINGS_EVERY_MS} or more ago. So the Account is asked at most once a minute, and a slow or hung
- * refresh never holds a later call: it answers the last read while the refresh runs. A failed read is the answer for its
- * minute as a good one is: the file's symbols then go on alone, and the reason says why. Every time is the injected
- * clock's (`opts.now`; the wall clock only when none is given, as the desk's other seams default).
+ * refresh never holds a later call: it answers the last read while the refresh runs. A failed read before any good one
+ * is the answer for its minute: the file's symbols then go on alone, and the reason says why. Once a read has
+ * succeeded, its holdings are kept through every failed refresh until a good one replaces them: the answer is then
+ * those holdings with `stale: { reason, since }` beside them (the failed refresh's words, and the ISO time the last
+ * good read began), absent again after the next good read, and `usSymbols` answers their symbols - so one timeout of
+ * the slow `GET /api/account` never drops every held name for a minute, and the watch can say why while it still judges
+ * the kept names. A read that rejects past the reads' own guard is a failure, `the Account did not answer: <code>`,
+ * and leaves no flight behind. Every time is the injected clock's (`opts.now`; the wall clock only when none is given,
+ * as the desk's other seams default).
  *
  * MODULE WEIGHT. Heavy: src/seat.ts by value, and through it the account proxy. tests/desk-weight.test.ts lists it, so
  * src/desk.ts may load it on first use only.
@@ -61,14 +76,23 @@ export const ACCOUNT_HOLDINGS_EVERY_MS = 60_000;
 /** The row classes that are names for news: shares, coins, issuer-backed tokens and event contracts. */
 export const HOLDING_CLASSES: readonly string[] = ["equity", "crypto", "rwa", "event"];
 
+/** The limit scopes whose `allow` names venues of the operator's own; a `payees` approval's names payees. */
+const VENUE_SCOPES: ReadonlySet<string> = new Set(["venues", "trade", "earn"]);
+
 /** The holdings as read, or why they could not be. */
 type HoldingsAnswer = { ok: true; holdings: Holding[] } | { ok: false; reason: string };
 
+/** The holdings as {@link createAccountHoldings} serves them: a read's answer, or, once a read has succeeded and a later
+ * one failed, the last good holdings with the failure beside them. */
+type ServedHoldings = { ok: true; holdings: Holding[]; stale?: { reason: string; since: string } } | { ok: false; reason: string };
+
 /** The holdings as {@link createAccountHoldings} serves them. */
 export interface AccountHoldings {
-  /** The last settled read (the first call awaits one). */
-  read(): Promise<HoldingsAnswer>;
-  /** {@link usSymbolsOf} of an ok read; rejects with `new Error(reason)` for a failed one. */
+  /** The last settled read (the first call awaits one); after a good read, a failed refresh is the last good holdings
+   * with `stale: { reason, since }`: the one place the reader says why it serves kept names. */
+  read(): Promise<ServedHoldings>;
+  /** {@link usSymbolsOf} of the holdings served, kept ones included; rejects with `new Error(reason)` only while no read
+   * has succeeded. */
   usSymbols(): Promise<readonly string[]>;
 }
 
@@ -77,16 +101,15 @@ const SEAT_NOT_JSON = "the Account's seat answer is not JSON";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 
-/** The venue ids of gravit's own seat's paper venues: the ids in every limit's `allow` of the seat's standing that the
- * Account's read marks paper among its venues, every paper venue for a `*`.
+/** The venue ids of gravit's own seat's paper venues: the ids named in the `allow` of the seat's limits whose scope is
+ * {@link VENUE_SCOPES} that the Account's read marks paper among its venues. A `*` names no venue.
  * @param account - the Account's read (`GET /api/account`), parsed; any other value gives none.
  * @param seatName - the seat's name at the Account.
  * @param nowMs - the injected clock's now, for `seatView`. */
 export function seatPaperVenues(account: unknown, seatName: string, nowMs: number): Set<string> {
   const view = seatView(account, seatName, seatUrl(), nowMs);
-  const paper = (view.venues ?? []).filter((v) => v.paper && v.id !== "").map((v) => v.id);
-  const allowed = new Set((view.seat?.limits ?? []).flatMap((l) => l.allow));
-  return new Set(allowed.has("*") ? paper : paper.filter((id) => allowed.has(id)));
+  const named = new Set((view.seat?.limits ?? []).filter((l) => VENUE_SCOPES.has(l.scope)).flatMap((l) => l.allow));
+  return new Set((view.venues ?? []).filter((v) => v.paper && v.id !== "" && named.has(v.id)).map((v) => v.id));
 }
 
 /** One {@link Holding} for each venue line of a row of a {@link HOLDING_CLASSES} class, the lines at a venue id in
@@ -167,30 +190,43 @@ export async function readAccountHoldings(read: AccountRead, nowMs: number): Pro
 
 /** The holdings, read at most once every `everyMs` ({@link ACCOUNT_HOLDINGS_EVERY_MS}) on `now`: the first call awaits
  * a read; every later one answers the last settled read at once and starts one refresh, never two at once, when that
- * read began `everyMs` or more ago. */
+ * read began `everyMs` or more ago. After a good read, a failed one is served as the last good holdings with
+ * `stale: { reason, since }`; a read that rejects is a failure and clears the flight. */
 export function createAccountHoldings(read: AccountRead, opts: { now?: () => number; everyMs?: number } = {}): AccountHoldings {
   const now = opts.now ?? Date.now;
   const everyMs = opts.everyMs ?? ACCOUNT_HOLDINGS_EVERY_MS;
-  /** The last settled read, and when it began. */
-  let last: { answer: HoldingsAnswer; began: number } | undefined;
+  /** The last good read's holdings, and the ISO time it began. */
+  let good: { holdings: Holding[]; since: string } | undefined;
+  /** The last settled read as served, and when it began. */
+  let last: { served: ServedHoldings; began: number } | undefined;
   /** The read in flight, if any: at most one. */
-  let flight: Promise<HoldingsAnswer> | undefined;
+  let flight: Promise<ServedHoldings> | undefined;
 
-  const start = (): Promise<HoldingsAnswer> => {
+  const settle = (answer: HoldingsAnswer, began: number): ServedHoldings => {
+    /* `began` was the clock `seatView` read for a good answer, so it is a time a Date can write */
+    if (answer.ok) good = { holdings: answer.holdings, since: new Date(began).toISOString() };
+    const served: ServedHoldings = answer.ok || good === undefined
+      ? answer
+      : { ok: true, holdings: good.holdings, stale: { reason: answer.reason, since: good.since } };
+    last = { served, began };
+    flight = undefined;
+    return served;
+  };
+
+  const start = (): Promise<ServedHoldings> => {
     const began = now();
-    const own = readAccountHoldings(read, began).then((answer) => {
-      last = { answer, began };
-      flight = undefined;
-      return answer;
-    });
+    const own = readAccountHoldings(read, began).then(
+      (answer) => settle(answer, began),
+      (err: unknown) => settle({ ok: false, reason: `the Account did not answer: ${codeOf(err)}` }, began),
+    );
     flight = own;
     return own;
   };
 
-  const answer = (): Promise<HoldingsAnswer> => {
+  const answer = (): Promise<ServedHoldings> => {
     if (last === undefined) return flight ?? start();
     if (flight === undefined && now() - last.began >= everyMs) void start();
-    return Promise.resolve(last.answer);
+    return Promise.resolve(last.served);
   };
 
   return {
