@@ -145,8 +145,9 @@ export interface ScheduleDeps extends FiringDeps {
 }
 
 /** The clock row as its owner holds it: `tick` runs a tick now, after any under way, and never rejects; `status`
- * says what it knows, from memory; `dailyTokens` is the last good load's cap, and `newsTokens` its news judge's cap
- * (`budget.newsTokens`), `undefined` when it sets none; `dispose` stops it. */
+ * says what it knows, from memory; `dailyTokens` is the last good load's cap (`budget.dailyTokens`), and `newsTokens`
+ * its news judge's cap (`budget.newsTokens`), each `undefined` when it sets none - a budget may set either alone, and
+ * no day's cap refuses nothing; `dispose` stops it. */
 export interface ScheduleHandle {
   tick(): Promise<void>;
   status(): StandingStatus;

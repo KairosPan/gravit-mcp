@@ -562,6 +562,24 @@ test("newsTokens is standing.yml's budget.newsTokens", async () => {
   await r.schedule.dispose();
 });
 
+test("a budget with newsTokens alone sets no day's cap: an order is never refused for budget", async () => {
+  const fx = await fixture();
+  await writeStanding(fx.home, `budget:\n  newsTokens: 1000000\norders:\n${renderOrder(ENTRY, 2)}`);
+  /* a day's desk tokens past any cap the operator might have set */
+  await appendEvent(fx.home, {
+    t: "2026-11-27T15:00:00.000Z", kind: "desk-turn", sessionId: "s", source: "telegram", turn: 1, outcome: "ended", wallMs: 1,
+    usage: { uncachedInputTokens: 6_000_000, outputTokens: 400, cacheReadTokens: 0, cacheWriteTokens: 0, routes: [] },
+  });
+  const r = rig(fx, "2026-11-27T17:00:00Z");
+  await at(r, "2026-11-27T17:30:10Z");
+  assert.equal(r.schedule.status().file.state, "loaded");
+  assert.deepEqual([r.schedule.newsTokens(), r.schedule.dailyTokens()], [1_000_000, undefined], "the news cap set, the day's absent");
+  assert.deepEqual(r.runs.map((call) => call.key), ["preclose:2026-11-27"], "fired: no day's cap to spend");
+  assert.deepEqual(await ofKind(fx.home, "refused"), []);
+  assert.deepEqual(await eventsOf(fx.home, "budget-spent"), []);
+  await r.schedule.dispose();
+});
+
 /* ---------- one at a time, one face per firing ---------- */
 
 test("two orders due on one tick run one after the other, the second past its grace", async () => {

@@ -2,8 +2,8 @@
  * exchange calendar, unattended (rulings P2-8, P2-9, P2-13, P2-16, P2-22, P2-24).
  *
  * THE FILE. A mapping of `budget:` - `dailyTokens`, the day's cap on the desk's tokens (no key, no cap), and
- * `newsTokens`, the news judge's own cap for the day, apart from it (no key, src/desk.ts `NEWS_TOKENS_DEFAULT`) -
- * and `orders:`, a list. Only the face parses it, with js-yaml's CORE_SCHEMA ({@link readDeskYaml}): an
+ * `newsTokens`, the news judge's own cap for the day, apart from it (no key, src/desk.ts `NEWS_TOKENS_DEFAULT`); either
+ * may be set alone, and a `budget:` with neither is refused - and `orders:`, a list. Only the face parses it, with js-yaml's CORE_SCHEMA ({@link readDeskYaml}): an
  * unquoted date stays a string, a boolean is CORE's (`true`/`false`, `True`/`TRUE`), and there are no
  * timestamps or sexagesimals, so `at: 9:30` is the text `9:30`, refused, and `expires: 2026-11-30` the text
  * `2026-11-30`. An empty file, comments only, or a bare `orders:` is no orders. The file lives outside the
@@ -341,9 +341,9 @@ export interface StandingOrder {
   armedAt: string;
 }
 
-/** `standing.yml` read: the budget, when it sets one (its `newsTokens` only when set), and the orders - or every
- * reason it is refused. */
-export type StandingLoad = { ok: true; budget?: { dailyTokens: number; newsTokens?: number }; orders: StandingOrder[] } | { ok: false; errors: string[] };
+/** `standing.yml` read: the budget, when it sets one (each of its `dailyTokens` and `newsTokens` only when set, at least
+ * one of them), and the orders - or every reason it is refused. */
+export type StandingLoad = { ok: true; budget?: { dailyTokens?: number; newsTokens?: number }; orders: StandingOrder[] } | { ok: false; errors: string[] };
 
 /** `standing.yml`'s keys, in the order a refusal lists them. A later section is one more key, parser and field. */
 const SECTIONS: readonly string[] = ["budget", "orders"];
@@ -383,23 +383,37 @@ function isTokenCap(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 
-/** `budget:`, read; its faults land in `errors`. `dailyTokens` is required, `newsTokens` present only when set. */
-function parseBudget(raw: unknown, errors: string[]): { dailyTokens: number; newsTokens?: number } | undefined {
+/** One cap of `budget:`, read: absent, the cap, or `false` for a value it refuses (its line pushed to `errors`). */
+function capOf(key: string, value: unknown, errors: string[]): number | undefined | false {
+  if (value === undefined) return undefined;
+  if (isTokenCap(value)) return value;
+  errors.push(`budget.${key} must be a whole number of tokens, at least 1 (got ${shown(value)})`);
+  return false;
+}
+
+/** `budget:`, read; its faults land in `errors`. It needs `dailyTokens`, `newsTokens` or both - a bare or empty
+ * `budget:` is refused - and each is present only when set. */
+function parseBudget(raw: unknown, errors: string[]): { dailyTokens?: number; newsTokens?: number } | undefined {
+  const needs = "budget needs dailyTokens or newsTokens";
+  if (raw === null) {
+    errors.push(needs);
+    return undefined;
+  }
   if (!isRecord(raw)) {
-    errors.push("budget must be a mapping with dailyTokens");
+    errors.push("budget must be a mapping with dailyTokens or newsTokens");
     return undefined;
   }
   for (const key of Object.keys(raw)) {
     if (!BUDGET_KEYS.includes(key)) errors.push(`budget.${keyName(key)} is not a key budget takes (${BUDGET_KEYS.join(", ")})`);
   }
-  const { dailyTokens, newsTokens } = raw;
-  if (dailyTokens === undefined) errors.push("budget.dailyTokens is missing");
-  else if (!isTokenCap(dailyTokens)) errors.push(`budget.dailyTokens must be a whole number of tokens, at least 1 (got ${shown(dailyTokens)})`);
-  if (newsTokens !== undefined && !isTokenCap(newsTokens)) {
-    errors.push(`budget.newsTokens must be a whole number of tokens, at least 1 (got ${shown(newsTokens)})`);
+  if (raw.dailyTokens === undefined && raw.newsTokens === undefined) {
+    errors.push(needs);
+    return undefined;
   }
-  if (!isTokenCap(dailyTokens) || (newsTokens !== undefined && !isTokenCap(newsTokens))) return undefined;
-  return { dailyTokens, ...(newsTokens === undefined ? {} : { newsTokens }) };
+  const dailyTokens = capOf("dailyTokens", raw.dailyTokens, errors);
+  const newsTokens = capOf("newsTokens", raw.newsTokens, errors);
+  if (dailyTokens === false || newsTokens === false) return undefined;
+  return { ...(dailyTokens === undefined ? {} : { dailyTokens }), ...(newsTokens === undefined ? {} : { newsTokens }) };
 }
 
 /** parseProducer's refusal of a well-formed builtin name it does not know: `unknown builtin "<name>"`. */
