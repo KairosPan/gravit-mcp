@@ -20,20 +20,20 @@
  * record written for it, and the story a push alert names is written from its trigger when the file holds none; an
  * alert the watch found lost (its delivered record says `lost to a restart`: never sent) holds, writes or names
  * nothing, and counts for nothing - the cap's hour, a story's updates, the catch-up and an update's `上一条` read the
- * kept alerts without it, at every restart as at the first, whose rebuild left it out. A
- * story record that no item record and no kept alert names (its job cut before both) is left out of what the step
- * keeps, the judge's stories included, and the file is not rewritten. The catch-up's last
- * try is the time of the newest `catch-up` record that was one (it has a `delivery`; a dropped one tried nothing), so a
- * restart adds no try and waits for none the run would not have. The first poll of each ET date drops what the step
- * keeps of earlier dates: the keys of the lines said, and the stories' update counts. An unreadable `news.jsonl` is
- * `NEWS_LINES.ledgerUnreadable`, said once in the run; nothing is read from the bus or judged until it reads. No cursor,
- * a torn one or one that cannot be read starts the run seeding: it reads the bus from 0, records `seeded` each item
- * that matches or passes the prefilter and is no copy (a copy is still `dup`), and sends nothing. Seeding lasts while a
- * source that is not `off` says `not read yet` - the Market's readers say it until their first read ends, and start
- * some seconds apart - and in any case ends at the first answer {@link NEWS_SEED_WAIT_MS} or more after the run's
- * first: each answer meanwhile is seeded (its ids and title keys held, the next read after it) and writes no cursor, so
- * a restart seeds again; the answer that ends seeding is seeded too, and the cursor is written after it. A bus whose
- * sources have all read seeds its first answer and ends seeding at once.
+ * kept alerts without it, at every restart as at the first, whose rebuild left it out. A story record that no item
+ * record and no kept alert names (its job cut before both) is left out of what the step keeps, the judge's stories
+ * included, and the file is not rewritten. The catch-up's last try is the time of the newest `catch-up` record that
+ * was one (it has a `delivery`; a dropped one tried nothing), so a restart adds no try and waits for none the run would
+ * not have. The first poll of each ET date drops what the step keeps of earlier dates: the keys of the lines said, and
+ * the stories' update counts. An unreadable `news.jsonl` is `NEWS_LINES.ledgerUnreadable`, said once in the run;
+ * nothing is read from the bus or judged until it reads. No cursor, a torn one or one that cannot be read starts the
+ * run seeding: it reads the bus from 0, records `seeded` each item that matches or passes the prefilter and is no copy
+ * (a copy is still `dup`), and sends nothing. Seeding lasts while a source that is not `off` says `not read yet` - the
+ * Market's readers say it until their first read ends, and start some seconds apart - and in any case ends at the first
+ * answer {@link NEWS_SEED_WAIT_MS} or more after the run's first: each answer meanwhile is seeded (its ids and title
+ * keys held, the next read after it) and writes no cursor, so a restart seeds again; the answer that ends seeding is
+ * seeded too, and the cursor is written after it. A bus whose sources have all read seeds its first answer and ends
+ * seeding at once.
  *
  * THE NAMES are `buildNewsNames` over the rule, the book, the follows and the Account's symbols (a hook that rejects is
  * none, and one line) and the Market's names - asked again (`names(busSymbols(…))`, never with an empty list) when the US
@@ -43,64 +43,65 @@
  * name (it has no listing to name), each name's `last` is src/news-ledger.ts `lastSentByAbout` over the stories kept,
  * and `marketLast` is the last market-wide story sent.
  *
- * SEEDING A NEW FOLLOW (spec §5.3b "When it counts"; plan 3's decision 9): what the bus already holds about a name
- * newly followed is recorded `seeded`, never judged. Once the run's own seeding has ended - it records every match - the
- * step keeps the follow keys the last answer was matched with, the first answer after it taking them as they are. A
- * follow key of a poll's names that is not among them, nor a key the poll before judged as the rule's, the book's or the
- * Account's (a US follow of a ticker the rule names was judged all along), is new, and makes the poll a seed poll: the
- * bus is read once from 0 and the answer split at the read position - at or below it, an item is read again only when it
- * matches a new key, through the item checks below, so it is `dup` or `seeded`; above it, as at any poll. An answer of
- * another epoch (a Market restart) has no position: each of its items matching a new key is seeded. A key's seeding
- * ends with its seed answer, but goes on while a source that is not `off` says `not read yet`, {@link NEWS_SEED_WAIT_MS}
- * at most from the key's first seed answer, as the run's own does: the key stays new, each poll reads from 0 again, and
- * an item matching it is seeded wherever it is; the answer that ends it is split as any. A seed read that fails records
- * nothing and the key stays new; a poll whose follows read rejected keeps the keys known as they were, so a torn read
- * never makes every follow new; a follow left out of an answer's names leaves them, so one followed again is seeded
- * again. The keys kept are at most the follows'.
+ * SEEDING A NEW FOLLOW (spec §5.3b "When it counts"; plan 3's decision 9): what the bus already holds about a name newly
+ * followed is recorded `seeded`, never judged. The step keeps the follow keys of the last answer read with the follows,
+ * the run's seeding answers included; the run's first such answer takes them as they are. At any later answer a follow
+ * key not among them, nor a key the poll before judged as the rule's, the book's or the Account's (a US follow of a
+ * ticker the rule names was judged all along), is new and makes a seed read: the bus read once from 0, the answer split
+ * at the read position - at or below it, an item is read again only when it matches a new key, through the item checks
+ * below, so it is `dup` or `seeded`; above it, as in any answer (while the run seeds, its own seeding seeds it). A seed
+ * answer of another epoch (a Market restart) has no position: an item is seeded when every name it matches is a new
+ * key; one that names an old name too is read as after any restart. At its seed answer a new key keeps the sources
+ * that are not `off` and have not read - the Market hands a source's first page in the answer where it stops saying
+ * `not read yet` - and is new no more: until each has read (that answer included), {@link NEWS_SEED_WAIT_MS} at most,
+ * an item of one of them is seeded when every name it matches is a key that kept its source; every other item is read
+ * as any. A seed read that fails records nothing: the poll reads on after its position as any poll does, and the key
+ * stays new for the next. A poll whose follows read rejected keeps the keys known as they were, so a torn read never
+ * makes every follow new; a follow left out of an answer's names leaves them, so one followed again is seeded again.
+ * What the step keeps here is at most the follows'.
  *
  * THE POLL asks the bus after the last answer's `next` (the cursor's at a run's first poll), and again after 0 when the
- * answer is of another epoch (a Market restart); a seed poll asks once, after 0. The status's `bus` is `not read yet`
- * until a read answers or fails; one
- * that cannot be read leaves it its reason; after
- * {@link NEWS_BUS_DOWN_MS} of failures the phone hears `NEWS_LINES.busDown` once an ET date. Each item, in `seq` order,
- * against the memory `newsMemoryOf` rebuilds from the records at each poll and this poll's own sightings: (1) an id the
- * memory, a kept news alert of the last 48 hours or the queue holds is passed over, unrecorded, and so is a seed poll's
- * item at or below the read position that matches no new follow key; (2) an item that
- * matches no name passes only the market-wide prefilter - the rule's `market`, a market-wide source, a macro word in
- * its title, and a second signal: `importance "high"`, a Finnhub or Benzinga source, or another source's item of the
- * same title key first seen within
+ * answer is of another epoch (a Market restart); a seed read asks once, after 0. The status's `bus` is `not read yet`
+ * until a read answers or fails; one that cannot be read leaves it its reason; after {@link NEWS_BUS_DOWN_MS} of
+ * failures the phone hears `NEWS_LINES.busDown` once an ET date. Each item, in `seq` order, against the memory
+ * `newsMemoryOf` rebuilds from the records at each poll and this poll's own sightings: (1) an id the memory, a kept
+ * news alert of the last 48 hours or the queue holds is passed over, unrecorded, and so is a seed answer's item at or
+ * below the read position that matches no new follow key; (2) an item that matches no name passes only the
+ * market-wide prefilter - the rule's `market`, a market-wide source, a macro word in its title, and a second signal:
+ * `importance "high"`, a Finnhub or Benzinga source, or another source's item of the same title key first seen within
  * {@link NEWS_SECOND_SIGNAL_MS} (every market-wide item with a macro word that is not stale is remembered for it - a
  * restart's backlog, re-read with a fresh first sight, is no one's signal - and the copies that failed it alone are
- * then recorded `dup` of the key's first) - else it is unrecorded; (3) an item whose title key is
- * held (never the empty key; an `unjudged` item holds its id, never its key) is `dup`, `of` the key's first item and in
- * its story; (4) a seeding poll's, and a seed poll's item of a new follow key that is seeded (SEEDING A NEW FOLLOW),
- * is `seeded`; (5)
- * one more than {@link NEWS_STALE_MS} old at the poll's first sight is `stale`; (6) the rest are queued, the id and the
- * title key held at once.
+ * then recorded `dup` of the key's first) - else it is unrecorded; (3) an item whose title key is held (never the
+ * empty key; an `unjudged` item holds its id, never its key) is `dup`, `of` the key's first item and in its story; (4)
+ * a seeding poll's, and one seeded for a follow (SEEDING A NEW FOLLOW), is `seeded`; (5) one more than
+ * {@link NEWS_STALE_MS} old at the poll's first sight is `stale`; (6) the rest are queued, the id and the title key
+ * held at once.
  *
- * THE BATCHES. Each poll judges the 20 oldest name candidates; the market-wide ones the first poll, then every
- * {@link NEWS_MARKET_BATCH_MS}, while the poll's rule says `market` (under the rule implied by follows alone they wait,
- * and the stale check below bounds the wait); an empty batch makes no call. As a queue's batch is taken, each of its
- * candidates more than {@link NEWS_STALE_MS} old by then (queued while the rule was out or the bus down) is recorded
- * `stale`, never judged; one with no usable time is judged as now. The news budget is read once a poll that judges:
- * past 80%, every queued market-wide candidate but 财联社's `importance "high"` ones is `unjudged`; spent, no call is
- * made and `NEWS_LINES.budgetSpent` is said once an ET date. A call is `judge({ system, user: judgeInput(…), signal })`,
- * given the stories of 72 hours on the batch's names (a market-wide batch: the ET day's market-wide stories) and the
- * day's price and filing alerts on their US symbols - on every US symbol of the names when a candidate matches a follow
- * with no US listing (spec §5.6: a headline that only reports the operator's other shares falling is no news) -, each
- * candidate by its local id (`c1`, `c2`, … in the batch's order: no source's id reaches
- * the model, and a verdict goes back to its candidate by position); its answer read only when it was answered, and one
- * `news-judge` line goes to `events.jsonl`. An answer cut short with whole objects at its start is `judged` and partial:
- * a candidate it never reached goes back to the head of its queue unrecorded, once (remembered by id), and missed a
- * second time is `skip`, `judge-missing`. A batch without a judgment - no judge, a failed, timed-out or malformed call
- * (one that throws or rejects is a failed call, its message the error, and one line), or the budget spent -
- * pushes each name candidate matched by tag or name whose title, cleaned as a judged line is and cut at
- * {@link NEWS_UNJUDGED_TITLE_MAX} code points, holds a hard word - that cleaned line (a story `judged: false`, of
- * `其他重大` and `媒体报道`) - and records the rest - a title whose only hard word sat inside a link among them -
- * `unjudged`; {@link JUDGE_FAILS_LINE} such batches in a row,
- * the budget's aside, say `NEWS_LINES.judgeFailing` once an ET date. A batch or a send that throws anywhere else once its
- * candidates have left the queue records each one with no record yet `unjudged`, the error's message on one line its
- * reason, and one `fail` line; the poll goes on.
+ * THE BATCHES. Before a poll's batches are taken, each candidate of either queue more than {@link NEWS_STALE_MS} old by
+ * then (queued while the rule was out or said no market-wide news, or the bus was down) is recorded `stale`, never
+ * judged (one with no usable time is judged as now); and, at a poll whose names are whole (no hook's read rejected),
+ * each name candidate none of whose names is still one - its follow stopped while it waited - is recorded `skip`,
+ * `no longer watched`, never judged; at another it waits. Each poll judges the 20 oldest name candidates; the
+ * market-wide ones the first poll, then every {@link NEWS_MARKET_BATCH_MS}, while the poll's rule says `market` (under
+ * the rule implied by follows alone they wait); an empty batch makes no call. The news budget is read once a poll that
+ * judges: past 80%, every queued market-wide candidate but 财联社's `importance "high"` ones is `unjudged`; spent, no
+ * call is made and `NEWS_LINES.budgetSpent` is said once an ET date. A call is
+ * `judge({ system, user: judgeInput(…), signal })`, given the stories of 72 hours on the batch's names (a market-wide
+ * batch: the ET day's market-wide stories) and the day's price and filing alerts on their US symbols - on every US
+ * symbol of the names when a candidate matches a follow with no US listing (spec §5.6: a headline that only reports the
+ * operator's other shares falling is no news) -, each candidate by its local id (`c1`, `c2`, … in the batch's order:
+ * no source's id reaches the model, and a verdict goes back to its candidate by position); its answer read only when
+ * it was answered, and one `news-judge` line goes to `events.jsonl`. An answer cut short with whole objects at its
+ * start is `judged` and partial: a candidate it never reached goes back to the head of its queue unrecorded, once
+ * (remembered by id), and missed a second time is `skip`, `judge-missing`. A batch without a judgment - no judge, a
+ * failed, timed-out or malformed call (one that throws or rejects is a failed call, its message the error, and one
+ * line), or the budget spent - pushes each name candidate matched by tag or name whose title, cleaned as a judged line
+ * is and cut at {@link NEWS_UNJUDGED_TITLE_MAX} code points, holds a hard word - that cleaned line (a story
+ * `judged: false`, of `其他重大` and `媒体报道`) - and records the rest - a title whose only hard word sat inside a link
+ * among them - `unjudged`; {@link JUDGE_FAILS_LINE} such batches in a row, the budget's aside, say
+ * `NEWS_LINES.judgeFailing` once an ET date. A batch or a send that throws anywhere else once its candidates have left
+ * the queue records each one with no record yet `unjudged`, the error's message on one line its reason, and one `fail`
+ * line; the poll goes on.
  *
  * A VERDICT whose `about` does not fit its candidate (a name candidate's must be a key it matched, a market-wide one's
  * `market`; `none` fits both), or that a whole answer leaves out, is `skip`, `judge-missing`. `skip` and `same` are
@@ -116,14 +117,14 @@
  * alert's `quote` a US quote's alone, its `market` `us`), the quiet window (read once a poll that sends), the sources
  * (the candidate, the batch's candidates in its story, and their copies recorded `dup`) - then one job on the chain:
  * the flags (OFF, then MUTE), the window (not for an urgent rule), the cap (`newsGate`), an update's `noteUpdate` when
- * its hold lets it count (src/news-gate.ts `updateCounts`, the rule a restart's rebuild reads);
- * `briefWord` for a name's push or update (told its hold); `newsText` (an update's `上一条` the line the operator last
- * received of the story: its latest kept alert sent, or held by the window and since caught up); then, once the text is
- * built, the story record of a story it opens, the alert through `record` (`key "news:<story>"`, `label "news"`,
- * `symbol` the message's label), the items' records (`push` or `update`, or `held` with the hold as its reason); then a
- * send is delivered (an update as a reply to its story's first push's first message), its `delivered` recorded and,
- * unless refused, noted in gravit's conversation; last, `onPushed`. A job that dispose reaches before its records
- * writes none, so a restart reads its candidate again.
+ * its hold lets it count (src/news-gate.ts `updateCounts`, the rule a restart's rebuild reads); `briefWord` for a
+ * name's push or update (told its hold); `newsText` (an update's `上一条` the line the operator last received of the
+ * story: its latest kept alert sent, or held by the window and since caught up); then, once the text is built, the
+ * story record of a story it opens, the alert through `record` (`key "news:<story>"`, `label "news"`, `symbol` the
+ * message's label), the items' records (`push` or `update`, or `held` with the hold as its reason); then a send is
+ * delivered (an update as a reply to its story's first push's first message), its `delivered` recorded and, unless
+ * refused, noted in gravit's conversation; last, `onPushed`. A job that dispose reaches before its records writes none,
+ * so a restart reads its candidate again.
  *
  * THE CATCH-UP, when `catchUpDue`, is one job: under OFF or MUTE a dropped `catch-up` record; with the cap's hour full it
  * waits for the next check; else `catchUpText` as `alert`, counted (`countSend`) unless refused, and its `catch-up`
@@ -375,18 +376,19 @@ type OpenSend = { kind: "open"; c: Candidate; story: NewsStoryRecord; shape: "pu
 type UpdateSend = { kind: "update"; c: Candidate; story: string; about: string; line: string; fact: string };
 type Send = OpenSend | UpdateSend;
 
-/** One poll's context: its time, its rule, the epoch of its answer and the window, read once when it sends. */
-interface PollCtx { at: number; rule: NewsRule; quiet?: QuietRead }
+/** One poll's context: its time, its rule, whether its names are whole (no hook's read rejected) and the window, read
+ * once when it sends. */
+interface PollCtx { at: number; rule: NewsRule; whole: boolean; quiet?: QuietRead }
 
 /** A send's price: the line, and the quote's snap for the alert. `mark` when the line is no price but what a follow
  * with none is (`未上市`, `人物`): the brief's word is then joined to it, not a line of its own. */
 interface Price { line: string; snap: QuoteSnap | null; mark?: true }
 
-/** A seed poll's new follow keys (see the module header's SEEDING A NEW FOLLOW): the keys; the read position its answer
- * splits at, at or below which an item is read only for them (none for an answer of another epoch, whose items matching
- * them are each seeded); and those whose seeding goes on past this answer, each item matching one seeded wherever it
- * is. */
-interface Seed { keys: ReadonlySet<string>; upTo: number | undefined; goesOn: ReadonlySet<string> }
+/** What an answer seeds of the follows (see the module header's SEEDING A NEW FOLLOW): the follow keys new at it, read
+ * from 0 (none when it is no seed answer); the read position it splits at, at or below which an item is read again only
+ * for them (none for an answer of another epoch); and, by follow key, the sources that had not read at its seed answer
+ * and whose items matching it are still seeded. */
+interface Seed { fresh: ReadonlySet<string>; upTo: number | undefined; slow: ReadonlyMap<string, ReadonlySet<NewsSourceId>> }
 
 /** One symbol's read from a quotes snapshot: the whole quote - its price line reads its facts, the alert's snap the
  * rest - or why there is none. A `PriceRead` (src/news-text.ts) wherever a price line takes it. */
@@ -401,11 +403,16 @@ const SOURCE_NOT_READ_YET = "not read yet";
 /** What src/watch.ts records as the delivery of an alert its first read found lost (`queueOrphans`): sent more than ten
  * minutes before the restart and never delivered. */
 const LOST_TO_A_RESTART = "lost to a restart";
-/** Whether some source of `answer` that is not `off` has not ended its first read: the Market's readers run only for a
- * while after a read and start some seconds apart, so at a first start their first pages come over several answers. */
-const stillReading = (answer: BusAnswer): boolean => answer.sources.some((s) => s.state !== "off" && s.reason === SOURCE_NOT_READ_YET);
+/** The sources of `answer` that are not `off` and have not ended their first read: the Market's readers run only for a
+ * while after a read and start some seconds apart, so at a first start their first pages come over several answers,
+ * each in the answer where its source stops saying so. */
+const unread = (answer: BusAnswer): NewsSourceId[] => answer.sources.flatMap((s) => (s.state !== "off" && s.reason === SOURCE_NOT_READ_YET ? [s.id] : []));
+/** Whether some source of `answer` that is not `off` has not ended its first read ({@link unread}). */
+const stillReading = (answer: BusAnswer): boolean => unread(answer).length > 0;
 
 const JUDGE_MISSING = "judge-missing";
+/** Why a candidate whose names all left the poll's names is never judged. */
+const NO_LONGER_WATCHED = "no longer watched";
 const PAST_UPDATES = "past 3 updates today";
 const NARROWED = "the news budget is past 80%";
 const SPENT = "the news budget is spent";
@@ -475,11 +482,12 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   let namesAsked: { symbols: string; date: string; failedAt?: number } | undefined;
   /** Why the last names read failed, until a read answers or there is no US symbol to ask about: the status says it. */
   let namesError: string | undefined;
-  /** The follow keys the last answer read after the run's own seeding was matched with, but those still new; `undefined`
-   * until the first such answer. At most the follows'. */
+  /** The follow keys the last answer read with the follows was matched with, but those still new (their seed read
+   * failed); `undefined` until the run's first such answer. At most the follows'. */
   let followKeysBefore: Set<string> | undefined;
-  /** Each new follow key whose seeding goes on, and when its first seed answer came. At most the follows'. */
-  const keySeeds = new Map<string, number>();
+  /** Each follow key seeded at an answer in which a source that was not `off` had not read: those sources, and that
+   * answer's time. At most the follows'. */
+  const keySeeds = new Map<string, { sources: Set<NewsSourceId>; at: number }>();
   const queue: { names: Candidate[]; market: Candidate[] } = { names: [], market: [] };
   /** The ids of the candidates a partial answer never reached, put back in their queue once; forgotten by the first
    * poll's batches that find one no longer queued (recorded since). */
@@ -710,20 +718,24 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
 
   /* ---------- the names and the bus ---------- */
 
-  /** The names for this poll, the Market's names asked when due, and whether the follows were read (a read that rejected
-   * is none for the poll); `undefined` once dispose has begun. */
-  async function namesFor(at: number, rule: NewsRule): Promise<{ names: NewsName[]; followsRead: boolean } | undefined> {
+  /** The names for this poll, the Market's names asked when due, whether the follows were read and whether every hook
+   * was (a read that rejected is none for the poll); `undefined` once dispose has begun. */
+  async function namesFor(at: number, rule: NewsRule): Promise<{ names: NewsName[]; followsRead: boolean; whole: boolean } | undefined> {
     const follows = await hookList("news follows", deps.follows);
-    const accountSymbols = (await hookList("news holdings", deps.accountSymbols)) ?? [];
+    const held = await hookList("news holdings", deps.accountSymbols);
+    const accountSymbols = held ?? [];
     const input = { rule, book: deps.book(), follows: follows ?? [], accountSymbols };
     const symbols = busSymbols(buildNewsNames({ ...input, marketNames: {} }));
     const date = etDate(new Date(at));
     const asked = namesAsked;
     const changed = asked === undefined || asked.symbols !== symbols.join(",") || asked.date !== date;
     const retry = asked?.failedAt !== undefined && at - asked.failedAt >= NEWS_NAMES_RETRY_MS;
-    /* no US symbol: nothing to ask, and no reason a read failed stays */
-    if (symbols.length === 0) namesError = undefined;
-    else if (changed || retry) {
+    /* no US symbol: nothing to ask, and no reason a read failed stays - nor its mark, so the symbols are asked as they
+     * return */
+    if (symbols.length === 0) {
+      namesError = undefined;
+      if (asked?.failedAt !== undefined) namesAsked = undefined;
+    } else if (changed || retry) {
       let answer: NamesAnswer | { unreachable: string };
       try {
         const got = await untilStopped(deps.names(symbols));
@@ -743,7 +755,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
         namesError = undefined;
       }
     }
-    return { names: buildNewsNames({ ...input, marketNames }), followsRead: follows !== undefined };
+    return { names: buildNewsNames({ ...input, marketNames }), followsRead: follows !== undefined, whole: follows !== undefined && held !== undefined };
   }
 
   /** One read of the bus; `undefined` at dispose. */
@@ -788,7 +800,13 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   }
 
   /** Each item of `answer`, in `seq` order, through its checks (see the module header), a seed poll's by its `seed`. */
-  function sightItems(answer: BusAnswer, rule: NewsRule, at: number, seed?: Seed): void {
+  function sightItems(answer: BusAnswer, rule: NewsRule, at: number, seed: Seed): void {
+    const { fresh: newKeys, upTo, slow } = seed;
+    /** Whether an item of `source` past the split - or any, in a seed answer of another epoch - is seeded for the follows:
+     * it matches a name, and every name it matches is a key new at a seed answer of another epoch or one whose seed
+     * answer found `source` not read yet; an item that names any other name too is read as any. */
+    const seededPast = (source: NewsSourceId, matches: readonly NewsMatch[]): boolean =>
+      matches.length > 0 && matches.every((m) => (newKeys.size > 0 && upTo === undefined && newKeys.has(m.key)) || slow.get(m.key)?.has(source) === true);
     const memory = newsMemoryOf(records, at);
     /* what is held beside the memory: the ids a kept news alert names, for an id's 48 hours from the alert as from an
      * item record (a kill inside the send job can leave an alert whose items have no record); the ids and the title
@@ -815,11 +833,10 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     for (const item of [...answer.items].sort((a, b) => a.seq - b.seq)) {
       if (idHeld(item.id)) continue;
       const matches = matchItem(item, names);
-      /* a seed poll: an item at or below the read position was read before, so it is read again only when it matches a
-       * new follow key, and then seeded; one of another epoch, or matching a key whose seeding goes on, is seeded wherever
-       * it is */
-      const below = seed?.upTo !== undefined && item.seq <= seed.upTo;
-      const seeds = seed !== undefined && matches.some((m) => seed.keys.has(m.key) && (below || seed.upTo === undefined || seed.goesOn.has(m.key)));
+      /* a seed answer: an item at or below the read position was read before, so it is read again only when it matches a
+       * new follow key, and then seeded; past it, see seededPast */
+      const below = newKeys.size > 0 && upTo !== undefined && item.seq <= upTo;
+      const seeds = below ? matches.some((m) => newKeys.has(m.key)) : seededPast(item.source, matches);
       if (below && !seeds) continue;
       const key = titleKey(item.title);
       let copies: MacroSighting[] = [];
@@ -858,42 +875,54 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   /** The keys of the follows' rows among `list`. */
   const followKeysOf = (list: readonly NewsName[]): string[] => list.flatMap((n) => (n.follow === undefined ? [] : [n.key]));
 
-  /** The follow keys of this poll's names that are new (see the module header): none while the run seeds, nor at its
-   * first poll after; else each not among the keys known, nor a key the poll before judged as the rule's, the book's
-   * or the Account's - but one whose seeding goes on, which is new until it ends.
+  /** The follow keys of this poll's names that are new (see the module header): none before the run's first answer read
+   * with the follows; else each not among the keys known, nor a key the poll before judged as the rule's, the book's or
+   * the Account's.
    * @param before - the names of the poll before. */
   function newFollowKeys(before: readonly NewsName[]): string[] {
     const known = followKeysBefore;
-    if (seeding || known === undefined) return [];
+    if (known === undefined) return [];
     const judged = new Set(before.flatMap((n) => (n.from === "follow" ? [] : [n.key])));
-    return followKeysOf(names).filter((k) => !known.has(k) && (keySeeds.has(k) || !judged.has(k)));
+    return followKeysOf(names).filter((k) => !known.has(k) && !judged.has(k));
   }
 
-  /** A seed poll's {@link Seed} over its `answer`: each key's seeding begun at its first seed answer, and going on while
-   * a source that is not `off` still reads its first page, {@link NEWS_SEED_WAIT_MS} at most from then. */
+  /** The {@link Seed} of `answer`, `keys` new at it (none when it is no seed answer): each such key remembers the
+   * sources that are not `off` and have not read in it, and its time; by key, the sources a seed answer remembered less
+   * than {@link NEWS_SEED_WAIT_MS} before. */
   function seedOf(keys: readonly string[], answer: BusAnswer, at: number): Seed {
-    const reading = stillReading(answer);
-    for (const k of keys) if (!keySeeds.has(k)) keySeeds.set(k, at);
-    return {
-      keys: new Set(keys),
-      upTo: readFrom !== undefined && readFrom.epoch === answer.epoch ? readFrom.next : undefined,
-      goesOn: new Set(keys.filter((k) => reading && at - (keySeeds.get(k) ?? at) < NEWS_SEED_WAIT_MS)),
-    };
+    const notRead = unread(answer);
+    for (const k of keys) {
+      if (notRead.length > 0) keySeeds.set(k, { sources: new Set(notRead), at });
+      else keySeeds.delete(k);
+    }
+    const slow = new Map<string, ReadonlySet<NewsSourceId>>();
+    for (const [k, s] of keySeeds) if (at - s.at < NEWS_SEED_WAIT_MS) slow.set(k, s.sources);
+    return { fresh: new Set(keys), upTo: readFrom !== undefined && readFrom.epoch === answer.epoch ? readFrom.next : undefined, slow };
   }
 
-  /** After an answer read once the run's seeding had ended, with the follows read: its follow keys known, but each whose
-   * seeding goes on; a key no longer followed, or whose seeding ended, forgets it. */
-  function noteFollowKeys(seed: Seed | undefined): void {
-    const goesOn = (k: string): boolean => seed?.goesOn.has(k) === true;
-    followKeysBefore = new Set(followKeysOf(names).filter((k) => !goesOn(k)));
-    for (const k of [...keySeeds.keys()]) if (!goesOn(k)) keySeeds.delete(k);
+  /** After `answer`'s items: each source that has read in it (its first page was in it) is no longer remembered, nor is
+   * a seed answer {@link NEWS_SEED_WAIT_MS} or more before it. */
+  function heardFrom(answer: BusAnswer, at: number): void {
+    const notRead = new Set(unread(answer));
+    for (const [k, s] of [...keySeeds]) {
+      for (const source of [...s.sources]) if (!notRead.has(source)) s.sources.delete(source);
+      if (s.sources.size === 0 || at - s.at >= NEWS_SEED_WAIT_MS) keySeeds.delete(k);
+    }
+  }
+
+  /** After an answer read with the follows: its follow keys known, but `stillNew` (their seed read failed); a key no
+   * longer followed forgets its seed answer. */
+  function noteFollowKeys(stillNew: readonly string[]): void {
+    const keys = followKeysOf(names);
+    followKeysBefore = new Set(keys.filter((k) => !stillNew.includes(k)));
+    for (const k of [...keySeeds.keys()]) if (!keys.includes(k)) keySeeds.delete(k);
   }
 
   /* ---------- the batches ---------- */
 
-  /** The `JUDGE_BATCH_MAX` oldest of `list`, by their own time, taken out of it. */
-  function takeOldest(list: Candidate[]): Candidate[] {
-    const batch = [...list].sort((a, b) => Date.parse(a.item.time) - Date.parse(b.item.time)).slice(0, JUDGE_BATCH_MAX);
+  /** The `JUDGE_BATCH_MAX` oldest of `list` that `takes` takes (all by default), by their own time, taken out of it. */
+  function takeOldest(list: Candidate[], takes: (c: Candidate) => boolean = () => true): Candidate[] {
+    const batch = list.filter(takes).sort((a, b) => Date.parse(a.item.time) - Date.parse(b.item.time)).slice(0, JUDGE_BATCH_MAX);
     const taken = new Set(batch);
     const rest = list.filter((c) => !taken.has(c));
     list.splice(0, list.length, ...rest);
@@ -908,6 +937,19 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     if (old.length === 0) return;
     for (const c of old) write(itemRecord(c, "stale", {}, at));
     list.splice(0, list.length, ...list.filter((c) => !old.includes(c)));
+  }
+
+  /** Whether a name candidate still has a name among this poll's: one of its keys is a key of `names`. */
+  const watched = (c: Candidate): boolean => c.matches.some((m) => names.some((n) => n.key === m.key));
+
+  /** Out of `list`, as its batch is taken, each name candidate none of whose keys is a name of this poll - its follow
+   * stopped while it waited - recorded `skip`, {@link NO_LONGER_WATCHED}, never judged. Only at a poll whose names are
+   * whole: a hook whose read rejected takes no name away, and such a candidate waits for a whole poll. */
+  function dropUnwatched(list: Candidate[], at: number): void {
+    const gone = list.filter((c) => !watched(c));
+    if (gone.length === 0) return;
+    for (const c of gone) write(itemRecord(c, "skip", { reason: NO_LONGER_WATCHED }, at));
+    list.splice(0, list.length, ...list.filter((c) => !gone.includes(c)));
   }
 
   async function readBudget(): Promise<NewsBudgetState | undefined> {
@@ -929,13 +971,14 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     const { at } = ctx;
     const waiting = new Set([...queue.names, ...queue.market].map((c) => c.item.id));
     for (const id of [...missedOnce]) if (!waiting.has(id)) missedOnce.delete(id);
-    /* under a rule with no market-wide news (the one implied by follows alone) the market-wide candidates wait: the stale
-     * check, when their batch is next taken, bounds the wait */
+    /* under a rule with no market-wide news (the one implied by follows alone) the market-wide candidates wait; the stale
+     * sweep, at every poll, bounds the wait */
     const marketDue = ctx.rule.market && (lastMarketBatch === undefined || at - lastMarketBatch >= NEWS_MARKET_BATCH_MS);
     if (marketDue) lastMarketBatch = at;
     dropStale(queue.names, at);
-    if (marketDue) dropStale(queue.market, at);
-    const namesBatch = takeOldest(queue.names);
+    dropStale(queue.market, at);
+    if (ctx.whole) dropUnwatched(queue.names, at);
+    const namesBatch = takeOldest(queue.names, watched);
     const market = marketDue && queue.market.length > 0;
     if (namesBatch.length === 0 && !market) return [];
     const b = await readBudget();
@@ -1427,21 +1470,24 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     names = built.names;
     /* a follows read that failed knows no follow: the keys known stay as they were */
     const fresh = built.followsRead ? newFollowKeys(before) : [];
-    const answer = await readBus(at, busSymbols(names), fresh.length > 0);
+    let answer = await readBus(at, busSymbols(names), fresh.length > 0);
+    if (stopped) return;
+    /* a seed read that failed: the poll reads on after its position, every other name served, and the keys stay new */
+    const seededKeys = answer === undefined ? [] : fresh;
+    if (answer === undefined && fresh.length > 0) answer = await readBus(at, busSymbols(names), false);
     if (answer === undefined || stopped) return;
     firstAnswerAt ??= at;
-    const seed = fresh.length > 0 ? seedOf(fresh, answer, at) : undefined;
-    sightItems(answer, rule, at, seed);
+    sightItems(answer, rule, at, seedOf(seededKeys, answer, at));
     readFrom = { epoch: answer.epoch, next: answer.next };
-    /* the follow keys are known from the first answer read after the run's own seeding, which records every match */
-    if (!seeding && built.followsRead) noteFollowKeys(seed);
+    heardFrom(answer, at);
+    if (built.followsRead) noteFollowKeys(fresh.filter((k) => !seededKeys.includes(k)));
     /* seeding lasts while a source still reads its first page, NEWS_SEED_WAIT_MS at most: each answer meanwhile is
      * seeded and writes no cursor, so a restart seeds again; the answer that ends it is seeded too, and the cursor follows */
     if (seeding) {
       if (stillReading(answer) && at - firstAnswerAt < NEWS_SEED_WAIT_MS) return;
       seeding = false;
     }
-    const ctx: PollCtx = { at, rule };
+    const ctx: PollCtx = { at, rule, whole: built.whole };
     for (const send of await judgeBatches(ctx)) {
       if (stopped) return;
       try {

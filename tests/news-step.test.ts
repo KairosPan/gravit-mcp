@@ -78,6 +78,8 @@ class ScriptedBus {
   items: BusItem[] = [];
   sources: SourceState[] = SOURCES;
   down: string | undefined;
+  /** When set, a read from 0 alone answers it unreachable (a whole-bus read the Market fails). */
+  downFromZero: string | undefined;
   readonly asks: { after: number; symbols: string[] }[] = [];
 
   /** `items` added with the next seqs; the items as added. */
@@ -96,6 +98,7 @@ class ScriptedBus {
   readonly read: NewsBusRead = async (after, symbols) => {
     this.asks.push({ after, symbols: [...symbols] });
     if (this.down !== undefined) return { unreachable: this.down };
+    if (this.downFromZero !== undefined && after === 0) return { unreachable: this.downFromZero };
     /* as the Market's route: a read naming a symbol its rule refuses is a 400 */
     if (!symbols.every((s) => US_TICKER.test(s))) return { unreachable: "the Market answered 400" };
     return { epoch: this.epoch, next: this.items.at(-1)?.seq ?? 0, items: this.items.filter((i) => i.seq > after), sources: this.sources };
@@ -2032,6 +2035,12 @@ test("the names error is cleared when there is no US symbol to ask about: no rea
   assert.equal(r.namesAsked.length, 1, "nothing asked");
   assert.ok(!("namesError" in r.step.status()), JSON.stringify(r.step.status()));
   assert.deepEqual(r.fails, ["news names: the Market answered 503"]);
+  /* the failure is forgotten with it: the symbols are asked as they return, not ten minutes after the failure */
+  r.set.namesDown = undefined;
+  r.set.rule = RULE;
+  await r.pollAt("2026-11-20T19:01:00Z");
+  assert.deepEqual(r.namesAsked, [["NVDA"], ["NVDA"]]);
+  assert.deepEqual(r.step.status().names[0]!.matchedBy, ["NVDA", "NVIDIA", "英伟达"]);
 });
 
 test("a market-wide candidate waits while the poll's rule says no market-wide news, and is judged when it says so again", async () => {
@@ -2050,6 +2059,58 @@ test("a market-wide candidate waits while the poll's rule says no market-wide ne
   await r.pollAt("2026-11-20T19:04:30Z");
   assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:640"]]);
   assert.equal(r.out.texts.length, 1);
+});
+
+test("a market-wide candidate that waits under a rule with no market-wide news is recorded stale once 30 minutes old, and no longer holds the cursor back", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.bus.add(item({ id: "cls:645", title: "美联储宣布紧急降息", time: "2026-11-20T19:00:20Z", importance: "high" }));
+  await r.pollAt("2026-11-20T19:00:30Z");
+  r.set.rule = IMPLIED_NEWS_RULE;
+  const cursorFile = join(deskDir(r.home), NEWS_CURSOR_FILE);
+  await r.pollAt("2026-11-20T19:20:00Z");
+  assert.deepEqual(r.step.status().queued, { names: 0, market: 1 });
+  assert.deepEqual(JSON.parse(await readFile(cursorFile, "utf8")), { epoch: "e1", next: 0 }, "held back for it");
+  await r.pollAt("2026-11-20T19:31:00Z");
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision]), [["cls:645", "stale"]]);
+  assert.deepEqual(r.step.status().queued, { names: 0, market: 0 });
+  assert.deepEqual(JSON.parse(await readFile(cursorFile, "utf8")), { epoch: "e1", next: 1 });
+  assert.equal(r.judge.calls.length, 0);
+});
+
+test("follows: a candidate whose follow is stopped while it waits is recorded skip, no longer watched, and never judged; a follows read that rejects stops nothing", async () => {
+  const followed: FollowName[] = [OPENAI];
+  let torn = false;
+  const r = await makeRig({
+    rule: IMPLIED_NEWS_RULE, expectFails: true,
+    more: {
+      follows: async () => {
+        if (torn) throw new Error("the store is torn");
+        return [...followed];
+      },
+    },
+  });
+  await r.pollAt("2026-11-20T19:00:00Z");
+  /* 21 candidates: the batch takes the 20 oldest, the newest waits */
+  r.bus.add(...Array.from({ length: 21 }, (_, n) => item({ id: `cls:${660 + n}`, title: `OpenAI第${n}条消息`, time: `2026-11-20T19:00:${String(5 + n).padStart(2, "0")}Z` })));
+  await r.pollAt("2026-11-20T19:00:30Z");
+  assert.equal(r.judge.calls[0]!.ids.length, 20);
+  assert.deepEqual(r.step.status().queued, { names: 1, market: 0 });
+  /* the store torn: the follow is not stopped, so its candidate is neither skipped nor judged without its name; it waits */
+  torn = true;
+  await r.pollAt("2026-11-20T19:01:00Z");
+  assert.equal(r.judge.calls.length, 1);
+  assert.equal((await r.items()).length, 20);
+  assert.deepEqual(r.step.status().queued, { names: 1, market: 0 });
+  torn = false;
+  followed.length = 0;
+  await r.pollAt("2026-11-20T19:01:30Z");
+  assert.equal(r.judge.calls.length, 1, "not handed to the judge");
+  const last = (await r.items()).at(-1)!;
+  assert.deepEqual([last.id, last.decision, last.reason], ["cls:680", "skip", "no longer watched"]);
+  assert.deepEqual(r.step.status().queued, { names: 0, market: 0 });
+  assert.deepEqual(r.out.texts, []);
+  assert.deepEqual(r.fails, ["news follows: the store is torn"]);
 });
 
 /** An update the first run sent on the push of `cls:610`, then stopped: the bus, the home, the push's alert and its
@@ -2196,9 +2257,9 @@ test("follows: the run's first poll seeds nothing new; a follow removed and foll
   assert.deepEqual(r.out.texts, []);
 });
 
-test("follows: two new in one poll are seeded by one read; a seed read that fails leaves them new; a follow added while the run seeds, or before its first poll after, needs no read of its own", async () => {
+test("follows: two new in one poll are seeded by one read; a seed read that fails reads on after the position, and leaves them new", async () => {
   const followed: FollowName[] = [];
-  const r = await makeRig({ rule: IMPLIED_NEWS_RULE, start: "2026-12-04T08:00:00Z", more: { follows: async () => [...followed] } });
+  const r = await makeRig({ start: "2026-12-04T08:00:00Z", more: { follows: async () => [...followed] } });
   r.bus.add(
     item({ id: "cls:530", title: "OpenAI 11月营收增长停滞", time: "2026-12-04T07:50:00Z" }),
     item({ id: "futu:531", title: "腾讯控股回购股份", time: "2026-12-04T07:51:00Z" }),
@@ -2206,31 +2267,45 @@ test("follows: two new in one poll are seeded by one read; a seed read that fail
   await r.pollAt("2026-12-04T08:00:00Z");
   await r.pollAt("2026-12-04T08:00:30Z");
   followed.push(OPENAI, TENCENT);
-  r.bus.down = "the Market did not answer: ECONNREFUSED";
+  /* the Market fails the read from 0 alone: the poll reads on after its position, every name served */
+  r.bus.downFromZero = "the Market answered 503";
+  r.bus.add(item({ id: "cls:532", title: "英伟达遭SEC调查", time: "2026-12-04T08:00:40Z" }), item({ id: "em:533", title: "OpenAI首席财务官辞职", time: "2026-12-04T08:00:50Z" }));
+  r.judge.verdicts.set("cls:532", push("L"));
+  r.judge.verdicts.set("em:533", pushOn("f_openai", "L2", { category: "高管变动" }));
   await r.pollAt("2026-12-04T08:01:00Z");
-  r.bus.down = undefined;
+  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:532", "em:533"]], "judged in that same poll");
+  assert.equal(r.out.texts.length, 2);
+  assert.deepEqual(await r.items().then((x) => x.filter((i) => i.decision === "seeded")), [], "nothing seeded");
+  /* the keys stayed new: the next poll reads from 0 */
+  r.bus.downFromZero = undefined;
   await r.pollAt("2026-12-04T08:01:30Z");
   await r.pollAt("2026-12-04T08:02:00Z");
-  assert.deepEqual(r.bus.asks.map((a) => a.after), [0, 2, 0, 0, 2], "the failed seed read, then one that answers, then on after it");
-  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision, i.matches.map((m) => m.key)]), [["cls:530", "seeded", ["f_openai"]], ["futu:531", "seeded", ["f_tencent"]]]);
-  assert.equal(r.judge.calls.length, 0);
+  assert.deepEqual(r.bus.asks.map((a) => a.after), [0, 2, 0, 2, 0, 4], "the failed read from 0 and the read on after it; then one from 0 that answers; then on");
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision, i.matches.map((m) => m.key)]), [
+    ["cls:532", "push", ["NVDA"]], ["em:533", "push", ["f_openai"]], ["cls:530", "seeded", ["f_openai"]], ["futu:531", "seeded", ["f_tencent"]],
+  ]);
+  assert.equal(r.judge.calls.length, 1);
+});
 
-  /* a follow added while the run's own seeding goes on: that seeding records it */
-  const cold: FollowName[] = [];
-  const s = await makeRig({ rule: IMPLIED_NEWS_RULE, more: { follows: async () => [...cold] } });
-  s.bus.sources = COLD;
-  await s.pollAt("2026-11-20T19:00:00Z");
-  cold.push(OPENAI);
-  s.bus.sources = [{ id: "cls", state: "ok" }, { id: "em", state: "unavailable", reason: NOT_READ_YET }];
-  s.bus.add(item({ id: "cls:532", title: "OpenAI 11月营收增长停滞", time: "2026-11-20T19:00:20Z" }));
-  await s.pollAt("2026-11-20T19:00:30Z");
-  s.bus.sources = [{ id: "cls", state: "ok" }, { id: "em", state: "ok" }];
-  await s.pollAt("2026-11-20T19:01:00Z");
-  /* the run's seeding has ended; the first poll after it takes the follows as they are, one added just before it too */
-  cold.push(TENCENT);
-  await s.pollAt("2026-11-20T19:01:30Z");
-  assert.deepEqual(s.bus.asks.map((a) => a.after), [0, 0, 1, 1], "no read from 0 but the run's own");
-  assert.deepEqual((await s.items()).map((i) => [i.id, i.decision]), [["cls:532", "seeded"]]);
+test("follows: a follow added while the run seeds, or in the poll right after its seeding ends, is seeded by a read from 0", async () => {
+  const followed: FollowName[] = [];
+  const r = await makeRig({ rule: IMPLIED_NEWS_RULE, more: { follows: async () => [...followed] } });
+  /* 财联社 has read, 东方财富 not yet: the run seeds; the first answer takes the follows as they are */
+  r.bus.sources = [{ id: "cls", state: "ok" }, { id: "em", state: "unavailable", reason: NOT_READ_YET }];
+  r.bus.add(item({ id: "cls:532", title: "OpenAI 11月营收增长停滞", time: "2026-11-20T18:59:00Z" }));
+  await r.pollAt("2026-11-20T19:00:00Z");
+  followed.push(OPENAI);
+  await r.pollAt("2026-11-20T19:00:30Z");
+  /* 东方财富's first page, in the answer where it has read: the run's seeding ends with it */
+  r.bus.sources = [{ id: "cls", state: "ok" }, { id: "em", state: "ok" }];
+  r.bus.add(item({ id: "em:533", title: "腾讯控股回购股份", time: "2026-11-20T18:58:00Z" }));
+  await r.pollAt("2026-11-20T19:01:00Z");
+  followed.push(TENCENT);
+  await r.pollAt("2026-11-20T19:01:30Z");
+  await r.pollAt("2026-11-20T19:02:00Z");
+  assert.deepEqual(r.bus.asks.map((a) => a.after), [0, 0, 1, 0, 2], "OpenAI's read from 0 while the run seeds; Tencent's at the poll after");
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision, i.matches.map((m) => m.key)]), [["cls:532", "seeded", ["f_openai"]], ["em:533", "seeded", ["f_tencent"]]]);
+  assert.equal(r.judge.calls.length, 0);
 });
 
 test("follows: a seed read reads again only what matches the new follow: the backlog of a name the rule gained meanwhile is left as it was", async () => {
@@ -2251,53 +2326,52 @@ test("follows: a seed read reads again only what matches the new follow: the bac
   assert.equal(r.judge.calls.length, 0);
 });
 
-test("follows: a seed answer while a source still reads leaves the key new: what comes of the follow is seeded until every source has read, or 3 minutes", async () => {
-  const followed: FollowName[] = [];
+/** A rig under the implied rule over `followed`, polled at 15:00:00Z and 15:00:30Z on 2026-12-04 with an unrelated item
+ * on the bus (the read position is 1), then 东方财富's reader started again: it says not read yet. */
+async function slowSourceRig(followed: FollowName[]): Promise<Rig> {
   const r = await makeRig({ rule: IMPLIED_NEWS_RULE, start: "2026-12-04T15:00:00Z", more: { follows: async () => [...followed] } });
+  r.bus.add(item({ id: "cls:539", title: "某公司发布三季度业绩", time: "2026-12-04T14:59:00Z" }));
   await r.pollAt("2026-12-04T15:00:00Z");
   await r.pollAt("2026-12-04T15:00:30Z");
-  r.bus.add(item({ id: "cls:540", title: "OpenAI 11月营收增长停滞", time: "2026-12-04T15:00:40Z" }));
-  await r.pollAt("2026-12-04T15:01:00Z");
-  /* 东方财富's reader starts again, and OpenAI is followed */
   r.bus.sources = [{ id: "cls", state: "ok" }, { id: "em", state: "unavailable", reason: NOT_READ_YET }];
+  return r;
+}
+
+test("follows: a source that had not read at the seed answer has its first page about the follow seeded; the sources that had read are judged; one read from 0", async () => {
+  const followed: FollowName[] = [];
+  const r = await slowSourceRig(followed);
   followed.push(OPENAI);
+  for (const id of ["cls:540", "em:541", "em:542"]) r.judge.verdicts.set(id, pushOn("f_openai", `L ${id}`, { category: "高管变动" }));
   const asked = r.bus.asks.length;
+  await r.pollAt("2026-12-04T15:01:00Z");
+  /* 财联社 had read: its item about OpenAI is news */
+  r.bus.add(item({ id: "cls:540", title: "OpenAI首席财务官辞职", time: "2026-12-04T15:01:10Z" }));
   await r.pollAt("2026-12-04T15:01:30Z");
-  /* its first page, read while it still says not read yet: seeded, wherever it is */
+  /* 东方财富's first page comes in the answer where it has read, as the Market hands it: seeded */
+  r.bus.sources = [{ id: "cls", state: "ok" }, { id: "em", state: "ok" }];
   r.bus.add(item({ id: "em:541", title: "OpenAI据报寻求新一轮融资", time: "2026-12-04T15:01:40Z" }));
   await r.pollAt("2026-12-04T15:02:00Z");
-  /* every source has read: this answer ends the key's seeding, and what comes after the read position is judged */
-  r.bus.sources = [{ id: "cls", state: "ok" }, { id: "em", state: "ok" }];
-  r.bus.add(item({ id: "futu:542", title: "OpenAI首席财务官辞职", time: "2026-12-04T15:02:10Z" }));
-  for (const id of ["cls:540", "em:541", "futu:542"]) r.judge.verdicts.set(id, pushOn("f_openai", `L ${id}`, { category: "高管变动" }));
+  /* read since: news */
+  r.bus.add(item({ id: "em:542", title: "OpenAI 11月营收增长停滞", time: "2026-12-04T15:02:10Z" }));
   await r.pollAt("2026-12-04T15:02:30Z");
-  await r.pollAt("2026-12-04T15:03:00Z");
-  assert.deepEqual(r.bus.asks.slice(asked).map((a) => a.after), [0, 0, 0, 3]);
-  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision]), [["cls:540", "seeded"], ["em:541", "seeded"], ["futu:542", "push"]]);
-  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["futu:542"]]);
+  assert.deepEqual(r.bus.asks.slice(asked).map((a) => a.after), [0, 1, 2, 3], "the bus is read from 0 once");
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision]), [["cls:540", "push"], ["em:541", "seeded"], ["em:542", "push"]]);
+  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:540"], ["em:542"]]);
 
-  /* a source that never reads: the key's seeding ends at the first answer 3 minutes after its first seed answer */
-  const slow: FollowName[] = [];
-  const s = await makeRig({ rule: IMPLIED_NEWS_RULE, start: "2026-12-04T15:00:00Z", more: { follows: async () => [...slow] } });
-  await s.pollAt("2026-12-04T15:00:00Z");
-  await s.pollAt("2026-12-04T15:00:30Z");
-  s.bus.sources = [{ id: "cls", state: "ok" }, { id: "em", state: "unavailable", reason: NOT_READ_YET }];
-  slow.push(OPENAI);
-  s.judge.verdicts.set("cls:543", pushOn("f_openai", "L", { category: "财报与指引" }));
-  s.judge.verdicts.set("cls:544", { ...pushOn("f_openai", "L"), decision: "skip" });
-  const before = s.bus.asks.length;
-  for (let at = Date.parse("2026-12-04T15:01:00Z"); at <= Date.parse("2026-12-04T15:04:00Z"); at += NEWS_POLL_MS) {
-    if (at === Date.parse("2026-12-04T15:03:30Z")) s.bus.add(item({ id: "cls:543", title: "OpenAI 11月营收增长停滞", time: "2026-12-04T15:03:20Z" }));
-    if (at === Date.parse("2026-12-04T15:04:00Z")) s.bus.add(item({ id: "cls:544", title: "OpenAI首席财务官辞职", time: "2026-12-04T15:03:50Z" }));
-    await s.pollAt(new Date(at).toISOString());
-  }
-  await s.pollAt("2026-12-04T15:04:30Z");
-  assert.deepEqual(s.bus.asks.slice(before).map((a) => a.after), [0, 0, 0, 0, 0, 0, 0, 2], "from 0 while the key is new, the 3 minutes' last answer among them");
-  assert.deepEqual((await s.items()).map((i) => [i.id, i.decision]), [["cls:543", "seeded"], ["cls:544", "skip"]], "2.5 minutes in: seeded; 3 minutes in: judged");
-  assert.deepEqual(s.judge.calls.map((c) => c.ids), [["cls:544"]]);
+  /* a source that reads only 3 minutes or more after the seed answer: its first page is judged */
+  const late: FollowName[] = [];
+  const s = await slowSourceRig(late);
+  late.push(OPENAI);
+  for (let at = Date.parse("2026-12-04T15:01:00Z"); at <= Date.parse("2026-12-04T15:03:30Z"); at += NEWS_POLL_MS) await s.pollAt(new Date(at).toISOString());
+  s.bus.sources = [{ id: "cls", state: "ok" }, { id: "em", state: "ok" }];
+  s.bus.add(item({ id: "em:543", title: "OpenAI据报寻求新一轮融资", time: "2026-12-04T15:03:50Z" }));
+  s.judge.verdicts.set("em:543", pushOn("f_openai", "L", { category: "财报与指引" }));
+  await s.pollAt("2026-12-04T15:04:00Z");
+  assert.deepEqual((await s.items()).map((i) => [i.id, i.decision]), [["em:543", "push"]]);
+  assert.equal(s.bus.asks.filter((a) => a.after === 0).length, 2, "the run's first read and the seed read");
 });
 
-test("follows: a seed answer of another epoch seeds every item of the new follow; the rest is read as after any Market restart", async () => {
+test("follows: a seed answer of another epoch seeds each item of the new follow alone; one that names an old name too, and the rest, are read as after any Market restart", async () => {
   const followed: FollowName[] = [];
   const r = await makeRig({ more: { follows: async () => [...followed] } });
   r.bus.add(item({ id: "cls:550", title: "英伟达发布新一代芯片", time: "2026-11-20T18:59:00Z" }));
@@ -2306,14 +2380,19 @@ test("follows: a seed answer of another epoch seeds every item of the new follow
   followed.push(OPENAI);
   /* the Market restarted: OpenAI's item is the second of the new epoch, past the old read position's seq */
   r.bus.restart("e2");
-  r.bus.add(item({ id: "cls:551", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:40Z" }), item({ id: "cls:552", title: "OpenAI 11月营收增长停滞", time: "2026-11-20T19:00:45Z" }));
+  r.bus.add(
+    item({ id: "cls:551", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:40Z" }),
+    item({ id: "cls:552", title: "OpenAI 11月营收增长停滞", time: "2026-11-20T19:00:45Z" }),
+    item({ id: "cls:553", title: "英伟达与OpenAI签署算力协议", time: "2026-11-20T19:00:50Z" }),
+  );
   r.judge.verdicts.set("cls:551", push("L"));
   r.judge.verdicts.set("cls:552", pushOn("f_openai", "L2", { category: "财报与指引" }));
+  r.judge.verdicts.set("cls:553", push("L3", { category: "并购与重大交易" }));
   const asked = r.bus.asks.length;
   await r.pollAt("2026-11-20T19:01:00Z");
   assert.deepEqual(r.bus.asks.slice(asked).map((a) => a.after), [0], "one read from 0");
-  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision]), [["cls:550", "seeded"], ["cls:552", "seeded"], ["cls:551", "push"]]);
-  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:551"]]);
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision]), [["cls:550", "seeded"], ["cls:552", "seeded"], ["cls:551", "push"], ["cls:553", "push"]]);
+  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:551", "cls:553"]]);
 });
 
 test("follows: a follow already judged is not new - one whose key the rule names, and every follow after a follows read that failed", async () => {
@@ -2413,6 +2492,39 @@ test("follows: a Hong Kong follow's push carries its own price line, cut at 3 s;
   bare.judge.verdicts.set("cls:582", pushOn("f_tencent", "腾讯控股遭监管调查"));
   await bare.pollAt("2026-12-04T08:00:00Z");
   assert.equal(bare.out.texts[0]!.split("\n").at(-1), "00700.HK 价格不可用：no price read for HK");
+
+  /* a read that rejects: its reason */
+  const torn = await makeRig({
+    rule: IMPLIED_NEWS_RULE, start: "2026-12-04T07:59:00Z",
+    more: { follows: async () => [TENCENT], followPrice: () => Promise.reject(new Error("the Market did not answer: ECONNREFUSED")) },
+  });
+  await torn.pollAt("2026-12-04T07:59:00Z");
+  torn.bus.add(item({ id: "cls:583", title: "腾讯控股遭监管部门调查", time: "2026-12-04T07:59:40Z" }));
+  torn.judge.verdicts.set("cls:583", pushOn("f_tencent", "腾讯控股遭监管调查"));
+  await torn.pollAt("2026-12-04T08:00:00Z");
+  assert.equal(torn.out.texts[0]!.split("\n").at(-1), "00700.HK 价格不可用：the Market did not answer: ECONNREFUSED");
+});
+
+test("follows: dispose during a follow's price read: no job runs, settled waits for it, and the candidate is read again", async () => {
+  let asked!: () => void;
+  const reading = new Promise<void>((resolve) => { asked = resolve; });
+  const r = await makeRig({
+    rule: IMPLIED_NEWS_RULE, start: "2026-12-04T07:59:00Z",
+    more: { follows: async () => [TENCENT], followPrice: () => { asked(); return new Promise<PriceRead>(() => {}); } },
+  });
+  await r.pollAt("2026-12-04T07:59:00Z");
+  r.bus.add(item({ id: "cls:584", title: "腾讯控股遭监管部门调查", time: "2026-12-04T07:59:40Z" }));
+  r.judge.verdicts.set("cls:584", pushOn("f_tencent", "腾讯控股遭监管调查"));
+  r.clock.set("2026-12-04T08:00:00Z");
+  r.step.tick(r.clock.now());
+  await reading;
+  r.step.dispose();
+  await r.step.settled();
+  assert.deepEqual(r.out.texts, []);
+  assert.deepEqual(r.alerts, []);
+  assert.deepEqual(await r.items(), [], "nothing recorded of it");
+  assert.deepEqual(JSON.parse(await readFile(join(deskDir(r.home), NEWS_CURSOR_FILE), "utf8")), { epoch: "e1", next: 0 }, "the cursor did not pass it");
+  assert.equal(r.clock.pending(), 0, "the cut's timer cleared");
 });
 
 test("follows: a person's push says 人物; an unlisted story's update says 未上市, with the brief's word joined when there is one", async () => {
