@@ -7,7 +7,8 @@
  * THE MARKET'S TWO READS, handed in as {@link ListingReads}: the market proxy's in-process `explore` and `quotes`
  * (src/market-proxy.ts registerMarketProxy). This module holds no host of its own (tests/no-market-hosts.test.ts).
  * - A US share is asked of `explore` with `q=<SYM>&key=stock:<SYM>&limit=1`, as src/market-quotes.ts asks it; the row
- *   keyed `stock:<SYM>` is the share.
+ *   keyed `stock:<SYM>` is the share. Explore answers 200 even when its US share source could not be read, naming that
+ *   source in its `missing`: then no row says the list is not answering, not that the share is not on it.
  * - Every other listing is asked of `quotes` with `pairs=<venue>|<symbol>`, the venue `hk`, `kr`, `tw`, `china` or `ix`;
  *   the answer's row carries the market or the Market's refusal.
  * A symbol is asked in the Market's form (src/follow-shape.ts `listingSymbol`: `700` on HK is `00700`), and one not of
@@ -15,10 +16,11 @@
  * outside sources.
  *
  * THE FORMS ({@link listingForms}) a source writes a listed name in: Hong Kong's `00700.HK`, then `0700.HK` for a code
- * with a leading zero; Korea's `005930.KS`; Taiwan's `2330.TW`; an A share's `600519.SH` (Shanghai, first digit 6 or 9),
- * `000001.SZ` (Shenzhen, 0, 2 or 3) or `830799.BJ` (Beijing, 4 or 8). None for a US share, whose forms are plan 2's
- * (src/news-match.ts `tickerForms`), and none for an index. THE LABEL ({@link listingLabel}) is a US share's ticker, a
- * share's first form, an index's `<ID>.<REGION>` (`jp:n225` is `N225.JP`).
+ * with a leading zero; Korea's `005930.KS`; Taiwan's `2330.TW`; an A share's `600519.SH` and `600519.SS` (Shanghai,
+ * first digit 6), `000001.SZ` (Shenzhen, 0, 2 or 3) or `830799.BJ` (Beijing, 4, 8 or 9: its codes are now `920xxx`) -
+ * the exchanges as the Market's own A-share read names them (market/src/live/cn-quotes.ts). None for a US share, whose
+ * forms are plan 2's (src/news-match.ts `tickerForms`), and none for an index. THE LABEL ({@link listingLabel}) is a US
+ * share's ticker, a share's first form (`.SH` for Shanghai), an index's `<ID>.<REGION>` (`jp:n225` is `N225.JP`).
  *
  * A PRICE ({@link listingPrice}) is the facts a price line reads (src/news-text.ts `QuoteFacts`), as the feed gave them
  * and never guessed: the row's price above 0 with its `quoteAt`, its change and change in percent when it has them, the
@@ -46,11 +48,16 @@ export type ListingCheck = { found: true; symbol: string; name: string } | { fou
 /** Each listing but the US's, as the Market's `quotes` read names its venue. */
 const VENUES: Readonly<Record<Exclude<Listing, "US">, string>> = { HK: "hk", KR: "kr", TW: "tw", CN: "china", index: "ix" };
 
-/** An A share's exchange by its code's first digit: Shanghai 6 and 9, Shenzhen 0, 2 and 3, Beijing 4 and 8. */
-const CN_EXCHANGES: ReadonlyMap<string, string> = new Map([["6", "SH"], ["9", "SH"], ["0", "SZ"], ["2", "SZ"], ["3", "SZ"], ["4", "BJ"], ["8", "BJ"]]);
+/** An A share's suffixes by its code's first digit, the first its label: Shanghai 6 (`.SH`, and `.SS` as Reuters and
+ * Yahoo write it), Shenzhen 0, 2 and 3, Beijing 4, 8 and 9 - as the Market's own A-share read maps a code. */
+const CN_SUFFIXES: ReadonlyMap<string, readonly string[]> = new Map([
+  ["6", ["SH", "SS"]], ["0", ["SZ"]], ["2", ["SZ"]], ["3", ["SZ"]], ["4", ["BJ"]], ["8", ["BJ"]], ["9", ["BJ"]],
+]);
 
 /** The Market's code for a venue it could not ask. */
 const VENUE_UNREACHABLE = "E_VENUE_UNREACHABLE";
+/** The Market's id for its US share source in explore's `missing` (market/src/live/public-stocks.ts `US_STOCKS_ID`). */
+const US_SHARES_SOURCE = "cboe";
 /** The most characters (code points) of a refusal's words kept. */
 const REFUSAL_MAX = 200;
 /** The most characters (code points) of a symbol not of its listing's shape said back. */
@@ -83,10 +90,8 @@ export function listingForms(listing: Listing, symbol: string): string[] {
       return [`${code}.KS`];
     case "TW":
       return [`${code}.TW`];
-    case "CN": {
-      const exchange = CN_EXCHANGES.get(code.charAt(0));
-      return exchange === undefined ? [] : [`${code}.${exchange}`];
-    }
+    case "CN":
+      return (CN_SUFFIXES.get(code.charAt(0)) ?? []).map((suffix) => `${code}.${suffix}`);
     case "US":
     case "index":
       return [];
@@ -147,11 +152,19 @@ async function quoteRow(reads: ListingReads, listing: Exclude<Listing, "US">, co
   return { refusal: { code: "", message: `the Market named no quote for ${listingLabel(listing, code)}` } };
 }
 
+/** Whether an explore answer says its US share source's list went unread: a `missing` entry naming that source, for
+ * its listing (no `part`, or `markets`) and not for one market left out of a row (`symbol`). */
+function usListUnread(body: Record<string, unknown>): boolean {
+  const missing = Array.isArray(body.missing) ? body.missing.filter(isRecord) : [];
+  return missing.some((m) => m.venue === US_SHARES_SOURCE && m.symbol === undefined && (m.part === undefined || m.part === "markets"));
+}
+
 /**
  * Whether the Market has `symbol` on `listing`, as gravit proposes a follow of it (§5.3b): a US share is found by
- * explore's row keyed `stock:<SYM>`, any other by its `quotes` row with a market; a `quotes` row the Market refused is
- * that refusal, 200 characters at most, but for a venue that is not answering, which is unreachable. A read that gave no
- * rows is unreachable: the proxy's code, `busy`, or `the Market answered <status>`.
+ * explore's row keyed `stock:<SYM>` - without it, unreachable when the answer says the US list went unread
+ * (`the Market's US list is not answering`), else refused -, any other by its `quotes` row with a market; a `quotes`
+ * row the Market refused is that refusal, 200 characters at most, but for a venue that is not answering, which is
+ * unreachable. A read that gave no rows is unreachable: the proxy's code, `busy`, or `the Market answered <status>`.
  * @param reads - the Market's two reads.
  * @param listing - the market it trades on.
  * @param symbol - its symbol there.
@@ -165,8 +178,8 @@ export async function checkListing(reads: ListingReads, listing: Listing, symbol
     if ("failed" in verdict) return { found: false, unreachable: verdict.failed };
     const items = Array.isArray(verdict.body.items) ? verdict.body.items : [];
     const row = items.find((item): item is Record<string, unknown> => isRecord(item) && item.key === `stock:${code}`);
-    if (row === undefined) return { found: false, refusal: `the Market's list has no US share ${code}` };
-    return { found: true, symbol: code, name: typeof row.name === "string" ? row.name : "" };
+    if (row !== undefined) return { found: true, symbol: code, name: typeof row.name === "string" ? row.name : "" };
+    return usListUnread(verdict.body) ? { found: false, unreachable: "the Market's US list is not answering" } : { found: false, refusal: `the Market's list has no US share ${code}` };
   }
   const row = await quoteRow(reads, listing, code);
   if ("unreachable" in row) return { found: false, unreachable: row.unreachable };
@@ -179,8 +192,8 @@ export async function checkListing(reads: ListingReads, listing: Listing, symbol
 
 /**
  * A foreign listing's price for a push (§5.7): its `quotes` row's facts (see the module header), or why there are none -
- * `the Market has no timed price for <label>`, the Market's refusal in its words, `the Market did not answer: <code>`,
- * `busy`, `the Market answered <status>`.
+ * `the Market has no timed price`, the Market's refusal in its words, `the Market did not answer: <code>`, `busy`,
+ * `the Market answered <status>`.
  * @param reads - the Market's two reads (`quotes` alone is asked).
  * @param listing - the market it trades on, any but the US.
  * @param symbol - its symbol there.
@@ -194,7 +207,8 @@ export async function listingPrice(reads: ListingReads, listing: Exclude<Listing
   if ("refusal" in row) return { unavailable: row.refusal.message };
   const market = row.market;
   const at = timeOf(market.quoteAt);
-  if (!isPrice(market.price) || at === null) return { unavailable: `the Market has no timed price for ${listingLabel(listing, code)}` };
+  /* the price line begins with the label already: `00700.HK 价格不可用：the Market has no timed price` */
+  if (!isPrice(market.price) || at === null) return { unavailable: "the Market has no timed price" };
   const change = isNumber(market.change24h) ? market.change24h : null;
   const prevClose = change !== null && isPrice(market.price - change) ? Math.round((market.price - change) * 1e4) / 1e4 : null;
   return {

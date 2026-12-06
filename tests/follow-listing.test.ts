@@ -53,13 +53,15 @@ test("the forms a source writes and the label a price line uses", () => {
   assert.equal(listingLabel("KR", "005930"), "005930.KS");
   assert.deepEqual(listingForms("TW", "2330"), ["2330.TW"]);
   assert.equal(listingLabel("TW", "2330"), "2330.TW");
-  assert.deepEqual(listingForms("CN", "600519"), ["600519.SH"]);
+  assert.deepEqual(listingForms("CN", "600519"), ["600519.SH", "600519.SS"], "Shanghai's two written forms");
   assert.deepEqual(listingForms("CN", "000001"), ["000001.SZ"]);
   assert.deepEqual(listingForms("CN", "830799"), ["830799.BJ"]);
-  assert.equal(listingLabel("CN", "600519"), "600519.SH");
-  /* the exchange by the first digit: Shanghai 6 and 9, Shenzhen 0, 2 and 3, Beijing 4 and 8 */
-  assert.deepEqual(["900901", "200002", "300750", "430047", "873223"].map((code) => listingForms("CN", code)[0]),
-    ["900901.SH", "200002.SZ", "300750.SZ", "430047.BJ", "873223.BJ"]);
+  assert.equal(listingLabel("CN", "600519"), "600519.SH", "a Shanghai share's label is its .SH form");
+  /* the exchange by the first digit, as the Market's own A-share read has it: Shanghai 6, Shenzhen 0, 2 and 3,
+   * Beijing 4, 8 and 9 (its codes are 920xxx) */
+  assert.deepEqual(["200002", "300750", "430047", "873223", "920185"].map((code) => listingForms("CN", code)),
+    [["200002.SZ"], ["300750.SZ"], ["430047.BJ"], ["873223.BJ"], ["920185.BJ"]]);
+  assert.equal(listingLabel("CN", "920185"), "920185.BJ");
   assert.deepEqual(listingForms("CN", "510300"), [], "a first digit no exchange is named for: no form");
   assert.equal(listingLabel("CN", "510300"), "510300", "and the label is the code");
   assert.deepEqual(listingForms("index", "jp:n225"), []);
@@ -86,6 +88,24 @@ test("the Market's check, by listing", async () => {
   assert.deepEqual(await checkListing(elsewhere.reads, "US", "NVDQ"), { found: false, refusal: "the Market's list has no US share NVDQ" });
   assert.deepEqual(await checkListing(market({ explore: { [NVDA_ASK]: { unreachable: "ECONNREFUSED" } } }).reads, "US", "NVDA"),
     { found: false, unreachable: "ECONNREFUSED" });
+  assert.deepEqual(await checkListing(market({ explore: { [NVDA_ASK]: ok({ items: [{ key: "stock:NVDA" }], missing: [] }) } }).reads, "US", "NVDA"),
+    { found: true, symbol: "NVDA", name: "" }, "a row with no name: found, named by nothing");
+  assert.deepEqual(await checkListing(market({ explore: { [NVDA_ASK]: { status: 200, body: JSON.stringify({ ok: false, items: [] }) } } }).reads, "US", "NVDA"),
+    { found: false, unreachable: "the Market answered 200" }, "a 200 that does not say ok");
+
+  /* the US share source (the Market's id `cboe`, "US stocks") not read: explore still answers 200, naming it in `missing` */
+  const usDown = { venue: "cboe", venueName: "US stocks", connected: false, why: "Nasdaq did not answer in time", code: "E_VENUE_UNREACHABLE" };
+  assert.deepEqual(await checkListing(market({ explore: { [NVDA_ASK]: ok({ items: [], missing: [usDown] }) } }).reads, "US", "NVDA"),
+    { found: false, unreachable: "the Market's US list is not answering" });
+  assert.deepEqual(await checkListing(market({ explore: { [NVDA_ASK]: ok({ items: [], missing: [{ ...usDown, part: "markets" }] }) } }).reads, "US", "NVDA"),
+    { found: false, unreachable: "the Market's US list is not answering" }, "its listing's own part");
+  /* what does not say the list went unread: another source missing, a part of the list that answered, a row left out */
+  for (const missing of [[{ ...usDown, venue: "binance", venueName: "Binance" }], [{ ...usDown, part: "stats" }], [{ ...usDown, symbol: "NVDA" }]]) {
+    assert.deepEqual(await checkListing(market({ explore: { [NVDA_ASK]: ok({ items: [], missing }) } }).reads, "US", "NVDA"),
+      { found: false, refusal: "the Market's list has no US share NVDA" }, JSON.stringify(missing));
+  }
+  assert.deepEqual(await checkListing(market({ explore: { [NVDA_ASK]: ok({ items: [{ key: "stock:NVDA", name: "NVIDIA Corporation" }], missing: [usDown] }) } }).reads, "US", "NVDA"),
+    { found: true, symbol: "NVDA", name: "NVIDIA Corporation" }, "a row is found whatever else is missing");
 
   /* a Hong Kong share: quotes' one row, its market named by the Market */
   const hk = market({ quotes: { [TENCENT_ASK]: rows({ venue: "hk", symbol: "00700", market: TENCENT }) } });
@@ -108,8 +128,15 @@ test("the Market's check, by listing", async () => {
     { found: false, unreachable: "the Market answered 503" });
   assert.deepEqual(await checkListing(market({ quotes: { [TENCENT_ASK]: { status: 200, body: "not json" } } }).reads, "HK", "00700"),
     { found: false, unreachable: "the Market answered 200" }, "no JSON");
+  assert.deepEqual(await checkListing(market({ quotes: { [TENCENT_ASK]: { status: 200, body: JSON.stringify({ ok: false, quotes: [] }) } } }).reads, "HK", "00700"),
+    { found: false, unreachable: "the Market answered 200" }, "a 200 that does not say ok");
   assert.deepEqual(await checkListing(market({ quotes: { [TENCENT_ASK]: ok({ quotes: [] }) } }).reads, "HK", "00700"),
     { found: false, refusal: "the Market named no quote for 00700.HK" }, "an answer without the row");
+  assert.deepEqual(await checkListing(market({ quotes: { [TENCENT_ASK]: rows({ venue: "hk", symbol: "00700", refusal: { ok: false, code: "E_MARKET_BAD_REQUEST" } }) } }).reads, "HK", "00700"),
+    { found: false, refusal: "the Market refused 00700.HK" }, "a refused row with no message");
+  const { name: _name, ...nameless } = TENCENT;
+  assert.deepEqual(await checkListing(market({ quotes: { [TENCENT_ASK]: rows({ venue: "hk", symbol: "00700", market: nameless }) } }).reads, "HK", "00700"),
+    { found: true, symbol: "00700", name: "" }, "a market with no name: found, named by nothing");
 
   const long = "x".repeat(250);
   assert.deepEqual(await checkListing(market({ quotes: { [TENCENT_ASK]: rows({ venue: "hk", symbol: "00700", refusal: refusal("E_MARKET_BAD_REQUEST", long) }) } }).reads, "HK", "00700"),
@@ -146,10 +173,16 @@ test("a foreign listing's price", async () => {
   const priced = async (over: Record<string, unknown>) =>
     listingPrice(market({ quotes: { [TENCENT_ASK]: rows({ venue: "hk", symbol: "00700", market: { ...TENCENT, ...over } }) } }).reads, "HK", "00700");
   const { quoteAt: _at, ...untimed } = TENCENT;
+  /* the line already begins with the label: the reason does not say it again */
   assert.deepEqual(await listingPrice(market({ quotes: { [TENCENT_ASK]: rows({ venue: "hk", symbol: "00700", market: untimed }) } }).reads, "HK", "00700"),
-    { unavailable: "the Market has no timed price for 00700.HK" });
-  assert.deepEqual(await priced({ price: 0 }), { unavailable: "the Market has no timed price for 00700.HK" }, "a price above 0 alone");
-  assert.deepEqual(await priced({ quoteAt: "not a time" }), { unavailable: "the Market has no timed price for 00700.HK" });
+    { unavailable: "the Market has no timed price" });
+  assert.deepEqual(await priced({ price: 0 }), { unavailable: "the Market has no timed price" }, "a price above 0 alone");
+  assert.deepEqual(await priced({ quoteAt: "not a time" }), { unavailable: "the Market has no timed price" });
+  for (const change24h of [512.5, 600]) {
+    assert.deepEqual(await priced({ change24h }), {
+      quote: { price: 512.5, change: change24h, change_pct: -1.2, prev_close: null, as_of: "2026-12-04T07:59:00Z", feed: "tencent" },
+    }, `price less change ${512.5 - change24h}: no previous close`);
+  }
   assert.deepEqual(await priced({ change24h: undefined, changePct24h: undefined, quoteFrom: undefined }), {
     quote: { price: 512.5, change: null, change_pct: null, prev_close: null, as_of: "2026-12-04T07:59:00Z", feed: "" },
   }, "no change: none read from it, no previous close, and no feed word without a quoteFrom");
@@ -166,9 +199,17 @@ test("a foreign listing's price", async () => {
     quotes: { [TENCENT_ASK]: rows({ venue: "hk", symbol: "00700", refusal: refusal("E_VENUE_UNREACHABLE", "Hong Kong is not answering: no quote could be read now") }) },
   }).reads, "HK", "00700"), { unavailable: "Hong Kong is not answering: no quote could be read now" }, "a refusal in its own words");
 
-  /* an index's level, labelled as its price line calls it */
-  const ix = market({ quotes: { "pairs=ix%7Cjp%3An225": rows({ venue: "ix", symbol: "jp:n225", market: { name: "Nikkei 225", price: 39_120.5, quoteFrom: "Naver" } }) } });
-  assert.deepEqual(await listingPrice(ix.reads, "index", "jp:n225"), { unavailable: "the Market has no timed price for N225.JP" });
+  assert.deepEqual(await listingPrice(market({ quotes: { [TENCENT_ASK]: { status: 200, body: JSON.stringify({ ok: false, quotes: [] }) } } }).reads, "HK", "00700"),
+    { unavailable: "the Market answered 200" }, "a 200 that does not say ok");
+  assert.deepEqual(await listingPrice(market({ quotes: { [TENCENT_ASK]: rows({ venue: "hk", symbol: "00700", refusal: { ok: false, code: "E_MARKET_BAD_REQUEST" } }) } }).reads, "HK", "00700"),
+    { unavailable: "the Market refused 00700.HK" }, "a refused row with no message");
+
+  /* an index's level */
+  const level = { name: "Nikkei 225", price: 39_120.5, change24h: -210.5, changePct24h: -0.54, quoteAt: "2026-12-04T06:15:00Z", quoteFrom: "Naver" };
+  const ix = market({ quotes: { "pairs=ix%7Cjp%3An225": rows({ venue: "ix", symbol: "jp:n225", market: level }) } });
+  assert.deepEqual(await listingPrice(ix.reads, "index", "jp:n225"), {
+    quote: { price: 39_120.5, change: -210.5, change_pct: -0.54, prev_close: 39_331, as_of: "2026-12-04T06:15:00Z", feed: "naver" },
+  });
   assert.deepEqual(ix.quotes, ["pairs=ix%7Cjp%3An225"]);
 
   const asked = market();
