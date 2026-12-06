@@ -145,14 +145,16 @@ export interface ScheduleDeps extends FiringDeps {
 }
 
 /** The clock row as its owner holds it: `tick` runs a tick now, after any under way, and never rejects; `status`
- * says what it knows, from memory; `dailyTokens` is the last good load's cap (`budget.dailyTokens`), and `newsTokens`
- * its news judge's cap (`budget.newsTokens`), each `undefined` when it sets none - a budget may set either alone, and
- * no day's cap refuses nothing; `dispose` stops it. */
+ * says what it knows, from memory; `dailyTokens` is the last good load's cap (`budget.dailyTokens`), `newsTokens`
+ * its news judge's cap (`budget.newsTokens`) and `newsBriefTokens` its news briefs' cap (`budget.newsBriefTokens`),
+ * each `undefined` when it sets none - a budget may set any of them alone, and no day's cap refuses nothing; `dispose`
+ * stops it. */
 export interface ScheduleHandle {
   tick(): Promise<void>;
   status(): StandingStatus;
   dailyTokens(): number | undefined;
   newsTokens(): number | undefined;
+  newsBriefTokens(): number | undefined;
   dispose(): Promise<void>;
 }
 
@@ -437,6 +439,7 @@ export function installSchedule(deps: ScheduleDeps): ScheduleHandle {
   let orders: StandingOrder[] = [];
   let cap: number | undefined;
   let newsCap: number | undefined;
+  let newsBriefCap: number | undefined;
 
   /** The refusal in force, phoned unless it was already - by its joined errors, or for an unreadable file by its
    * code - and unless the pause holds it back, in which case the next tick tries again while it stands. */
@@ -507,6 +510,7 @@ export function installSchedule(deps: ScheduleDeps): ScheduleHandle {
     orders = load.orders;
     cap = load.budget?.dailyTokens;
     newsCap = load.budget?.newsTokens;
+    newsBriefCap = load.budget?.newsBriefTokens;
     fileState = next === "missing" ? "missing" : "loaded";
     loadedAt = next === "missing" ? undefined : iso(now);
     refused = undefined;
@@ -1175,6 +1179,7 @@ export function installSchedule(deps: ScheduleDeps): ScheduleHandle {
     status,
     dailyTokens: () => cap,
     newsTokens: () => newsCap,
+    newsBriefTokens: () => newsBriefCap,
     dispose() {
       disposing ??= (async () => {
         disposed = true;

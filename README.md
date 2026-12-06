@@ -3904,14 +3904,19 @@ orders:
     # … as arm wrote it
 ```
 
-`budget:` takes these two keys and no other, either alone or both: a `budget:` with `newsTokens`
-alone sets the news judge's cap and no day's cap (nothing is refused for the day's budget, as with
-no `budget:` at all), and a bare or empty `budget:` is refused (`budget needs dailyTokens or
-newsTokens`) and, like any fault, stops every order until it is fixed. Each is a whole number of
-tokens, at least 1.
+`budget:` takes three keys and no other, `dailyTokens`, `newsTokens` and `newsBriefTokens`, each
+alone or beside the others: a `budget:` without `dailyTokens` sets no day's cap (nothing is refused
+for the day's budget, as with no `budget:` at all), and a bare or empty `budget:` is refused
+(`budget needs dailyTokens, newsTokens or newsBriefTokens`) and, like any fault, stops every order
+until it is fixed. Each is a whole number of tokens, at least 1.
 `budget.newsTokens` is the news judge's cap ("The news rule", under the watch), counted apart: the
 judge's calls never count in `dailyTokens`, and no desk turn counts in `newsTokens`. With no
 `budget:` at all the judge has its 5,000,000 a day.
+`budget.newsBriefTokens` is the news briefs' cap, counted apart too: a brief's turns (the
+`desk-turn` lines of source `news-brief` in `events.jsonl`) count in it alone and never in
+`dailyTokens`, so a busy news day cannot refuse a standing order or a price alert's annotation.
+With none set the briefs have 3,000,000 a day. The status's turns today count every turn, a
+brief's among them; its budget line sums the turns `dailyTokens` caps.
 
 `budget.dailyTokens` caps the plain sum of the four token buckets of every desk turn since 00:00
 ET — the firings', the annotations' and, with `FACE_ROUTER=0`, the desk session's phone and

@@ -562,6 +562,32 @@ test("newsTokens is standing.yml's budget.newsTokens", async () => {
   await r.schedule.dispose();
 });
 
+/* The news briefs' lane reads its cap from the clock row's last good load, as the judge reads its own (spec 2026-12-04 §5.8). */
+test("newsBriefTokens is standing.yml's budget.newsBriefTokens", async () => {
+  const fx = await fixture();
+  const orders = `orders:\n${renderOrder(ENTRY, 2)}`;
+  const withBriefs = `budget:\n  dailyTokens: 2000000\n  newsTokens: 5000000\n  newsBriefTokens: 3000000\n${orders}`;
+  await writeStanding(fx.home, withBriefs);
+  const r = rig(fx, "2026-11-27T17:00:00Z");
+  await at(r, "2026-11-27T17:00:00Z");
+  assert.deepEqual([r.schedule.newsBriefTokens(), r.schedule.newsTokens(), r.schedule.dailyTokens()], [3_000_000, 5_000_000, 2_000_000]);
+  r.clock.set("2026-11-27T17:05:00Z");
+  await writeStanding(fx.home, withBriefs.replace("\n  - id:", "\n\t- id:"));
+  await at(r, "2026-11-27T17:05:00Z");
+  assert.equal(r.schedule.status().file.state, "refused");
+  assert.equal(r.schedule.newsBriefTokens(), 3_000_000, "a refused file keeps the last good load's");
+  r.clock.set("2026-11-27T17:10:00Z");
+  await writeStanding(fx.home, `budget:\n  dailyTokens: 2000000\n${orders}`);
+  await at(r, "2026-11-27T17:10:00Z");
+  assert.deepEqual([r.schedule.newsBriefTokens(), r.schedule.newsTokens(), r.schedule.dailyTokens()], [undefined, undefined, 2_000_000], "without it, none");
+  r.clock.set("2026-11-27T17:15:00Z");
+  await writeStanding(fx.home, `budget:\n  newsBriefTokens: 4000000\n${orders}`);
+  await at(r, "2026-11-27T17:15:00Z");
+  assert.equal(r.schedule.status().file.state, "loaded");
+  assert.deepEqual([r.schedule.newsBriefTokens(), r.schedule.newsTokens(), r.schedule.dailyTokens()], [4_000_000, undefined, undefined], "alone: the briefs' cap set, no other");
+  await r.schedule.dispose();
+});
+
 test("a budget with newsTokens alone sets no day's cap: an order is never refused for budget", async () => {
   const fx = await fixture();
   await writeStanding(fx.home, `budget:\n  newsTokens: 1000000\norders:\n${renderOrder(ENTRY, 2)}`);

@@ -23,9 +23,12 @@
  *
  * Why a budget (P2, ruling P2-8): the desk spends tokens unattended - the phone's turns, the
  * standing orders' firings - so `standing.yml`'s `budget.dailyTokens` caps the day's: the plain sum
- * of the four buckets of every `desk-turn` since 00:00 ET, whatever opened it and however it ended
- * ({@link budgetState}). Once it is spent, firings are refused and each phone post is answered with
- * one line ({@link budgetReplyLine}) instead of a turn; the pause outranks it.
+ * of the four buckets of every `desk-turn` since 00:00 ET, whatever opened it and however it ended,
+ * but a news brief's ({@link budgetState}). Once it is spent, firings are refused and each phone
+ * post is answered with one line ({@link budgetReplyLine}) instead of a turn; the pause outranks it.
+ * A news brief's turn (source `news-brief`, spec 2026-12-04 §5.8) counts against
+ * `budget.newsBriefTokens` alone ({@link newsBriefBudgetState}), so a busy news day spends the
+ * briefs' cap and never the day's.
  *
  * Why a ledger: a service that launchd restarts after a crash or a `kill -9` looks healthy from
  * outside - it is running again. Read back as runs ({@link runsOf}), the ledger says otherwise: a
@@ -108,6 +111,7 @@ import { DSH_PIN } from "./version.ts";
 import type { DeskCalendars } from "./market-clock.ts";
 import type { EdgarFetch } from "./edgar.ts";
 import type { NewsAnswer } from "./market-news.ts";
+import { NEWS_BRIEF_SOURCE, NEWS_BRIEF_TOKENS_DEFAULT } from "./news-brief.ts";
 import { createBusHeadlines } from "./news-headlines.ts";
 import type { AccountHoldings, AccountRead } from "./news-holdings.ts";
 import type { NewsJudgeCall } from "./news-judge.ts";
@@ -164,7 +168,8 @@ export interface TurnUsage {
  * (`source`), its number, whether it ended, the face's deadline cut it off, something else cancelled
  * it - with what `cancel`led it: `shutdown`, `stopped from the phone`, `stopped in the browser` - or it
  * failed - with the `error` it failed on - its wall time and, when the harness reported them, its
- * tokens. A
+ * tokens: a news brief's turn (`source` `news-brief`) counts them against `budget.newsBriefTokens` alone
+ * ({@link newsBriefBudgetState}), every other turn against the day's ({@link budgetState}). A
  * `desk-refused` is a turn the face would not open: why, and the path that made it refuse when a path
  * did. P2's clock adds three: a `standing-error`, when `standing.yml` is refused or the firing ledger
  * cannot be read - the errors that say why; a `calendar-error`, a session date the market calendar did
@@ -1025,8 +1030,9 @@ export function deskTime(at: Date, now: Date): string {
 
 /** The day's tokens against its cap (ruling P2-8). `dailyTokens` is `standing.yml`'s
  * `budget.dailyTokens`, present only when there is one - no key, no cap. `used` is the four buckets
- * of every `desk-turn` since 00:00 America/New_York and their plain sum, `total`; `spent`, whether a
- * cap is set and `total` has reached it. `error` is present only when the ledger could not be read -
+ * of every `desk-turn` since 00:00 America/New_York but a news brief's ({@link DAY_TURNS}) and their
+ * plain sum, `total`; `spent`, whether a cap is set and `total` has reached it. `error` is present
+ * only when the ledger could not be read -
  * its code, or its message when it has none - and `used` is then zeros: an unreadable ledger never
  * spends the budget (the plan's ruling 8), and the status names it. */
 export interface BudgetState {
@@ -1040,14 +1046,29 @@ export interface BudgetState {
  * reader checks a line's `t` and `kind` only, so a hand-written `desk-turn` may carry anything. */
 const tokensOf = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
 
-/** The `desk-turn` events at or after `since`, ISO-8601 UTC strings ordering as their times do: how
- * many, and their tokens bucket by bucket with the plain sum. A turn without usage counts and adds
- * nothing. */
-function turnsSince(events: readonly DeskEvent[], since: string): { count: number; used: BudgetState["used"] } {
+/** Which `desk-turn`s a sum takes, by their `source`: every one but `leaveOut`'s, or `only`'s. */
+type TurnSources = { leaveOut: string } | { only: string };
+
+/** The turns the day's budget counts: every one but a news brief's, which counts against `budget.newsBriefTokens`
+ * alone ({@link newsBriefBudgetState}) - one value, so {@link budgetState} and {@link deskStatus}'s budget leave out
+ * the same turns. */
+const DAY_TURNS: TurnSources = { leaveOut: NEWS_BRIEF_SOURCE };
+
+/** Whether a sum over `which` takes a turn of `source`; with no `which`, every turn. The ledger's reader checks a line's
+ * `t` and `kind` only, so a hand-written `desk-turn`'s `source` may be anything, or absent: it is then no brief's. */
+function takesTurn(source: unknown, which: TurnSources | undefined): boolean {
+  if (which === undefined) return true;
+  return "only" in which ? source === which.only : source !== which.leaveOut;
+}
+
+/** The `desk-turn` events at or after `since`, ISO-8601 UTC strings ordering as their times do - every one, or those
+ * `which` takes ({@link takesTurn}): how many, and their tokens bucket by bucket with the plain sum. A turn without
+ * usage counts and adds nothing. */
+function turnsSince(events: readonly DeskEvent[], since: string, which?: TurnSources): { count: number; used: BudgetState["used"] } {
   const used = { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, total: 0 };
   let count = 0;
   for (const e of events) {
-    if (e.kind !== "desk-turn" || e.t < since) continue;
+    if (e.kind !== "desk-turn" || e.t < since || !takesTurn(e.source, which)) continue;
     count += 1;
     const usage = e.usage as Partial<Record<keyof TurnUsage, unknown>> | undefined;
     used.uncachedInputTokens += tokensOf(usage?.uncachedInputTokens);
@@ -1072,14 +1093,16 @@ function budgetOf(used: BudgetState["used"], dailyTokens: number | undefined, er
 /**
  * The day's budget from the ledger's events: the four buckets of every `desk-turn` from 00:00
  * America/New_York on the ET date of `now` ({@link etDayStart}) - the phone's, the browser's, a
- * firing's, whatever opened it, and however it ended: a cancelled, failed or timed-out turn spent its
- * tokens too - summed; spent once that sum reaches `dailyTokens`. No cap, never spent.
+ * firing's, an annotation's, whatever opened it but a news brief, and however it ended: a cancelled,
+ * failed or timed-out turn spent its tokens too - summed; spent once that sum reaches `dailyTokens`.
+ * No cap, never spent. A news brief's turn adds nothing here ({@link DAY_TURNS}): it counts against
+ * the briefs' own cap ({@link newsBriefBudgetState}).
  * @param events - the ledger's events, as {@link readEvents} returns them.
  * @param now - when the budget is read, in ms since the epoch: what today is.
  * @param dailyTokens - the day's cap, `standing.yml`'s `budget.dailyTokens`; none when absent.
  */
 export function budgetState(events: readonly DeskEvent[], now: number, dailyTokens?: number): BudgetState {
-  return budgetOf(turnsSince(events, new Date(etDayStart(now)).toISOString()).used, dailyTokens);
+  return budgetOf(turnsSince(events, new Date(etDayStart(now)).toISOString(), DAY_TURNS).used, dailyTokens);
 }
 
 /**
@@ -1167,6 +1190,70 @@ export async function readNewsBudget(home: string, now: number, newsTokens: numb
   }
 }
 
+/** The news briefs' tokens for the day against their own cap (spec 2026-12-04 §5.8, decision 29), which the day's cap
+ * ({@link BudgetState}) never counts. `newsBriefTokens` is the cap - `standing.yml`'s `budget.newsBriefTokens`, else
+ * src/news-brief.ts `NEWS_BRIEF_TOKENS_DEFAULT`; `used`, the plain sum of the four buckets of every `desk-turn` of
+ * source `news-brief` since 00:00 America/New_York; `spent`, whether it has reached the cap. `error` is present only
+ * when the ledger could not be read - its code, or its message when it has none - and `used` is then 0: as with the
+ * day's budget, an unreadable ledger never spends it. */
+export interface NewsBriefBudgetState {
+  newsBriefTokens: number;
+  used: number;
+  spent: boolean;
+  error?: string;
+}
+
+/** The state of `used` against `newsBriefTokens`, `error` present only when it has a value. */
+function newsBriefBudgetOf(used: number, newsBriefTokens: number, error?: string): NewsBriefBudgetState {
+  return {
+    newsBriefTokens,
+    used,
+    spent: used >= newsBriefTokens,
+    ...(error === undefined ? {} : { error }),
+  };
+}
+
+/**
+ * The news briefs' budget from the ledger's events: the four buckets of every `desk-turn` of source `news-brief` from
+ * 00:00 America/New_York on the ET date of `now` ({@link etDayStart}) - however the turn ended: a cancelled, failed or
+ * timed-out brief spent its tokens too - summed; spent once that sum reaches the cap. Every other turn adds nothing
+ * here, as a brief's adds nothing to {@link budgetState}.
+ * @param events - the ledger's events, as {@link readEvents} returns them.
+ * @param now - when the budget is read, in ms since the epoch: what today is.
+ * @param newsBriefTokens - the cap, `standing.yml`'s `budget.newsBriefTokens`; src/news-brief.ts
+ *   `NEWS_BRIEF_TOKENS_DEFAULT` when absent.
+ */
+export function newsBriefBudgetState(events: readonly DeskEvent[], now: number, newsBriefTokens: number = NEWS_BRIEF_TOKENS_DEFAULT): NewsBriefBudgetState {
+  return newsBriefBudgetOf(turnsSince(events, new Date(etDayStart(now)).toISOString(), { only: NEWS_BRIEF_SOURCE }).used.total, newsBriefTokens);
+}
+
+/**
+ * The news briefs' budget as the ledger has it now: {@link newsBriefBudgetState} over {@link readEvents}. Never
+ * rejects: a ledger that cannot be read is 0 used and not spent, with `error` its code - the briefs' budget fails
+ * open, as the day's ({@link readBudget}) and the news judge's ({@link readNewsBudget}) do.
+ * @param home - the harness home.
+ * @param now - when the budget is read, in ms since the epoch.
+ * @param newsBriefTokens - the cap; src/news-brief.ts `NEWS_BRIEF_TOKENS_DEFAULT` when absent.
+ */
+export async function readNewsBriefBudget(home: string, now: number, newsBriefTokens: number = NEWS_BRIEF_TOKENS_DEFAULT): Promise<NewsBriefBudgetState> {
+  try {
+    return newsBriefBudgetState((await readEvents(home)).events, now, newsBriefTokens);
+  } catch (err) {
+    return newsBriefBudgetOf(0, newsBriefTokens, reasonOf(err));
+  }
+}
+
+/**
+ * The line that stands in for a brief once the briefs' budget is spent (spec 2026-12-04 §5.8, "when it fails"): `the
+ * news briefs' token budget for today is spent: 3,012,000 of 3,000,000 tokens since 00:00 ET. Briefs wait for midnight
+ * ET, or raise budget.newsBriefTokens in standing.yml` - numbers as `en-US` writes them.
+ * @param state - the briefs' budget.
+ */
+export function newsBriefBudgetLine(state: NewsBriefBudgetState): string {
+  return `the news briefs' token budget for today is spent: ${state.used.toLocaleString("en-US")} of ${state.newsBriefTokens.toLocaleString("en-US")} `
+    + "tokens since 00:00 ET. Briefs wait for midnight ET, or raise budget.newsBriefTokens in standing.yml";
+}
+
 /**
  * Note that the budget is spent: one `budget-spent` event per ET date, appended through
  * {@link appendRecordOnce} under the ledger's lock, so two faces on one home, or two firings at once,
@@ -1244,8 +1331,9 @@ export interface PhoneStatus {
  * its files are; `asleep` is this run's gaps; `runs` is every run in the current ledger. `off` is
  * the pause in force, present only while one is; `deskSession`, the desk conversation the ledger
  * names last ({@link lastDeskSession}), present only when it names one; `turnsToday`, the desk
- * turns recorded since 00:00 America/New_York and their tokens; `budget`, those tokens against the
- * day's cap ({@link BudgetState}) - optional in the type, so a status built by hand may leave it out,
+ * turns recorded since 00:00 America/New_York and their tokens, every turn, a news brief's among
+ * them; `budget`, those tokens but a news brief's against the day's cap ({@link BudgetState}) -
+ * optional in the type, so a status built by hand may leave it out,
  * and always set by {@link deskStatus}; `standing`, the standing orders as their clock reports them
  * (src/standing.ts `StandingStatus`), present only while a provider has one; `watch`, the watch's status
  * (src/watch.ts `WatchStatus`), present only while the watch runs; `news`, the watch's news step's status
@@ -1312,8 +1400,9 @@ export function fetchesSince(events: DeskEvent[], since: string): OpenedPage[] {
  * those of the runs before it; ISO-8601 UTC strings order as their times do, so the comparison is
  * on the strings, as it is for `turnsToday`: the `desk-turn` events whose `t` is at or after the
  * start of today in New York ({@link etDayStart}), counted, their tokens summed - a turn recorded
- * without usage counts and adds nothing. `budget` is the same turns' tokens against `dailyTokens`'
- * cap ({@link budgetState}). `fetchesToday` is {@link fetchesSince} from the same start of the day.
+ * without usage counts and adds nothing. `budget` is the same turns' tokens but a news brief's
+ * against `dailyTokens`' cap ({@link budgetState}): two sums, so the count names every turn and the
+ * budget the turns it caps. `fetchesToday` is {@link fetchesSince} from the same start of the day.
  * `runs` is {@link runsOf} over the whole current file.
  * `off` is {@link readOffState}'s state unless it has expired: a pause past its `until` is no
  * longer in force, though its file waits for whoever lifts it. Never rejects on the ledger: a read
@@ -1363,7 +1452,7 @@ export async function deskStatus(deps: {
   const fetchesToday = fetchesSince(events, dayStart);
   const { uncachedInputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = today.used;
   const turnsToday = { count: today.count, usage: { uncachedInputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } };
-  const budget = budgetOf(today.used, deps.dailyTokens?.(), ledgerError);
+  const budget = budgetOf(turnsSince(events, dayStart, DAY_TURNS).used, deps.dailyTokens?.(), ledgerError);
   const standing = deps.standing?.();
   const watch = deps.watch?.();
   const news = deps.news?.();

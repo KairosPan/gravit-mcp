@@ -10,10 +10,12 @@ import { withFileLock } from "@deepseek-ai/dsh-atomic-write";
 import {
   ALERTS_FILE, ASLEEP_THRESHOLD_MS, ASLEEP_TICK_MS, EVENTS_FILE, FILINGS_FILE, FIRINGS_FILE, LEDGER_ROTATE_BYTES, MUTE_FILE, MUTE_USAGE, OFF_FILE,
   ALERT_DEADLINE_MS, WATCH_LEASE_FILE, deskLines, RAIL_TEXT_MAX, appendChain, appendEvent, appendRecord, appendRecordOnce, budgetLine, budgetPhoneLine, budgetReplyLine, budgetState, clearMute, clearOff, deskDir, deskStatus, deskStatusLines, deskTime, installAsleepWatch, installDesk, lastConversation, lastDeskSession, noteBudgetSpent,
-  muteReplyLine, NEWS_NARROW_SHARE, NEWS_TOKENS_DEFAULT, newsBudgetState, parseDuration, phoneLine, readBudget, readEvents, readMuteState, readNewsBudget, readOffState, readRecords,
+  muteReplyLine, NEWS_NARROW_SHARE, NEWS_TOKENS_DEFAULT, newsBriefBudgetLine, newsBriefBudgetState, newsBudgetState, parseDuration, phoneLine, readBudget, readEvents, readMuteState,
+  readNewsBriefBudget, readNewsBudget, readOffState, readRecords,
   registerDeskRoutes, runsOf, standingLines, watchLines, writeMute, writeOff,
   type BudgetState, type DeskEvent, type DeskStatus, type PhoneStatus, type TurnUsage,
 } from "../src/desk.ts";
+import { NEWS_BRIEF_SOURCE, NEWS_BRIEF_TOKENS_DEFAULT } from "../src/news-brief.ts";
 import { followOps } from "../src/follows.ts";
 import type { PhoneClient } from "../src/phone.ts";
 import type { DeskConversationCtxLike } from "../src/desk-conversation.ts";
@@ -1368,6 +1370,83 @@ test("readNewsBudget fails open", async () => {
   await appendEvent(h, judged("2026-11-27T15:00:00.000Z", 3_000_000));
   await appendEvent(h, judged("2026-11-27T16:00:00.000Z", 1_500_000));
   assert.deepEqual(await readNewsBudget(h, now, 4_000_000), { newsTokens: 4_000_000, used: 4_500_000, narrowed: true, spent: true });
+});
+
+/* The news briefs' cap is their own (spec 2026-12-04 §5.8, decision 29): a busy news day spends the briefs' cap, never
+ * the day's, which the standing orders and the price alerts' annotations live on. */
+
+/** The ledger of a news day at 12:00 ET on 2026-11-27: a price alert's annotation (1,000 tokens), two briefs today
+ * (2,000,000 and 1,000,000, in mixed buckets) and one brief of yesterday 23:59 ET. */
+const BRIEF_DAY_NOW = Date.parse("2026-11-27T17:00:00Z");
+const BRIEF_DAY: DeskEvent[] = [
+  tokenTurn("2026-11-27T04:59:00.000Z", NEWS_BRIEF_SOURCE, [900_000, 0, 0, 0]),                     // 23:59 ET on the 26th
+  tokenTurn("2026-11-27T14:00:00.000Z", "alert", [600, 400, 0, 0]),
+  tokenTurn("2026-11-27T15:00:00.000Z", NEWS_BRIEF_SOURCE, [1_200_000, 300_000, 400_000, 100_000]),
+  tokenTurn("2026-11-27T16:00:00.000Z", NEWS_BRIEF_SOURCE, [500_000, 0, 500_000, 0], "timed-out"),
+];
+
+test("news-brief turns count against the briefs' cap, never the day's", () => {
+  assert.equal(NEWS_BRIEF_SOURCE, "news-brief");
+  assert.equal(NEWS_BRIEF_TOKENS_DEFAULT, 3_000_000);
+  const now = BRIEF_DAY_NOW;
+  assert.deepEqual(budgetState(BRIEF_DAY, now, 5_000),
+    { dailyTokens: 5_000, used: { uncachedInputTokens: 600, outputTokens: 400, cacheReadTokens: 0, cacheWriteTokens: 0, total: 1_000 }, spent: false },
+    "the day's cap counts the alert's turn alone");
+  assert.deepEqual(newsBriefBudgetState(BRIEF_DAY, now), { newsBriefTokens: 3_000_000, used: 3_000_000, spent: true }, "spent at the cap");
+  assert.deepEqual(newsBriefBudgetState(BRIEF_DAY, now, 4_000_000), { newsBriefTokens: 4_000_000, used: 3_000_000, spent: false });
+  assert.deepEqual(newsBriefBudgetState(BRIEF_DAY, now, 3_000_001), { newsBriefTokens: 3_000_001, used: 3_000_000, spent: false }, "and not below it");
+  assert.deepEqual(newsBriefBudgetState([], now), { newsBriefTokens: 3_000_000, used: 0, spent: false });
+  assert.equal(newsBudgetState(BRIEF_DAY, now).used, 0, "a brief's turn adds nothing to the news judge's cap either");
+
+  /* the briefs' cap counts their turns alone: a news-judge line, any other source and a turn without usage add nothing */
+  const others: DeskEvent[] = [
+    ...BRIEF_DAY,
+    { t: "2026-11-27T16:10:00.000Z", kind: "news-judge", items: 3, tokens: 50_000, model: "deepseek-official/deepseek-v4-flash", outcome: "judged" },
+    tokenTurn("2026-11-27T16:20:00.000Z", "schedule", [7, 0, 0, 0]),
+    { t: "2026-11-27T16:30:00.000Z", kind: "desk-turn", sessionId: "s", source: NEWS_BRIEF_SOURCE, turn: 1, outcome: "failed", wallMs: 1 },
+    { ...tokenTurn("2026-11-27T16:40:00.000Z", NEWS_BRIEF_SOURCE, [0, 0, 0, 0]),
+      usage: { uncachedInputTokens: "7", outputTokens: -3, cacheReadTokens: null, cacheWriteTokens: 2.5, routes: [] } } as unknown as DeskEvent,
+  ];
+  assert.equal(newsBriefBudgetState(others, now).used, 3_000_002.5);
+  assert.equal(budgetState(others, now).used.total, 1_007, "the day's cap: the alert's turn and the firing's, no brief");
+
+  /* 00:00 ET on a day the clocks change: EDT's midnight on 2026-11-01, EST's on 2026-03-08 */
+  const fallBack = [tokenTurn("2026-11-01T03:59:00.000Z", NEWS_BRIEF_SOURCE, [7, 0, 0, 0]), tokenTurn("2026-11-01T04:00:00.000Z", NEWS_BRIEF_SOURCE, [11, 0, 0, 0])];
+  assert.equal(newsBriefBudgetState(fallBack, Date.parse("2026-11-01T18:00:00Z")).used, 11);
+  const springForward = [tokenTurn("2026-03-08T04:59:00.000Z", NEWS_BRIEF_SOURCE, [7, 0, 0, 0]), tokenTurn("2026-03-08T05:00:00.000Z", NEWS_BRIEF_SOURCE, [11, 0, 0, 0])];
+  assert.equal(newsBriefBudgetState(springForward, Date.parse("2026-03-08T18:00:00Z")).used, 11);
+});
+
+test("deskStatus counts every turn today and budgets the day without the briefs", async () => {
+  const h = await home();
+  for (const e of BRIEF_DAY) await appendEvent(h, e);
+  const now = () => BRIEF_DAY_NOW;
+  const s = await deskStatus({ home: h, bootedAt: BRIEF_DAY_NOW - 60_000, enabled: true, now, dailyTokens: () => 5_000 });
+  assert.equal(s.turnsToday.count, 3, "every turn of the day, the briefs among them");
+  assert.deepEqual(s.turnsToday.usage, { uncachedInputTokens: 1_700_600, outputTokens: 300_400, cacheReadTokens: 900_000, cacheWriteTokens: 100_000 },
+    "and every turn's tokens");
+  assert.deepEqual(s.budget, { dailyTokens: 5_000, used: { uncachedInputTokens: 600, outputTokens: 400, cacheReadTokens: 0, cacheWriteTokens: 0, total: 1_000 }, spent: false },
+    "the day's budget leaves the briefs out");
+  assert.equal(s.budget?.used.total, 1_000);
+  assert.deepEqual(await readBudget(h, BRIEF_DAY_NOW, 5_000), s.budget, "readBudget, which refuses a firing or an annotation, reads the same sum");
+});
+
+test("readNewsBriefBudget fails open", async () => {
+  const now = BRIEF_DAY_NOW;
+  const broken = await home();
+  await mkdir(join(deskDir(broken), EVENTS_FILE), { recursive: true }); // a directory where the ledger should be: EISDIR
+  assert.deepEqual(await readNewsBriefBudget(broken, now), { newsBriefTokens: 3_000_000, used: 0, spent: false, error: "EISDIR" });
+  assert.deepEqual(await readNewsBriefBudget(broken, now, 1), { newsBriefTokens: 1, used: 0, spent: false, error: "EISDIR" }, "never spent, whatever the cap");
+  const h = await home();
+  assert.deepEqual(await readNewsBriefBudget(h, now), { newsBriefTokens: 3_000_000, used: 0, spent: false }, "no ledger yet: nothing used");
+  for (const e of BRIEF_DAY) await appendEvent(h, e);
+  assert.deepEqual(await readNewsBriefBudget(h, now), { newsBriefTokens: 3_000_000, used: 3_000_000, spent: true });
+  assert.deepEqual(await readNewsBriefBudget(h, now, 4_000_000), { newsBriefTokens: 4_000_000, used: 3_000_000, spent: false });
+});
+
+test("the brief cap's line, word for word", () => {
+  assert.equal(newsBriefBudgetLine({ newsBriefTokens: 3_000_000, used: 3_012_000, spent: true }),
+    "the news briefs' token budget for today is spent: 3,012,000 of 3,000,000 tokens since 00:00 ET. Briefs wait for midnight ET, or raise budget.newsBriefTokens in standing.yml");
 });
 
 test("budgetPhoneLine: the fallback's refusal says the text was not taken and when the budget opens again", () => {

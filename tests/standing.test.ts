@@ -183,7 +183,8 @@ test("parseStanding reads the mapping under CORE_SCHEMA: dates stay strings, onl
   "one fault, one line: an order that runs nothing has no room to ask about");
   assert.ok(errorsOf(parseStanding(FULL + ORDER), "a second id")[0].startsWith("orders[1] (preclose): id preclose "));
   assert.deepEqual(errorsOf(parseStanding(FULL.replace("dailyTokens: 2000000", "dailyToken: 2000000")), "budget.dailyToken"),
-    ["budget.dailyToken is not a key budget takes (dailyTokens, newsTokens)", "budget needs dailyTokens or newsTokens"], "unknown keys are refused in the budget too");
+    ["budget.dailyToken is not a key budget takes (dailyTokens, newsTokens, newsBriefTokens)", "budget needs dailyTokens, newsTokens or newsBriefTokens"],
+    "unknown keys are refused in the budget too");
 
   /* no orders */
   for (const empty of ["", "# notes\n", "orders:\n", "---\n", "orders: []\n"]) {
@@ -204,9 +205,9 @@ test("parseStanding reads the mapping under CORE_SCHEMA: dates stay strings, onl
   assert.ok(tagged[0].includes("\\u202e") && !tagged[0].includes("\u202e"), `the override is escaped: ${tagged[0]}`);
   assert.ok(tagged[0].endsWith("…") && [...tagged[0].slice("standing.yml is not YAML: ".length)].length <= 70, tagged[0]);
   assert.deepEqual(parseStanding("- id: a\n"), { ok: false, errors: ["standing.yml must be a mapping of budget: and orders:"] });
-  assert.deepEqual(errorsOf(parseStanding("budget:\n"), "a bare budget"), ["budget needs dailyTokens or newsTokens"]);
-  assert.deepEqual(errorsOf(parseStanding("budget: {}\n"), "an empty budget"), ["budget needs dailyTokens or newsTokens"]);
-  assert.deepEqual(errorsOf(parseStanding("budget: [5]\n"), "a budget that is a list"), ["budget must be a mapping with dailyTokens or newsTokens"]);
+  assert.deepEqual(errorsOf(parseStanding("budget:\n"), "a bare budget"), ["budget needs dailyTokens, newsTokens or newsBriefTokens"]);
+  assert.deepEqual(errorsOf(parseStanding("budget: {}\n"), "an empty budget"), ["budget needs dailyTokens, newsTokens or newsBriefTokens"]);
+  assert.deepEqual(errorsOf(parseStanding("budget: [5]\n"), "a budget that is a list"), ["budget must be a mapping with dailyTokens, newsTokens or newsBriefTokens"]);
   assert.equal(errorsOf(parseStanding("orders: [1]\n"), "an order that is not a mapping")[0], "orders[0]: must be a mapping of an order's keys");
   assert.match(errorsOf(parseStanding("orders:\n  - id: x\n"), "a bare order").join("\n"), /dir is missing[\s\S]*at is missing[\s\S]*expires is missing/);
 
@@ -261,6 +262,42 @@ test("a budget with newsTokens alone loads with no day's cap; every budget that 
   /* a bad value is refused in the same words, alone or beside the other */
   assert.deepEqual(errorsOf(parseStanding("budget:\n  newsTokens: 0\n"), "newsTokens 0 alone"), ["budget.newsTokens must be a whole number of tokens, at least 1 (got 0)"]);
   assert.deepEqual(errorsOf(parseStanding("budget:\n  dailyTokens: 2M\n"), "dailyTokens 2M alone"), ['budget.dailyTokens must be a whole number of tokens, at least 1 (got "2M")']);
+});
+
+/* The news briefs' own cap sits beside the other two (spec 2026-12-04 §5.8), on their rule: a whole number of tokens,
+ * set alone or beside either, and every budget that loaded before loads the same. */
+test("the budget takes newsBriefTokens beside dailyTokens and newsTokens", () => {
+  const all = FULL.replace("dailyTokens: 2000000\n", "dailyTokens: 2000000\n  newsTokens: 5000000\n  newsBriefTokens: 3000000\n");
+  assert.notEqual(all, FULL);
+  assert.deepEqual(parseStanding(all), { ok: true, budget: { dailyTokens: 2_000_000, newsTokens: 5_000_000, newsBriefTokens: 3_000_000 }, orders: [PRECLOSE] });
+  assert.deepEqual(parseStanding("budget:\n  newsBriefTokens: 1\n  newsTokens: 2\n  dailyTokens: 5\n"),
+    { ok: true, budget: { dailyTokens: 5, newsTokens: 2, newsBriefTokens: 1 }, orders: [] }, "at least 1, in any order");
+  const alone = parseStanding("budget:\n  newsBriefTokens: 3000000\n");
+  assert.deepEqual(alone, { ok: true, budget: { newsBriefTokens: 3_000_000 }, orders: [] }, "alone: a budget with the briefs' cap only is valid");
+  assert.equal(alone.ok && ("dailyTokens" in alone.budget! || "newsTokens" in alone.budget!), false, "no day's cap, no news cap: absent keys");
+  assert.deepEqual(parseStanding(FULL.replace("dailyTokens: 2000000", "newsBriefTokens: 3000000")),
+    { ok: true, budget: { newsBriefTokens: 3_000_000 }, orders: [PRECLOSE] });
+  assert.deepEqual(parseStanding("budget:\n  dailyTokens: 5\n  newsBriefTokens: 7\n"), { ok: true, budget: { dailyTokens: 5, newsBriefTokens: 7 }, orders: [] });
+  assert.deepEqual(parseStanding("budget:\n  newsTokens: 5\n  newsBriefTokens: 7\n"), { ok: true, budget: { newsTokens: 5, newsBriefTokens: 7 }, orders: [] });
+  assert.deepEqual(parseStanding(FULL), { ok: true, budget: { dailyTokens: 2_000_000 }, orders: [PRECLOSE] }, "no newsBriefTokens is no key");
+
+  assert.deepEqual(errorsOf(parseStanding(all.replace("newsBriefTokens: 3000000", "newsBriefTokens: 0")), "newsBriefTokens: 0"),
+    ["budget.newsBriefTokens must be a whole number of tokens, at least 1 (got 0)"]);
+  assert.deepEqual(errorsOf(parseStanding("budget:\n  newsBriefTokens: 0\n"), "newsBriefTokens 0 alone"),
+    ["budget.newsBriefTokens must be a whole number of tokens, at least 1 (got 0)"]);
+  for (const [value, got] of [["3m", '"3m"'], ["-1", "-1"], ["1.5", "1.5"], ["true", "true"], ["[1]", "a list"], ["", "nothing"], ["9007199254740992", "9007199254740992"]]) {
+    assert.deepEqual(errorsOf(parseStanding(all.replace("newsBriefTokens: 3000000", `newsBriefTokens: ${value}`)), `newsBriefTokens: ${value}`),
+      [`budget.newsBriefTokens must be a whole number of tokens, at least 1 (got ${got})`]);
+  }
+  assert.deepEqual(errorsOf(parseStanding("budget:\n  dailyTokens: 0\n  newsTokens: 0\n  newsBriefTokens: 0\n"), "all 0"), [
+    "budget.dailyTokens must be a whole number of tokens, at least 1 (got 0)",
+    "budget.newsTokens must be a whole number of tokens, at least 1 (got 0)",
+    "budget.newsBriefTokens must be a whole number of tokens, at least 1 (got 0)",
+  ], "every fault found");
+  assert.deepEqual(errorsOf(parseStanding("budget:\n  newsBriefToken: 3000000\n"), "budget.newsBriefToken"),
+    ["budget.newsBriefToken is not a key budget takes (dailyTokens, newsTokens, newsBriefTokens)", "budget needs dailyTokens, newsTokens or newsBriefTokens"]);
+  assert.deepEqual(errorsOf(parseStanding("budget:\n  newsBriefTokens: 3000000\n  dailyToken: 5\n"), "an unknown key beside the briefs' cap"),
+    ["budget.dailyToken is not a key budget takes (dailyTokens, newsTokens, newsBriefTokens)"]);
 });
 
 test("the room before the close holds the producer, the turn and the 5-minute grace", () => {

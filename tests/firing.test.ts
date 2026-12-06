@@ -1292,8 +1292,8 @@ test("LINES: every row of the phone-line table, exactly", () => {
   assert.equal(LINES.interrupted(id, date), "preclose · 2026-11-27 was cut off by a restart; a standing order never runs twice");
   assert.equal(LINES.expired(id, "2026-11-26"), "preclose expired after 2026-11-26 and no longer fires; extend it with npm run desk -- rearm preclose --expires <YYYY-MM-DD> to keep it");
   assert.equal(LINES.producerFailed("nightly", date, "scripts/capture.py", "exit 1"), "nightly · 2026-11-27 producer scripts/capture.py failed (exit 1); nothing was woken");
-  assert.equal(LINES.standingRefused(["orders[0] (preclose): not armed: npm run desk -- arm desk …", "budget needs dailyTokens or newsTokens"]),
-    "standing.yml is refused, so no standing order runs until it is fixed: orders[0] (preclose): not armed: npm run desk -- arm desk …; budget needs dailyTokens or newsTokens");
+  assert.equal(LINES.standingRefused(["orders[0] (preclose): not armed: npm run desk -- arm desk …", "budget needs dailyTokens, newsTokens or newsBriefTokens"]),
+    "standing.yml is refused, so no standing order runs until it is fixed: orders[0] (preclose): not armed: npm run desk -- arm desk …; budget needs dailyTokens, newsTokens or newsBriefTokens");
   const long = LINES.standingRefused(Array.from({ length: 40 }, (_, i) => `orders[${i}] (o${i}): at is missing`));
   const errors = long.slice("standing.yml is refused, so no standing order runs until it is fixed: ".length);
   assert.equal([...errors].length, 500, "the errors cut at 500 characters");
