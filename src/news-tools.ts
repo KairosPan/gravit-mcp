@@ -120,7 +120,7 @@ export type NewsStoryBrief = { state: "none" } | { state: Exclude<NewsBriefState
 /** One story whole: its record's fields, how it went as in the list, and its brief. */
 export type NewsStoryWhole = NewsStory & NewsReach & { brief: NewsStoryBrief };
 
-/** What `news_stories` answers: the list (`omitted`, the older pushed stories it left out, absent when none: the next
+/** What `news_stories` answers: the list (`omitted`, the older stories it left out, absent when none: the next
  * page is `before` the last entry's `t`) or one story, each with the analysis's contract; a story asked for that is not
  * there; or why nothing could be read. */
 export type NewsStoriesAnswer =

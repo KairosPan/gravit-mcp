@@ -283,7 +283,7 @@ export function createNewsBriefs(deps: NewsBriefsDeps): NewsBriefs {
     /* the lane's shutdown answers a post under way: nothing of it reaches the phone or the records */
     if (disposed) return;
     if ("refused" in result && result.refused === "budget") spentOn = etDate(new Date(deps.now()));
-    const head: Omit<AlertAnnotation, "result"> ={ t: iso(deps.now()), kind: "annotation", pass: push.pass, alerts: [push.alertId], post: NEWS_BRIEF_SOURCE };
+    const head: Omit<AlertAnnotation, "result"> = { t: iso(deps.now()), kind: "annotation", pass: push.pass, alerts: [push.alertId], post: NEWS_BRIEF_SOURCE };
     deps.record.annotation("opened" in result ? { ...head, result: "opened", sessionId: result.sessionId } : { ...head, result: "refused", reason: result.refused });
     if ("refused" in result) await refusal(push, replyTo, result.line);
   }
