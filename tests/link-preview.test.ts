@@ -155,20 +155,6 @@ test("every host the Market's source reads, and SEC's, is never read", () => {
   for (const url of [EDGAR_TICKERS_URL, EDGAR_SUBMISSIONS(1)]) assert.equal(isNeverReadHost(new URL(url).hostname), true, url);
 });
 
-test("the keyed news readers' host lines, as the walk reads them, are never read", () => {
-  // The lines plan 5 gives news-benzinga.ts and news-finnhub.ts: the walk above passes once they are in market/src.
-  const lines = [
-    `export const BENZINGA_REST_HOSTS: readonly string[] = ["data.alpaca.markets"];`,
-    `export const BENZINGA_REST_URL = "https://data.alpaca.markets/v1beta1/news";`,
-    `export const BENZINGA_STREAM_URL = "wss://stream.data.alpaca.markets/v1beta1/news";`,
-    `export const FINNHUB_HOSTS: readonly string[] = ["api.finnhub.io"];`,
-    `export const FINNHUB_BASE = "https://api.finnhub.io/api/v1";`,
-  ];
-  const hosts = lines.flatMap(hostsOnLine);
-  assert.deepEqual(hosts, ["data.alpaca.markets", "data.alpaca.markets", "stream.data.alpaca.markets", "api.finnhub.io", "api.finnhub.io"]);
-  for (const host of hosts) assert.equal(isNeverReadHost(host), true, host);
-});
-
 test("requestOptions pins the checked address in both of node's lookup forms", () => {
   const signal = new AbortController().signal;
   const headers = { accept: "text/html", "accept-encoding": "identity", "user-agent": PREVIEW_UA };
