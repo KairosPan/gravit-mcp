@@ -4468,7 +4468,7 @@ stays in use). The bus is asked for the first 30 symbols; a name past them, or a
 rule refuses (`BF-B`), is matched by its names alone and counted in the status's
 `perSymbolLeftOut`. An item names a name by the source's own tag, `$NVDA` or a dotted `NVDA.O`, a
 listed name (Chinese as a substring, English on Latin boundaries — an ideograph beside `OpenAI` is
-one — and an English name of one word that begins with a capital only where the headline's word
+one — and an English name of one word that begins with a capital only where the item's word
 does too: `Intel` is not the `intel` of `US intel says…`, `OPENAI` is `OpenAI`), or the bare
 ticker in capitals, three letters or more; the judge settles whether it is
 really about the company. An item that names nobody is a market-wide candidate only with `market:

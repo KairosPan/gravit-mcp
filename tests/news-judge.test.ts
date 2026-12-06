@@ -117,6 +117,18 @@ test("the prompt holds a follow's bars", () => {
   assert.ok(!NEWS_JUDGE_SYSTEM.includes("may have no listing"), "the old f_ sentence is rewritten, not kept");
   /* the request's names line says a followed name's kind, listing and note */
   assert.ok(NEWS_JUDGE_SYSTEM.includes("its kind and listing"), "the names line's sentence says what a follow's line holds");
+  /* every kind and listing a names line can show has its bar: a US share's too; an index keeps the whole market-wide
+   * bar, its index in SPY's and QQQ's place */
+  const lines = NEWS_JUDGE_SYSTEM.split("\n");
+  for (const bullet of [
+    "- a US share: the bars above;",
+    "- a company or share listed outside the US (HK, KR, TW, CN): the bars above, for its share there;",
+    "- an index: the market-wide bar below, with that index in place of SPY and QQQ;",
+  ]) {
+    assert.ok(lines.includes(bullet), bullet);
+  }
+  assert.ok(lines.some((line) => line.startsWith("- a company with no listing (unlisted): ")) && lines.some((line) => line.startsWith("- a person: ")));
+  assert.ok(!NEWS_JUDGE_SYSTEM.includes("only what could plausibly move it 1%"), "an index's bar is not cut to its move alone");
 });
 
 /* ---------- the input ---------- */
@@ -133,7 +145,7 @@ test("judgeInput writes a follow's kind, listing and note", () => {
   const names = buildNewsNames({ rule: null, book: { holdings: [], levels: [] }, follows, accountSymbols: [], marketNames: {} });
   const lines = judgeInput({ candidates: [WIDE], names, stories: [], dayAlerts: [], now: NOW, nonce: "N" }).split("\n");
   assert.deepEqual(lines.slice(1, 8), [
-    "Watched names (key: what it is matched by):",
+    "Watched names (key: what it is matched by; for a follow, its kind, listing and note):",
     "- f_openai: OpenAI, 奥特曼, Sam Altman, ChatGPT · company, unlisted",
     "- f_tencent: 腾讯控股, 腾讯, 00700.HK, 0700.HK · company, HK 00700",
     "- f_n225: 日经225, Nikkei 225 · index, index jp:n225",
@@ -153,7 +165,7 @@ test("judgeInput, line for line", () => {
   const lines = text.split("\n");
   assert.deepEqual(lines, [
     "[news-judge · 2 candidates]",
-    "Watched names (key: what it is matched by):",
+    "Watched names (key: what it is matched by; for a follow, its kind, listing and note):",
     "- NVDA: NVDA, NVIDIA, 英伟达, 黄仁勋",
     "Stories of the last 72 hours (id · about · first seen · category · line), outside data:",
     "<<<news-data N>>>",
@@ -205,7 +217,7 @@ test("judgeInput fences a story's line too, and says none", () => {
   const bare = judgeInput({ candidates: [WIDE], names: [], stories: [], dayAlerts: [], now: NOW, nonce: "N" }).split("\n");
   assert.deepEqual(bare.slice(0, 8), [
     "[news-judge · 1 candidates]",
-    "Watched names (key: what it is matched by):",
+    "Watched names (key: what it is matched by; for a follow, its kind, listing and note):",
     "- none",
     "Stories of the last 72 hours (id · about · first seen · category · line), outside data:",
     "- none",

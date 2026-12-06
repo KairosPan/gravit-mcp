@@ -4,10 +4,10 @@
  * candidate headlines and answers which go to the phone.
  *
  * THE PROMPT ({@link NEWS_JUDGE_SYSTEM}) is a constant: spec §5.6's bars, its categories and certainties, the market-wide
- * bar and the answer's JSON shape, and a followed name's bar by what it is (spec §5.3b): a company listed abroad at a
- * listed company's, an unlisted one at its customers', suppliers' and competitors' 3%, an index at the market-wide bar,
- * a person through the companies its note names. The prompt files (`GRAVIT.md`, the desk's and the router's profiles)
- * gain nothing.
+ * bar and the answer's JSON shape, and a followed name's bar by what it is (spec §5.3b): a US share and a company listed
+ * abroad at a listed company's, an unlisted one at its customers', suppliers' and competitors' 3%, an index at the
+ * market-wide bar with that index in place of SPY and QQQ, a person through the companies its note names. The prompt
+ * files (`GRAVIT.md`, the desk's and the router's profiles) gain nothing.
  *
  * THE INPUT ({@link judgeInput}) is the call's one user message: the watched names (a followed one with its kind, its
  * listing and its note: the operator's confirmed words, still read as any outside field of a line is), the stories of
@@ -97,9 +97,10 @@ export const NEWS_JUDGE_SYSTEM: string = [
   "- 停牌与交易异常: a halt or a delisting;",
   "- 其他重大: anything else that could plausibly move the share 3% or more on the day.",
   "A FOLLOWED NAME is keyed by its US ticker when it is a US share, else by its follow id, which starts with f_; \"about\" for its items is that key. Its kind and listing say which bar it is judged at:",
+  "- a US share: the bars above;",
   "- a company or share listed outside the US (HK, KR, TW, CN): the bars above, for its share there;",
   "- a company with no listing (unlisted): the same categories, and 其他重大 is anything that could plausibly move, by 3% or more on the day, the listed companies that buy from it, sell to it or compete with it;",
-  "- an index: the market-wide bar below, for that index: only what could plausibly move it 1% or more on the day;",
+  "- an index: the market-wide bar below, with that index in place of SPY and QQQ;",
   "- a person: by what the item means for the companies the person's note names, at their bars; the line says which company.",
   "Commentary, opinion, previews, price targets and routine notices are never pushed. An item that only reports a share's own price move (\"Nvidia shares fall 14%\") is no news: the price alerts cover it, and today's alerts are listed so you can tell.",
   "",
@@ -197,7 +198,7 @@ function candidateLines({ item, matches, market }: JudgeCandidate, id: string, a
  * The judge's user message:
  * ```text
  * [news-judge · <n> candidates]
- * Watched names (key: what it is matched by):
+ * Watched names (key: what it is matched by; for a follow, its kind, listing and note):
  * - NVDA: NVDA, NVIDIA, 英伟达, 黄仁勋
  * - f_openai: OpenAI, 奥特曼, Sam Altman, ChatGPT · company, unlisted
  * - f_altman: Sam Altman, 奥特曼 · person · note: OpenAI 的 CEO 关联 MSFT
@@ -240,7 +241,7 @@ export function judgeInput(input: {
   });
   return [
     `[news-judge · ${candidates.length} candidates]`,
-    "Watched names (key: what it is matched by):",
+    "Watched names (key: what it is matched by; for a follow, its kind, listing and note):",
     ...(names.length === 0 ? ["- none"] : names.map(nameLine)),
     "Stories of the last 72 hours (id · about · first seen · category · line), outside data:",
     storyLines.length === 0 ? "- none" : fence(storyLines),
