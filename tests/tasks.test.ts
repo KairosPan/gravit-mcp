@@ -7,12 +7,15 @@ import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { TaskView } from "../src/task-view.ts";
 import { phoneConversation, routerEnabled, installRouter, installTasks, RECOVERY_NOTE, CONTINUE_NOTE, IDLE_DISPOSE_MS, type TasksDeps, type TasksHandle } from "../src/tasks.ts";
 import type { ConversationHandle, TaskOrigin } from "../src/conversation.ts";
+import { ALERTS_FILE, deskDir } from "../src/desk.ts";
 import { followOps } from "../src/follows.ts";
+import { NEWS_ANALYSIS } from "../src/news-brief.ts";
+import { NEWS_FILE } from "../src/news-ledger.ts";
 import type { EventLike, MessageLike } from "../src/room-rules.ts";
 import type { AgentLike } from "../src/room.ts";
 import { FakeAgent, FakeSession, FakeTree, toolResultMessage } from "./room-fake.ts";
@@ -329,7 +332,7 @@ test("GET /data/tasks lists the conversation's workers — waiting for you first
   assert.deepEqual((listed as { tasks: { task: string }[] }).tasks.map((x) => x.task), ["w-waiting", "w-running", "w-done-b", "w-done-a"], "task_list is the same window");
 });
 
-test("given home, the conversation carries the task tools, the routine tools, then the follow tools", async (t) => {
+test("given home, the conversation carries the task tools, the routine tools, the follow tools, then news_stories", async (t) => {
   const TASK_TOOLS = ["task_start", "task_steer", "task_stop", "task_read", "task_list"];
   const bare = await harness();
   const without = await install(bare);
@@ -341,11 +344,33 @@ test("given home, the conversation carries the task tools, the routine tools, th
   t.after(() => tasks.dispose());
   await tasks.ready;
   await h.tree.clock.flush();
-  assert.deepEqual(h.conv.tools.map((x) => x.name), [...TASK_TOOLS, "routine_propose", "routine_list", "follow_propose", "follow_list"]);
+  assert.deepEqual(h.conv.tools.map((x) => x.name), [...TASK_TOOLS, "routine_propose", "routine_list", "follow_propose", "follow_list", "news_stories"]);
 
   /* the follow tools read the install's clock: a card proposed at its now is waiting, though the wall clock is weeks on */
   const card = await followOps({ home: join(TMP, "tools-home"), now: () => AT }).propose({ name: "OpenAI", kind: "company", listing: "unlisted", names: ["OpenAI"], origin: { kind: "web" } });
   assert.deepEqual(await h.tool("follow_list").execute({}), { follows: [], pending: [{ proposal: card.id, name: "OpenAI" }] });
+});
+
+test("the conversation carries news_stories beside the routine tools, on the install's clock", async (t) => {
+  const h = await harness();
+  const home = join(TMP, "news-home");
+  const tasks = installTasks(recorder(), { ...h.deps(), home });
+  t.after(() => tasks.dispose());
+  await tasks.ready;
+  await h.tree.clock.flush();
+  assert.deepEqual(await h.tool("news_stories").execute({}), { stories: [], analysis: NEWS_ANALYSIS }, "an empty home: no story");
+
+  /* a story pushed an hour before the install's now is in its 72 hours, though the wall clock is weeks on */
+  const t0 = new Date(AT - 3_600_000).toISOString();
+  await mkdir(deskDir(home), { recursive: true });
+  const line = (x: Record<string, unknown>): string => `${JSON.stringify(x)}\n`;
+  await writeFile(join(deskDir(home), NEWS_FILE), line({ t: t0, kind: "story", id: "s-000000000001", about: "NVDA", label: "NVDA", category: "其他重大", certainty: "媒体报道", line: "L", firstItem: "cls:1" }));
+  await writeFile(join(deskDir(home), ALERTS_FILE), [
+    line({ t: t0, kind: "alert", id: "a-1", pass: "p-1", date: "2026-11-09", key: "news:s-000000000001", market: "us", symbol: "NVDA", label: "news", decision: "send", trigger: { type: "news", decision: "push" } }),
+    line({ t: t0, kind: "delivered", id: "a-1", delivery: { sent: ["telegram:1"] }, latency: { tradeMs: null, receivedMs: null } }),
+  ].join(""));
+  const answer = await h.tool("news_stories").execute({}) as { stories: { id: string }[] };
+  assert.deepEqual(answer.stories.map((s) => s.id), ["s-000000000001"]);
 });
 
 test("GET /data/tasks/one reads a task the rail has let go", async (t) => {
