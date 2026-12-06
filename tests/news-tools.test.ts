@@ -1,7 +1,7 @@
 // face/tests/news-tools.test.ts
 /** `news_stories` (src/news-tools.ts): the stories the desk pushed to the phone in the last 72 hours, read from
  * `news.jsonl` and kept only when their push in `alerts.jsonl` reached the phone or still waits for the catch-up (the
- * predicate src/watch.ts `pushReached` applies to a why post); the compact list, newest first, at most 40, with each
+ * predicate src/watch.ts `pushReached` applies to a why post); the compact list, newest first, the newest 40, with each
  * brief's state and the quiet mark, paged by `before`; one story whole by `story`; `since`; the description; the render's fence, one JSON
  * value a line, whatever the outside text holds; an unreadable ledger; the module's weight. Each case's harness home
  * sits INSIDE the repository, under tests/tmp/news-tools-<pid>/, and is removed afterwards. */
@@ -12,6 +12,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { assertSupportedJsonSchema, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
 import { ALERTS_FILE, deskDir } from "../src/desk.ts";
 import type { DeskToolDefinition } from "../src/desk-tools.ts";
 import { NO_CHECK } from "../src/annotator.ts";
@@ -203,6 +204,14 @@ test("the list stops at the newest 40, says after the fence how many it left out
   assert.equal("omitted" in next.answer, false);
   assert.equal(next.text.split("\n").at(-2)!.startsWith("<<<end "), true);
   assert.deepEqual([...entries, ...entriesOf(next.answer)].map((e) => e.id).sort(), [...ids].sort(), "all 45, each once, in two calls");
+
+  /* a call with since: the line says to keep it, and the next call with both lists the rest of that range */
+  const ranged = await ask(home, { since: ago(70) });
+  assert.equal(ranged.text.split("\n").at(-2), `5 earlier pushed stories not listed: call again with the same since and before ${ago(55)}`);
+  const rest = await ask(home, { since: ago(70), before: ago(55) });
+  assert.deepEqual(entriesOf(rest.answer).map((e) => e.id), ids.slice(0, 5).reverse());
+  const beforeOnly = await ask(home, { before: ago(10) });
+  assert.equal(beforeOnly.text.split("\n").at(-2), `5 earlier pushed stories not listed: call again with before ${ago(55)}`, "before alone: no since to keep");
   /* the bound: a list line's label and line are cut to 80 and 400 characters of their JSON form (an ellipsis marks the
    * cut), so with the ledger's ids and times a line is under 700 characters and 40 of them under 28,000 */
   const { lines: inside, values } = fenced(text);
@@ -448,7 +457,9 @@ test("since narrows the window and never widens it; a since that is no time is r
   assert.deepEqual(await ids(ago(100)), [NEW, MID], "never past 72 hours");
   assert.deepEqual(await ids("2026-12-05T13:00:00Z"), [NEW], "an ISO time with no milliseconds");
   const { text } = await ask(home, { since: ago(0.1) });
-  assert.equal(text, `no story was pushed in the window\nanalysis: ${NEWS_ANALYSIS}`, "none since then: no fence");
+  assert.equal(text, `no story was pushed in that range\nanalysis: ${NEWS_ANALYSIS}`, "none since then: no fence");
+  assert.equal((await ask(home, { before: ago(100) })).text, `no story was pushed in that range\nanalysis: ${NEWS_ANALYSIS}`, "none before then");
+  assert.equal((await ask(freshHome())).text, `no story was pushed in the window\nanalysis: ${NEWS_ANALYSIS}`, "neither: the window");
   const refusal = /^Error: since must be an ISO time, as 2026-12-03T21:00:00Z$/;
   await assert.rejects(tool(home).execute({ since: "yesterday" }, exec), refusal);
   await assert.rejects(tool(home).execute({ since: 1_764_946_800_000 }, exec), refusal);
@@ -520,7 +531,7 @@ test("the render of an error and of a refusal is its own line", () => {
 test("the description and the answer's analysis carry the four parts, and say how to find a story and read it whole", async () => {
   const def = tool(freshHome());
   assert.equal(NEWS_STORIES_DESCRIPTION,
-    "The stories the desk pushed to the operator's phone in the last 72 hours, or those since `since` (an ISO time inside that window), newest first, at most 40: " +
+    "The stories the desk pushed to the operator's phone in the last 72 hours, or those since `since` (an ISO time inside that window), newest first, the newest 40 (more only when over 40 share one time): " +
     "each story's id, when it was pushed, its name and line, how many sources and updates it has, the state of the news brief written under it (none, completed, refused or timed-out), " +
     "and `held: \"quiet\"` while its push waits for the quiet hours' catch-up. " +
     "`before` (an ISO time) lists only the stories opened before it: when more were pushed than listed, the line after the list gives the `before` that lists the next older ones. " +
@@ -565,6 +576,21 @@ test("the description and the answer's analysis carry the four parts, and say ho
           story: {
             type: "object",
             properties: {
+              id: { type: "string" }, t: { type: "string" }, about: { type: "string" }, label: { type: "string" },
+              category: { type: "string", enum: ["监管与诉讼", "财报与指引", "高管变动", "政策", "并购与重大交易", "停牌与交易异常", "其他重大", "大盘"] },
+              certainty: { type: "string", enum: ["公司公告", "媒体报道", "传闻"] },
+              line: { type: "string" }, firstItem: { type: "string" },
+              sources: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: { outlet: { type: "string" }, time: { type: "string" }, title: { type: "string" }, url: { oneOf: [{ type: "string" }, { type: "null" }] } },
+                  required: ["outlet", "time", "title", "url"],
+                  additionalProperties: false,
+                },
+              },
+              updates: { type: "array", items: { type: "object", properties: { t: { type: "string" }, fact: { type: "string" } }, required: ["t", "fact"], additionalProperties: false } },
+              judged: { type: "boolean", const: false },
               held: { type: "string", const: "quiet" },
               brief: {
                 type: "object",
@@ -573,7 +599,8 @@ test("the description and the answer's analysis carry the four parts, and say ho
                 additionalProperties: false,
               },
             },
-            required: ["id", "t", "sources", "updates", "brief"],
+            required: ["id", "t", "about", "label", "category", "certainty", "line", "firstItem", "sources", "updates", "brief"],
+            additionalProperties: false,
           },
           analysis: { type: "string" },
         },
@@ -587,6 +614,53 @@ test("the description and the answer's analysis carry the four parts, and say ho
   assert.equal(def.timeoutMs, 15_000);
   assert.deepEqual(def.presentCall({}), { card: "generic", title: "News stories", kind: "read" });
   assert.deepEqual(await def.execute({}, exec), { stories: [], analysis: NEWS_ANALYSIS }, "an empty home: no story, the analysis all the same");
+});
+
+test("dsh-tools takes both schemas, as ToolRuntime.register checks a tool's, and every form of the answer fits the output schema", async () => {
+  const def = tool(freshHome());
+  /* src/task-tools.ts equipConversation registers through dsh-tools' ToolRuntime.register, which runs this check on the
+   * output schema and throws on any violation: a throw keeps news_stories off the conversation */
+  assert.doesNotThrow(() => assertSupportedJsonSchema(def.output.schema as never));
+  assert.doesNotThrow(() => assertSupportedJsonSchema(def.parameters as never));
+  const fits = (answer: unknown): void => assert.deepEqual(validateJsonSchemaValue(def.output.schema as never, answer), [], JSON.stringify(answer));
+
+  /* the list: entries with and without a brief, one marked quiet, and the count left out */
+  const quietStory = "s-0000000000q1";
+  const many = Array.from({ length: 41 }, (_, n) => `s-${String(n).padStart(12, "0")}`);
+  const listHome = await homeWith(
+    [...many.flatMap((id, n) => storyLines(id, ago(50 - n), "NVDA", id)), ...storyLines(quietStory, ago(2), "NVDA", "quiet")],
+    [
+      ...many.flatMap((id, n) => sentPush(`a-${n}`, ago(50 - n), id)), annotatedLine("p-a-40", "a brief", ago(9.5)),
+      newsAlert("a-q", ago(2), quietStory, { gate: { decision: "suppressed", suppressed: "quiet" } }),
+    ],
+  );
+  const list = (await ask(listHome)).answer;
+  assert.equal((list as { omitted?: number }).omitted, 2, "the sample carries omitted");
+  assert.ok(entriesOf(list).some((e) => e.held === "quiet") && entriesOf(list).some((e) => e.brief === "completed"));
+  fits(list);
+  fits((await ask(freshHome())).answer);
+
+  /* one story: a judged-false story with a cut brief, sources with and without a link, an update, held quiet */
+  const S = "s-0000000000w1";
+  const storyHome = await homeWith(
+    [
+      { t: ago(3), kind: "story", id: S, about: "NVDA", label: "NVDA", category: "监管与诉讼", certainty: "传闻", line: "L", firstItem: "cls:w", judged: false },
+      itemLine("cls:w", "cls", "财联社", ago(3), "t", "https://www.cls.cn/w", S, { decision: "push" }),
+      itemLine("em:w", "em", "东方财富", ago(2.5), "u", null, S, { decision: "update", fact: "f" }),
+    ],
+    [
+      newsAlert("a-w", ago(3), S, { gate: { decision: "suppressed", suppressed: "quiet" } }),
+      annotatedLine("p-a-w", "cut", ago(2.9), { more: { cut: true } }),
+    ],
+  );
+  const whole = (await ask(storyHome, { story: S })).answer;
+  assert.ok("story" in whole && whole.story.judged === false && whole.story.held === "quiet" && "cut" in whole.story.brief, JSON.stringify(whole));
+  fits(whole);
+  fits((await ask(await windowHome(), { story: MID })).answer);
+
+  /* a refusal and an error */
+  fits((await ask(storyHome, { story: "s-none" })).answer);
+  fits({ error: "news.jsonl cannot be read: EISDIR" });
 });
 
 test("an unreadable news.jsonl or alerts.jsonl answers its error: no story is listed unchecked", async () => {
