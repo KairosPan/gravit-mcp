@@ -80,7 +80,8 @@ export function routineCountOf(data) {
   return isRecord(data) ? records(data.routines).length : 0;
 }
 
-/** A held-back alert's word, by why the watch held it; a code it does not name as it came. */
+/** A held-back alert's word, by why the watch held it (src/desk-feed.ts FeedHeld): a news push held for the quiet hours'
+ *  catch-up (`quiet`), a news update past its story's three of the day (`updates`) too; a code it does not name as it came. */
 export function heldWord(code) {
   switch (code) {
     case 'cooldown': return t('desk.row.cooldown');
@@ -88,6 +89,8 @@ export function heldWord(code) {
     case 'muted': return t('desk.row.muted');
     case 'off': return t('desk.row.paused');
     case 'window': return t('desk.row.window');
+    case 'quiet': return t('desk.row.quiet');
+    case 'updates': return t('desk.row.updates');
     default: return code;
   }
 }

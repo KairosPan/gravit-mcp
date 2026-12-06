@@ -113,7 +113,18 @@
     {"en":"Biggest moves","zh":"涨跌幅榜","note":"the movers sort of Markets"},
     {"en":"Most traded","zh":"成交最活跃","note":"the volume sort and its Trade group"},
     {"en":"desk","zh":"值守台","note":"the always-on desk"},
-    {"en":"brief","zh":"简报","note":"the pre-close brief"},
+    {"en":"brief","zh":"简报","note":"the pre-close brief; a followed story's news brief, on the Feed's news card"},
+    {"en":"News","zh":"新闻","note":"a followed story's news: the Feed's news card and its filter, the news bus, the news ledger", "except": {
+      "analog.basis.priorClose": {"why":"an event analog's news event reads 消息 (the news that moved it), not 新闻","zh":"消息"},
+      "markets.event.relHead": {"why":"an event analog's news event reads 消息 (the news that moved it), not 新闻","zh":"消息"},
+      "markets.event.relSaid": {"why":"an event analog's news event reads 消息 (the news that moved it), not 新闻","zh":"消息"}
+    }},
+    {"en":"quiet hours","zh":"静默时段","note":"a news push held for the quiet hours' catch-up, as the phone's catch-up says it (静默时段的新闻)", "except": {
+      "identity.quiet.title": {"why":"Account › Identity's quiet-hours setting reads 免打扰 (the Identity tab's word for the setting)","zh":"免打扰"},
+      "identity.quiet.offTick": {"why":"Account › Identity's quiet-hours setting reads 免打扰 (the Identity tab's word for the setting)","zh":"免打扰"},
+      "sheet.identity.quietEqual": {"why":"Account › Identity's quiet-hours setting reads 免打扰 (the Identity tab's word for the setting)","zh":"免打扰"},
+      "sheet.identity.quietTimes": {"why":"Account › Identity's quiet-hours setting reads 免打扰 (the Identity tab's word for the setting)","zh":"免打扰"}
+    }},
     {"en":"alert","zh":"提醒","note":"the watch's alerts"},
     {"en":"routine","zh":"例行任务","note":"a routine of the Desk page, run on a schedule or a trigger"},
     {"en":"Feed","zh":"动态","note":"the Desk's Feed: gravit's own output, alert cards and report cards"},

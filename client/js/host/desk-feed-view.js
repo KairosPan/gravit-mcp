@@ -1,9 +1,11 @@
 // face/client/js/host/desk-feed-view.js — the Desk Feed's cards in words (desk-feed plan 3 Task 3, spec 2026-11-23 §6): the
 // page's state from the deskPage.feed slice (host/desk-feed.js) — its status, chips, days of cards, the pill over the
 // arrivals, Earlier's key — and each item of GET /data/desk/feed (src/desk-feed.ts FeedItem) as a card: where an alert went
-// (R5), a check's outcome (R6), its moves and marks (R7), the rule lines (R8), the fold line (R9), and the sources' rows. Text
-// from the wire (gravit's words, the ledgers', a page's outlet and title, a routine's name) is passed as written, for the
-// renderer to escape. A link only for http: or https:, a picture only from /data/desk/media/<32 hex>. Pure: no DOM, no store.
+// (R5), a check's outcome (R6), its moves and marks (R7), the rule lines (R8), the fold line (R9), and the sources' rows; and
+// a followed story's news card (followed-news plan 4 Task 11): its push, its story's line and sources, its updates and its
+// news brief. Text from the wire (gravit's words, the ledgers', a page's outlet and title, a routine's name, a story's line
+// and label) is passed as written, for the renderer to escape. A link only for http: or https:, a picture only from
+// /data/desk/media/<32 hex>. Pure: no DOM, no store.
 import { t, tn, sayOf } from '../i18n/words.js';
 import { etDay } from '../time.js';
 import { etWhen } from './desk-view.js';
@@ -22,7 +24,11 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
 // HH:MM on New York's clock with ET, or '' for no time
 const etTime = iso => (Number.isFinite(Date.parse(iso)) ? t('desk.et', { time: etWhen(iso, Date.parse(iso)) }) : '');
 const networkName = net => Object.fromEntries(NETWORKS)[net] ?? null;
-const symbolsOf = it => (it.kind === 'alert' ? records(it.alerts).map(r => str(r.symbol)).filter(Boolean) : []);
+// a news card: an alert item carrying its story (src/desk-feed.ts FeedNews)
+const isNews = it => it?.kind === 'alert' && isRecord(it.news);
+// the names a card is filed under: a news card's its story's label (a ticker, a follow's name, the market-wide label), never
+// its row's
+const symbolsOf = it => (isNews(it) ? [str(it.news.label)].filter(Boolean) : it.kind === 'alert' ? records(it.alerts).map(r => str(r.symbol)).filter(Boolean) : []);
 
 /** A move as the card shows it: two decimals, the minus sign for a fall and `+` for a rise, both read from the value as
  *  rounded (−0.001 is `0.00%`), and `up` or `down`; null for no number. */
@@ -183,6 +189,67 @@ function alertCard(item, { unseen, open, sourcesOpen, ask }) {
   };
 }
 
+// what a market-wide story is about (src/desk-feed.ts FeedNews.about), and how a follow's id starts (src/follow-shape.ts)
+const MARKET_WIDE = 'market';
+const FOLLOW_ID = 'f_';
+
+// the US ticker a news card's story is about, for its market page: none for a market-wide story or a follow's id (a follow
+// with no US listing). The push row's market and symbol make no link: its symbol is the story's label, its market always us
+const tickerOf = about => (about !== '' && about !== MARKET_WIDE && !about.startsWith(FOLLOW_ID) ? about : null);
+
+// the brief's own sources (its sources part, read out of its text on the server) as the parts of one line: each one's outlet and
+// time as the brief wrote them (its title for a source with no outlet), a link only for http(s); null for none
+function briefSourcesOf(sources) {
+  const parts = records(sources).flatMap(s => {
+    const link = linkOf(s.url);
+    const text = [str(s.outlet), str(s.time)].filter(Boolean).join(' ') || str(s.title);
+    return text ? [{ text, href: link ? link.href : null }] : [];
+  });
+  return parts.length ? parts : null;
+}
+
+// a news card (followed-news plan 4 Task 11, the approved boards): the push's kind, time and delivery word; the story's label,
+// `category · certainty` (the certainty alone for a market-wide story, A19; Not judged by gravit for a push without a judgment
+// instead) and the price at the push; the story's line, how late it was pushed, the brief's first line (or gravit writing it,
+// or the word that it did not come), each update a row with its own word, the story's sources at New York's HH:MM; More the
+// brief after its first line, its own sources as one line before the face's invitation, and its session. Never "no reason":
+// a market-wide or unpromised push has no brief by design
+function newsCard(item, { unseen, open, sourcesOpen, ask }) {
+  const n = item.news;
+  const row = records(item.alerts)[0] ?? null;
+  const pending = item.pending === true;
+  const reason = isRecord(item.reason) ? item.reason : null;
+  const ended = !pending && reason !== null && reason.outcome === 'ended';
+  const about = str(n.about);
+  const ticker = tickerOf(about);
+  const href = ticker ? marketHrefOf('us', ticker) : null;
+  const judged = n.judged !== false;
+  const head = !judged ? null : about === MARKET_WIDE ? str(n.certainty) || null
+    : [str(n.category), str(n.certainty)].filter(Boolean).join(' · ') || null; // words-order: the wire's category and certainty under the visual separator
+  // the brief after its first line (a basis the reader took out of it first); its last line the face's invitation, which
+  // src/annotator.ts adds last, unless the text was cut at the record's limit
+  const lines = ended ? [typeof reason.basis === 'string' ? reason.basis : '', str(reason.text)].filter(Boolean).join('\n').split('\n') : [];
+  const invite = ended && reason.cut !== true && lines.length > 0 ? lines.pop() : null;
+  return {
+    kind: 'news', id: item.id, kindWord: t('desk.feed.news'), time: etTime(item.t), unseen, went: row ? [wentOf(row)] : [],
+    symbol: str(n.label), href, head, unjudged: !judged, price: row && finite(row.price) ? localPrice(row.price) : null,
+    line: str(n.line), late: finite(n.late) && n.late > 0 ? tn('desk.feed.late', n.late) : null,
+    briefing: pending, outcome: !pending && reason !== null && !ended ? t('desk.feed.briefFailed') : null,
+    headline: ended ? str(reason.headline) : null,
+    updates: records(n.updates).map(u => ({ time: etTime(u.t), line: str(u.line), went: wentOf(u) })),
+    sources: sourceRowsOf(records(n.sources).map(s => ({ ...s, time: etTime(s.time) })), { open: sourcesOpen }), open,
+    more: {
+      text: lines.join('\n') || null,
+      sources: ended ? briefSourcesOf(reason.sources) : null,
+      invite: invite || null,
+      pages: reason && finite(reason.pages) && reason.pages > 0 ? tn('desk.feed.pages', reason.pages) : null,
+      cut: ended && reason.cut === true ? t('desk.feed.cut') : null,
+      session: reason && str(reason.sessionId) ? `#/history/${encodeURIComponent(reason.sessionId)}` : null,
+    },
+    charts: href ? [{ label: t('desk.feed.chart', { symbol: ticker }), href }] : [], ask,
+  };
+}
+
 function reportCard(item, { unseen, open, sourcesOpen, ask }) {
   const earlier = records(item.earlier);
   return {
@@ -197,13 +264,16 @@ export const QUOTE_MAX = 200;
 const oneLine = v => str(v).replace(/\s+/g, ' ').trim();
 
 /** The line Ask gravit quotes (R10): `> NVDA −5.11% · 09:58 ET · <headline>`, a pass naming every symbol with its move, a
- *  report `> <name> · <HH:MM> ET · <headline>`; no headline part for a card with none (pending, or not ended). One line, its
- *  whitespace runs one space, at most QUOTE_MAX UTF-16 units (cut by code point to at most one fewer, and `…`). The same bytes in either language. */
+ *  report `> <name> · <HH:MM> ET · <headline>`, a news card `> <label> · <HH:MM> ET · <the story's line>`; no headline part
+ *  for an alert card with none (pending, or not ended). One line, its whitespace runs one space, at most QUOTE_MAX UTF-16
+ *  units (cut by code point to at most one fewer, and `…`). The same bytes in either language. */
 export function quoteLineOf(item) {
   const time = iso => (Number.isFinite(Date.parse(iso)) ? `${etWhen(iso, Date.parse(iso))} ET` : '');
   const parts = [];
   if (item?.kind === 'report') {
     parts.push(oneLine(item.routine?.name), time(item.updatedAt), oneLine(item.headline));
+  } else if (isNews(item)) {
+    parts.push(oneLine(item.news.label), time(item.t), oneLine(item.news.line));
   } else {
     const rows = records(item?.alerts).map(r => [oneLine(r.symbol), moveTextOf(r.movePct)?.text].filter(Boolean).join(' ')).filter(Boolean);
     const reason = isRecord(item?.reason) ? item.reason : null;
@@ -217,11 +287,11 @@ export function quoteLineOf(item) {
   return `${cut}…`;
 }
 
-/** An item of the Feed as its card: an alert's or a report's (see the module's head); `unseen`, `open`, `sourcesOpen` and
- *  `ask` as the page's state has them. */
+/** An item of the Feed as its card: an alert's, a news card's (an alert item carrying its story) or a report's (see the
+ *  module's head); `unseen`, `open`, `sourcesOpen` and `ask` as the page's state has them. */
 export function cardOf(item, { unseen = false, open = false, sourcesOpen = false, ask = false } = {}) {
   const ui = { unseen: unseen === true, open: open === true, sourcesOpen: sourcesOpen === true, ask: ask === true };
-  return item?.kind === 'report' ? reportCard(item, ui) : alertCard(item, ui);
+  return item?.kind === 'report' ? reportCard(item, ui) : isNews(item) ? newsCard(item, ui) : alertCard(item, ui);
 }
 
 const markFor = (feed, { onFeed = true, seen = null } = {}) => (onFeed ? feed.mark : seen);
@@ -250,11 +320,11 @@ function pillOf(arrived) {
 }
 
 /** The Feed as the page draws it from the deskPage.feed slice: `status` loading (no read answered, none failed), failed
- *  (a failure with nothing held) or ready; `failure` the standing failure's words; `chips` All, Alerts, Reports, then each
- *  symbol the items name in order of appearance (`sym:<SYM>`), a filter on a symbol no longer held read as All; `pill` over
- *  the arrivals; `days` the cards the filter shows under New York's day of their `t`; `empty` a ready Feed with no card
- *  shown; `earlier` Earlier's key while there is more and something held. `onFeed`: the dots read against this visit's mark,
- *  else against `seen`. */
+ *  (a failure with nothing held) or ready; `failure` the standing failure's words; `chips` All, Alerts (the price and filing
+ *  cards), News (the news cards), Reports, then each name the items are filed under in order of appearance (`sym:<SYM>`: a
+ *  row's symbol, a news card's label), a filter on a name no longer held read as All; `pill` over the arrivals; `days` the
+ *  cards the filter shows under New York's day of their `t`; `empty` a ready Feed with no card shown; `earlier` Earlier's key
+ *  while there is more and something held. `onFeed`: the dots read against this visit's mark, else against `seen`. */
 export function feedViewOf(feed, { onFeed = true, seen = null, ask = false } = {}) {
   const items = Array.isArray(feed?.items) ? feed.items : [];
   const arrived = Array.isArray(feed?.arrived) ? feed.arrived : [];
@@ -265,16 +335,18 @@ export function feedViewOf(feed, { onFeed = true, seen = null, ask = false } = {
   const counts = new Map();
   for (const it of items) for (const sym of new Set(symbolsOf(it))) counts.set(sym, (counts.get(sym) ?? 0) + 1);
   const asked = str(feed?.filter) || 'all';
-  const filter = asked === 'all' || asked === 'alerts' || asked === 'reports' || (asked.startsWith('sym:') && counts.has(asked.slice(4))) ? asked : 'all';
-  const alerts = items.filter(it => it.kind === 'alert').length;
+  const filter = ['all', 'alerts', 'news', 'reports'].includes(asked) || (asked.startsWith('sym:') && counts.has(asked.slice(4))) ? asked : 'all';
+  const news = items.filter(isNews).length;
+  const alerts = items.filter(it => it.kind === 'alert').length - news;
   const chips = [
     { id: 'all', label: t('desk.news.all'), count: items.length, on: filter === 'all' },
     { id: 'alerts', label: t('desk.feed.alerts'), count: alerts, on: filter === 'alerts' },
-    { id: 'reports', label: t('desk.news.reports'), count: items.length - alerts, on: filter === 'reports' },
+    { id: 'news', label: t('desk.feed.news'), count: news, on: filter === 'news' },
+    { id: 'reports', label: t('desk.news.reports'), count: items.length - alerts - news, on: filter === 'reports' },
     ...[...counts].map(([sym, count]) => ({ id: `sym:${sym}`, label: sym, count, on: filter === `sym:${sym}` })),
   ];
-  const shown = items.filter(it => filter === 'all' ? true : filter === 'alerts' ? it.kind === 'alert' : filter === 'reports' ? it.kind === 'report'
-    : symbolsOf(it).includes(filter.slice(4)));
+  const shown = items.filter(it => filter === 'all' ? true : filter === 'alerts' ? it.kind === 'alert' && !isNews(it) : filter === 'news' ? isNews(it)
+    : filter === 'reports' ? it.kind === 'report' : symbolsOf(it).includes(filter.slice(4)));
 
   const mark = markFor(feed ?? {}, { onFeed, seen });
   const cleared = isRecord(feed?.cleared) ? feed.cleared : {};

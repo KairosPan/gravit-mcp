@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import {
   feedViewOf, feedBadgeOf, cardOf, sourceRowsOf, moveTextOf, wentOf, outcomeWordOf, ruleLinesOf, marketHrefOf, quoteLineOf, QUOTE_MAX,
 } from '../../client/js/host/desk-feed-view.js';
-import { PIC_A, PIC_B, feedRow, feedAlert, feedReason, FEED_ITEMS } from './helpers/desk-feed.js';
+import {
+  PIC_A, PIC_B, feedRow, feedAlert, feedReason, FEED_ITEMS, feedNews, newsStory, newsBrief, newsRow, NEWS_ITEMS, MIXED_ITEMS, NEWS_INVITE,
+} from './helpers/desk-feed.js';
 import { withTable, said } from '../../client/js/i18n/words.js';
 import { ZH } from '../../client/js/i18n/zh.js';
 
@@ -38,14 +40,14 @@ test('status: loading before a read answers, failed with nothing held, ready wit
   assert.equal(feedViewOf(feedOf({ items: [] })).empty, true);
 });
 
-test('chips: All 6, Alerts 5, Reports 1, then NVDA, AMD, CRWV, SPY, QQQ, INTC; a filter on a symbol no longer held reads All', () => {
+test('chips: All 6, Alerts 5, News 0, Reports 1, then NVDA, AMD, CRWV, SPY, QQQ, INTC; a filter on a symbol no longer held reads All', () => {
   const v = feedViewOf(feedOf());
   assert.deepEqual(v.chips.map(c => [c.id, c.label, c.count, c.on]), [
-    ['all', 'All', 6, true], ['alerts', 'Alerts', 5, false], ['reports', 'Reports', 1, false],
+    ['all', 'All', 6, true], ['alerts', 'Alerts', 5, false], ['news', 'News', 0, false], ['reports', 'Reports', 1, false],
     ['sym:NVDA', 'NVDA', 1, false], ['sym:AMD', 'AMD', 1, false], ['sym:CRWV', 'CRWV', 1, false],
     ['sym:SPY', 'SPY', 1, false], ['sym:QQQ', 'QQQ', 1, false], ['sym:INTC', 'INTC', 1, false],
   ]);
-  assert.deepEqual(withTable(ZH, () => feedViewOf(feedOf()).chips.slice(0, 3).map(c => c.label)), ['全部', '提醒', '报告']);
+  assert.deepEqual(withTable(ZH, () => feedViewOf(feedOf()).chips.slice(0, 4).map(c => c.label)), ['全部', '提醒', '新闻', '报告']);
   const spy = feedViewOf(feedOf({ filter: 'sym:SPY' }));
   assert.deepEqual(cards(spy).map(c => c.id), ['p-1']);
   assert.equal(spy.chips.find(c => c.id === 'sym:SPY').on, true);
@@ -357,4 +359,226 @@ test('quoteLineOf: a break or a leading > in the headline stays on one line; 300
     assert.ok(astral.length <= QUOTE_MAX);
     assert.ok(astral.endsWith('😀…'));
   }
+});
+
+// ---- the news card (followed-news plan 4 Task 11, the approved boards FeedNews, FeedNews-zh, FeedNews-states)
+
+const news = id => NEWS_ITEMS().find(it => it.id === id);
+const NVDA_HEADLINE = '发生了什么：据路透报道，美国 SEC 正调查英伟达的会计处理；SEC 与英伟达均未置评，调查范围尚不清楚。';
+
+test("a news card: its kind, time, delivery word, first line's parts, line, sources with ET times and the brief's headline", () => {
+  const c = cardOf(news('news:s-nvda'));
+  assert.equal(c.kind, 'news');
+  assert.equal(c.id, 'news:s-nvda');
+  assert.equal(c.kindWord, 'News');
+  assert.equal(c.time, '14:13 ET');
+  assert.equal(c.unseen, false);
+  assert.deepEqual(c.went, [{ text: 'Sent to iMessage', tone: 'dim' }]);
+  assert.equal(c.symbol, 'NVDA');
+  assert.equal(c.href, '#/markets/stock:NVDA');
+  assert.equal(c.head, '监管与诉讼 · 媒体报道');
+  assert.equal(c.unjudged, false);
+  assert.equal(c.price, '132.61', "the price at the push, at the row's end");
+  assert.equal(c.line, '据路透报道，美国 SEC 对英伟达的调查聚焦其会计处理');
+  assert.equal(c.late, 'pushed 11 minutes after it was published');
+  assert.equal(c.briefing, false);
+  assert.equal(c.outcome, null);
+  assert.equal(c.headline, NVDA_HEADLINE);
+  assert.deepEqual(c.sources.rows.map(r => r.meta), ['Benzinga · 14:02 ET', '财联社 · 14:03 ET', '富途 · 14:04 ET']);
+  assert.equal(c.sources.rows[0].href, 'https://www.benzinga.com/news/26/10/nvidia-sec');
+  assert.equal(c.sources.rows[0].host, 'benzinga.com');
+  assert.equal(c.sources.rows[0].title, 'Nvidia faces SEC probe over accounting, Reuters says');
+  assert.equal(c.sources.rows[1].href, null);
+  assert.deepEqual(c.sources.more, { label: 'More sources (1)', expanded: false });
+  assert.equal(cardOf(news('news:s-nvda'), { sourcesOpen: true }).sources.rows[3].meta, '富途 · 15:31 ET');
+  assert.deepEqual(c.charts, [{ label: 'NVDA chart', href: '#/markets/stock:NVDA' }]);
+  assert.equal(c.open, false);
+  assert.equal(c.ask, false);
+  assert.equal(cardOf(news('news:s-nvda'), { ask: true, unseen: true }).unseen, true);
+  const z = withTable(ZH, () => cardOf(news('news:s-nvda')));
+  assert.equal(z.kindWord, '新闻');
+  assert.deepEqual(z.went, [{ text: '已发到 iMessage', tone: 'dim' }]);
+  assert.equal(z.late, '发布 11 分钟后推送');
+  assert.deepEqual(z.charts, [{ label: 'NVDA 走势', href: '#/markets/stock:NVDA' }]);
+  assert.deepEqual(z.sources.more, { label: '另有 1 个来源', expanded: false });
+  assert.equal(z.head, '监管与诉讼 · 媒体报道', "the wire's words as written");
+  assert.equal(cardOf(feedNews({ news: newsStory({ late: 1 }) })).late, 'pushed 1 minute after it was published');
+  for (const late of [undefined, 0, -3, NaN, '11']) assert.equal(cardOf(feedNews({ news: newsStory({ late }) })).late, null, String(late));
+});
+
+test('an update folds into the card with its own word', () => {
+  assert.deepEqual(cardOf(news('news:s-nvda')).updates, [{ time: '15:31 ET', line: '英伟达回应：尚未收到 SEC 的正式通知（公司声明）', went: { text: 'Held back: cap', tone: 'held' } }]);
+  const updates = [
+    { id: 'u-1', t: '2026-10-30T19:31:00.000Z', line: 'sent one', delivery: 'sent' },
+    { id: 'u-2', t: '2026-10-30T20:02:00.000Z', line: 'past the day\'s three', delivery: 'held', held: 'updates' },
+    { id: 'u-3', t: '2026-10-30T20:40:00.000Z', line: 'never left', delivery: 'undelivered' },
+  ];
+  const c = cardOf(feedNews({ news: newsStory({ updates }) }));
+  assert.deepEqual(c.updates, [
+    { time: '15:31 ET', line: 'sent one', went: { text: 'Sent', tone: 'dim' } },
+    { time: '16:02 ET', line: 'past the day\'s three', went: { text: 'Held back: past 3 updates today', tone: 'held' } },
+    { time: '16:40 ET', line: 'never left', went: { text: 'Undelivered', tone: 'warn' } },
+  ]);
+  assert.deepEqual(withTable(ZH, () => cardOf(feedNews({ news: newsStory({ updates }) })).updates.map(u => u.went.text)), ['已发送', '已拦下：今日更新已满 3 条', '未送达']);
+  assert.deepEqual(cardOf(news('news:s-openai')).updates, []);
+  assert.deepEqual(cardOf(feedNews({ news: newsStory({ updates: 'x' }) })).updates, [], 'a wire with no list draws none');
+});
+
+test('a brief being written, a brief that did not come, and none promised', () => {
+  const writing = cardOf(news('news:s-tencent'));
+  assert.equal(writing.briefing, true);
+  assert.equal(writing.headline, null);
+  assert.equal(writing.outcome, null);
+  assert.deepEqual(writing.went, [{ text: 'Sent to iMessage', tone: 'dim' }], 'no "no reason" while it is written');
+  assert.equal(writing.href, null, "a Hong Kong follow's id: no market link");
+  assert.deepEqual(writing.charts, []);
+  assert.equal(writing.price, null);
+  for (const outcome of ['timed-out', 'refused', 'no-text', 'cancelled', 'failed', 'later']) {
+    const c = cardOf(feedNews({ reason: newsBrief({ outcome, headline: 'the lane\'s line' }) }));
+    assert.equal(c.outcome, "gravit's brief did not come", outcome);
+    assert.equal(withTable(ZH, () => cardOf(feedNews({ reason: newsBrief({ outcome }) })).outcome), 'gravit 的简报没写成', outcome);
+    assert.equal(c.headline, null);
+    assert.equal(c.briefing, false);
+    assert.equal(c.more.text, null);
+    assert.equal(c.more.invite, null);
+    assert.equal(c.more.sources, null);
+  }
+  assert.equal(cardOf(news('news:s-openai-late')).outcome, "gravit's brief did not come");
+  assert.equal(cardOf(news('news:s-openai-late'), { open: true }).more.session, '#/history/desk-brief-late');
+  for (const id of ['news:s-market', 'news:s-nvda-raw', 'news:s-nvda-lost']) {
+    const c = cardOf(news(id));
+    assert.equal(c.briefing, false, id);
+    assert.equal(c.outcome, null, id);
+    assert.equal(c.headline, null, id);
+  }
+  assert.equal(withTable(ZH, () => cardOf(news('news:s-tencent'))).briefing, true);
+  // pending wins over a reason, as an alert card's checking does
+  assert.equal(cardOf(feedNews({ pending: true })).headline, null);
+});
+
+test('held for quiet hours, not judged by gravit, pushed 14 minutes after it was published', () => {
+  const quiet = cardOf(news('news:s-market'));
+  assert.deepEqual(quiet.went, [{ text: 'Held back: quiet hours', tone: 'held' }]);
+  assert.deepEqual(withTable(ZH, () => cardOf(news('news:s-market')).went), [{ text: '已拦下：静默时段', tone: 'held' }]);
+  assert.deepEqual(wentOf({ delivery: 'held', held: 'quiet' }), { text: 'Held back: quiet hours', tone: 'held' });
+  const raw = cardOf(news('news:s-nvda-raw'));
+  assert.equal(raw.unjudged, true);
+  assert.equal(raw.head, null, 'the chip stands in the place of category · certainty');
+  assert.equal(raw.line, 'Nvidia faces SEC probe over accounting, Reuters says');
+  assert.equal(raw.late, 'pushed 14 minutes after it was published');
+  assert.equal(raw.price, '132.61');
+  assert.equal(withTable(ZH, () => cardOf(news('news:s-nvda-raw')).late), '发布 14 分钟后推送');
+  assert.equal(cardOf(feedNews({ news: newsStory({ judged: 'no' }) })).unjudged, false, 'judged is false only when the wire says false');
+});
+
+test('a push lost to a restart: Undelivered in the warning tone, no sources, no late line, no brief, never no reason', () => {
+  const c = cardOf(news('news:s-nvda-lost'));
+  assert.deepEqual(c.went, [{ text: 'Undelivered', tone: 'warn' }]);
+  assert.deepEqual(c.sources, { rows: [], more: null });
+  assert.equal(c.late, null);
+  assert.equal(c.price, '132.61');
+  assert.equal(c.head, '监管与诉讼 · 媒体报道');
+  for (const it of NEWS_ITEMS()) assert.ok(!cardOf(it).went.some(w => w.text === 'no reason'), it.id);
+  assert.deepEqual(cardOf(feedNews({ alerts: [] })).went, [], 'no row, no word: never no reason');
+});
+
+test('an OpenAI card and a 大盘 card have no chart; the 大盘 chip filters to it', () => {
+  const openai = cardOf(news('news:s-openai'));
+  assert.equal(openai.symbol, 'OpenAI');
+  assert.equal(openai.href, null, "a follow's id is no ticker");
+  assert.deepEqual(openai.charts, []);
+  assert.equal(openai.price, null);
+  assert.equal(openai.head, '财报与指引 · 媒体报道');
+  const market = cardOf(news('news:s-market'));
+  assert.equal(market.symbol, '大盘');
+  assert.equal(market.href, null);
+  assert.deepEqual(market.charts, []);
+  assert.equal(market.head, '媒体报道', "A19: a market-wide card's head is the certainty alone");
+  // the row's market and symbol never make a link: the label is no ticker
+  assert.equal(cardOf(feedNews({ alerts: [newsRow({ symbol: 'NVDA' })], news: newsStory({ about: 'market', label: '大盘' }) })).href, null);
+  assert.equal(cardOf(feedNews({ news: newsStory({ about: '' }) })).href, null);
+  const v = feedViewOf(feedOf({ items: MIXED_ITEMS(), filter: 'sym:大盘' }));
+  assert.deepEqual(cards(v).map(c => c.id), ['news:s-market']);
+  assert.equal(v.chips.find(c => c.id === 'sym:大盘').on, true);
+});
+
+test('the News chip: All 13, Alerts the price cards alone, News 7, Reports 1, then each name in order of appearance', () => {
+  const v = feedViewOf(feedOf({ items: MIXED_ITEMS() }));
+  assert.deepEqual(v.chips.map(c => [c.id, c.label, c.count]), [
+    ['all', 'All', 13], ['alerts', 'Alerts', 5], ['news', 'News', 7], ['reports', 'Reports', 1],
+    ['sym:NVDA', 'NVDA', 4], ['sym:AMD', 'AMD', 1], ['sym:CRWV', 'CRWV', 1], ['sym:腾讯控股', '腾讯控股', 1], ['sym:SPY', 'SPY', 1],
+    ['sym:QQQ', 'QQQ', 1], ['sym:OpenAI', 'OpenAI', 2], ['sym:大盘', '大盘', 1], ['sym:INTC', 'INTC', 1],
+  ]);
+  const shownBy = filter => cards(feedViewOf(feedOf({ items: MIXED_ITEMS(), filter }))).map(c => c.id);
+  assert.deepEqual(shownBy('news'), NEWS_ITEMS().map(it => it.id));
+  assert.deepEqual(shownBy('alerts'), ['p-3', 'p-2', 'a-7', 'p-1', 'p-0']);
+  assert.deepEqual(shownBy('reports'), ['report:idea-screening:2026-10-30']);
+  assert.deepEqual(shownBy('sym:NVDA'), ['p-3', 'news:s-nvda', 'news:s-nvda-raw', 'news:s-nvda-lost']);
+  assert.equal(feedViewOf(feedOf({ items: MIXED_ITEMS(), filter: 'news' })).chips.find(c => c.id === 'news').on, true);
+  assert.deepEqual(cards(feedViewOf(feedOf({ items: MIXED_ITEMS() }))).map(c => c.kind).filter(k => k === 'news').length, 7);
+  assert.deepEqual(feedViewOf(feedOf({ items: MIXED_ITEMS() })).days.map(d => d.head),
+    ['Mon Nov 2', 'Sun Nov 1', 'Sat Oct 31', 'Fri Oct 30', 'Thu Oct 29', 'Wed Oct 28', 'Tue Oct 27']);
+  // a news arrival behind the pill: its count and its name
+  assert.equal(feedViewOf(feedOf({ arrived: [news('news:s-tencent')] })).pill, '1 new · 腾讯控股');
+});
+
+test("More: the brief's parts after its first line, its own sources as one line before the invitation, Open its session", () => {
+  const c = cardOf(news('news:s-openai'), { open: true });
+  assert.equal(c.open, true);
+  assert.deepEqual(c.more, {
+    text: '和你有关：CRWV（算力供应商）；微软（大股东）\n市场反应：美股已收盘。CRWV 休市，收于 75.62；MSFT 休市，收于 478.10',
+    sources: [{ text: 'WSJ 21:12 ET', href: null }],
+    invite: NEWS_INVITE,
+    pages: null, cut: null, session: '#/history/desk-brief',
+  });
+  // the brief's sources: a link only for http(s), an entry with no time its outlet alone
+  const nvda = cardOf(news('news:s-nvda'), { open: true });
+  assert.deepEqual(nvda.more.sources, [{ text: 'Reuters 14:05 ET', href: 'https://www.reuters.com/x' }, { text: 'desk_quotes', href: null }]);
+  const odd = cardOf(feedNews({ reason: newsBrief({ sources: [{ outlet: 'X', url: 'javascript:alert(1)' }, { outlet: '', title: 'only a title' }, { outlet: '' }] }) }));
+  assert.deepEqual(odd.more.sources, [{ text: 'X', href: null }, { text: 'only a title', href: null }]);
+  assert.equal(cardOf(feedNews({ reason: newsBrief({ sources: [] }) })).more.sources, null);
+  // a brief cut short has lost its invitation: its text whole, the sources after it, the cut's words
+  const cut = cardOf(feedNews({ reason: newsBrief({ cut: true, text: '和你有关：NVDA（持仓）\n市场反应：NVDA 13' }) }));
+  assert.equal(cut.more.text, '和你有关：NVDA（持仓）\n市场反应：NVDA 13');
+  assert.equal(cut.more.invite, null);
+  assert.equal(cut.more.cut, 'This reply was cut at 2,000 characters; the whole of it is in its session.');
+  // pages read, as an alert's More says them; no rule line for a news row
+  assert.equal(cardOf(feedNews({ reason: newsBrief({ pages: 2 }) })).more.pages, '2 pages read');
+  assert.equal(withTable(ZH, () => cardOf(feedNews({ reason: newsBrief({ pages: 2 }) })).more.pages), '已读 2 个网页');
+  assert.deepEqual(ruleLinesOf(news('news:s-nvda')), []);
+  // a card with no brief: an empty More
+  assert.deepEqual(cardOf(news('news:s-market'), { open: true }).more, { text: null, sources: null, invite: null, pages: null, cut: null, session: null });
+  // the brief's own words, as written
+  assert.equal(cardOf(feedNews({ reason: newsBrief({ headline: '<b>x</b>', text: 'a <i>b</i>\nc' }) })).more.text, 'a <i>b</i>');
+  // a second line the reader took for a basis (a first line `NVDA · …`) is the brief's too: More's first line
+  const based = cardOf(feedNews({ reason: newsBrief({ basis: '和你有关：NVDA（持仓）', text: `市场反应：NVDA 132.61\n${NEWS_INVITE}` }) }));
+  assert.equal(based.more.text, '和你有关：NVDA（持仓）\n市场反应：NVDA 132.61');
+  assert.equal(based.more.invite, NEWS_INVITE);
+  // a brief of one line and the invitation: More holds its sources and the invitation alone
+  const short = cardOf(feedNews({ reason: newsBrief({ text: NEWS_INVITE }) }));
+  assert.equal(short.more.text, null);
+  assert.equal(short.more.invite, NEWS_INVITE);
+});
+
+test('the story\'s sources are the card\'s, its pictures counted across them (A20)', () => {
+  const sources = [
+    { outlet: 'Benzinga', time: '2026-10-30T18:02:00.000Z', title: 'T1', url: 'https://www.benzinga.com/a', host: 'benzinga.com', picture: PIC_B },
+    { outlet: 'Reuters', time: 'soon', title: 'T2', url: 'https://www.reuters.com/b', picture: PIC_A },
+  ];
+  const c = cardOf(feedNews({ news: newsStory({ sources }), reason: newsBrief({ sources: [{ outlet: 'X', url: 'https://x.example/', picture: PIC_A }] }) }));
+  assert.deepEqual(c.sources.rows.map(r => [r.meta, r.picture?.index, r.picture?.src]), [
+    ['Benzinga · 14:02 ET', 0, '/data/desk/media/' + PIC_B], ['Reuters', 1, '/data/desk/media/' + PIC_A],
+  ]);
+});
+
+test('quoteLineOf for a news card', () => {
+  const openai = '> OpenAI · 21:14 ET · 据华尔街日报，OpenAI 11 月年化营收约 500 亿美元，与 9 月持平，比内部目标低约 20%';
+  assert.equal(quoteLineOf(news('news:s-openai')), openai);
+  assert.equal(withTable(ZH, () => quoteLineOf(news('news:s-openai'))), openai);
+  assert.equal(quoteLineOf(news('news:s-market')), '> 大盘 · 15:21 ET · 伊朗方面称，伊斯兰革命卫队打击了巴林境内的美军基地');
+  assert.equal(quoteLineOf(news('news:s-tencent')), '> 腾讯控股 · 09:32 ET · 腾讯控股公布第三季度业绩，营收同比增长 15%', 'the line, written or not');
+  assert.equal(quoteLineOf(feedNews({ news: newsStory({ line: '> first\n second' }) })), '> NVDA · 14:13 ET · > first second');
+  const long = quoteLineOf(feedNews({ news: newsStory({ line: 'x'.repeat(300) }) }));
+  assert.equal(long.length, QUOTE_MAX);
+  assert.ok(long.endsWith('…'));
 });

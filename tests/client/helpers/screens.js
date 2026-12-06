@@ -20,7 +20,7 @@ import { renderStrategyScreen } from '../../../client/js/render/strategy.js';
 import { renderDiscover, renderPlugin } from '../../../client/js/render/discover.js';
 import { renderDeskScreen } from '../../../client/js/render/desk-page.js';
 import { renderFeed } from '../../../client/js/render/desk-feed.js';
-import { deskFeed, feedAlert, feedRow, feedReason, FEED_ITEMS } from './desk-feed.js';
+import { deskFeed, feedAlert, feedRow, feedReason, FEED_ITEMS, MIXED_ITEMS } from './desk-feed.js';
 import { renderMemoryScreen } from '../../../client/js/render/memory-page.js';
 import { renderModule } from '../../../client/js/render/modules.js';
 import { renderRunSheet } from '../../../client/js/render/run-sheet.js';
@@ -525,6 +525,21 @@ export function namedStates() {
     // refusal under a row, the follows held through an unreadable store, the Market's names failed, the news ledger unreadable,
     // the head before the bus's first read and with the bus down, nothing followed yet, and the desk off
     ...followingStates(),
+    // the Feed's news cards (followed-news plan 4 Task 11), the approved boards: NEWS_ITEMS beside the price cards; then More
+    // opened and the sources unfolded on NVDA's news card, and More opened on OpenAI's as the main board draws it
+    ...deskFeedNewsStates(),
+  ];
+}
+
+// the Feed's news cards (followed-news plan 4 Task 11) under the News chip's row, the box standing (Ask gravit on each card),
+// read at the desk status' own clock
+function deskFeedNewsStates() {
+  const boxed = st => R.tasksLoaded(R.hostList(st, { conversations: [], channels: [], bots: [] }), { conversation: 'c-gravit', tasks: [], at: DESK_NOW });
+  const mixed = boxed(deskAt({ feed: deskFeed(MIXED_ITEMS()) }));
+  const opened = R.deskFeedMore(R.deskFeedSources(R.deskFeedMore(mixed, { id: 'news:s-nvda' }), { id: 'news:s-nvda' }), { id: 'news:s-openai' });
+  return [
+    ['desk-feed-news', mixed],
+    ['desk-feed-news-open', opened],
   ];
 }
 

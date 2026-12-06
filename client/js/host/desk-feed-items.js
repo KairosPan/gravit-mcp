@@ -87,8 +87,11 @@ export function isUnseen(item, mark, cleared = {}) {
   return c == null || !(ms(c) >= up);
 }
 
+// a card's pictures in the order its source rows count them: a news card's from its story's sources (the rows it draws), an
+// alert card's from its reason's, a report's from its own
 export function picturesOf(item) {
-  const sources = item.kind === 'alert' ? item.reason?.sources : item.sources;
+  const news = item.kind === 'alert' && item.news !== null && typeof item.news === 'object' && !Array.isArray(item.news);
+  const sources = news ? item.news.sources : item.kind === 'alert' ? item.reason?.sources : item.sources;
   const out = [];
   for (const s of Array.isArray(sources) ? sources : []) {
     const src = pictureSrc(s?.picture);

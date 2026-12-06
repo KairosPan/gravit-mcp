@@ -882,6 +882,13 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .fd-checking, .fd-outcome { color: var(--dim); }
 .fd-basis, .fd-fold, .fd-cut { margin: 0; font-size: calc(13px * var(--fs)); color: var(--dim); overflow-wrap: anywhere; }
 .fd-rt-chip { align-self: flex-start; }
+/* a news card (followed-news plan 4 Task 11): the story's head and line, the late line, an update row ruled on its left */
+.fd-news-head { font-size: calc(13px * var(--fs)); color: var(--dim); overflow-wrap: anywhere; }
+.fd-unjudged { flex: 0 0 auto; }
+.fd-news-line { margin: 0; font-size: calc(15px * var(--fs)); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.fd-late { margin: 0; font-size: calc(13px * var(--fs)); color: var(--dim); overflow-wrap: anywhere; }
+.fd-news .fd-update { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; min-width: 0; padding-left: 12px; border-left: 2px solid var(--border); }
+.fd-update-line { min-width: 0; font-size: calc(14px * var(--fs)); overflow-wrap: anywhere; }
 .fd-label { display: block; font-size: calc(12px * var(--fs)); font-weight: 600; color: var(--dim); }
 .fd-sources { display: flex; flex-direction: column; gap: 6px; }
 .fd-source { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }

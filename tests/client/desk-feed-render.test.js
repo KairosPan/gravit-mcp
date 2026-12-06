@@ -10,7 +10,9 @@ import { renderFeed } from '../../client/js/render/desk-feed.js';
 import { setMarkdown } from '../../client/js/render/markdown.js';
 import { withTable, said } from '../../client/js/i18n/words.js';
 import { ZH } from '../../client/js/i18n/zh.js';
-import { deskFeed, feedAlert, feedRow, feedReason, FEED_ITEMS, PIC_A } from './helpers/desk-feed.js';
+import {
+  deskFeed, feedAlert, feedRow, feedReason, FEED_ITEMS, PIC_A, feedNews, newsStory, newsBrief, newsRow, NEWS_ITEMS, MIXED_ITEMS,
+} from './helpers/desk-feed.js';
 import { DESK_NOW } from './helpers/desk-status.js';
 
 const MINUS = String.fromCharCode(0x2212);
@@ -160,4 +162,103 @@ test("ZH: 动态's words; gravit's texts as written", () => {
   assert.ok(html.includes('Chip names fell together.'));
   const pending = withTable(ZH, () => cardOf(draw(onFeed()), 'p-2'));
   assert.ok(pending.includes('gravit 正在查原因'));
+});
+
+// ---- the news card (followed-news plan 4 Task 11, the approved boards)
+
+const NVDA_LINE = '据路透报道，美国 SEC 对英伟达的调查聚焦其会计处理';
+
+test('a news card drawn: the article, its row, the line, the late line, the brief, the update row, the sources, the keys', () => {
+  const html = draw(withBox(onFeed(MIXED_ITEMS())));
+  const ids = [...html.matchAll(/<article class="fd-card( fd-news)?" data-id="([^"]+)">/g)].map(m => [m[2], m[1] === ' fd-news']);
+  assert.deepEqual(ids.filter(([, isNews]) => isNews).map(([id]) => id), NEWS_ITEMS().map(it => it.id));
+  assert.equal(ids.length, 13);
+  assert.match(html, /<button type="button" class="pill" data-action="feedFilter" data-value="news" aria-pressed="false">News <span class="dk-n">7<\/span><\/button>/);
+  const card = cardOf(html, 'news:s-nvda');
+  assert.match(card, /^class="fd-card fd-news" data-id="news:s-nvda"><div class="fd-head"><span class="fd-kind">News<\/span><span class="fd-time">14:13 ET<\/span><span class="fd-went dim">Sent to iMessage<\/span><\/div>/);
+  assert.ok(card.includes('<div class="fd-row"><a class="fd-sym" href="#/markets/stock:NVDA">NVDA</a><span class="fd-news-head">监管与诉讼 · 媒体报道</span><span class="fd-price">132.61</span></div>'));
+  assert.ok(card.includes(`<p class="fd-news-line">${NVDA_LINE}</p>`));
+  assert.ok(card.includes('<p class="fd-late">pushed 11 minutes after it was published</p>'));
+  assert.ok(card.includes('<p class="fd-headline">发生了什么：据路透报道，美国 SEC 正调查英伟达的会计处理；SEC 与英伟达均未置评，调查范围尚不清楚。</p>'));
+  assert.ok(card.includes('<div class="fd-update"><span class="fd-kind">Update</span><span class="fd-time">15:31 ET</span><span class="fd-update-line">英伟达回应：尚未收到 SEC 的正式通知（公司声明）</span><span class="fd-went held">Held back: cap</span></div>'));
+  assert.equal(count(card, 'class="fd-source"'), 3);
+  assert.match(card, /<button type="button" class="fd-src-more" data-action="feedSources" data-id="news:s-nvda" aria-expanded="false">More sources \(1\)<\/button>/);
+  assert.match(card, /<a class="fd-src" href="https:\/\/www\.benzinga\.com\/news\/26\/10\/nvidia-sec" target="_blank" rel="noopener noreferrer" aria-label="Open the original: Nvidia faces SEC probe over accounting, Reuters says"><span class="fd-src-meta">Benzinga · 14:02 ET<\/span>/);
+  assert.ok(card.includes('<div class="fd-keys"><button type="button" class="fd-ask" data-action="feedAsk" data-id="news:s-nvda">Ask gravit</button><button type="button" class="fd-key" data-action="feedMore" data-id="news:s-nvda" aria-expanded="false">More</button><a class="fd-key" href="#/markets/stock:NVDA">NVDA chart</a></div>'));
+  // the boards' order: the story's line, the late line, the brief's first line, the updates, the sources, the keys
+  const at = needle => card.indexOf(needle);
+  const order = ['fd-row', 'fd-news-line', 'fd-late', 'fd-headline', 'fd-update', 'fd-sources', 'fd-keys'].map(c => at(`class="${c}"`));
+  assert.ok(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1])), order.join());
+  assert.doesNotMatch(card, /fd-more"|no reason|fd-checking|fd-outcome/);
+  // a brief being written; one that did not come; held for quiet hours; not judged; lost to a restart
+  const tencent = cardOf(html, 'news:s-tencent');
+  assert.ok(tencent.includes('<div class="fd-row"><span class="fd-sym">腾讯控股</span><span class="fd-news-head">财报与指引 · 公司公告</span></div>'));
+  assert.ok(tencent.includes('<p class="fd-checking">gravit is writing the brief</p>'));
+  assert.doesNotMatch(tencent, /fd-late|fd-update|fd-price|chart</);
+  assert.ok(cardOf(html, 'news:s-openai-late').includes('<p class="fd-outcome">gravit&#39;s brief did not come</p>'));
+  const market = cardOf(html, 'news:s-market');
+  assert.ok(market.includes('<span class="fd-went held">Held back: quiet hours</span>'));
+  assert.ok(market.includes('<div class="fd-row"><span class="fd-sym">大盘</span><span class="fd-news-head">媒体报道</span></div>'));
+  assert.doesNotMatch(market, /fd-headline|fd-checking|fd-outcome|no reason/);
+  const raw = cardOf(html, 'news:s-nvda-raw');
+  assert.ok(raw.includes('<div class="fd-row"><a class="fd-sym" href="#/markets/stock:NVDA">NVDA</a><span class="chip grey fd-unjudged">Not judged by gravit</span><span class="fd-price">132.61</span></div>'));
+  assert.ok(raw.includes('<p class="fd-late">pushed 14 minutes after it was published</p>'));
+  assert.doesNotMatch(raw, /fd-news-head/);
+  const lost = cardOf(html, 'news:s-nvda-lost');
+  assert.ok(lost.includes('<span class="fd-went warn">Undelivered</span>'));
+  assert.doesNotMatch(lost, /fd-sources|fd-late|fd-headline|no reason/);
+});
+
+test("More opened on a news card: the brief's parts, its own sources' line before the invitation, Open its session", () => {
+  const items = NEWS_ITEMS();
+  const card = cardOf(draw(open(onFeed(items), 'news:s-openai')), 'news:s-openai');
+  assert.match(card, /aria-expanded="true">Less<\/button>/);
+  assert.ok(card.includes('<div class="fd-more"><div class="fd-text">和你有关：CRWV（算力供应商）；微软（大股东）\n市场反应：美股已收盘。CRWV 休市，收于 75.62；MSFT 休市，收于 478.10\n'
+    + 'Sources: WSJ 21:12 ET\n回一句，我出完整分析（持仓 / 中下游 / 竞争对手）</div><div class="fd-foot"><a class="fd-link" href="#/history/desk-brief">Open its session</a></div></div>'));
+  // a source with an http(s) link is a link, opened elsewhere; the list's separator the table's
+  const nvda = cardOf(draw(open(onFeed(items), 'news:s-nvda')), 'news:s-nvda');
+  assert.ok(nvda.includes('\nSources: <a class="fd-link" href="https://www.reuters.com/x" target="_blank" rel="noopener noreferrer">Reuters 14:05 ET</a>, desk_quotes\n回一句，'));
+  // a cut brief: its sources after its text, then the cut's words
+  const cut = [feedNews({ reason: newsBrief({ cut: true, text: '和你有关：NVDA（持仓）', sources: [{ outlet: 'WSJ', time: '14:05 ET' }], pages: 3 }) })];
+  const c = cardOf(draw(open(onFeed(cut), 'news:s-nvda')), 'news:s-nvda');
+  assert.ok(c.includes('<div class="fd-text">和你有关：NVDA（持仓）\nSources: WSJ 14:05 ET</div><div class="fd-foot"><span>3 pages read</span><a class="fd-link" href="#/history/desk-brief-nvda">Open its session</a></div><p class="fd-cut">'));
+  // no brief: More opens on nothing
+  assert.ok(cardOf(draw(open(onFeed(items), 'news:s-market')), 'news:s-market').includes('<div class="fd-more"></div>'));
+});
+
+test('a price card draws the same bytes beside news cards', () => {
+  const alone = draw(onFeed());
+  const mixed = draw(onFeed(MIXED_ITEMS()));
+  const article = (html, id) => cardOf(html, id).split('</article>')[0];
+  for (const it of FEED_ITEMS()) assert.equal(article(mixed, it.id), article(alone, it.id), it.id);
+});
+
+test('every wire text escaped: the label, the head, the line, an update, a title, an outlet, the brief and its sources', () => {
+  const img = '<img src=x>';
+  const items = [feedNews({
+    alerts: [newsRow({ symbol: `L ${img}` })],
+    reason: newsBrief({ headline: `h ${img}`, text: `t ${img}\ninvite ${img}`, sources: [{ outlet: `S ${img}`, time: `T ${img}`, url: 'https://e.example/"x' }] }),
+    news: newsStory({
+      label: `L ${img}`, category: `C ${img}`, certainty: `K ${img}`, line: `line ${img}`,
+      sources: [{ outlet: `O ${img}`, time: '2026-10-30T18:02:00.000Z', title: `title ${img}`, url: 'https://e.example/a' }],
+      updates: [{ id: 'u', t: '2026-10-30T19:31:00.000Z', line: `update ${img}`, delivery: 'sent' }],
+    }),
+  })];
+  const html = draw(open(onFeed(items), 'news:s-nvda'));
+  for (const s of ['L &lt;img src=x&gt;', 'C &lt;img src=x&gt; · K &lt;img src=x&gt;', 'line &lt;img src=x&gt;', 'update &lt;img src=x&gt;', 'O &lt;img src=x&gt;', 'title &lt;img src=x&gt;',
+    'h &lt;img src=x&gt;', 't &lt;img src=x&gt;', 'invite &lt;img src=x&gt;', 'S &lt;img src=x&gt; T &lt;img src=x&gt;', 'href="https://e.example/%22x"']) assert.ok(html.includes(s), s);
+  assert.doesNotMatch(html, /<img src=x>/);
+  // Review Focus 5: a link that is not http(s) stays text, in the story's sources and the brief's
+  const bad = [feedNews({ reason: newsBrief({ sources: [{ outlet: 'B', url: 'javascript:alert(1)' }] }), news: newsStory({ sources: [{ outlet: 'O', title: 'T', url: 'javascript:alert(2)', picture: '../x' }] }) })];
+  const out = draw(open(onFeed(bad), 'news:s-nvda'));
+  assert.doesNotMatch(out, /href="javascript:|<img/);
+});
+
+test("ZH: 新闻, 未经 gravit 判断, gravit 正在写简报; the wire's texts as written", () => {
+  const html = withTable(ZH, () => draw(open(withBox(onFeed(MIXED_ITEMS())), 'news:s-openai')));
+  for (const w of ['新闻 <span class="dk-n">7</span>', '<span class="fd-kind">新闻</span>', '未经 gravit 判断', 'gravit 正在写简报', 'gravit 的简报没写成', '已拦下：静默时段', '已拦下：达上限',
+    '<span class="fd-kind">更新</span>', '发布 11 分钟后推送', '另有 1 个来源', '\n来源：WSJ 21:12 ET\n', '打开其会话', 'NVDA 走势', '未送达']) assert.ok(html.includes(w), w);
+  for (const w of [NVDA_LINE, '据华尔街日报，OpenAI 11 月年化营收约 500 亿美元，与 9 月持平，比内部目标低约 20%', "OpenAI&#39;s November revenue run rate flat at about $50 billion, WSJ says",
+    '腾讯控股', '大盘', '监管与诉讼 · 媒体报道']) assert.ok(html.includes(w), w);
+  assert.doesNotMatch(html, /Not judged|writing the brief|did not come|Held back|pushed \d/);
 });

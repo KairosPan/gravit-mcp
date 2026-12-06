@@ -1,11 +1,12 @@
 // face/client/js/render/desk-feed.js — the Desk's Feed panel (desk-feed plan 3 Task 4, spec 2026-11-23 §6.2–§6.6): the filters,
 // the pill over the arrivals, each day's cards (an alert's: head, rows, headline, basis, read-through chip, source rows, keys,
-// More opened; a report's: name, headline, sources, its body through the markdown renderer and the earlier runs), Earlier and the
-// empty, loading and failed lines. The words are host/desk-feed-view.js's and the table's. Every text from the wire is drawn
-// escaped, as written, in either language; a link is an <a> only where the view gives an href, a picture an <img> only from
-// /data/desk/media/<id>. The panel's inner HTML: the Desk screen puts it in its column.
+// More opened; a news card's (followed-news plan 4 Task 11): head, row, the story's line, the late line, the brief's first line,
+// the update rows, source rows, keys, More opened; a report's: name, headline, sources, its body through the markdown renderer
+// and the earlier runs), Earlier and the empty, loading and failed lines. The words are host/desk-feed-view.js's and the
+// table's. Every text from the wire is drawn escaped, as written, in either language; a link is an <a> only where the view
+// gives an href, a picture an <img> only from /data/desk/media/<id>. The panel's inner HTML: the Desk screen puts it in its column.
 import { esc, attrs } from '../html.js';
-import { t, th } from '../i18n/words.js';
+import { t, th, rawHtml } from '../i18n/words.js';
 import { icon } from '../icons.js';
 import { boxShown } from '../host/sessions.js';
 import { feedViewOf } from '../host/desk-feed-view.js';
@@ -83,6 +84,41 @@ function alertCard(c) {
   return `<article class="fd-card" data-id="${esc(c.id)}">${head}${c.rows.map(alertRow).join('')}${lead}${basis}${chip}${folded}${sourcesPart(c)}${keys(c, charts)}${moreBody}</article>`;
 }
 
+// a news card's More: the brief after its first line, its own sources as one line where it wrote them (before the face's
+// invitation), pages read and its session, the cut's words
+function newsMore(c) {
+  const m = c.more;
+  const sources = m.sources
+    ? th('desk.feed.briefSources', { sources: rawHtml(m.sources.map(s => (s.href
+      ? `<a class="fd-link" href="${esc(s.href)}" target="_blank" rel="noopener noreferrer">${esc(s.text)}</a>` : esc(s.text))).join(esc(t('common.list.sep')))) })
+    : '';
+  const lines = [m.text ? esc(m.text) : '', sources, m.invite ? esc(m.invite) : ''].filter(Boolean);
+  const text = lines.length ? `<div class="fd-text">${lines.join('\n')}</div>` : '';
+  const session = m.session ? `<a class="fd-link" href="${esc(m.session)}">${th('desk.news.session')}</a>` : '';
+  const pages = m.pages ? `<span>${esc(m.pages)}</span>` : '';
+  const cut = m.cut ? `<p class="fd-cut">${esc(m.cut)}</p>` : '';
+  return `<div class="fd-more">${text}${pages || session ? `<div class="fd-foot">${pages}${session}</div>` : ''}${cut}</div>`;
+}
+
+const updateRow = u => `<div class="fd-update"><span class="fd-kind">${esc(t('desk.feed.update'))}</span><span class="fd-time">${esc(u.time)}</span>` +
+  `<span class="fd-update-line">${esc(u.line)}</span>${wentWord(u.went)}</div>`;
+
+function newsCard(c) {
+  const dot = c.unseen ? '<span class="fd-dot" aria-hidden="true"></span><span class="sr-only">' + esc(t('desk.feed.unseen')) + '</span>' : '';
+  const head = `<div class="fd-head">${dot}<span class="fd-kind">${esc(c.kindWord)}</span><span class="fd-time">${esc(c.time)}</span>${c.went.map(wentWord).join('')}</div>`;
+  const sym = c.href ? `<a class="fd-sym" href="${esc(c.href)}">${esc(c.symbol)}</a>` : `<span class="fd-sym">${esc(c.symbol)}</span>`;
+  const mark = c.unjudged ? `<span class="chip grey fd-unjudged">${esc(t('desk.feed.unjudged'))}</span>` : c.head ? `<span class="fd-news-head">${esc(c.head)}</span>` : '';
+  const price = c.price ? `<span class="fd-price">${esc(c.price)}</span>` : '';
+  const line = c.line ? `<p class="fd-news-line">${esc(c.line)}</p>` : '';
+  const late = c.late ? `<p class="fd-late">${esc(c.late)}</p>` : '';
+  const lead = c.briefing ? `<p class="fd-checking">${esc(t('desk.feed.briefing'))}</p>`
+    : c.outcome ? `<p class="fd-outcome">${esc(c.outcome)}</p>`
+    : c.headline ? `<p class="fd-headline">${esc(c.headline)}</p>` : '';
+  const charts = c.charts.map(ch => `<a class="fd-key" href="${esc(ch.href)}">${esc(ch.label)}</a>`).join('');
+  return `<article class="fd-card fd-news" data-id="${esc(c.id)}">${head}<div class="fd-row">${sym}${mark}${price}</div>${line}${late}${lead}` +
+    `${c.updates.map(updateRow).join('')}${sourcesPart(c)}${keys(c, charts)}${c.open ? newsMore(c) : ''}</article>`;
+}
+
 function reportCard(c) {
   const dot = c.unseen ? '<span class="fd-dot" aria-hidden="true"></span><span class="sr-only">' + esc(t('desk.feed.unseen')) + '</span>' : '';
   const head = `<div class="fd-head">${dot}<span class="fd-kind">${esc(c.kindWord)}</span><span class="fd-time">${esc(c.time)}</span>` +
@@ -102,7 +138,7 @@ export function renderFeed(state, now) { // eslint-disable-line no-unused-vars
   if (view.status === 'loading') return line('dim', t('common.loading'));
   if (view.status === 'failed') return `${line('warn', t('desk.feed.unavailable'))}${view.failure ? line('dim', view.failure) : ''}`;
   const failure = view.failure ? line('warn', view.failure) : '';
-  const days = view.days.map(d => `<section class="fd-dayblock"><h2 class="fd-day">${esc(d.head)}</h2>${d.cards.map(c => (c.kind === 'report' ? reportCard(c) : alertCard(c))).join('')}</section>`).join('');
+  const days = view.days.map(d => `<section class="fd-dayblock"><h2 class="fd-day">${esc(d.head)}</h2>${d.cards.map(c => (c.kind === 'report' ? reportCard(c) : c.kind === 'news' ? newsCard(c) : alertCard(c))).join('')}</section>`).join('');
   const empty = view.empty ? line('dim', t('desk.feed.empty')) : '';
   let earlier = '';
   if (view.earlier) {
