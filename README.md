@@ -4461,12 +4461,13 @@ Each line is at most 500 characters, cut with `…`.
 
 Since the followed-news plan 2 (spec `docs/superpowers/specs/2026-12-04-followed-company-news-design.md`
 §5): the watch also reads the Market's news bus (`GET /api/news/bus`, the Market's sources in one
-stream: six read today, while Benzinga and Finnhub answer `off` until their keyed readers are
-built) and sends the phone one judged headline per story about the names you watch, and, with
-`market: true`, the market-wide breaking news. It informs and never orders: no message says buy or
-sell, and a push opens no turn — it is noted in gravit's conversation as an `alert` line, as every
-alert is, with its story's id and links under it since plan 4. Since plan 4 too, a judged push about
-a name gets a short news brief under it on the phone ("The news brief", below Follows).
+stream: six keyless, and Benzinga's and Finnhub's when the Market's `.env.news` holds their keys,
+`off` otherwise: `../market/README.md` "News keys") and sends the phone one judged headline per
+story about the names you watch, and, with `market: true`, the market-wide breaking news. It
+informs and never orders: no message says buy or sell, and a push opens no turn — it is noted in
+gravit's conversation as an `alert` line, as every alert is, with its story's id and links under it
+since plan 4. Since plan 4 too, a judged push about a name gets a short news brief under it on the
+phone ("The news brief", below Follows).
 
 **The shipped `desk/rules.yml` holds a news rule** (`symbols: [holdings, levels, NVDA, CRWV, INTC]`,
 `market: true`). So a face restarted on this code polls the bus every 30 seconds, judges what it
@@ -4739,15 +4740,10 @@ step dynamically once it runs (the text and the gate come with it), and `src/des
 import), so the desk's own modules may load them: `src/desk.ts` loads the headline read and the
 quiet window at once, and the bus and names reads on first use.
 
-**Drills owed** (the operator's, spec §7): one live US session — every push with its delay from
-first sight to the phone, every false match, every story missed that you saw elsewhere; one night
-across quiet hours — the catch-up; one weekend day — the market-wide volume. And the desk drill
-below, which now covers these files: after the restart onto this code (no `news.cursor` yet), what
-the bus holds is seeded until no source still says `not read yet`, three minutes at most, none of it
-sent, and `news.cursor` appears only then; a first page that comes later (Nasdaq's later symbols, a
-reader whose first poll failed) is read as any answer, so its headlines of the last 30 minutes may
-be pushed; in the first hour, read the `news-judge` lines of
-`events.jsonl` (`outcome`, `tokens`) for the real route's judgments.
+**Drills owed** (the operator's, spec §7): "The news drill", under the desk drill below — the first
+start's seeding, a live US session with each push's delay and every miss and false match, a night
+across quiet hours, a weekend day, the keys removed, a follow by card and one story end to end, and
+the measures — and the desk drill itself, which covers these files.
 
 #### Follows (src/follows.ts + src/follow-*.ts + src/news-holdings.ts)
 
@@ -5022,7 +5018,8 @@ minute.
 
 **Known limits.**
 - A US follow whose ticker Nasdaq starts reading while it already reads others hands its first page
-  after the seed read, so that page's headlines of the last 30 minutes about it are judged and may
+  after the seed read, and so does Finnhub's company news for it (its first page comes after Finnhub
+  already says `ok`), so those pages' headlines of the last 30 minutes about it are judged and may
   be pushed.
 - A source that turns `ok` in the 30 s before a seed poll, or a flash reader whose first poll
   failed, hands its first page unseeded: its last 30 minutes about the new follow are judged.
@@ -5045,8 +5042,9 @@ minute.
 
 **Drill 5** (owed; the operator's, after the merge): the card in Messages, the Following list and
 the Feed's news card ("The news brief" › "On the Desk") in a real browser, in both languages —
-"Drill 5: following a name, on the page", under the desk drill below. None of the three has been
-seen in a browser yet: they were checked against the approved mockups through their golden states.
+"Drill 5: following a name, on the page", under the desk drill below; "The news drill" › drill 5
+reads the same follow in the ledgers. None of the three has been seen in a browser yet: they were
+checked against the approved mockups through their golden states.
 
 #### The news brief (src/news-brief.ts + src/news-brief-lane.ts + src/news-tools.ts)
 
@@ -5311,12 +5309,10 @@ the brief, its `来源` part included, are drawn as written, escaped, the same i
   conversation whose brief holds `news story: <id>`, read on its task's page.
 
 **Drill 6** (owed; the operator's, after the merge and the restart): one live story end to end, the
-reply included, with the time of each step read from the ledgers — its first sight (the item's
-`seenAt` in `news.jsonl`); the headline's `delivered` (`alerts.jsonl`); the brief's `annotation` and
-`annotated` (`post: "news-brief"`) and its `desk-turn` (`events.jsonl`, `source: "news-brief"`); your
-reply (the conversation's turn); the task the analysis started (its brief naming `news story: <id>`);
-its report. With it, the desk drill below for these files, and the Feed drill (below) on a day with a
-pushed story; drill 5 (below) reads the same story's news card on the Desk, step by step.
+reply and a restart included, with the time of each step read from the ledgers — "The news drill" ›
+drill 6, under the desk drill below. With it, the desk drill for these files, and the Feed drill
+(below) on a day with a pushed story; drill 5 (below) reads the same story's news card on the Desk,
+step by step.
 
 **Module weight** (tests/desk-weight.test.ts). `src/news-brief.ts` and `src/news-tools.ts` are light;
 `src/news-brief-lane.ts` is heavy, and `src/desk.ts` imports it on the watch's chain, only when the
@@ -9282,7 +9278,7 @@ step 6 needs a story pushed, a US session's the likeliest.
    its time, its line and `Sent to <your network>`, and a reply under the headline on the phone. The `News` chip shows the
    news cards alone and `Alerts` none of them; **Ask gravit**, with the box standing, quotes `<label> · <HH:MM> ET ·
    <the story's line>`. On Following, the name's row shows the story as its last. An update cannot be asked for:
-   record whether one came, and each time against the ledgers as drill 6 reads them.
+   record whether one came, and each time against the ledgers as the news drill's drill 6 (below) reads them.
 7. **Stop on the list.** On Following, press **Stop** on the listed follow's row. PASS: `Stop following <name>?`
    under the row, **Stop** and **Keep**; **Keep** closes it, nothing changed. **Stop**, then **Stop**: the switch's
    count drops at once, the row stays without Stop until the news step's next poll (30 s at most), then leaves (a
@@ -9313,6 +9309,304 @@ and keeps that word after the catch-up brings it (the Feed reads no catch-up).
 wording to change in `DEVELOPMENT.md` §7.4's manual **Desk** rows.
 
 **Not yet run.** The page in a real browser, a real model and a live story are the operator's.
+
+### The news drill (after the followed-news plans and the news keys; their spec's §7; and after any change to ../market/src/live/news-*.ts, ../market/src/market-service.ts, ../market/package.json, src/news-*.ts, src/follows.ts, src/follow-*.ts or src/quiet-hours.ts)
+
+PASS is the followed-company-news spec's success (`docs/superpowers/specs/2026-12-04-followed-company-news-design.md`
+§1, §7): within about three minutes of a qualifying story first appearing on any source, the phone shows one short
+Chinese message about the name or the market it concerns, and a later development of it comes as an update, never as a
+repeat. For a name you watch or follow, a brief follows within about four minutes more, and your answer to it starts
+gravit's full analysis as a task.
+
+**The automated half, no network.** In `../market/`, `npm test` runs `news-bus`, `news-routes`, `news-keys`,
+`news-keyed-core`, `news-benzinga-parse`, `news-benzinga-read`, `news-finnhub`, `news-flash-parse`, `news-flash-read`,
+`news-nasdaq`, `news-names`, `news-imports`, `market-script` and `market-service`: the parsers on the keyless sources'
+answers recorded once and on Alpaca's and Finnhub's built by hand (`../market/test/fixtures/news/README.md`), the
+readers on a fake network, a fake pace and a stand-in for Alpaca's stream, every key made up. Here `npm test` runs
+`news-step`, `news-judge`, `news-match`, `news-names`, `news-text`, `news-gate`, `news-ledger`, `news-wire`,
+`news-headlines`, `news-holdings`, `news-brief`, `news-brief-lane`, `news-tools`, `watch-news`, `quiet-hours`, `follows`,
+`follow-tools`, `follow-routes`, `follow-listing`, `desk-feed`, `link-preview`, `no-market-hosts` and `desk-weight`, and
+the client's files drill 5 lists; `FACE_SMOKE=1 npm test` boots `watch-smoke` (case 13 the news rule, case 14 the
+follows, case 15 the news brief, on a fake bus and a stub judge, the brief's turn through real dsh) and
+`routine-propose-smoke` (`follow_propose`, `follow_list` and `news_stories` among the conversation's tools). No test
+reaches a news source, Alpaca, Finnhub, the phone or a real model. What only this drill checks: the eight sources' real
+answers — Alpaca's and Finnhub's read by this code for the first time —, their real delays, the real judge's verdicts and
+tokens, a real model's brief, the quiet window on the real clock, and the phone.
+
+**Before the drill**, once, in the primary checkout with the work merged there: a worktree or a clone has no `.env*`
+file, and every step drives the operator's own services, launchd, harness home and phone, never an agent's. The ledgers
+read below are `~/.dsh/face/desk/<file>` (under your `DSH_HOME` when it is set); the Market's logs are
+`~/Library/Logs/gravit-market/market.log` and `market.err.log`.
+
+- **The keys.** `.env.news` at the repository's root holds `NEWS_ALPACA_KEY_ID` and `NEWS_ALPACA_SECRET_KEY` (an
+  Alpaca account's market-data keys; a paper account's may be copied from `.env.alpaca`, which the Market never reads)
+  and `NEWS_FINNHUB_KEY` (a free Finnhub account's); `../market/README.md` "News keys" says what makes a key usable.
+- **The Market first.** In `../market/`, `npm run market:service -- install`, not `restart`: a plist installed before
+  `.env.news` joined the Market's files never reads it. PASS: `install` prints `reads at each start, when they exist:
+  <repo>/.env.ifind, <repo>/.env.news`; `npm run market:service -- status` says `com.gravit.market: running (pid N) ·
+  answering at http://127.0.0.1:4821` and prints no `the installed LaunchAgent does not read …` line; `npm run
+  market:service -- logs` shows the start lines `market at http://127.0.0.1:4821 · public data and keyed news · Ctrl-C
+  to stop` and `news keys: Benzinga (Alpaca) set · Finnhub set`. A key `set but not usable` is named with why, never
+  with its value: mend the file, then `restart` (from now on a change of the file needs only that).
+- **Then the face.** Here, `npm run service -- restart`: a face with no `news.cursor` yet seeds what the bus holds at
+  its first start, the keyed sources' first pages among them, until no source still says `not read yet` (three minutes
+  at most), sends none of it, and writes `news.cursor` only then ("The news rule"). A Market restarted later is a new
+  epoch, read from 0: what a source brings then that the face has not seen and that is under 30 minutes old is judged
+  and may be pushed. To set `budget.newsBriefTokens`, add it to `standing.yml` only after this restart (a face from
+  before it refuses the key, and a refused `standing.yml` stops every order).
+- **The rule and the window.** The shipped news rule in `desk/rules.yml` (`symbols: [holdings, levels, NVDA, CRWV,
+  INTC]`, `market: true`, `brief` and `urgent` left out: a brief under each judged push about a name, nothing through
+  quiet hours); the phone connected; the quiet window as Account › Identity has it, noted (drill 2 crosses it).
+- **The sources.** `curl -s http://127.0.0.1:4821/api/health | jq .news`. PASS: eight words, `benzinga` `ok` or
+  `polling`, `finnhub` and the six keyless sources `ok` (every word `unavailable` while the bus is idle, before the
+  face's first poll). The same eight with their reasons, as the face last read them:
+  `curl -s http://127.0.0.1:3090/data/desk/status | jq -c '.news.sources[] | {id, state, reason}'`; the Desk's
+  Following list draws them in its head (`sources 8 ok`).
+
+A Market started in a worktree reads no `.env.news`: `../market/README.md` (Run) says how a second Market is passed the
+primary's file by path, and what that costs (Alpaca gives the keys one news stream; both Markets spend the one Finnhub
+key). In the compose box the Market reads `.env.news` through its `env_file`: after editing the file, `docker compose up
+-d market` (a `docker compose restart market` keeps the old values), its start lines in `docker compose logs market`.
+On the host, gravit's shell can read `../.env.news` as it can every key file ("The desk", charter D20): the desk's guard
+refuses `.env.<anything>`, and the phone client masks only values the face's own environment holds, which holds no news
+key. The compose box mounts no `.env*` file in the agent box.
+
+1. **A live US session.** Do: on a session day, the phone at hand, for as long a stretch of 09:30–16:00 ET as you can,
+   note the phone's time of each news message, and each story you meet first elsewhere (a terminal, a site, X) about a
+   watched or followed name or the market, with its time and a word of its title. See: one message a story (`NVDA ·
+   监管与诉讼 · 媒体报道`, its line, `来源：…`, its price), a later fact as a reply under it (`NVDA · 更新 · …`), never a
+   story twice, no message advising a trade. Proof:
+   - each push's delay, from the face's first sight of its story (the earliest `seenAt` of its items in `news.jsonl`:
+     the poll that read it, up to 30 s after the Market took it, whose own `seenAt` `/api/news/bus` keeps for a day) to
+     its `delivered` record in `alerts.jsonl` (the Account took it; the phone's time is yours), here since 00:00 ET of
+     2026-12-07 ("Standing orders" gives another day's):
+
+     ```bash
+     jq -n --arg since 2026-12-07T05:00:00.000Z --slurpfile n ~/.dsh/face/desk/news.jsonl --slurpfile a ~/.dsh/face/desk/alerts.jsonl '
+       def ms: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
+       ([$n[] | select(.kind == "item" and .story != null)] | group_by(.story) | map({key: .[0].story, value: (map(.seenAt) | min)}) | from_entries) as $first
+       | ([$a[] | select(.kind == "delivered")] | INDEX(.id)) as $d
+       | [$a[] | select(.kind == "alert" and .label == "news" and .trigger.decision == "push" and .decision == "send" and .t >= $since)
+          | {t, label: .symbol, line: .trigger.line, firstSight: $first[.trigger.story], delivery: $d[.id].delivery,
+             seconds: (if $first[.trigger.story] != null and $d[.id] != null then ($d[.id].t | ms) - ($first[.trigger.story] | ms) else null end)}]
+       | {pushes: ., medianSeconds: ([.[].seconds | select(. != null)] | sort | if length == 0 then null else .[length / 2 | floor] end)}'
+     ```
+   - each miss named, by a word of its title in `news.jsonl`:
+
+     ```bash
+     jq -c --arg w OpenAI 'select(.kind == "item" and (.title | test($w; "i"))) | {t, source, title, decision, reason, of, story, matches: [.matches[] | "\(.key) \(.how) \(.via)"]}' ~/.dsh/face/desk/news.jsonl
+     ```
+
+     Its `decision` says why: `skip` or `same` (the judge's call: record whether it was right), `dup` (its `of` is the
+     first copy, whose story went), `stale` (over 30 minutes old when the face first saw it), `held` or `unjudged` (its
+     `reason`), `seeded` (a first start's, or a new follow's). No line at all: no name matched it and it failed the
+     market-wide gate ("The news rule" › "The names"), or no source carried it. The Market's day, every page of it, by
+     the same word:
+
+     ```bash
+     WORD=OpenAI node --input-type=module -e 'const re = new RegExp(process.env.WORD, "i"); let after = 0; for (;;) { const page = await (await fetch(`http://127.0.0.1:4821/api/news/bus?after=${after}`)).json(); for (const it of page.items) if (re.test(it.title) || re.test(it.summary)) console.log(it.id, it.time, it.seenAt, it.title); if (page.items.length === 0) break; after = page.next; }'
+     ```
+
+     On the bus and not in `news.jsonl`: record the name you expected and the title as written (an English name of one
+     word that begins with a capital matches only a word that does too).
+   - each false match: a push or a judged item whose `matches` (`key`, `how` — `tag`, `name` or `ticker` —, `via`)
+     names a company it is not about, a Title Case `Intel` among them, and whether the judge said `skip`.
+   - the judge on the desk's real route, read in the first hour,
+     `jq -c 'select(.kind == "news-judge")' ~/.dsh/face/desk/events.jsonl`: each call's `items`, `tokens`, `model` and
+     `outcome` (`judged`, `malformed`, `failed`, `timed-out`).
+
+   PASS: a median delay of 3 minutes or less, no story pushed twice, every miss and every false match named.
+2. **A night across quiet hours.** Do: keep the phone connected through Account › Identity's quiet window. See: nothing
+   from the news step reaches the phone inside it — no push, no update, no brief, and the refused key's line held back
+   to its end — and at the first check after it ends (once a minute while stories wait) one message: `静默时段的新闻 ·
+   <n> 条`, then a line a held story, `<HH:MM> <label> · <line>`, oldest first, at most ten, `另有 <n> 条，见 Desk` past
+   ten, and, when the rule says `brief` and a held story is a name's (not every one `大盘`), the invitation
+   `回一句，我出完整分析（持仓 / 中下游 / 竞争对手）` last. A reply under it reaches gravit with its text and its stories'
+   ids, until the face restarts. Proof:
+   - the held items and the catch-up in `news.jsonl`: items `held` with `reason` `quiet` (their alerts `suppressed:
+     "quiet"`, or, for one the Account held itself, `decision: "send"` and a `delivered` record saying `{"undelivered":
+     "quiet hours"}`), and the `catch-up` record — `stories`, `alerts`, `delivery` —, one a try, tried again no sooner
+     than 15 minutes after the last:
+
+     ```bash
+     jq -c 'select((.kind == "item" and .decision == "held") or .kind == "catch-up") | {t, kind, title, reason, story, stories, delivery}' ~/.dsh/face/desk/news.jsonl
+     ```
+   - no brief for a held story — this prints `[]`:
+
+     ```bash
+     jq -s '([.[] | select(.kind == "delivered" and .delivery.undelivered == "quiet hours") | .id]
+         + [.[] | select(.kind == "alert" and .label == "news" and .suppressed == "quiet") | .id]) as $held
+       | [.[] | select(.kind == "annotation" and .post == "news-brief" and any(.alerts[]?; IN($held[])))]' ~/.dsh/face/desk/alerts.jsonl
+     ```
+
+   PASS: no news message inside the window, one catch-up after it with its lines oldest first, no brief for a held
+   story.
+3. **A weekend day.** Do: a Saturday or a Sunday under the rule's `market: true`, the phone at hand. See: market-wide
+   messages only for breaking news at the judge's market-wide bar (spec §5.6) — `大盘 · <certainty>`, its line,
+   `可能影响：…`, its sources dated `(ET, 周六)` or `(ET, 周日)`, `SPY / QQQ 休市` —, at most 3 in a rolling hour and 6
+   news messages in all; what the cap holds goes in a later hour as `另有 <n> 条新闻，见 Desk`. Proof: the
+   market-wide alerts by New York hour, sent and held,
+
+   ```bash
+   TZ=America/New_York jq -s 'def ms: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
+     [.[] | select(.kind == "alert" and .label == "news" and .trigger.about == "market")
+      | {hour: (.t | ms | localtime | strftime("%Y-%m-%d %H:00")), sent: (.decision == "send")}]
+     | group_by(.hour) | map({hour: .[0].hour, sent: (map(select(.sent)) | length), held: (map(select(.sent | not)) | length)})' \
+     ~/.dsh/face/desk/alerts.jsonl
+   ```
+
+   the cap's `news-batch` records (`jq -c 'select(.kind == "news-batch")' ~/.dsh/face/desk/news.jsonl`), and the day's
+   judge tokens (the measures, below). PASS: no hour sends more than 3 market-wide; each push's line recorded with
+   whether it was breaking news; the day's count and tokens recorded.
+4. **Keys removed**, in `../market/`, the Desk's Following list open:
+   1. `mv ../.env.news ../.env.news.off`, then `npm run market:service -- restart`. PASS: `npm run market:service --
+      logs` shows `market at … · keyless public data · …` and `news keys: Benzinga (Alpaca) not set
+      (NEWS_ALPACA_KEY_ID and NEWS_ALPACA_SECRET_KEY in ../.env.news) · Finnhub not set (NEWS_FINNHUB_KEY in
+      ../.env.news)`, and in `market.err.log` node's `<repo>/.env.news not found. Continuing without it.`;
+      `curl -s 'http://127.0.0.1:4821/api/news/bus?after=0' | jq -c '.sources[] | {id, state, reason}'` says
+      `benzinga` `off`, `set NEWS_ALPACA_KEY_ID and NEWS_ALPACA_SECRET_KEY in .env.news`, and `finnhub` `off`, `set
+      NEWS_FINNHUB_KEY in .env.news`, word for word; health's `news` both `off`; the Following list's head, within a
+      poll and a status read (about 40 s), `sources 6 ok · 2 off`, each `off` grey with that reason. Nothing reaches
+      the phone: `off` is no refusal.
+   2. `cp ../.env.news.off ../.env.news`; in `../.env.news`, change one letter of `NEWS_FINNHUB_KEY`'s value to another
+      letter in your editor (no step here prints a key); `npm run market:service -- restart`. PASS: the start line
+      says `Finnhub set` (a letter for a letter is still a key); within a minute `market.log` has `<time> news finnhub:
+      … -> refused (Finnhub refused the key in .env.news (HTTP 401); asked again on the next New York day or at a
+      restart)`; the bus, the face's status and health say `refused`, and the head `sources 7 ok · 1 refused` (`6 ok ·
+      1 polling · 1 refused` while Benzinga polls); the phone gets, once this New York date in this run of the face and
+      held to the end of a quiet window, `新闻源 Finnhub 的密钥被拒（HTTP 401），它在 00:00 ET 前不再读取：改好 .env.news
+      里的 NEWS_FINNHUB_KEY，再重启 Market` — the step's own line, in no ledger. Record the status the reason names:
+      what Finnhub means by a 403 is unmeasured. A 403 on its general news is read as the key refused, as a 401 is; a
+      403 on a share's company news holds that share alone until the New York date changes and pauses Finnhub 15
+      minutes (`news finnhub: ok -> unavailable (paused for 15 minutes after HTTP 403)`, then `ok` again, its reason
+      `1 of <n> symbols not read: HTTP 403 for its company news; …`). The same with one letter of
+      `NEWS_ALPACA_SECRET_KEY` changed is optional: `news benzinga: … -> refused (Alpaca refused the keys in .env.news
+      (HTTP 401); …)` from REST, or `(the stream's authentication)` from the stream, whose phone line has no `（HTTP …）`.
+   3. `mv ../.env.news.off ../.env.news` (the true file over the edited one), then `npm run market:service -- restart`.
+      PASS: `news keys: Benzinga (Alpaca) set · Finnhub set`; within a couple of minutes `market.log` has `news
+      finnhub: … -> ok` and `news benzinga: … -> ok` (or `-> polling (<why>)`), the bus and health say so, and the head
+      `sources 8 ok`: the restart ended the refusal. The new epoch is read from 0, so a story the keyed sources carried
+      while they were off, under 30 minutes old, may be pushed now.
+   4. The keys in the Market's logs, counted and never printed, from `../market/` (each key looked for as written and
+      URL-encoded; the paths printed, never a value):
+
+      ```bash
+      node --env-file=../.env.news -e 'const fs = require("node:fs"); for (const f of process.argv.slice(1)) { const text = fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null; for (const k of ["NEWS_ALPACA_KEY_ID", "NEWS_ALPACA_SECRET_KEY", "NEWS_FINNHUB_KEY"]) { const v = (process.env[k] ?? "").trim(); const forms = v.length < 8 ? [] : [...new Set([v, encodeURIComponent(v)])]; console.log(f, k, text === null ? "no such file" : forms.length === 0 ? "not set" : forms.reduce((n, s) => n + text.split(s).length - 1, 0)); } }' ~/Library/Logs/gravit-market/market.log ~/Library/Logs/gravit-market/market.err.log
+      ```
+
+      PASS: every count `0`.
+   5. Optional, a sleep: with the true keys, let the Mac sleep more than ten minutes, wake it, and read `npm run
+      market:service -- logs` for Benzinga's lines after the wake. Benzinga opens a new stream after a sleep; whether
+      Alpaca answers it with a 406 (`news benzinga: ok -> polling (Alpaca's one news stream is held by another
+      connection (406); reading by REST every minute)`, the stream asked again 15 minutes on) is unmeasured until
+      then: record what the lines say.
+
+   PASS is steps 1 to 4.
+5. **Follow by card.** Do: drill 5's steps 1, 2 and 8 above — `关注 OpenAI` in Messages, **Follow**; then `别再关注
+   OpenAI` and **Stop** (or **Stop** on the Following list, its step 7). See: the card and the row as drill 5 has them.
+   Proof:
+   - `follows.jsonl`, beside `news.jsonl`: `proposed` (`proposal` `fp_…`), `confirmed` (`proposal`, `follow` `f_…`),
+     and the stop, `proposed` and `confirmed` with `remove: true` (by card) or `removed` (`follow`, from the list);
+   - the seed: at the news step's next poll after the confirm (30 s), what the bus already held naming OpenAI recorded
+     `seeded` (a copy `dup`), none `push` and none in an alert — `news.jsonl` by the follow's id, its `confirmed` line's
+     `follow` ("Follows" › "Known limits" names the first pages that may come after the seed read and be judged):
+
+     ```bash
+     jq -c --arg f f_xxxxxxxx 'select(.kind == "item" and any(.matches[]; .key == $f)) | {t, source, title, decision}' ~/.dsh/face/desk/news.jsonl
+     ```
+   - the status's row while it is followed, gone within a poll of the stop:
+     `curl -s http://127.0.0.1:3090/data/desk/status | jq -c '.news.names[] | select(.follow != null)'`.
+
+   PASS: the lines with their times, what the bus held `seeded` and nothing of it pushed, the row gone after the stop.
+6. **One live story end to end.** Do: on a day a watched or followed name has news (a US session the likeliest), read
+   its headline, wait for the brief under it, answer the brief on the phone asking for the analysis, and let gravit's
+   task run to its report; then `npm run service -- restart`. See: the headline ending `简报随后` (on a line of its own
+   after a price line; `未上市 · 简报随后` for an unlisted follow); the brief as a reply under it, four parts each
+   opening its line (`发生了什么：`, `和你有关：`, `市场反应：`, `来源：` then a source a line), the invitation last;
+   gravit's answer to your reply, a task on the rail, its report. Proof, each step's time:
+   - first sight: the push's item in `news.jsonl` (`decision: "push"`, its `story`) and its `seenAt`, and the Market's
+     own `seenAt` for the same `id` on `/api/news/bus` while the bus keeps the day (drill 1's `node` line, by a word of
+     its title);
+   - the headline: the alert keyed `news:<story>` and its `delivered` record in `alerts.jsonl`;
+   - the brief: its `annotation` (its `alerts` the push's id) and its `annotated` (`outcome`, `sent`, `sources`), both
+     `post: "news-brief"`, in `alerts.jsonl`, and its `desk-turn` of `source: "news-brief"` in `events.jsonl` (the
+     `annotated` record's `sessionId`); "The news brief" › "The three measures" gives the seconds from the headline's
+     `delivered` to the brief's `annotated`;
+   - your reply: the conversation's turn; the task: its brief holding `news story: <id>`, on its page; its report;
+   - how a real model writes a brief, unmeasured until now: its heads as written and how many sources the face read out
+     of it (More draws those, one a line):
+
+     ```bash
+     jq -c 'select(.kind == "annotated" and .post == "news-brief") | {t, outcome, heads: [.text | split("\n")[] | select(test("^(\\*\\*)?(发生了什么|和你有关|市场反应|来源)"))], sourcesRead: (.sources // [] | length)}' ~/.dsh/face/desk/alerts.jsonl
+     ```
+
+     Record the heads (bare, or bold as `**来源**：`) and any brief whose sources the face did not read (`sourcesRead`
+     0 under a `来源` head: none drawn under More's head);
+   - the restart, unmeasured until now (what dsh does at a boot over a session log holding a `news-brief` message): the
+     face boots (`npm run service -- status` says `running`), the story's card's **Open its session** opens the brief's
+     session in History with its post and its reply, and `npm run service -- logs` holds no line refusing or failing to
+     read it. Record what you see.
+
+   PASS: the headline about 3 minutes or less after first sight, the brief about 4 minutes or less after the headline,
+   the analysis started from your reply with the story's id, its report, and the restart's outcome recorded.
+
+**The measures**, kept as you go, each by its own read (a New York day as "Standing orders" dates it):
+- the delay from first sight to `delivered`: drill 1's first line;
+- pushes a day by category and by what they are about (each by its label: a ticker, a follow's name, `大盘`), with
+  those the step's gate held and those pushed `未经 gravit 判断` (the fallback's count):
+
+  ```bash
+  TZ=America/New_York jq -s 'def ms: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
+    [.[] | select(.kind == "alert" and .label == "news" and .trigger.decision == "push")
+     | {date: (.t | ms | localtime | strftime("%Y-%m-%d")), category: .trigger.category, label: .symbol, sent: (.decision == "send"), judged: (.trigger.judged != false)}]
+    | group_by(.date) | map({date: .[0].date, pushes: length, heldAtTheGate: (map(select(.sent | not)) | length), unjudged: (map(select(.judged | not)) | length),
+        byCategory: (group_by(.category) | map({(.[0].category): length}) | add), byLabel: (group_by(.label) | map({(.[0].label): length}) | add)})' \
+    ~/.dsh/face/desk/alerts.jsonl
+  ```
+- the share of `news.jsonl`'s items that are `dup` or `same`, a day:
+
+  ```bash
+  TZ=America/New_York jq -s 'def ms: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
+    [.[] | select(.kind == "item") | {date: (.t | ms | localtime | strftime("%Y-%m-%d")), decision}]
+    | group_by(.date) | map({date: .[0].date, items: length, decisions: (group_by(.decision) | map({(.[0].decision): length}) | add),
+        dupOrSamePct: ((map(select(.decision == "dup" or .decision == "same")) | length) * 100 / length | round)})' \
+    ~/.dsh/face/desk/news.jsonl
+  ```
+- the judge's calls and tokens a day, and the calls not `judged`:
+
+  ```bash
+  TZ=America/New_York jq -s 'def ms: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
+    [.[] | select(.kind == "news-judge") | {date: (.t | ms | localtime | strftime("%Y-%m-%d")), tokens, outcome}]
+    | group_by(.date) | map({date: .[0].date, calls: length, tokens: (map(.tokens) | add), notJudged: (map(select(.outcome != "judged")) | length)})' \
+    ~/.dsh/face/desk/events.jsonl
+  ```
+- each source's lag, `seenAt − time` over every item the bus holds, and the age of the oldest (a day cut short at the
+  bus's 5,000 items shows there). The bus's own `delayed` word (the median of a source's last 20 sampled lags past 10
+  minutes) samples an item only when its set of symbols was marked earlier in the run, and Benzinga's articles rarely
+  repeat a set, so for Benzinga, `ok` or `polling`, the word under-reports: read its lag here. The first minutes after a
+  Market start hold the sources' first pages (Benzinga's a 30-minute backfill): read this on a bus that has run an hour.
+
+  ```bash
+  node --input-type=module -e 'const items = []; let after = 0; for (;;) { const page = await (await fetch(`http://127.0.0.1:4821/api/news/bus?after=${after}`)).json(); items.push(...page.items); if (page.items.length === 0) break; after = page.next; } const lags = {}; for (const it of items) (lags[it.source] ??= []).push((Date.parse(it.seenAt) - Date.parse(it.time)) / 1000); for (const [source, l] of Object.entries(lags)) { l.sort((a, b) => a - b); console.log(source, l.length, "items, median seenAt - time", Math.round(l[l.length >> 1]), "s"); } if (items.length > 0) console.log(items.length, "items held, the oldest first seen", Math.round((Date.now() - Date.parse(items[0].seenAt)) / 60000), "minutes ago");'
+  ```
+- the delay from the headline's delivery to the brief's, briefs a day, and the replies that started an analysis: "The
+  news brief" › "The three measures";
+- the briefs' tokens after the first week: "Standing orders" has the `news-brief` turns' sum; set
+  `budget.newsBriefTokens` from it.
+
+**Not staged by hand**, so in no step: the bus unreadable for ten minutes (`新闻总线不可用：…`), three batches in a row
+with no judgment (`新闻判断连续 3 次失败：…`), the judge's cap spent, `news.jsonl` unreadable, the briefs' cap spent
+(`今日简报已满` for the rest of the New York day, a raised cap counting only after a face restart or the next day), a
+day's twelfth brief, a refused key refused again at 00:00 ET (its line held through the quiet window), a restart
+between a headline and its brief, and whether Alpaca's stream sends text or binary frames (the reader takes both and
+logs neither, so no step here shows which). The tests above pin each; record any the live services show during the
+drills, with its line.
+
+**PASS is drills 1–6**; drills 2, 3, 5 and 6 may land on other days than drill 1. Record the date, the commit, each
+drill's outcome, what drills 4 and 6 record of the unmeasured, and the measures in `DEVELOPMENT.md` §7.4's manual
+**Desk** rows.
+
+**Not yet run.** The keys, the live sources, the phone and a real model are the operator's.
 
 ## The phone drill (run after plans B1a and B1b land, and after any change to `../account/src/portfolio/identity/`, src/phone.ts, src/phone-bridge.ts, src/card-notice.ts, scripts/watchdog.ts, client/js/host/identity.js, identity-view.js, sheet-identity.js, client/js/render/identity.js or client/js/reducers/identity.js)
 
