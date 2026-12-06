@@ -507,6 +507,17 @@ test('held for quiet hours, not judged by gravit, pushed 14 minutes after it was
   assert.deepEqual(quiet.went, [{ text: 'Held back: quiet hours', tone: 'held' }]);
   assert.deepEqual(withTable(ZH, () => cardOf(news('news:s-market')).went), [{ text: '已拦下：静默时段', tone: 'held' }]);
   assert.deepEqual(wentOf({ delivery: 'held', held: 'quiet' }), { text: 'Held back: quiet hours', tone: 'held' });
+  // the final review's I3: a quiet hold the morning's catch-up brought reads so, in the sent tone; only a quiet hold does
+  assert.deepEqual(wentOf({ delivery: 'held', held: 'quiet', caughtUp: true }), { text: 'Sent in the catch-up', tone: 'dim' });
+  assert.deepEqual(withTable(ZH, () => wentOf({ delivery: 'held', held: 'quiet', caughtUp: true })), { text: '已随补发送达', tone: 'dim' });
+  assert.deepEqual(wentOf({ delivery: 'held', held: 'cap', caughtUp: true }), { text: 'Held back: cap', tone: 'held' });
+  assert.deepEqual(wentOf({ delivery: 'held', held: 'quiet', caughtUp: 'yes' }), { text: 'Held back: quiet hours', tone: 'held' }, 'true alone');
+  const caught = cardOf(feedNews({
+    alerts: [newsRow({ delivery: 'held', held: 'quiet', network: null, caughtUp: true })],
+    news: newsStory({ updates: [{ id: 'n-nvda-2', t: '2026-10-30T19:31:00.000Z', line: 'U', delivery: 'held', held: 'quiet', caughtUp: true }], late: undefined }),
+  }));
+  assert.deepEqual(caught.went, [{ text: 'Sent in the catch-up', tone: 'dim' }]);
+  assert.deepEqual(caught.updates.map(u => u.went), [{ text: 'Sent in the catch-up', tone: 'dim' }]);
   const raw = cardOf(news('news:s-nvda-raw'));
   assert.equal(raw.unjudged, true);
   assert.equal(raw.head, null, 'the chip stands in the place of category · certainty');

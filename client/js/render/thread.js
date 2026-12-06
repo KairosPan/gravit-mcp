@@ -178,8 +178,9 @@ function routineCard(m, state) {
 
 // the follow card (followed-news plan 3 Task 9, spec 2026-12-04 §5.3b, the approved mockups): what the proposal stored, its chip
 // from the follows read; while it waits, what it is matched by, its note and what news it brings, Dismiss and Follow (a
-// removal: Keep and Stop) and a refused answer's line under them; settled, its head and kind line alone, View on Desk once
-// followed. Every string from the store escaped
+// removal: Keep and Stop) and a refused answer's line under them - the route's own words when it gave some -, or, with no
+// read to judge it by, the one line saying why it has no keys; settled, its head and kind line alone, View on Desk once
+// followed. Every string from the store and the route escaped
 function followChip(c) {
   switch (c) {
     case 'new': return chip(t('thread.follow.new'));
@@ -200,8 +201,10 @@ const followRow = (label, value) => `<span class="fl-label">${label}</span><span
 function followCard(m, state) {
   const follows = state?.deskPage?.follows;
   const id = m.data?.proposal;
+  // a read that failed before any answered: its words, as the Following list draws them (the final review's M5)
+  const failed = follows?.status === 'error' && !follows?.data ? sayOf(follows.message) || t('desk.requestFailed') : null;
   const c = followCardOf(m, follows?.data, {
-    refused: state?.deskPage?.fpSaid?.[id] ?? null, busy: state?.deskPage?.fpBusy?.[id] === true, waiting: state?.deskPage?.fpWait?.[id] === true,
+    refused: state?.deskPage?.fpSaid?.[id] ?? null, busy: state?.deskPage?.fpBusy?.[id] === true, waiting: state?.deskPage?.fpWait?.[id] === true, failed,
   });
   const stop = c.title === 'stop';
   const title = stop ? th('thread.follow.stopTitle', { name: c.name }) : th('thread.follow.title', { name: c.name });
@@ -213,8 +216,11 @@ function followCard(m, state) {
   const keyOf = (look, label, action) => `<button${attrs({ type: 'button', class: look, 'data-action': action, 'data-proposal': c.proposal })}>${label}</button>`;
   const keys = !c.keys ? '' : `<div class="keys right fl-keys">${keyOf('btn-sm', stop ? th('thread.follow.keep') : th('thread.follow.dismiss'), 'followNo')}` +
     `${stop ? keyOf('btn-danger', th('thread.follow.stop'), 'followYes') : keyOf('btn-primary small', th('thread.follow.follow'), 'followYes')}</div>`;
-  const refusal = c.line ? `<div class="rt-said">${esc(c.line === 'limit' ? t('thread.follow.limit') : t('desk.requestFailed'))}</div>` : '';
-  return `<div class="card orange">${head}<div class="fl-grid">${rows}</div>${keys}${refusal}</div>`;
+  // a refused answer under the keys: the limit's words, the route's own as text (the final review's I1), else request failed
+  const refusal = c.line ? `<div class="rt-said">${esc(c.line === 'limit' ? t('thread.follow.limit') : c.line === 'said' ? c.said : t('desk.requestFailed'))}</div>` : '';
+  // with no read to judge it by, why the card has no keys (the final review's M5)
+  const why = c.why ? `<div class="dim">${esc(c.why)}</div>` : '';
+  return `<div class="card orange">${head}<div class="fl-grid">${rows}</div>${keys}${refusal}${why}</div>`;
 }
 
 // a block that needs Messages' width, in the box's compact thread (box spec §6.5): its name and a link to Messages

@@ -3,8 +3,9 @@
 // the poll already) and every DESK_FOLLOWS_POLL_MS while the Desk or Messages, where the cards are, is on screen in a visible
 // tab, one read in flight at a time, a failed read keeping what it had; and a card's answer on its proposal - Follow (or Stop)
 // confirms it, Dismiss (or Keep) dismisses it - one at a time per proposal, its keys hidden from the click until the read
-// after the answer settles, a refusal kept by the proposal's id (`limit` when the face follows forty names already, `failed`
-// for any other) for the card to word, and the follows read again after it too, so a proposal settled elsewhere settles on the
+// after the answer settles, a refusal kept by the proposal's id (`limit` when the face follows forty names already, the
+// route's own words for any other it worded, `failed` when it worded none: refusalOf) for the card to show, and the follows
+// read again after it too, so a proposal settled elsewhere settles on the
 // card. A follow card that arrives in a conversation (the store's, watched here) has the follows read again at once - the
 // cards of one turn one read - and waits (`fpWait`) until a read taken after it answers: the read on screen may predate its
 // proposal, and a card is never called Closed by it (Task 9 fix round F1). And the Following list's Stop (Task 10): POST
@@ -23,6 +24,18 @@ const messageOf = err => (err instanceof Error ? err.said ?? err.message : err =
 const attempt = fn => { try { return Promise.resolve(fn()); } catch (err) { return Promise.reject(err); } };
 // a follow card's proposal id, or null for any other message
 const cardOf = m => (m?.kind === 'follow' && typeof m.data?.proposal === 'string' && m.data.proposal !== '' ? m.data.proposal : null);
+// the words a status line says when the route said none (app.js postJsonVia), compared and never drawn
+const BARE_STATUS = /^HTTP \d+$/;
+
+/** A card's refused answer as the slice keeps it, from the route's code - on the body getJson keeps, or as the code postJson
+ *  throws with -: `limit` (a confirm's limit says `limit` alone); `{ words }`, the route's own sentence (the final review's I1:
+ *  a second card for a name already followed, a proposal settled elsewhere, a store that cannot be read); `failed` when the
+ *  route gave none - a bare status, its fixed 500, a request that never reached it. */
+export function refusalOf(err) {
+  const code = err?.body?.error ?? err?.code;
+  if (code === 'limit') return 'limit';
+  return typeof code === 'string' && code !== '' && !BARE_STATUS.test(code) && err?.status !== 500 ? { words: code } : 'failed';
+}
 
 /** The follow cards of `conversations` (the store's) not `known` yet, in order, each added to `known`. `walked` maps a
  *  conversation's id to its messages as last walked: one whose messages did not move is not walked again, and one the store no
@@ -115,9 +128,7 @@ export function startDeskFollows({ store, getJson, postJson, schedule, cancelTim
     store.dispatch('deskFollowProposalSaid', { proposal, said: null });
     return attempt(() => postJson(path, { proposal })).then(() => (closed ? undefined : reread()), err => {
       if (closed) return undefined;
-      // the route's code, on the body getJson keeps or as the code postJson throws with: a confirm's limit says `limit` alone
-      const code = err?.body?.error ?? err?.code;
-      store.dispatch('deskFollowProposalSaid', { proposal, said: code === 'limit' ? 'limit' : 'failed' });
+      store.dispatch('deskFollowProposalSaid', { proposal, said: refusalOf(err) });
       return reread();
     }).finally(() => {
       answering.delete(proposal);

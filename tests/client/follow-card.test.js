@@ -94,6 +94,31 @@ test('the card in each chip, from the proposal the read holds by id and sha256',
   assert.deepEqual([unreadable.chip, unreadable.keys, unreadable.settled], [null, false, false]);
 });
 
+test("the final review's M5: a card under a store that cannot be read, or after a failed first read, says why in one line, with no keys", () => {
+  const unreadable = deskFollows({ load: { ok: false, error: 'follows.json is not JSON: Unexpected end of JSON input' }, proposals: [] });
+  const c = followCardOf(card(), unreadable);
+  assert.deepEqual([c.chip, c.keys, c.why], [null, false, 'The follows cannot be read: follows.json is not JSON: Unexpected end of JSON input']);
+  const html = renderMessage(card(), conv(), stateWith(unreadable));
+  assert.match(html, /<span class="fl-value">a headline at once, a brief within minutes<\/span><\/div><div class="dim">The follows cannot be read: follows\.json is not JSON: Unexpected end of JSON input<\/div><\/div>/);
+  assert.doesNotMatch(html, /data-action="follow(Yes|No)"|class="chip/);
+  // a failed first read: its words, as the Following list draws them; none before a read answers
+  const failedFirst = R.deskFollowsFailed(emptyState(), { at: 1000, message: 'HTTP 502' });
+  assert.match(renderMessage(card(), conv(), failedFirst), /a brief within minutes<\/span><\/div><div class="dim">HTTP 502<\/div><\/div>/);
+  assert.equal(followCardOf(card(), null, { failed: 'HTTP 502' }).why, 'HTTP 502');
+  assert.equal(followCardOf(card(), null).why, undefined, 'before the first read: nothing to say');
+  assert.doesNotMatch(renderMessage(card(), conv(), emptyState()), /class="dim">(HTTP|request|The follows)/);
+  // a failed read after a good one keeps that read: the card is drawn from it, with no line
+  const kept = R.deskFollowsFailed(stateWith(read(proposalOf(RESULT))), { at: 2000, message: 'HTTP 502' });
+  assert.doesNotMatch(renderMessage(card(), conv(), kept), /HTTP 502/);
+  // hostile words come out as text
+  const evil = followCardOf(card(), deskFollows({ load: { ok: false, error: '<b>x</b>' }, proposals: [] })).why;
+  assert.match(renderMessage(card(), conv(), stateWith(deskFollows({ load: { ok: false, error: '<b>x</b>' }, proposals: [] }))), /cannot be read: &lt;b&gt;x&lt;\/b&gt;</);
+  assert.equal(evil, 'The follows cannot be read: <b>x</b>');
+  withTable(ZH, () => {
+    assert.equal(followCardOf(card(), unreadable).why, '关注列表读不了：follows.json is not JSON: Unexpected end of JSON input');
+  });
+});
+
 test('fix round 1: a card that arrived after the read on screen waits for a read taken after it - never Closed by an older one', () => {
   const waiting = followCardOf(card(), read(), { waiting: true });
   assert.deepEqual([waiting.chip, waiting.keys, waiting.settled, waiting.names], [null, false, false, NAMES], 'the card whole, no chip, no keys');
@@ -174,6 +199,19 @@ test('a refused confirm keeps the keys and says limit or failed', () => {
   assert.match(html, /data-proposal="fp_0a1b2c3d">Follow<\/button><\/div><div class="rt-said">40 names followed already: stop one on Desk first<\/div><\/div>/);
   const failed = renderMessage(card(), conv(), R.deskFollowProposalSaid(stateWith(read(proposalOf(RESULT))), { proposal: P, said: 'failed' }));
   assert.match(failed, /<div class="rt-said">request failed<\/div>/);
+  // the final review's I1: the route's own words, drawn as text in the refusal's place
+  const words = `Proposal ${P} is superseded, not pending.`;
+  const said = followCardOf(card(), read(proposalOf(RESULT)), { refused: { words } });
+  assert.deepEqual([said.line, said.said, said.keys], ['said', words, true]);
+  assert.match(renderMessage(card(), conv(), R.deskFollowProposalSaid(stateWith(read(proposalOf(RESULT))), { proposal: P, said: { words } })),
+    /data-proposal="fp_0a1b2c3d">Follow<\/button><\/div><div class="rt-said">Proposal fp_0a1b2c3d is superseded, not pending\.<\/div><\/div>/);
+  const hostile = renderMessage(card(), conv(), R.deskFollowProposalSaid(stateWith(read(proposalOf(RESULT))), { proposal: P, said: { words: '<img src=x onerror=alert(1)>' } }));
+  assert.match(hostile, /<div class="rt-said">&lt;img src=x onerror=alert\(1\)&gt;<\/div>/);
+  assert.doesNotMatch(hostile, /<img/);
+  assert.equal(followCardOf(card(), read(proposalOf(RESULT)), { refused: { words: '' } }).line, 'failed', 'no words: request failed');
+  // the card settled by the read after the refusal: the line goes with the keys (Replaced, as the store superseded it)
+  const replaced = followCardOf(card(), read(proposalOf(RESULT, { state: 'superseded', settledAt: '2026-11-02T15:00:00.000Z' })), { refused: { words } });
+  assert.deepEqual([replaced.chip, replaced.keys, replaced.line], ['replaced', false, undefined]);
   const busy = renderMessage(card(), conv(), R.deskFollowProposalBusy(stateWith(read(proposalOf(RESULT))), { proposal: P, busy: true }));
   assert.doesNotMatch(busy, /data-action="follow(Yes|No)"/);
   assert.match(busy, /a headline at once/, 'pending, its answer in flight: the card whole, without its keys');
@@ -196,8 +234,8 @@ test('settled: the head and the kind line alone; a followed one has View on Desk
 // the reply is the card alone (decision 12)
 const you = (id, seq, text = 'Follow OpenAI for me') => ({ id, seq, at: 1000, from: 'you', kind: 'text', text, data: {} });
 const words = (id, seq, text) => ({ id, seq, at: 1000, from: 'gravit-router', kind: 'text', text, data: { markdown: true } });
-const row = (id, seq, isError = false) => ({ id: `t${id}`, seq, at: 1000, from: 'gravit', kind: 'tool', text: '', data: { callId: id, result: '', isError } });
-test('the closing words after an ok card are not drawn', () => {
+const row = (id, seq, isError = false, name = FOLLOW_TOOL) => ({ id: `t${id}`, seq, at: 1000, from: 'gravit', kind: 'tool', text: '', data: { callId: id, name, result: '', isError } });
+test('the closing words after an ok card are not drawn when the turn only proposed', () => {
   const ok = [you('e1', 1), words('e2', 2, 'Proposing it as a follow.'), row('c1', 3), card(RESULT, { seq: 3 }), words('e4', 4, 'The card is waiting above.')];
   assert.deepEqual([...routineClosings(ok)], ['e4']);
   const html = renderThread(conv(ok), stateWith(read(proposalOf(RESULT))), 1000);
@@ -208,6 +246,29 @@ test('the closing words after an ok card are not drawn', () => {
   assert.deepEqual([...routineClosings(refused)], []);
   const next = [...ok, you('e5', 5, 'And Tencent?'), words('e6', 6, 'Which listing?')];
   assert.deepEqual([...routineClosings(next)], ['e4'], "the next turn's words are drawn");
+  // a refused proposal, then the one the card is: proposals alone, the closing words still the card's
+  const retried = [you('e1', 1), row('c0', 2, true), row('c1', 3), card(RESULT, { seq: 3 }), words('e4', 4, 'The card is waiting above.')];
+  assert.deepEqual([...routineClosings(retried)], ['e4']);
+});
+
+// the final review's I2, as the controller ruled it: a turn that read, searched or looked something up before its follow card
+// ends on gravit's answer, drawn under the card as any reply is; a turn of proposals alone ends on the card
+test('the closing words after a follow card are drawn when the turn made another tool call before it', () => {
+  const findings = 'OpenAI: revenue flat in November, about 20% under plan (WSJ). Proposed as a follow.';
+  const looked = [you('e1', 1, 'Look into OpenAI lately, and follow it if it matters'), row('c0', 2, false, 'news_stories'), row('c1', 3), card(RESULT, { seq: 3 }), words('e4', 4, findings)];
+  assert.deepEqual([...routineClosings(looked)], []);
+  const html = renderThread(conv(looked), stateWith(read(proposalOf(RESULT))), 1000);
+  assert.match(html, /Follow · OpenAI/);
+  assert.match(html, /about 20% under plan/, "gravit's answer is drawn under the card");
+  // a quote read first, then the proposal: the same
+  const quoted = [you('e1', 1, 'Follow OpenAI, and what is NVDA at?'), row('c0', 2, false, 'desk_quotes'), words('e2', 2, 'NVDA is at 132.61.'), row('c1', 3), card(RESULT, { seq: 3 }), words('e4', 4, 'And the card is above.')];
+  assert.deepEqual([...routineClosings(quoted)], []);
+  // a tool row with no name (its call never seen) is a call that is no proposal
+  const unknown = [you('e1', 1), { ...row('c0', 2), data: { callId: 'c0', result: '', isError: false } }, row('c1', 3), card(RESULT, { seq: 3 }), words('e4', 4, 'Done.')];
+  assert.deepEqual([...routineClosings(unknown)], []);
+  // the last turn's lookups are not this turn's: the operator's message starts a turn afresh
+  const later = [...looked, you('e5', 5, 'Follow Anthropic too'), row('c2', 6), card(RESULT, { id: 'fc2', seq: 6 }), words('e7', 7, 'The card is waiting above.')];
+  assert.deepEqual([...routineClosings(later)], ['e7']);
 });
 
 test('ZH: 关注 · OpenAI, 公司 · 未上市, 不关注 and 关注', () => {

@@ -221,24 +221,35 @@ function liftOf(name, args, text, isError, callId) {
 
 // who a line is from when it is not gravit's: the operator, and the face's own lines
 const NOT_GRAVIT = new Set(['you', 'system']);
+// the tools whose ok result is a card: a proposal, not a read
+const PROPOSALS = new Set([PROPOSE_TOOL, FOLLOW_TOOL]);
 /** The ids of the gravit words the thread does not draw (spec 2026-11-14 §6.5, "the reply is the card alone"): a turn whose
  *  last tool call is an ok `routine_propose` or `follow_propose` (followed-news plan 3, decision 12) ends on its card, so
  *  gravit's words after the card - up to the next message that is not gravit's (the next turn's opening line), or the list's
  *  end - are its closing text. Another tool call after the card makes them that call's, kept; words before the call are kept;
- *  a refused proposal lifts no card and hides nothing. The messages stay in the store (the preview, the turn rail's excerpt
- *  and the phone keep them); only the thread leaves them out.
+ *  a refused proposal lifts no card and hides nothing. A follow card hides them only when the turn's tool calls before it
+ *  were proposals alone (followed-news plan 3's final fix wave, the review's I2): a turn that read, searched or looked
+ *  something up first - a tool row that is no proposal, its name unknown included - ends on gravit's answer, drawn under the
+ *  card; the routine card hides them either way, as it always has. A turn starts at a message that is not gravit's. The
+ *  messages stay in the store (the preview, the turn rail's excerpt and the phone keep them); only the thread leaves them
+ *  out.
  *  gravit's words are told by who did NOT say them: the one conversation runs on the `gravit-router` preset, so its words
  *  carry that preset as `from` (host/live.js speakerOf), never `gravit`; the operator's are `you`, the face's own `system`. */
 export function routineClosings(messages) {
   const out = new Set();
   let held = null;   // the words after a card, while no other call has followed it
+  let looked = false;   // the turn made a tool call that is no proposal
   const flush = () => { if (held) for (const id of held) out.add(id); held = null; };
   for (const m of Array.isArray(messages) ? messages : []) {
-    if (m.kind === 'routine' || m.kind === 'follow') { held = []; continue; }
-    if (held === null) continue;
-    if (m.kind === 'tool') held = null;
-    else if (NOT_GRAVIT.has(m.from)) flush();
-    else if (m.kind === 'text') held.push(m.id);
+    if (m.kind === 'routine') { held = []; continue; }
+    if (m.kind === 'follow') { held = looked ? null : []; continue; }
+    if (m.kind === 'tool') {
+      held = null;
+      if (!PROPOSALS.has(m.data?.name)) looked = true;
+    } else if (NOT_GRAVIT.has(m.from)) {
+      flush();
+      looked = false;
+    } else if (held !== null && m.kind === 'text') held.push(m.id);
   }
   flush();
   return out;

@@ -137,6 +137,20 @@ test('Follow posts { proposal } to confirm, Dismiss to dismiss, each read again 
   r.answers.post = Object.assign(new Error('refused'), { body: { error: 'limit' } });
   await r.df.confirm(P);
   assert.deepEqual(r.s().fpSaid, { [P]: 'limit' }, "the route's code on the body getJson keeps");
+  // the final review's I1: any other refusal keeps the route's own words, for the card to show as text; request failed only
+  // when the route gave none - a status with no words of the route's, its fixed 500, a request that never reached it
+  const superseded = `Proposal ${P} is superseded, not pending.`;
+  for (const [err, said] of [
+    [refusal(400, superseded), { words: superseded }],
+    [Object.assign(new Error('refused'), { status: 503, body: { error: 'follows.json is not JSON: Unexpected end of JSON input' } }), { words: 'follows.json is not JSON: Unexpected end of JSON input' }],
+    [refusal(500, 'request failed'), 'failed'],
+    [refusal(502, 'HTTP 502'), 'failed'],
+    [new TypeError('Failed to fetch'), 'failed'],
+  ]) {
+    r.answers.post = err;
+    await r.df.dismiss(P);
+    assert.deepEqual(r.s().fpSaid, { [P]: said }, String(err.message));
+  }
   r.answers.post = { ok: true };
   await r.df.confirm(P);
   assert.deepEqual(r.s().fpSaid, {});
@@ -287,8 +301,12 @@ test('the reducers: a read kept, a failure keeping it, busy and said by proposal
   assert.deepEqual(s.deskPage.fpBusy, {});
   s = reducers.deskFollowProposalSaid(s, { proposal: P, said: 'limit' });
   assert.deepEqual(s.deskPage.fpSaid, { [P]: 'limit' });
+  s = reducers.deskFollowProposalSaid(s, { proposal: P, said: { words: 'No proposal fp_0a1b2c3d.' } });
+  assert.deepEqual(s.deskPage.fpSaid, { [P]: { words: 'No proposal fp_0a1b2c3d.' } }, "the route's words, kept");
+  for (const said of ['what', { words: '' }, { words: 7 }, null]) {
+    assert.deepEqual(reducers.deskFollowProposalSaid(s, { proposal: P, said }).deskPage.fpSaid, {}, `only limit, failed or the route's words are kept: ${JSON.stringify(said)}`);
+  }
   s = reducers.deskFollowProposalSaid(s, { proposal: P, said: 'what' });
-  assert.deepEqual(s.deskPage.fpSaid, {}, 'only limit or failed is kept');
   assert.equal(reducers.deskFollowProposalSaid(s, { proposal: '', said: 'limit' }), s, 'no proposal: nothing changes');
   s = reducers.deskFollowCardsArrived(s, { proposals: [P, 'fp_1b2c3d4e', ''] });
   assert.deepEqual(s.deskPage.fpWait, { [P]: true, fp_1b2c3d4e: true });

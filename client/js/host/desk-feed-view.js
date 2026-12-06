@@ -48,9 +48,11 @@ export function marketHrefOf(market, symbol) {
   return null;
 }
 
-/** Where an alert went (R5), `{ text, tone }`: held back (why the watch held it, when it says), else sent (to its network),
- *  queued, sending (pending) or undelivered. */
+/** Where an alert went (R5), `{ text, tone }`: a news row held for quiet hours that the morning's catch-up brought (the wire's
+ *  `caughtUp`, the final review's I3) sent in the catch-up, in the sent tone; held back (why the watch held it, when it says),
+ *  else sent (to its network), queued, sending (pending) or undelivered. */
 export function wentOf(row) {
+  if (isRecord(row) && row.caughtUp === true && row.held === 'quiet') return { text: t('desk.feed.caughtUp'), tone: 'dim' };
   if (row?.delivery === 'held' || (isRecord(row) && row.held !== undefined)) {
     const why = heldWord(str(row.held));
     return { text: why ? t('desk.feed.heldFor', { why }) : t('desk.feed.held'), tone: 'held' };

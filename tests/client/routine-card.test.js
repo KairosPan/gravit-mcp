@@ -169,6 +169,10 @@ test("Review Focus 5: the turn's closing words after an ok proposal are not draw
   const next = [...ok, you('e6', 6, 'And a recap?'), words('e7', 7, 'Which time?')];
   assert.deepEqual([...routineClosings(next)], ['e4', 'e5'], "the next turn's words are drawn");
   assert.match(renderThread(conv(next), emptyState(), 1000), /Which time\?/);
+  // followed-news plan 3's final fix wave: the follow card shows a turn's answer when the turn looked something up first; the
+  // routine card is unchanged - another call before it, a named read among them, still leaves its closing words out
+  const looked = [you('e1', 1), { ...row('c0', 2), data: { callId: 'c0', name: 'desk_quotes', result: '', isError: false } }, words('e2', 2, 'NVDA is at 132.61.'), row('c1', 3), card({ seq: 3 }), words('e4', 4, "I've drafted the routine.")];
+  assert.deepEqual([...routineClosings(looked)], ['e4']);
 });
 
 // the routines drill, 2026-11-15: the one conversation runs on the `gravit-router` preset, so the live layer names that

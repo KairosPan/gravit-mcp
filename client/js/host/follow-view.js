@@ -60,14 +60,19 @@ function settledChip(p, remove, replaces) {
  *  has answered, while the card waits for a read taken after it arrived (`waiting`: the read on screen may predate the
  *  proposal, Task 9 fix round F1), or under a store that cannot be read (it says nothing of the proposal). `settled` once a
  *  read has a chip that is not pending: the card is then its head and kind line alone. `keys` only while pending and no answer
- *  of the card's is in flight (`busy`); `line` then a refused answer's (`refused`: `limit`, else `failed`); `desk` a confirmed
- *  follow's View on Desk. */
-export function followCardOf(message, data, { refused = null, busy = false, waiting = false } = {}) {
+ *  of the card's is in flight (`busy`); `line` then a refused answer's (`refused`: `limit`; `said` with `said` the route's own
+ *  words, `{ words }`, the final review's I1; else `failed`); `desk` a confirmed follow's View on Desk. `why`, the final review's
+ *  M5: with no read to judge the card by, one line saying why it has no keys - the store cannot be read (its error), or the
+ *  first read failed (`failed`, that read's words); absent before a read answers. */
+export function followCardOf(message, data, { refused = null, busy = false, waiting = false, failed = null } = {}) {
   const d = isRecord(message?.data) ? message.data : {};
   const id = str(d.proposal);
   const remove = d.remove === true;
   const replaces = str(d.replaces) !== '';
-  const readable = isRecord(data) && data.ok === true && data.load?.ok !== false;
+  const read = isRecord(data) && data.ok === true;
+  const readable = read && data.load?.ok !== false;
+  const why = read && !readable ? t('thread.follow.unreadable', { error: str(data.load?.error) || t('desk.requestFailed') })
+    : !read && typeof failed === 'string' && failed !== '' ? failed : '';
   const held = readable && id ? records(data.proposals).find(x => x.id === id) : undefined;
   // what the card shows must be what Follow would confirm: a proposal of another version is not this card's
   const p = held && str(d.sha256) !== '' && held.sha256 === d.sha256 ? held : undefined;
@@ -79,9 +84,12 @@ export function followCardOf(message, data, { refused = null, busy = false, wait
   const card = {
     proposal: id, title: remove ? 'stop' : 'follow', name: str(d.name), kindLine: kindLineOf(d),
     names: Array.isArray(d.names) ? d.names.filter(n => typeof n === 'string') : [], note: str(d.note),
-    chip, settled: chip !== null && !pending, keys, desk: chip === 'followed',
+    chip, settled: chip !== null && !pending, keys, desk: chip === 'followed', ...(why ? { why } : {}),
   };
-  return keys && refused ? { ...card, line: refused === 'limit' ? 'limit' : 'failed' } : card;
+  if (!keys || !refused) return card;
+  if (refused === 'limit') return { ...card, line: 'limit' };
+  const words = isRecord(refused) ? str(refused.words) : '';
+  return words ? { ...card, line: 'said', said: words } : { ...card, line: 'failed' };
 }
 
 // ---- the Following list (Task 10, spec 2026-12-04 §5.14, the approved mockups)

@@ -537,9 +537,12 @@ function deskFeedNewsStates() {
   const boxed = st => R.tasksLoaded(R.hostList(st, { conversations: [], channels: [], bots: [] }), { conversation: 'c-gravit', tasks: [], at: DESK_NOW });
   const mixed = boxed(deskAt({ feed: deskFeed(MIXED_ITEMS()) }));
   const opened = R.deskFeedMore(R.deskFeedSources(R.deskFeedMore(mixed, { id: 'news:s-nvda' }), { id: 'news:s-nvda' }), { id: 'news:s-openai' });
+  // plan 3's final fix wave (I3): the 大盘 story held for quiet hours, then brought by the morning's catch-up
+  const caughtUp = MIXED_ITEMS().map(it => (it.id === 'news:s-market' ? { ...it, alerts: it.alerts.map(r => ({ ...r, caughtUp: true })) } : it));
   return [
     ['desk-feed-news', mixed],
     ['desk-feed-news-open', opened],
+    ['desk-feed-news-caught-up', boxed(deskAt({ feed: deskFeed(caughtUp) }))],
   ];
 }
 
@@ -597,6 +600,10 @@ function followCardStates() {
     ['messages-follow-stop', at(STOP, held(STOP), 'Stop following OpenAI.')],
     ['messages-follow-followed', at(OPENAI, held(OPENAI, { state: 'confirmed', settledAt: '2026-11-02T15:00:00.000Z', follow: 'f_7c1e04b9' }), ask)],
     ['messages-follow-limit', R.deskFollowProposalSaid(at(OPENAI, held(OPENAI), ask), { proposal: OPENAI.proposal, said: 'limit' })],
+    // plan 3's final fix wave: a refused answer in the route's own words (I1: a second card for a name followed meanwhile);
+    // a card under a store that cannot be read, saying so, with no keys (M5)
+    ['messages-follow-refused', R.deskFollowProposalSaid(at(OPENAI, held(OPENAI), ask), { proposal: OPENAI.proposal, said: { words: `Proposal ${OPENAI.proposal} is superseded, not pending.` } })],
+    ['messages-follow-unreadable', R.deskFollowsLoaded(at(OPENAI, held(OPENAI), ask), { data: deskFollows({ load: { ok: false, error: 'follows.json is not JSON: Unexpected end of JSON input' }, proposals: [] }), at: DESK_NOW })],
   ];
 }
 
