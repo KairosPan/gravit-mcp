@@ -4468,7 +4468,9 @@ stays in use). The bus is asked for the first 30 symbols; a name past them, or a
 rule refuses (`BF-B`), is matched by its names alone and counted in the status's
 `perSymbolLeftOut`. An item names a name by the source's own tag, `$NVDA` or a dotted `NVDA.O`, a
 listed name (Chinese as a substring, English on Latin boundaries — an ideograph beside `OpenAI` is
-one), or the bare ticker in capitals, three letters or more; the judge settles whether it is
+one — and an English name of one word that begins with a capital only where the headline's word
+does too: `Intel` is not the `intel` of `US intel says…`, `OPENAI` is `OpenAI`), or the bare
+ticker in capitals, three letters or more; the judge settles whether it is
 really about the company. An item that names nobody is a market-wide candidate only with `market:
 true`, from a flash feed (财联社, 富途, 东方财富, 新浪, 同花顺) or a Benzinga or Finnhub item tagged with
 nothing but index funds (SPY, QQQ, DIA, IWM), with a macro word in its title (`美联储`, `关税`, `袭击`, `Fed`,
@@ -4599,8 +4601,8 @@ a slow first names read of the day cannot cost the per-symbol headlines.
 | When | Line |
 |---|---|
 | the bus unreadable for 10 minutes (once a run a New York day) | `新闻总线不可用：<reason>` |
-| three batches in a row with no judgment (once a run a New York day) | `新闻判断连续 3 次失败：<reason>。恢复之前，含硬消息词的标题按原文推送，大盘消息不推` |
-| the news cap spent (once a run a New York day) | `今天的新闻判断额度已用完：<used> / <cap> tokens（00:00 ET 起）。到 00:00 ET 前，含硬消息词的标题按原文推送，大盘消息不推；额度在 standing.yml 的 budget.newsTokens` |
+| three batches in a row with no judgment (once a run a New York day) | `新闻判断连续 3 次失败：<reason>。恢复之前，含硬消息词的标题不经判断直接推送，大盘消息不推` |
+| the news cap spent (once a run a New York day) | `今天的新闻判断额度已用完：<used> / <cap> tokens（00:00 ET 起）。到 00:00 ET 前，含硬消息词的标题不经判断直接推送，大盘消息不推；额度在 standing.yml 的 budget.newsTokens` |
 | `news.jsonl` unreadable (once a run) | `新闻记录 <path> 读不了（<code>），读得到之前新闻一律不判断` |
 
 The step remembers the lines it said in memory alone, so a restart says them again. Each goes as

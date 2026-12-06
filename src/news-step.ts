@@ -29,7 +29,10 @@
  *
  * THE NAMES are `buildNewsNames` over the rule, the book, the follows and the Account's symbols (a hook that rejects is
  * none, and one line) and the Market's names - asked again (`names(busSymbols(…))`, never with an empty list) when the US
- * symbols or the ET date change, or {@link NEWS_NAMES_RETRY_MS} after a failed read, which keeps the last answer.
+ * symbols or the ET date change, or {@link NEWS_NAMES_RETRY_MS} after a failed read, which keeps the last answer; the
+ * status's `namesError` says why the last read failed, until a read answers. In the status a follow's row carries its
+ * id, a follow of an unlisted company or of a person never warns of no Chinese name (it has no listing to name), and
+ * `marketLast` is the last market-wide story sent.
  *
  * THE POLL asks the bus after the last answer's `next` (the cursor's at a run's first poll), and again after 0 when the
  * answer is of another epoch (a Market restart). The status's `bus` is `not read yet` until a read answers or fails; one
@@ -211,12 +214,14 @@ export interface NewsStepDeps {
   onPushed?: (push: NewsPush) => void; // plan 4; called after the alert and its delivered record are written
 }
 
-/** The step as the Desk's status reads it. */
+/** The step as the Desk's status reads it. A follow's row carries its id (`follow`); `marketLast` is the last
+ * market-wide story sent; `namesError` why the Market's names read last failed, until one answers. */
 export interface NewsStatus {
   rule: boolean;
   marketWide: boolean;
   brief: boolean;
-  names: { key: string; label: string; from: NewsName["from"]; matchedBy: string[]; noChineseName: boolean; last?: { t: string; line: string } }[];
+  names: { key: string; label: string; from: NewsName["from"]; follow?: string; matchedBy: string[]; noChineseName: boolean; last?: { t: string; line: string } }[];
+  marketLast?: { t: string; line: string };
   bus: "ok" | string; // "ok", "not read yet" before the first read, or the reason it cannot be read
   sources: SourceState[];
   /** How many names' US symbols the bus read leaves out - past its {@link NEWS_SYMBOLS_MAX}, or refused by the Market's
@@ -226,6 +231,7 @@ export interface NewsStatus {
   queued?: { names: number; market: number };
   budget?: NewsBudgetState;
   ledgerError?: string;
+  namesError?: string;
   holdings?: "ok" | string; // plan 3
   follows?: "ok" | string; // plan 3: the store's state
 }
@@ -247,21 +253,28 @@ export interface NewsStep {
 
 /* ---------- the status ---------- */
 
+/** Whether a name is listed somewhere, so a Chinese name could be asked of it: every name but a follow of an unlisted
+ * company or of a person (spec §5.14: the warning is a listed name's). */
+const isListed = (n: NewsName): boolean => n.follow === undefined || (n.follow.listing !== "unlisted" && n.follow.listing !== null);
+
 /**
  * The step's status.
- * @param input - the rule, the names, each name's last story sent (`t` and line, by key), the bus's state and the
- *   sources', and the optional fields as the step has them.
- * @returns each name with its label, where it came from, what it is matched by (its US symbol, then its names), whether
- *   it has no Chinese name and its last story; `perSymbolLeftOut`, the US symbols `busSymbols` leaves out - past
+ * @param input - the rule, the names, each name's last story sent (`t` and line, by key; `market` for the market-wide
+ *   stories), the bus's state and the sources', and the optional fields as the step has them.
+ * @returns each name with its label, where it came from, its follow's id when it is a follow's row, what it is matched
+ *   by (its US symbol, then its names), whether it is a listed name with no Chinese name and its last story; the last
+ *   market-wide story (`marketLast`); `perSymbolLeftOut`, the US symbols `busSymbols` leaves out - past
  *   {@link NEWS_SYMBOLS_MAX} in the names' order, or refused by the Market's rule; each optional field only when given.
  */
 export function newsStatusOf(input: {
   rule: NewsRule | null; names: readonly NewsName[]; last: ReadonlyMap<string, { t: string; line: string }>; bus: string; sources: readonly SourceState[];
-  lastPollAt?: string; queued?: { names: number; market: number }; budget?: NewsBudgetState; ledgerError?: string;
+  lastPollAt?: string; queued?: { names: number; market: number }; budget?: NewsBudgetState; ledgerError?: string; namesError?: string;
 }): NewsStatus {
   const { rule, names, last } = input;
   const symbols = new Set<string>();
   for (const n of names) if (n.usSymbol !== undefined) symbols.add(n.usSymbol);
+  /* a market-wide story's about is "market", never a name's key */
+  const market = last.get("market");
   return {
     rule: rule !== null,
     marketWide: rule?.market === true,
@@ -269,10 +282,12 @@ export function newsStatusOf(input: {
     names: names.map((n) => {
       const story = last.get(n.key);
       return {
-        key: n.key, label: n.label, from: n.from, matchedBy: [...(n.usSymbol === undefined ? [] : [n.usSymbol]), ...n.names.map((x) => x.text)],
-        noChineseName: !n.names.some((x) => x.lang === "zh"), ...(story === undefined ? {} : { last: { t: story.t, line: story.line } }),
+        key: n.key, label: n.label, from: n.from, ...(n.follow === undefined ? {} : { follow: n.follow.id }),
+        matchedBy: [...(n.usSymbol === undefined ? [] : [n.usSymbol]), ...n.names.map((x) => x.text)],
+        noChineseName: isListed(n) && !n.names.some((x) => x.lang === "zh"), ...(story === undefined ? {} : { last: { t: story.t, line: story.line } }),
       };
     }),
+    ...(market === undefined ? {} : { marketLast: { t: market.t, line: market.line } }),
     bus: input.bus,
     sources: [...input.sources],
     perSymbolLeftOut: symbols.size - busSymbols(names).length,
@@ -280,6 +295,7 @@ export function newsStatusOf(input: {
     ...(input.queued === undefined ? {} : { queued: { ...input.queued } }),
     ...(input.budget === undefined ? {} : { budget: input.budget }),
     ...(input.ledgerError === undefined ? {} : { ledgerError: input.ledgerError }),
+    ...(input.namesError === undefined ? {} : { namesError: input.namesError }),
   };
 }
 
@@ -397,6 +413,8 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   let names: NewsName[] = [];
   let marketNames: NamesAnswer = {};
   let namesAsked: { symbols: string; date: string; failedAt?: number } | undefined;
+  /** Why the last names read failed, until a read answers: the status says it. */
+  let namesError: string | undefined;
   const queue: { names: Candidate[]; market: Candidate[] } = { names: [], market: [] };
   /** The ids of the candidates a partial answer never reached, put back in their queue once; forgotten by the first
    * poll's batches that find one no longer queued (recorded since). */
@@ -604,10 +622,12 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
       const why = (answer as { unreachable?: unknown }).unreachable;
       if (typeof why === "string") {
         namesAsked = { symbols: symbols.join(","), date, failedAt: at };
+        namesError = why;
         deps.fail("news names", why);
       } else {
         marketNames = answer as NamesAnswer;
         namesAsked = { symbols: symbols.join(","), date };
+        namesError = undefined;
       }
     }
     return buildNewsNames({ ...input, marketNames });
@@ -1359,6 +1379,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
         queued: { names: queue.names.length, market: queue.market.length },
         ...(budget === undefined ? {} : { budget }),
         ...(ledgerError === undefined ? {} : { ledgerError }),
+        ...(namesError === undefined ? {} : { namesError }),
       });
     },
     dispose() {

@@ -65,8 +65,10 @@ test("a Chinese name is a substring match", () => {
   assert.deepEqual(matchItem(item({ title: "金价上涨" }), [row("GLD", "金")]), []);
 });
 
-test("an English name matches whole in any case; $TICKER and a dotted form are names", () => {
-  assert.deepEqual(matched("nvidia faces probe"), [{ key: "NVDA", how: "name", via: "NVIDIA" }]);
+test("an English name matches whole, capitalised as a word begins; $TICKER and a dotted form are names", () => {
+  assert.deepEqual(matched("Nvidia faces probe"), [{ key: "NVDA", how: "name", via: "NVIDIA" }]);
+  /* the one-word rule (B2): NVIDIA is one word that begins with a capital, so a word in lower case is not it */
+  assert.deepEqual(matched("nvidia faces probe"), []);
   assert.deepEqual(matched("Nvidian rally"), []);
   assert.deepEqual(matched("Buy $nvda now"), [{ key: "NVDA", how: "name", via: "$NVDA" }]);
   assert.deepEqual(matched("Intel (INTC.O) falls"), [{ key: "INTC", how: "name", via: "INTC.O" }]);
@@ -128,6 +130,47 @@ test("one match a name, the tag first", () => {
   /* a name with no US symbol is found by its names alone */
   const openai: NewsName = { key: "f_openai", label: "OpenAI", from: "follow", names: [{ text: "OpenAI", lang: "en" }] };
   assert.deepEqual(matchItem(item({ title: "OpenAI raises", symbols: ["OPENAI"] }), [openai]), [{ key: "f_openai", how: "name", via: "OpenAI" }]);
+  /* an unlisted follow is never a tag match: a 富途 item tagged TSLA that names 奥特曼 is the follow's by name alone, and
+   * OPENAI in capitals is its name, never a ticker */
+  const follow: NewsName = {
+    key: "f_openai", label: "OpenAI", from: "follow",
+    names: ["OpenAI", "奥特曼", "Sam Altman", "ChatGPT"].map((text) => ({ text, lang: langOf(text) })),
+  };
+  assert.deepEqual(matchItem(item({ source: "futu", outlet: "富途", title: "奥特曼称特斯拉(TSLA.O)将用上GPT", symbols: ["TSLA"] }), [follow]), [
+    { key: "f_openai", how: "name", via: "奥特曼" },
+  ]);
+  assert.deepEqual(matchItem(item({ title: "OPENAI TO RAISE $40BN", symbols: ["OPENAI"] }), [follow]), [{ key: "f_openai", how: "name", via: "OpenAI" }]);
+});
+
+test("a one-word English name that begins with a capital is found only where the text's word begins with one (B2)", () => {
+  const one = (text: string, ...names: string[]): NewsName => ({ key: "X", label: "X", from: "follow", names: [text, ...names].map((t) => ({ text: t, lang: langOf(t) })) });
+  const hit = (title: string, name: NewsName): boolean => matchItem(item({ title }), [name]).length > 0;
+  /* Intel misses a lower-case intel; Title Case and ALL CAPS are it */
+  const intel = one("Intel");
+  for (const title of ["US intel says the strike was planned", "intel briefing"]) assert.equal(hit(title, intel), false, title);
+  for (const title of ["Intel cuts 15% of jobs", "INTEL TO CUT JOBS", "英特尔Intel裁员"]) assert.equal(hit(title, intel), true, title);
+  /* the text's every word is looked at: a later capitalised one is it */
+  assert.deepEqual(matchItem(item({ title: "intel on Intel's fab" }), [intel]), [{ key: "X", how: "name", via: "Intel" }]);
+  /* OPENAI still finds OpenAI; News misses market news */
+  assert.equal(hit("OPENAI TO RAISE $40BN", one("OpenAI")), true);
+  assert.equal(hit("openai to raise", one("OpenAI")), false);
+  assert.equal(hit("market news today", one("News")), false);
+  assert.equal(hit("News Corp to sell its stake", one("News")), true);
+  /* beside an ideograph still */
+  assert.equal(hit("据报OpenAI营收", one("OpenAI")), true);
+  /* a name the operator wrote in lower case is matched as written, in any case */
+  const chatgpt = one("chatgpt");
+  for (const title of ["ChatGPT outage", "CHATGPT DOWN", "chatgpt is down"]) assert.equal(hit(title, chatgpt), true, title);
+  /* a name of two words or more, in any case, as before */
+  for (const title of ["sam altman says", "SAM ALTMAN SAYS", "Sam Altman says"]) assert.equal(hit(title, one("Sam Altman")), true, title);
+  /* a ticker form and a Chinese name, as before */
+  assert.deepEqual(matchItem(item({ title: "Buy $nvda now" }), [row("NVDA", "NVIDIA")]), [{ key: "NVDA", how: "name", via: "$NVDA" }]);
+  assert.equal(hit("腾讯控股(00700.hk)涨3%", one("00700.HK")), true, "a listing's form, which begins with a digit");
+  assert.equal(hit("英伟达遭调查", one("英伟达")), true);
+  /* a name listed in full-width is read in its NFKC form: it begins with a capital */
+  const wide = "OpenAI".replace(/[A-Za-z]/g, (c) => String.fromCodePoint(c.codePointAt(0)! + 0xfee0));
+  assert.equal(hit("openai to raise", one(wide)), false);
+  assert.equal(hit("OpenAI to raise", one(wide)), true);
 });
 
 test("the ticker forms", () => {

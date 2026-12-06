@@ -16,6 +16,10 @@
  * - the price line ({@link priceLine}, {@link marketPriceLine}), rendered by the caller;
  * - the brief's word (`简报随后`), last, when there is one.
  *
+ * A FOLLOW WITH NO PRICE (spec §5.7; plan 3's decision 5): an unlisted company's push is a `push` whose `price` is the
+ * whole last line, {@link NEWS_UNLISTED} - `未上市 · 简报随后` when a brief follows, the word joined by the caller - and
+ * whose `briefWord` is null; a person's says {@link NEWS_PERSON} in its place.
+ *
  * TIMES are New York's, to the minute, dated `MM-DD` when not on the message's own ET date ({@link newsTime}). Every
  * `now` is the caller's: nothing here reads the clock.
  *
@@ -35,6 +39,10 @@ import type { NewsCategory, NewsCertainty } from "./news-ledger.ts";
 export const NEWS_MARKET_LABEL = "大盘";
 /** What the first line says of a headline pushed without a judgment. */
 export const NEWS_UNJUDGED = "未经 gravit 判断";
+/** What an unlisted company's push says where a price line would be. */
+export const NEWS_UNLISTED = "未上市";
+/** What a person's push says where a price line would be. */
+export const NEWS_PERSON = "人物";
 /** The most sources a sources line names; past them it counts them all. */
 export const NEWS_SOURCES_SHOWN = 4;
 /** The most stories the catch-up lists; past them it counts the rest. */
@@ -240,10 +248,10 @@ export const NEWS_LINES: {
   /** The Market's news bus has not answered. */
   busDown: (reason) => cut(`新闻总线不可用：${reason}`),
   /** Three judgments in a row failed. */
-  judgeFailing: (reason) => cut(`新闻判断连续 3 次失败：${reason}。恢复之前，含硬消息词的标题按原文推送，大盘消息不推`),
+  judgeFailing: (reason) => cut(`新闻判断连续 3 次失败：${reason}。恢复之前，含硬消息词的标题不经判断直接推送，大盘消息不推`),
   /** The day's news tokens are spent. */
   budgetSpent: (used, cap) =>
-    cut(`今天的新闻判断额度已用完：${grouped(used)} / ${grouped(cap)} tokens（00:00 ET 起）。到 00:00 ET 前，含硬消息词的标题按原文推送，大盘消息不推；额度在 standing.yml 的 budget.newsTokens`),
+    cut(`今天的新闻判断额度已用完：${grouped(used)} / ${grouped(cap)} tokens（00:00 ET 起）。到 00:00 ET 前，含硬消息词的标题不经判断直接推送，大盘消息不推；额度在 standing.yml 的 budget.newsTokens`),
   /** `news.jsonl` cannot be read. */
   ledgerUnreadable: (path, code) => cut(`新闻记录 ${path} 读不了（${code}），读得到之前新闻一律不判断`),
 };

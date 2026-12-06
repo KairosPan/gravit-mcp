@@ -9,8 +9,12 @@
  * in capitals (`name`); a listed name by its script, compared in its NFKC form - Chinese as a substring of two
  * characters or more, English in any case with no Latin-script letter and no digit beside it (`name`); the bare ticker
  * in capitals, three characters or more (`ticker`). Around a ticker form a letter or digit is an ASCII one. So an
- * ideograph, a bracket or punctuation beside `OpenAI` or `NVDA` is a boundary, and `Nvidian` is no `Nvidia`. The judge
- * decides whether the item is really about the name.
+ * ideograph, a bracket or punctuation beside `OpenAI` or `NVDA` is a boundary, and `Nvidian` is no `Nvidia`. An
+ * English name of one word that begins with a capital is found only where the text's word begins with a capital too,
+ * Title Case or ALL CAPS: `Intel` is not the `intel` of `US intel says…`, `News` not the `news` of `market news`, and
+ * `OPENAI` is still `OpenAI`; a name of two words or more, one written in lower case and one that starts with a digit
+ * are matched in any case. A follow's names are matched as any name's: an unlisted follow has no US symbol, so it is
+ * never a tag or a ticker match. The judge decides whether the item is really about the name.
  *
  * The word lists are the spec's, in order, looked for in the NFKC form of a title, read as decision 5 of the plan reads
  * them: an entry that holds an ideograph is a substring; any other is English, on a boundary where it starts (no Latin letter or digit before) - all capitals
@@ -83,6 +87,8 @@ const LATIN = "[A-Za-z0-9]";
 const BEFORE_TICKER = "[A-Za-z0-9.$]";
 /** A Latin-script letter (accented ones among them) or a digit of any script: what may not touch an English name. */
 const LATIN_LETTER = "[\\p{Script=Latin}\\p{N}]";
+/** A capital letter at the start: of a one-word English name, and of the text's word it is found as. */
+const CAPITAL = /^\p{Lu}/u;
 /** The shortest ticker matched bare, and the shortest Chinese name matched, in characters. */
 const BARE_TICKER_MIN = 3,
   ZH_NAME_MIN = 2;
@@ -139,13 +145,27 @@ function formIn({ text }: ItemText, symbol: string): string | undefined {
 
 /** Whether the text holds the listed name, in its NFKC form: a Chinese one as a substring of {@link ZH_NAME_MIN}
  * characters or more, an English one in any case (the two lower-cased) with no Latin-script letter and no digit on
- * either side. */
+ * either side - but an English name of one word that begins with a capital ({@link isCapitalWord}) only where the
+ * text's word begins with a capital too (`Intel` is not `intel`; `OPENAI` is `OpenAI`). */
 function nameIn({ text, lower }: ItemText, name: NewsName["names"][number]): boolean {
   const listed = name.text.normalize("NFKC");
   if (listed.trim() === "") return false;
   if (name.lang === "zh") return Array.from(listed).length >= ZH_NAME_MIN && text.includes(listed);
   const en = listed.toLowerCase();
-  return lower.includes(en) && new RegExp(`(?<!${LATIN_LETTER})${escaped(en)}(?!${LATIN_LETTER})`, "u").test(lower);
+  if (!lower.includes(en)) return false;
+  const whole = `(?<!${LATIN_LETTER})${escaped(en)}(?!${LATIN_LETTER})`;
+  if (!isCapitalWord(listed)) return new RegExp(whole, "u").test(lower);
+  /* in the text as written, any case, each place looked at: the first letter of one is a capital */
+  for (const found of text.matchAll(new RegExp(whole, "giu"))) if (CAPITAL.test(found[0])) return true;
+  return false;
+}
+
+/** Whether a listed English name is one word that begins with a capital letter: one the operator or the Market wrote
+ * `Intel`, `NVIDIA` or `OpenAI`, which a common word in lower case (`intel`, `news`) must not stand for. A name of two
+ * words or more, or one written in lower case (`chatgpt`, the operator's choice) or starting with a digit (a listing's
+ * form, `00700.HK`), is matched in any case. */
+function isCapitalWord(listed: string): boolean {
+  return CAPITAL.test(listed) && !/\s/u.test(listed.trim());
 }
 
 /** Whether the text holds the bare ticker: in capitals, {@link BARE_TICKER_MIN} characters or more, none of
@@ -172,8 +192,8 @@ function matchOf(item: BusItem, read: ItemText, name: NewsName): Omit<NewsMatch,
  * whatever its `lang`.
  * @param names - the names the step judges ({@link NewsName}).
  * @returns each name's first match: `tag` when the source tagged its US symbol; `name` for `$SYMBOL` in any case, a
- * dotted form in capitals, or a listed name (`via` as listed); `ticker` for the bare symbol in capitals, three
- * characters or more.
+ * dotted form in capitals, or a listed name (`via` as listed; a one-word English one that begins with a capital, where
+ * the text's word begins with one); `ticker` for the bare symbol in capitals, three characters or more.
  */
 export function matchItem(item: BusItem, names: readonly NewsName[]): NewsMatch[] {
   const text = `${item.title}\n${item.summary}`.normalize("NFKC");

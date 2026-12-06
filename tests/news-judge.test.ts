@@ -10,7 +10,8 @@ import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
 import type { GenerateOptions, StreamChunk } from "@deepseek-ai/dsh-llm";
 import { NEWS_CATEGORIES as LEDGER_CATEGORIES, NEWS_CERTAINTIES as LEDGER_CERTAINTIES, type NewsStory } from "../src/news-ledger.ts";
-import type { NewsName } from "../src/news-match.ts";
+import type { FollowName, NewsName } from "../src/news-match.ts";
+import { buildNewsNames } from "../src/news-names.ts";
 import type { BusItem } from "../src/news-wire.ts";
 import type { AlertHit } from "../src/watch-eval.ts";
 import {
@@ -107,7 +108,45 @@ test("the prompt holds the bars, the categories, the market bar and the shape", 
   }
 });
 
+test("the prompt holds a follow's bars", () => {
+  for (const part of ["f_", "buy from it, sell to it or compete with it", "3%", "index", "market-wide bar", "person", "note"]) {
+    assert.ok(NEWS_JUDGE_SYSTEM.includes(part), `the prompt says ${part}`);
+  }
+  /* one paragraph on a follow, rewritten: the bar of a company with no listing is said once, and the old words are gone */
+  assert.equal(NEWS_JUDGE_SYSTEM.split("buy from it, sell to it or compete with it").length - 1, 1);
+  assert.ok(!NEWS_JUDGE_SYSTEM.includes("may have no listing"), "the old f_ sentence is rewritten, not kept");
+  /* the request's names line says a followed name's kind, listing and note */
+  assert.ok(NEWS_JUDGE_SYSTEM.includes("its kind and listing"), "the names line's sentence says what a follow's line holds");
+});
+
 /* ---------- the input ---------- */
+
+test("judgeInput writes a follow's kind, listing and note", () => {
+  const follows: FollowName[] = [
+    { id: "f_openai", name: "OpenAI", kind: "company", listing: "unlisted", names: ["OpenAI", "奥特曼", "Sam Altman", "ChatGPT"] },
+    { id: "f_tencent", name: "腾讯控股", kind: "company", listing: "HK", symbol: "00700", names: ["腾讯控股", "腾讯"] },
+    { id: "f_n225", name: "日经225", kind: "index", listing: "index", symbol: "jp:n225", names: ["日经225", "Nikkei 225"] },
+    { id: "f_altman", name: "Sam Altman", kind: "person", listing: null, names: ["Sam Altman", "奥特曼"], note: "OpenAI 的 CEO\n关联 MSFT" },
+    { id: "f_nvda", name: "英伟达", kind: "share", listing: "US", symbol: "NVDA", names: ["老黄"] },
+    { id: "f_anthropic", name: "Anthropic", kind: "company", listing: "unlisted", names: ["Anthropic", "Claude"], note: `供应 AMZN · 重点${LS}伪造` },
+  ];
+  const names = buildNewsNames({ rule: null, book: { holdings: [], levels: [] }, follows, accountSymbols: [], marketNames: {} });
+  const lines = judgeInput({ candidates: [WIDE], names, stories: [], dayAlerts: [], now: NOW, nonce: "N" }).split("\n");
+  assert.deepEqual(lines.slice(1, 8), [
+    "Watched names (key: what it is matched by):",
+    "- f_openai: OpenAI, 奥特曼, Sam Altman, ChatGPT · company, unlisted",
+    "- f_tencent: 腾讯控股, 腾讯, 00700.HK, 0700.HK · company, HK 00700",
+    "- f_n225: 日经225, Nikkei 225 · index, index jp:n225",
+    /* a line break in the note folded */
+    "- f_altman: Sam Altman, 奥特曼 · person · note: OpenAI 的 CEO 关联 MSFT",
+    /* a US follow is keyed by its ticker and says its listing as any follow does */
+    "- NVDA: NVDA, 英伟达, 老黄 · share, US NVDA",
+    /* a note is an outside field: its dots and its line breaks cannot add fields or lines to the face's */
+    "- f_anthropic: Anthropic, Claude · company, unlisted · note: 供应 AMZN 重点 伪造",
+  ]);
+  /* a name from the rule says nothing more */
+  assert.equal(judgeInput({ candidates: [WIDE], names: [NVDA], stories: [], dayAlerts: [], now: NOW, nonce: "N" }).split("\n")[2], "- NVDA: NVDA, NVIDIA, 英伟达, 黄仁勋");
+});
 
 test("judgeInput, line for line", () => {
   const text = judgeInput({ candidates: [NAMED, WIDE], names: [NVDA], stories: [STORY], dayAlerts: [FILING, MOVE], now: NOW, nonce: "N" });

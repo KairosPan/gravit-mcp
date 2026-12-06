@@ -1,14 +1,15 @@
 // face/tests/news-text.test.ts
-/** The news message (src/news-text.ts), pure: spec §5.7's four examples word for word, then the details plan 2's
- * decision 7 fixed - the sources line (at most four, the weekend mark, the age), the price line (the sign, the stamp,
- * an unavailable read), the brief's word, the catch-up after quiet hours, the cap's line and the step's phone lines.
+/** The news message (src/news-text.ts), pure: spec §5.7's four examples and its unlisted one word for word, then the
+ * details plan 2's decision 7 fixed - the sources line (at most four, the weekend mark, the age), the price line (the
+ * sign, the stamp, an unavailable read), the brief's word, the catch-up after quiet hours, the cap's line and the step's
+ * phone lines.
  * NOW = 2026-11-20T19:13:30Z, 14:13:30 ET (EST), a Friday; quotes on feed `nasdaq` unless said. Offline. */
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { MarketQuote } from "../src/market-quotes.ts";
 import {
-  CATCH_UP_LINES, NEWS_LINES, NEWS_MARKET_LABEL, NEWS_SOURCES_SHOWN, NEWS_UNJUDGED, catchUpText, marketPriceLine, newsBatchLine, newsText, newsTime,
-  priceLine, sourcesLine, type NewsStamp, type PriceRead,
+  CATCH_UP_LINES, NEWS_LINES, NEWS_MARKET_LABEL, NEWS_PERSON, NEWS_SOURCES_SHOWN, NEWS_UNJUDGED, NEWS_UNLISTED, catchUpText, marketPriceLine, newsBatchLine,
+  newsText, newsTime, priceLine, sourcesLine, type NewsMessage, type NewsStamp, type PriceRead,
 } from "../src/news-text.ts";
 
 const NOW = Date.parse("2026-11-20T19:13:30Z");
@@ -104,6 +105,28 @@ test("without a judgment, word for word", () => {
   ].join("\n"));
 });
 
+test("an unlisted company's push, word for word", () => {
+  assert.equal(NEWS_UNLISTED, "未上市");
+  assert.equal(NEWS_PERSON, "人物");
+  /* Thursday 2026-12-03, 21:14:30 ET (EST) */
+  const now = Date.parse("2026-12-04T02:14:30Z");
+  /* no price line of its own: the push's price is the whole last line, the brief's word joined to the mark */
+  const push: NewsMessage = {
+    kind: "push", label: "OpenAI", category: "财报与指引", certainty: "媒体报道", line: "据华尔街日报，OpenAI 11 月年化营收约 500 亿美元，与 9 月持平，比内部目标低约 20%",
+    sources: [stamp("Benzinga", "2026-12-04T02:12:00Z"), stamp("财联社", "2026-12-04T02:14:00Z")], price: `${NEWS_UNLISTED} · 简报随后`, briefWord: null,
+  };
+  /* spec §5.7's unlisted example */
+  assert.equal(newsText(push, now), [
+    "OpenAI · 财报与指引 · 媒体报道",
+    "据华尔街日报，OpenAI 11 月年化营收约 500 亿美元，与 9 月持平，比内部目标低约 20%",
+    "来源：Benzinga 21:12 · 财联社 21:14 (ET)",
+    "未上市 · 简报随后",
+  ].join("\n"));
+  /* no brief to follow: the mark alone; a person's push says 人物 where an unlisted company's says 未上市 */
+  assert.ok(newsText({ ...push, price: NEWS_UNLISTED }, now).endsWith("(ET)\n未上市"));
+  assert.ok(newsText({ ...push, label: "Sam Altman", price: NEWS_PERSON }, now).endsWith("(ET)\n人物"));
+});
+
 test("newsTime: the minute in ET, dated MM-DD off now's ET date; a time Date cannot read stays as given", () => {
   assert.equal(newsTime("2026-11-20T19:02:00Z", NOW), "14:02");
   assert.equal(newsTime("2026-11-20T05:00:59Z", NOW), "00:00");
@@ -193,9 +216,10 @@ test("the catch-up", () => {
 test("the cap's line and the phone lines, word for word", () => {
   assert.equal(newsBatchLine(3), "另有 3 条新闻，见 Desk");
   assert.equal(NEWS_LINES.busDown("the Market is not reachable"), "新闻总线不可用：the Market is not reachable");
-  assert.equal(NEWS_LINES.judgeFailing("the judge timed out"), "新闻判断连续 3 次失败：the judge timed out。恢复之前，含硬消息词的标题按原文推送，大盘消息不推");
+  /* a hard-word title is pushed cleaned of links and markup, not as the source wrote it: "unjudged", never "verbatim" */
+  assert.equal(NEWS_LINES.judgeFailing("the judge timed out"), "新闻判断连续 3 次失败：the judge timed out。恢复之前，含硬消息词的标题不经判断直接推送，大盘消息不推");
   assert.equal(NEWS_LINES.budgetSpent(5012000, 5000000),
-    "今天的新闻判断额度已用完：5,012,000 / 5,000,000 tokens（00:00 ET 起）。到 00:00 ET 前，含硬消息词的标题按原文推送，大盘消息不推；额度在 standing.yml 的 budget.newsTokens");
+    "今天的新闻判断额度已用完：5,012,000 / 5,000,000 tokens（00:00 ET 起）。到 00:00 ET 前，含硬消息词的标题不经判断直接推送，大盘消息不推；额度在 standing.yml 的 budget.newsTokens");
   assert.ok(NEWS_LINES.budgetSpent(5012000, 5000000).includes("5,012,000 / 5,000,000 tokens"));
   assert.equal(NEWS_LINES.ledgerUnreadable("/home/desk/news.jsonl", "EISDIR"), "新闻记录 /home/desk/news.jsonl 读不了（EISDIR），读得到之前新闻一律不判断");
 });

@@ -19,8 +19,8 @@ import type { DeliverResult } from "../src/desk-conversation.ts";
 import type { MarketQuote, MarketQuotePayload } from "../src/market-quotes.ts";
 import { judgeInput, type JudgeCallResult, type NewsJudgeCall } from "../src/news-judge.ts";
 import { isNewsRecord, NEWS_CURSOR_FILE, NEWS_FILE, readStories, type NewsItemRecord, type NewsRecord } from "../src/news-ledger.ts";
-import type { NewsName } from "../src/news-match.ts";
-import { nameOfSymbol, US_TICKER } from "../src/news-names.ts";
+import type { FollowName, NewsName } from "../src/news-match.ts";
+import { buildNewsNames, nameOfSymbol, US_TICKER } from "../src/news-names.ts";
 import type { NewsBusRead, NewsNamesRead } from "../src/news-read.ts";
 import { NEWS_LINES } from "../src/news-text.ts";
 import type { BusItem, NamesAnswer, NewsSourceId, SourceState } from "../src/news-wire.ts";
@@ -1297,19 +1297,23 @@ test("the names: asked when the US symbols or the ET date change, or ten minutes
   await r.pollAt("2026-11-20T19:01:00Z");
   assert.deepEqual(r.namesAsked.at(-1), ["NVDA", "AMD", "TSLA"]);
 
+  assert.equal(r.step.status().namesError, undefined, "no names error while the reads answer");
   r.set.namesDown = "the Market answered 503";
   r.set.book = { holdings: ["META"], levels: [] };
   await r.pollAt("2026-11-20T19:01:30Z");
   assert.deepEqual(r.namesAsked.at(-1), ["NVDA", "META", "AMD", "TSLA"]);
   assert.ok(r.fails.includes("news names: the Market answered 503"));
+  assert.equal(r.step.status().namesError, "the Market answered 503", "the status says why the names could not be read");
   const asked = r.namesAsked.length;
   await r.pollAt("2026-11-20T19:02:00Z");
   await r.pollAt("2026-11-20T19:11:00Z");
   assert.equal(r.namesAsked.length, asked, "not again before ten minutes");
   assert.deepEqual(r.step.status().names[0]!.matchedBy, ["NVDA", "NVIDIA", "英伟达"], "the last answer is kept");
+  assert.equal(r.step.status().namesError, "the Market answered 503", "and the reason stays until a read answers");
   r.set.namesDown = undefined;
   await r.pollAt("2026-11-20T19:11:30Z");
   assert.equal(r.namesAsked.length, asked + 1);
+  assert.ok(!("namesError" in r.step.status()), "a read that answers clears it: the field is absent");
   await r.pollAt("2026-11-20T19:12:00Z");
   await r.pollAt("2026-11-21T05:00:00Z");
   assert.equal(r.namesAsked.length, asked + 2, "a new ET date asks again");
@@ -1768,4 +1772,49 @@ test("newsStatusOf: a name with no Chinese name says so; the US names past 30 ar
   assert.deepEqual(newsStatusOf({ rule: null, names: [], last: new Map(), bus: "ok", sources: [] }), {
     rule: false, marketWide: false, brief: false, names: [], bus: "ok", sources: [], perSymbolLeftOut: 0,
   });
+});
+
+test("newsStatusOf: a follow's row carries its id; an unlisted one never warns of no Chinese name; the last market-wide story", async () => {
+  const openai: FollowName = { id: "f_openai", name: "OpenAI", kind: "company", listing: "unlisted", names: ["OpenAI", "Sam Altman"] };
+  const altman: FollowName = { id: "f_altman", name: "Sam Altman", kind: "person", listing: null, names: ["Sam Altman"], note: "OpenAI 的 CEO" };
+  const tencent: FollowName = { id: "f_tencent", name: "Tencent", kind: "company", listing: "HK", symbol: "00700", names: ["Tencent"] };
+  const nvda: FollowName = { id: "f_nvda", name: "英伟达", kind: "share", listing: "US", symbol: "NVDA", names: ["老黄"] };
+  const names = buildNewsNames({ rule: RULE, book: { holdings: [], levels: [] }, follows: [openai, altman, tencent, nvda], accountSymbols: [], marketNames: {} });
+  const last = new Map([
+    ["f_openai", { t: "2026-12-04T02:14:00.000Z", line: "营收低于内部目标" }],
+    ["market", { t: "2026-12-01T20:21:00.000Z", line: "伊朗称打击美军基地" }],
+  ]);
+  const status = newsStatusOf({ rule: RULE, names, last, bus: "ok", sources: [], namesError: "the Market answered 503" });
+  assert.deepEqual(status.names, [
+    /* a company with no listing and a person have no listing to name in Chinese: no warning */
+    { key: "f_openai", label: "OpenAI", from: "follow", follow: "f_openai", matchedBy: ["OpenAI", "Sam Altman"], noChineseName: false, last: { t: "2026-12-04T02:14:00.000Z", line: "营收低于内部目标" } },
+    { key: "f_altman", label: "Sam Altman", from: "follow", follow: "f_altman", matchedBy: ["Sam Altman"], noChineseName: false },
+    /* a listed name with no Chinese name is warned of, wherever it is listed */
+    { key: "f_tencent", label: "Tencent", from: "follow", follow: "f_tencent", matchedBy: ["Tencent", "00700.HK", "0700.HK"], noChineseName: true },
+    /* a US follow is keyed by its ticker, the rule's NVDA joined to it: one row, the follow's */
+    { key: "NVDA", label: "NVDA", from: "follow", follow: "f_nvda", matchedBy: ["NVDA", "英伟达", "老黄"], noChineseName: false },
+  ]);
+  assert.deepEqual(status.marketLast, { t: "2026-12-01T20:21:00.000Z", line: "伊朗称打击美军基地" });
+  assert.equal(status.namesError, "the Market answered 503");
+  /* each only when there is one */
+  const bare = newsStatusOf({ rule: RULE, names: [NVDA], last: new Map(), bus: "ok", sources: [] });
+  assert.ok(!("marketLast" in bare) && !("namesError" in bare) && !("follow" in bare.names[0]!), JSON.stringify(bare));
+
+  /* the step's own status: a follow's row and the market-wide story it sent */
+  const r = await makeRig({ start: "2026-11-21T20:19:00Z", more: { follows: async () => [openai] } });
+  await r.pollAt("2026-11-21T20:19:00Z");
+  r.bus.add(
+    item({ id: "cls:60", title: "伊朗方面称袭击了巴林境内美军基地", time: "2026-11-21T20:21:00Z", importance: "high" }),
+    item({ id: "futu:61", title: "据报OpenAI 11月营收增长停滞", time: "2026-11-21T20:21:00Z" }),
+  );
+  r.judge.verdicts.set("cls:60", marketPush("伊朗称打击美军基地"));
+  r.judge.verdicts.set("futu:61", push("据报 OpenAI 11 月营收增长停滞", { about: "f_openai", category: "财报与指引" }));
+  await r.pollAt("2026-11-21T20:21:00Z");
+  assert.equal(r.out.texts.length, 2, r.out.texts.join("\n---\n"));
+  const now = r.step.status();
+  assert.deepEqual(now.names.find((n) => n.key === "f_openai"), {
+    key: "f_openai", label: "OpenAI", from: "follow", follow: "f_openai", matchedBy: ["OpenAI", "Sam Altman"], noChineseName: false,
+    last: { t: "2026-11-21T20:21:00.000Z", line: "据报 OpenAI 11 月营收增长停滞" },
+  });
+  assert.deepEqual(now.marketLast, { t: "2026-11-21T20:21:00.000Z", line: "伊朗称打击美军基地" });
 });

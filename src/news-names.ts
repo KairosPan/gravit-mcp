@@ -15,10 +15,22 @@
  * them. Each is tagged by its script, kept once (English in any case) and never a ticker form, which the matcher finds
  * by itself; a Chinese name with a class mark (`谷歌-A`) is kept as it is and without the mark (`谷歌`).
  *
- * MODULE WEIGHT. Light: types from desk-book.ts and news-wire.ts, values from news-match.ts and symbols.ts, both light.
+ * A FOLLOW'S ROW (spec §5.4 "A followed company's names"; plan 3's decision 4) is keyed as src/follow-shape.ts
+ * `followKey` keys it - a US share's ticker, else the follow's id - and labelled by that ticker or the follow's `name`;
+ * its names are its `name`, its `names`, then, for a listing outside the US, the forms a source writes it in
+ * (src/follow-listing.ts `listingForms`: `00700.HK`, `0700.HK`), each once, the forms tagged English as any Latin name.
+ * Only a US follow has a `usSymbol`: an unlisted company, an index, a person and a listing abroad are found by their
+ * names alone. Two follows of one key (a hand-edited `follows.json` can hold them) are one row, the first's, the others'
+ * names joined to it.
+ *
+ * MODULE WEIGHT. Light: types from desk-book.ts and news-wire.ts; values from news-match.ts, symbols.ts, follow-shape.ts
+ * (a leaf) and follow-listing.ts, all light - never src/follows.ts nor src/desk.ts, which reaches this module through
+ * src/news-headlines.ts (an import cycle: tests/news-names.test.ts probes it).
  * @module
  */
 import type { Book, NewsRule } from "./desk-book.ts";
+import { listingForms } from "./follow-listing.ts";
+import { followKey } from "./follow-shape.ts";
 import { langOf, tickerForms, type FollowName, type NewsName } from "./news-match.ts";
 import type { NamesAnswer } from "./news-wire.ts";
 import { marketOf } from "./symbols.ts";
@@ -103,11 +115,17 @@ export function nameOfSymbol(symbol: string, from: NewsName["from"], market: Nam
   return { key: symbol, label: symbol, from, usSymbol: symbol, names };
 }
 
+/** The forms a source writes a follow's listing in (src/follow-listing.ts `listingForms`): none for a US share, whose
+ * ticker forms the matcher finds by itself, nor for an index, an unlisted company or a person. */
+function formsOf(follow: FollowName): string[] {
+  return follow.listing === null || follow.listing === "unlisted" || follow.symbol === undefined ? [] : listingForms(follow.listing, follow.symbol);
+}
+
 /**
  * The names the news step judges.
  * @param input - the rule (`null`: none), the book, the follows, the Account's US symbols and the Market's names.
  * @returns the rows in order - the follows, the rule's tickers, its holdings, its levels' - each key once; `[]` when
- * there is no rule and no follow.
+ * there is no rule and no follow. A follow's row is described in the module header.
  */
 export function buildNewsNames(input: NewsNamesInput): NewsName[] {
   const { rule, book, follows, accountSymbols, marketNames } = input;
@@ -122,14 +140,15 @@ export function buildNewsNames(input: NewsNamesInput): NewsName[] {
   };
 
   for (const follow of follows) {
-    const us = follow.listing === "US" && follow.symbol !== undefined && marketOf(follow.symbol) === "us" ? follow.symbol : undefined;
-    const key = us ?? follow.id;
+    const key = followKey(follow);
+    /* followKey gives a US follow's ticker, any other follow's id */
+    const us = key === follow.id ? undefined : key;
     let row = rows.get(key);
     if (row === undefined) {
       row = { key, label: us ?? follow.name, from: "follow", follow, ...(us !== undefined ? { usSymbol: us } : {}), names: [] };
       rows.set(key, row);
     }
-    addNames(row.names, [follow.name, ...follow.names], row.usSymbol);
+    addNames(row.names, [follow.name, ...follow.names, ...formsOf(follow)], row.usSymbol);
     if (us !== undefined) addSymbol(us, "follow");
   }
   if (rule !== null) {

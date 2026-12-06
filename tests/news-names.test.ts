@@ -1,11 +1,17 @@
 // face/tests/news-names.test.ts
 /** The names the news step judges (src/news-names.ts, spec §5.3, §5.4): the follows, then the rule's tickers, its
  * holdings (the book's and the Account's) and its levels', US only, each key once; a US row's names from the Market's
- * answer and the rule's aliases, each tagged by its script; the US symbols the bus is asked for. */
+ * answer and the rule's aliases, each tagged by its script; a follow's row keyed as src/follow-shape.ts keys it, its
+ * listing's forms among its names; the US symbols the bus is asked for. */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { resolveSymbols, type Book, type NewsRule, type SymbolSet } from "../src/desk-book.ts";
+import { listingForms } from "../src/follow-listing.ts";
 import { matchItem, type FollowName } from "../src/news-match.ts";
 import { NEWS_SYMBOLS_MAX, US_TICKER, buildNewsNames, busSymbols, nameOfSymbol, stripCompanySuffix, type NewsNamesInput } from "../src/news-names.ts";
 import type { BusItem, NamesAnswer } from "../src/news-wire.ts";
@@ -83,7 +89,7 @@ test("no rule and no follow is no name", () => {
   assert.deepEqual(buildNewsNames(input({ rule: null, follows: [OPENAI], accountSymbols: ["MSFT"] })).map((n) => n.key), ["f_openai"]);
 });
 
-test("a follow is a row of its own; a US-listed follow takes its symbol's row", () => {
+test("a follow's row: its key, its label, its names and its listing's forms; a US-listed follow takes its symbol's row", () => {
   const names = buildNewsNames(input({ follows: [OPENAI, NVDA_FOLLOW] }));
   assert.deepEqual(names.map((n) => n.key), ["f_openai", "NVDA", "CRWV", "AAPL", "INTC"]);
   assert.deepEqual(names[0], {
@@ -106,11 +112,78 @@ test("a follow is a row of its own; a US-listed follow takes its symbol's row", 
     usSymbol: "NVDA",
     names: [{ text: "英伟达", lang: "zh" }, { text: "老黄", lang: "zh" }, { text: "NVIDIA", lang: "en" }],
   });
-  /* a follow listed elsewhere is keyed by its id, its symbol no US one */
-  const tencent: FollowName = { id: "f_tencent", name: "腾讯", kind: "share", listing: "HK", symbol: "00700", names: ["腾讯控股", "Tencent"] };
-  assert.deepEqual(buildNewsNames(input({ rule: null, follows: [tencent] })), [
-    { key: "f_tencent", label: "腾讯", from: "follow", follow: tencent, names: [{ text: "腾讯", lang: "zh" }, { text: "腾讯控股", lang: "zh" }, { text: "Tencent", lang: "en" }] },
+  /* a follow listed elsewhere is keyed by its id, labelled by its name, its symbol no US one; its names gain the forms a
+   * source writes its listing in (src/follow-listing.ts listingForms), each once, tagged English */
+  const tencent: FollowName = { id: "f_tencent", name: "腾讯控股", kind: "company", listing: "HK", symbol: "00700", names: ["腾讯控股", "腾讯"] };
+  const rows = buildNewsNames(input({ rule: null, follows: [OPENAI, tencent, NVDA_FOLLOW] }));
+  assert.deepEqual(rows.map((n) => n.key), ["f_openai", "f_tencent", "NVDA"]);
+  assert.deepEqual(rows[1], {
+    key: "f_tencent",
+    label: "腾讯控股",
+    from: "follow",
+    follow: tencent,
+    names: [{ text: "腾讯控股", lang: "zh" }, { text: "腾讯", lang: "zh" }, { text: "00700.HK", lang: "en" }, { text: "0700.HK", lang: "en" }],
+  });
+  assert.equal(rows[2]!.usSymbol, "NVDA");
+  /* a share in Korea or China has its listing's forms (src/follow-listing.ts pins which they are); an index, an unlisted
+   * company and a person none */
+  const forms = (follow: FollowName): string[] => buildNewsNames(input({ rule: null, follows: [follow] }))[0]!.names.map((n) => n.text);
+  assert.deepEqual(forms({ id: "f_samsung", name: "三星电子", kind: "share", listing: "KR", symbol: "005930", names: ["三星电子", "Samsung"] }), [
+    "三星电子", "Samsung", ...listingForms("KR", "005930"),
   ]);
+  /* a Shanghai share's two forms, each joined */
+  assert.deepEqual(forms({ id: "f_moutai", name: "贵州茅台", kind: "share", listing: "CN", symbol: "600519", names: ["茅台"] }), ["贵州茅台", "茅台", "600519.SH", "600519.SS"]);
+  assert.ok(listingForms("KR", "005930").length > 0, "Korea has a form to add");
+  const n225: FollowName = { id: "f_n225", name: "日经225", kind: "index", listing: "index", symbol: "jp:n225", names: ["日经225", "Nikkei 225"] };
+  assert.deepEqual(buildNewsNames(input({ rule: null, follows: [n225] })), [
+    { key: "f_n225", label: "日经225", from: "follow", follow: n225, names: [{ text: "日经225", lang: "zh" }, { text: "Nikkei 225", lang: "en" }] },
+  ]);
+  assert.deepEqual(forms({ id: "f_altman", name: "Sam Altman", kind: "person", listing: null, names: ["Sam Altman", "奥特曼"], note: "OpenAI 的 CEO" }), ["Sam Altman", "奥特曼"]);
+});
+
+test("a name both followed and in the rule is one row, from follow; two follows of one key are one row", () => {
+  /* Review Focus 4: the rule over NVDA and a US follow of it are one row, keyed NVDA, matched once */
+  const rule1 = rule({ symbols: ["NVDA"] });
+  const both = buildNewsNames(input({ rule: rule1, follows: [NVDA_FOLLOW] }));
+  assert.deepEqual(both.map((n) => [n.key, n.from, n.follow?.id]), [["NVDA", "follow", "f_nvda"]]);
+  const item: BusItem = {
+    seq: 1, id: "futu:1", source: "futu", outlet: "富途", time: "2026-12-04T19:02:00.000Z", seenAt: "2026-12-04T19:02:05.000Z",
+    title: "英伟达(NVDA.O)遭SEC调查", summary: "", url: null, symbols: ["NVDA"], lang: "zh", importance: null,
+  };
+  assert.deepEqual(matchItem(item, both), [{ key: "NVDA", how: "tag", via: "NVDA" }]);
+  /* without the follow, the rule's row */
+  assert.deepEqual(buildNewsNames(input({ rule: rule1 })).map((n) => [n.key, n.from]), [["NVDA", "rules"]]);
+
+  /* a hand-edited follows.json may hold two follows of one key: one row, the first follow's, the others' names joined */
+  const again: FollowName = { id: "f_nvda2", name: "Nvidia", kind: "company", listing: "US", symbol: "NVDA", names: ["黄仁勋"] };
+  const twice = buildNewsNames(input({ rule: null, follows: [NVDA_FOLLOW, again], marketNames: {} }));
+  assert.deepEqual(twice, [
+    {
+      key: "NVDA", label: "NVDA", from: "follow", follow: NVDA_FOLLOW, usSymbol: "NVDA",
+      names: [{ text: "英伟达", lang: "zh" }, { text: "老黄", lang: "zh" }, { text: "Nvidia", lang: "en" }, { text: "黄仁勋", lang: "zh" }],
+    },
+  ]);
+  const copy: FollowName = { ...OPENAI, names: ["OpenAI", "ChatGPT", "GPT-5"] };
+  assert.deepEqual(buildNewsNames(input({ rule: null, follows: [OPENAI, copy] })).map((n) => [n.key, n.follow?.names, n.names.map((x) => x.text)]), [
+    ["f_openai", OPENAI.names, ["OpenAI", "奥特曼", "Sam Altman", "ChatGPT", "GPT-5"]],
+  ]);
+});
+
+test("news-names.ts takes a follow's key and forms from the leaves: alone it loads no desk.ts and no follows.ts", async () => {
+  const face = fileURLToPath(new URL("..", import.meta.url));
+  const code = [
+    'import { registerHooks } from "node:module";',
+    'import { pathToFileURL } from "node:url";',
+    "const seen = [];",
+    "registerHooks({ resolve(specifier, context, next) { const resolved = next(specifier, context); seen.push(resolved.url); return resolved; } });",
+    `await import(pathToFileURL(${JSON.stringify(join(face, "src", "news-names.ts"))}).href);`,
+    'process.stdout.write(seen.join("\\n"));',
+  ].join("\n");
+  const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "-e", code], { cwd: face, timeout: 60_000 });
+  const src = `${pathToFileURL(join(face, "src")).href}/`;
+  const ours = new Set(stdout.split("\n").filter((url) => url.startsWith(src)).map((url) => url.slice(src.length)));
+  for (const leaf of ["news-names.ts", "follow-shape.ts", "follow-listing.ts"]) assert.ok(ours.has(leaf), `${leaf} is loaded`);
+  for (const heavy of ["desk.ts", "follows.ts"]) assert.ok(!ours.has(heavy), `${heavy} is not loaded`);
 });
 
 test("the Account's US symbols are holdings", () => {
