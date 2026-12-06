@@ -67,8 +67,9 @@
  * would be annotated), each hit recorded with its gate's decision, each send delivered and its delivery recorded, and
  * then its posted alerts - an annotated hit that is a US price move (a why post: its headlines from the Market since
  * its reference close, its 8-K filings of the last 24 h and the stories gravit pushed in the last 24 h - `news.jsonl`'s,
- * each kept only when a news alert of it the watch keeps reached the phone or waits for the catch-up - each read
- * bounded at {@link WHY_READ_MS}, and the read-through it asks for, {@link WatchDeps.readThrough}) or has a plan to
+ * each kept only when a push alert of it the watch keeps reached the phone, or was held for quiet hours and a catch-up
+ * brought it or still may - each read bounded at {@link WHY_READ_MS}, and the read-through it asks for,
+ * {@link WatchDeps.readThrough}) or has a plan to
  * check; an A-share move with no plan is posted nothing - on a buffer that a second chain no pass waits on (ruling 5)
  * drains: it waits for the lane to be idle, then posts the whole buffer as one to the annotation lane (src/annotator.ts,
  * spec §16 H1), so passes that come while a turn runs are folded into one post and one `annotation` record; a batch
@@ -132,7 +133,7 @@ import type { MarketQuoteSource } from "./market-quotes.ts";
 import type { AlertLessonsAnswer } from "./memory-alert.ts";
 import type { AccountHoldings } from "./news-holdings.ts";
 import type { NewsJudgeCall } from "./news-judge.ts";
-import { NEWS_STORY_WINDOW_MS, readStories, type NewsStory } from "./news-ledger.ts";
+import { isNewsRecord, NEWS_FILE, NEWS_STORY_WINDOW_MS, storiesOf, type NewsStory } from "./news-ledger.ts";
 import type { FollowName } from "./news-match.ts";
 import type { NewsBusRead, NewsNamesRead } from "./news-read.ts";
 import type { NewsStatus, NewsStep, NewsStepDeps } from "./news-step.ts";
@@ -142,7 +143,7 @@ import { idOf, type Market } from "./symbols.ts";
 import {
   AFTER_HOURS_MS, alertId, batchDue, batchId, CLOSE_PRINT_MS, emptyDay, evaluatePass, findOrphans, gate, isAlertRecord, passId, priceKeys, REBUILD_WINDOW_MS, rebuildDay, snapOf,
   takeBatch, watchQuoteOf,
-  type AlertAnnotation, type AlertBatch, type AlertDelivered, type AlertHit, type AlertRecord, type Hit, type PriceKey, type WatchDay, type WatchQuote,
+  type AlertAnnotation, type AlertBatch, type AlertDelivered, type AlertHit, type AlertRecord, type Hit, type NewsTrigger, type PriceKey, type WatchDay, type WatchQuote,
 } from "./watch-eval.ts";
 import { XSHG_COVERED } from "./xshg-clock.ts";
 
@@ -185,6 +186,10 @@ export const WHY_READ_MS = 10_000;
 export const WHY_PUSHED_MS = 86_400_000;
 /** What the Account answers a send it holds for quiet hours: the alert waits for the catch-up (src/news-gate.ts). */
 const QUIET_HOURS = "quiet hours";
+/** How old a news alert held for quiet hours may be and still wait for the catch-up: src/news-gate.ts
+ * `CATCH_UP_MAX_AGE_MS` (16 h), mirrored - importing the gate would load it with every watch, not with the news step
+ * alone (see MODULE WEIGHT); tests/watch-news.test.ts pins a hold exactly that old against the gate's own. */
+const CATCH_UP_MAX_AGE_MS = 57_600_000;
 /** What a why post says of its filings with no SEC contact. */
 export const WHY_NO_SEC = "no SEC contact: ALPHA_EDGAR_USER_AGENT is not set";
 /** The forms a why post's filings read asks for, whatever the filing rules name. */
@@ -1438,30 +1443,48 @@ export function installWatch(deps: WatchDeps): WatchHandle {
   }
 
   /** The stories gravit pushed in the last {@link WHY_PUSHED_MS} of `now` (spec §5.13, "a cause already pushed"): the
-   * stories `news.jsonl` holds opened within it (src/news-ledger.ts `readStories`), each kept only when a news alert
-   * of it the watch keeps reached the phone or waits for the catch-up ({@link reachedPhone}) - so never a story muted,
-   * switched off, held by the cap, lost to a restart, or recorded with no alert at all. The read is bounded at
-   * {@link WHY_READ_MS}; one that fails or passes it is one line and none, and the why post goes without them. */
+   * stories `news.jsonl` holds opened within it (src/news-ledger.ts `storiesOf` over its records, read once), each kept
+   * only when a push alert of it the watch keeps - an update's never stands for its push - reached the phone, or was
+   * held for quiet hours and was brought by a catch-up that went or may still be ({@link pushReached}, which reads the
+   * same records' `catch-up` lines). So never a story muted, switched off, held by the cap, lost to a restart, or
+   * recorded with no push alert. The read is bounded at {@link WHY_READ_MS}; one that fails or passes it is one line and
+   * none, and the why post goes without them. */
   async function pushedStories(now: number): Promise<NewsStory[]> {
     const r = await bounded("news story", async () => {
-      const stories = await readStories(home, WHY_PUSHED_MS, now);
+      const { records: news } = await readRecords(home, NEWS_FILE, isNewsRecord);
+      const catchUps = { went: new Set<string>(), dropped: new Set<string>() };
+      for (const c of news) {
+        if (c.kind !== "catch-up") continue;
+        if (c.dropped !== undefined) for (const id of c.alerts) catchUps.dropped.add(id);
+        if (c.delivery !== undefined && !("undelivered" in c.delivery)) for (const id of c.alerts) catchUps.went.add(id);
+      }
       const reached = new Set<string>();
-      for (const rec of records) if (rec.kind === "alert" && rec.key.startsWith("news:") && reachedPhone(rec)) reached.add(rec.key.slice("news:".length));
-      return stories.filter((s) => reached.has(s.id));
+      for (const rec of records) if (rec.kind === "alert" && pushReached(rec, now, catchUps)) reached.add(rec.key.slice("news:".length));
+      return storiesOf(news, WHY_PUSHED_MS, now).filter((s) => reached.has(s.id));
     });
     if (r.ok) return r.value;
     log(`${BIN}: desk: watch pushed stories: ${r.reason}; the why post goes without them`);
     return [];
   }
 
-  /** Whether a news alert reached the phone, now or in the catch-up: sent, its delivery not refused (`sent` or
-   * `queued`, a late replay's among them); or held for quiet hours, by the step's window (`suppressed: "quiet"`) or by
-   * the Account ({@link QUIET_HOURS}) - the two src/news-gate.ts `heldForCatchUp` takes. Never one muted, switched off
-   * or held by the cap, a send not yet delivered (in flight, or left by a crash) or one lost to a restart. */
-  function reachedPhone(alert: AlertHit): boolean {
-    if (alert.suppressed === "quiet") return true;
+  /** Whether `alert` is a story's push (key `news:<story>`, a news trigger of decision `push`: an update is not) that
+   * reached the phone or still may: sent, its delivery not refused (`sent` or `queued`, a late replay's among them); or
+   * held for quiet hours - by the step's window (`suppressed: "quiet"`) or by the Account ({@link QUIET_HOURS}) - and
+   * then named by a catch-up that went, or else named by no catch-up dropped under MUTE or OFF and at most
+   * {@link CATCH_UP_MAX_AGE_MS} old at `now`. That last is src/news-gate.ts `heldForCatchUp`'s rule for a hold still
+   * waiting (a catch-up answered undelivered clears nothing), mirrored here: the gate is the news step's, loaded with it,
+   * and importing it would load it with every watch. Never a push muted, switched off or held by the cap, a send not yet
+   * delivered (in flight, or left by a crash) or one lost to a restart.
+   * @param catchUps - the alert ids `news.jsonl`'s `catch-up` records name: of one that went, of one dropped. */
+  function pushReached(alert: AlertHit, now: number, catchUps: { went: ReadonlySet<string>; dropped: ReadonlySet<string> }): boolean {
+    const trigger = alert.trigger as Partial<NewsTrigger> | undefined;
+    if (!alert.key.startsWith("news:") || trigger?.type !== "news" || trigger.decision !== "push") return false;
     const delivery = alert.decision === "send" ? deliveries.get(alert.id)?.delivery : undefined;
-    return delivery !== undefined && (!("undelivered" in delivery) || delivery.undelivered === QUIET_HOURS);
+    if (delivery !== undefined && !("undelivered" in delivery)) return true;
+    const quiet = alert.suppressed === "quiet" || (delivery !== undefined && "undelivered" in delivery && delivery.undelivered === QUIET_HOURS);
+    if (!quiet) return false;
+    if (catchUps.went.has(alert.id)) return true;
+    return !catchUps.dropped.has(alert.id) && now - Date.parse(alert.t) <= CATCH_UP_MAX_AGE_MS;
   }
 
   /** The symbols' headlines since `since`, or each one's reason none could be read. */
