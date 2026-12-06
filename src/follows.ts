@@ -10,12 +10,14 @@
  *
  * No tool confirms, dismisses or removes a follow: {@link FollowOps.confirm}, `dismiss` and `remove` answer the
  * operator's click alone, on the card or the Following list; a tool only proposes. A proposal's texts are checked here
- * for their lengths and counts ({@link checkFollowVersion}); the face's secret check reads them first, in the tool that
- * proposes.
+ * for their lengths, counts and characters ({@link checkFollowVersion}); the face's secret check reads them first, in
+ * the tool that proposes.
  *
- * Light by rule (tests/desk-weight.test.ts): it imports `desk.ts`, `routines.ts`, the leaf `follow-shape.ts` - whose
- * shapes it re-exports, so a news module takes them from the leaf with no cycle -, the atomic-write package and node
- * built-ins, and `news-match.ts` for a type alone.
+ * Light by rule: it imports `desk.ts`, `routines.ts`, the leaf `follow-shape.ts` - whose shapes it re-exports, so a
+ * news module takes them from the leaf with no cycle -, the atomic-write package and node built-ins, and
+ * `news-match.ts` for a type alone. The leaf test in tests/follows.test.ts probes both in a fresh node, as
+ * tests/desk-weight.test.ts probes the pause switch: this module resolves no js-yaml and no `desk-book.ts`, and the
+ * leaf, loaded alone, resolves nothing of src/ but itself and `symbols.ts`.
  * @module
  */
 import { randomBytes } from "node:crypto";

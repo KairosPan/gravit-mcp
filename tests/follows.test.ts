@@ -291,6 +291,33 @@ test("limits count characters by code point", async () => {
   assert.equal(checkFollowVersion({ ...OPENAI, note: "📈".repeat(201) }).ok, false);
 });
 
+test("a name, a matched name or a note holding a control or format character is refused; a middle dot only in a name", async () => {
+  const home = freshHome();
+  const ops = followOps({ home, now: clock().now });
+  const NAME_PLAIN = "A follow's name holds no control or format character, no line break and no ·.";
+  const NOTE_PLAIN = "A follow's note holds no control or format character and no line break.";
+  /* each built by its code point: a tab, a zero-width space, a right-to-left override, a line separator, a middle dot */
+  const odd: readonly [string, number][] = [["a tab", 0x9], ["a zero-width space", 0x200b], ["a right-to-left override", 0x202e], ["a line separator", 0x2028], ["a middle dot", 0xb7]];
+  for (const [what, cp] of odd) {
+    const text = `Open${String.fromCodePoint(cp)}AI`;
+    await refuses(ops.propose(input({ name: text })), "invalid", NAME_PLAIN);
+    await refuses(ops.propose(input({ names: ["OpenAI", text] })), "invalid", NAMES_REFUSAL);
+    assert.deepEqual(checkFollowVersion({ ...OPENAI, name: text }), { ok: false, error: NAME_PLAIN }, `${what} in the name`);
+  }
+  for (const cp of [0xa, 0x202e]) {
+    await refuses(ops.propose(input({ note: `the maker of${String.fromCodePoint(cp)}ChatGPT` })), "invalid", NOTE_PLAIN);
+  }
+  assert.deepEqual(await lines(home), [], "nothing was proposed");
+
+  /* ordinary names in other scripts still pass, and a note may hold a middle dot */
+  for (const name of ["腾讯控股", "삼성전자", "Société Générale", `Socie${String.fromCodePoint(0x301)}te${String.fromCodePoint(0x301)} Ge${String.fromCodePoint(0x301)}ne${String.fromCodePoint(0x301)}rale`]) {
+    const p = await ops.propose(input({ name, names: [name], note: "OpenAI · Microsoft" }));
+    assert.equal(p.name, name);
+    assert.deepEqual(p.names, [name]);
+    assert.equal(p.note, "OpenAI · Microsoft");
+  }
+});
+
 /* ---------- propose and confirm ---------- */
 
 test("propose then confirm: one follow f_ with its proposal's sha256, and two ledger lines", async () => {
@@ -420,6 +447,34 @@ test("a name or key already followed is refused at propose and at confirm", asyn
   const s = await store(other);
   assert.equal(s.follows.length, 1);
   assert.equal(s.proposals.find((x) => x.id === b.id)?.state, "pending");
+});
+
+test("a change whose new name was followed after it was proposed is refused at confirm and stays pending", async () => {
+  const home = freshHome();
+  const ops = followOps({ home, now: clock().now });
+  const openai = await follow(ops, OPENAI);
+  const rename = await ops.propose(input({ name: "Anthropic", names: ["Anthropic"], replaces: openai.id }));
+  const anthropic = await follow(ops, ANTHROPIC);
+  await refuses(ops.confirm(rename.id), "state", `Anthropic is already followed (${anthropic.id}); change it with replaces`);
+  const s = await store(home);
+  assert.deepEqual(s.follows, [openai, anthropic], "neither follow changed");
+  assert.equal(s.proposals.find((x) => x.id === rename.id)?.state, "pending");
+});
+
+test("already followed is answered before a cap when both hold: the 40 follows at confirm, the 10 cards at propose", async () => {
+  const home = freshHome();
+  const ops = followOps({ home, now: clock().now });
+  for (let i = 1; i < FOLLOWS_MAX; i++) await follow(ops, { ...OPENAI, name: `Company ${i}`, names: [`Company ${i}`] });
+  const a = await ops.propose(input());
+  const b = await ops.propose(input({ names: ["OpenAI"] }));
+  const { follow: openai } = await ops.confirm(a.id);
+  assert.equal((await store(home)).follows.length, FOLLOWS_MAX);
+  const twice = `OpenAI is already followed (${openai.id}); change it with replaces`;
+  await refuses(ops.confirm(b.id), "state", twice);
+
+  for (let i = 1; i < FOLLOW_PROPOSALS_MAX; i++) await ops.propose(input({ name: `Card ${i}`, names: [`Card ${i}`] }));
+  assert.equal((await store(home)).proposals.filter((p) => p.state === "pending").length, FOLLOW_PROPOSALS_MAX);
+  await refuses(ops.propose(input()), "state", twice);
 });
 
 /* ---------- change, removal, the list's Stop ---------- */
@@ -705,6 +760,39 @@ test("a dismiss and a confirm of one card at once: one answers, the other is ref
   const state = s.proposals[0]?.state;
   assert.ok(state === "confirmed" || state === "dismissed", String(state));
   assert.equal(s.follows.length, state === "confirmed" ? 1 : 0);
+});
+
+test("the list's Stop racing a waiting change's confirm: one of the two orders, the store whole, never a change onto the removed follow", async () => {
+  for (let round = 1; round <= 4; round++) {
+    const home = freshHome();
+    const c = clock();
+    const ops = followOps({ home, now: c.now });
+    const f = await follow(ops, OPENAI);
+    const change = await ops.propose(input({ names: ["OpenAI", "Sora"], replaces: f.id }));
+    const [stopped, confirmed] = await atOnce(home, () => [
+      followOps({ home, now: c.now }).remove(f.id),
+      followOps({ home, now: c.now }).confirm(change.id),
+    ]);
+    const removed = valueOf<Follow>(stopped); // the Stop lands either way
+    const s = await store(home);
+    assert.deepEqual(s.follows, [], "the follow is gone either way");
+    const card = s.proposals.find((x) => x.id === change.id);
+    const after = (await lines(home)).slice(3).map((l) => l.kind); // past proposed, confirmed, proposed
+    if (confirmed?.status === "fulfilled") {
+      /* the change first, onto the follow while it stood; the Stop then removed the changed follow */
+      assert.deepEqual(removed, valueOf<{ follow: Follow }>(confirmed).follow);
+      assert.equal(card?.state, "confirmed");
+      assert.deepEqual(after, ["confirmed", "removed"]);
+    } else {
+      /* the Stop first: the waiting card superseded, its confirm refused */
+      assert.ok(confirmed?.status === "rejected" && confirmed.reason instanceof FollowError, String(confirmed));
+      assert.equal(confirmed.reason.code, "state");
+      assert.equal(confirmed.reason.message, `Proposal ${change.id} is superseded, not pending.`);
+      assert.deepEqual(removed, f);
+      assert.equal(card?.state, "superseded");
+      assert.deepEqual(after, ["removed", "superseded"]);
+    }
+  }
 });
 
 /* ---------- the leaf's weight ---------- */
