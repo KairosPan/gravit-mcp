@@ -4762,10 +4762,16 @@ capitals, a Hong Kong code of five digits (`700` is `00700`), a Korean code of s
 Taiwanese one of four to six, an A share's six digits, an index `<region>:<id>` of the Market's world list
 (`jp:n225`) — and an unlisted one names none. `names`, 1 to 10, each 2 to 40 characters on one line
 and each once (compared without case), are what it is matched by; a `note` of at most 200
-characters names the companies a person's follow bears on (a person's needs one). No name holds a
-control or format character, a line break, or a middle dot with a space beside it or at an end (the
-phone's ` · ` separator); a dot joining two parts, as Chinese writes a foreign name, stays. A
-follow's id is `f_` and eight hex digits, a proposal's `fp_` and eight.
+characters names the companies a person's follow bears on (a person's needs one). The name and the
+names are kept in their NFKC form, the form the matcher reads (a full-width `ＯｐｅｎＡＩ` is stored
+`OpenAI`, a circled `ⓐⓘ` is `ai`), so the card shows what is matched; the note, which nothing
+matches, keeps its own (a full-width comma stays one). No name or note holds a control, format or
+invisible character (a Hangul filler, a variation selector) or a line break, and no name holds a
+middle dot — or any dot the judge reads as one: the Greek ano teleia, a bullet, the katakana middle
+dot — with a space beside it or at an end (the phone's ` · ` separator); a dot joining two parts, as
+Chinese writes a foreign name, stays. No follow is named `大盘` or `market` (compared without case):
+those are the market-wide news's. A follow's id is `f_` and eight hex digits, a proposal's `fp_` and
+eight.
 
 **The store** is `$DSH_HOME/face/desk/follows.json`, beside `routines.json` and kept as it is: each
 act reads the file under one lock on its path, sweeps it, checks, writes it whole (a temporary file
@@ -4776,7 +4782,12 @@ proposal expires 7 days after it was made (the next act's sweep marks it; a read
 before that), and a settled one leaves the file 30 days after. A follow of a name already followed —
 its name compared without case, or the same listing and symbol — is refused when proposed and when
 confirmed (`<name> is already followed (f_…); change it with replaces`). A confirmed change or stop,
-and a removal, supersede every other card waiting on that follow. A file that cannot be read, is no
+and a removal, supersede every other card waiting on that follow; a new follow confirmed supersedes
+every other card waiting to follow the same name or key as a new follow — two cards for one name,
+`关注 OpenAI` and then `把 ChatGPT 也加上` before either was pressed: the first pressed is the follow,
+the other reads `Replaced`, and an added name it carried is not in the follow until gravit proposes
+a change. A card waiting to change another follow into that name is not superseded: its confirm is
+refused in the store's words. A file that cannot be read, is no
 JSON or fails its check is unreadable, never an empty store: every act refuses and nothing writes
 over it.
 
@@ -4809,11 +4820,16 @@ headline at once, a brief within minutes` (not on a stop). While its proposal wa
 `POST /data/desk/follows/confirm`, Dismiss and Keep to `/dismiss`. A click hides the card's keys
 until the follows read taken after the answer settles, one answer of a card in flight at a time; a
 refused answer leaves one line under the keys — `40 names followed already: stop one on Desk first`
-for the store's `limit`, else `request failed` — and has the follows read again at once. The chip is
+for the store's `limit`, else the route's own words as it gave them (`Proposal fp_… is superseded,
+not pending.`, `OpenAI is already followed (f_…); change it with replaces`, an unreadable store's
+sentence), in English in either language, and `request failed` only when the route gave none (its
+fixed 500, a bare status, a request that never reached it) — and has the follows read again at once,
+the line going with the keys once that read settles the card. The chip is
 the follows read's (`GET /data/desk/follows`, the proposal by its id, and only at the card's own
 `sha256`): waiting, `New`, `Change` (a change) or `Stop` (a stop); then `Following` or `Changed`
 (both green) or `Stopped`; `Dismissed`, or `Kept` for a stop; `Replaced` (a change or stop of that
-follow confirmed first, or its Stop on the Following list); `Expired` (7 days unanswered); and
+follow confirmed first, its Stop on the Following list, or another card for the same name followed
+first); `Expired` (7 days unanswered); and
 `Closed`, a proposal that a read taken after the card arrived does not hold — settled more than 30
 days ago and pruned, or another home's — or holds at another version. A settled card is its title,
 chip and kind line alone, with **View on Desk** (`#/desk/following`) once followed. **A fresh card**
@@ -4821,13 +4837,22 @@ has the follows read again at once (the cards of one turn, one read), and until 
 it has answered it never says `Closed`: a card the read on screen does not hold yet draws no chip
 and no keys meanwhile, and one the read already holds says `New`, with its keys, at once. A card
 also has no chip and no keys before the first follows read, and while the store cannot be read (the
-read then says nothing of the proposal). A turn whose last call is an ok `follow_propose` draws no
-closing words under the card in the browser, as a routine card's; the phone gets them. The follows
+read then says nothing of the proposal): under a store that cannot be read it says so in one dim
+line, `The follows cannot be read: <why>` (`关注列表读不了：<why>`), and after a first follows read that
+failed it shows that read's words (`HTTP 502`), as the Following list does; before any read answers
+it says nothing. A turn whose tool calls were proposals alone and whose last is an ok
+`follow_propose` — `关注 OpenAI`: the reply is the card — draws no closing words under the card in the
+browser, as a routine card's; the phone gets them. A turn that read, searched or looked something up
+before its card (`帮我看看 OpenAI 最近怎么了，值得的话关注一下`, `关注 OpenAI，另外 NVDA 现在多少`) draws gravit's
+answer under the card as any reply; a routine card leaves its turn's closing words out either way,
+as it always has. The follows
 are read at once when the Desk, Messages or the open box comes on screen in a visible tab (unless
 read in the last 15 s), then every 15 s while one of them is, one read in flight, a failed read
 keeping what it had. Each read lists every follow with its last story, and the route parses
 `news.jsonl` again only when its size or mtime moved (src/desk-feed.ts `readNewsLines`, the one
-parse the Feed's news cards share). In Chinese the card reads `关注 · <name>` or `取消关注 · <name>`,
+parse the Feed's news cards share) and folds a parse into the follows' last stories once, the fold
+kept a minute (so a story leaving the 30 days drops off within a minute; on a full 50 MB ledger the
+fold took about 100 ms of the watch's event loop at every 15 s read before). In Chinese the card reads `关注 · <name>` or `取消关注 · <name>`,
 `公司 · 未上市`, `匹配`, `备注`, `新闻` `先推标题，几分钟内给简报`, **不关注** and **关注** (a stop's **保留**
 and **取消关注**), the chips `新关注`, `修改`, `取消`, `已关注`, `已修改`, `已取消`, `已忽略`, `已保留`,
 `已替换`, `已过期`, `已关闭`, and **在值守台查看**; the name, the names, the note and the symbol are
@@ -4846,8 +4871,8 @@ face does not have today.
 
 **The routes** (src/follow-routes.ts), mounted with the desk on or off:
 - `GET /data/desk/follows` → `{ load, follows, proposals }`: each follow with its `key` and its
-  `last` story sent within 30 days (`news.jsonl` read as the status rows read it, parsed again
-  only when the file's size or mtime moved), the proposals
+  `last` story pushed or updated within 30 days, whether or not the send arrived (`news.jsonl` read
+  as the status rows read it, parsed again only when the file's size or mtime moved), the proposals
   newest first — a waiting one past 7 days read `expired`, a waiting change's or stop's
   `replacesName` —; an unreadable store is its load's error, with no follows and no proposals.
 - `POST /data/desk/follows/confirm { proposal }` → `{ follow, proposal }`, a second confirm
@@ -4931,12 +4956,14 @@ guards: the brief adds no bound). Shares, coins, issuer-backed tokens and
 event contracts count; cash, stablecoins and money in an earn product do not; and a short, a
 perpetual or a dated future is no holding on the Account's route, so it never becomes a name. Only
 the US shares among them become names; a news brief's post lists them all. gravit's own seat's
-paper positions are left out: the paper venues named in its seat's `venues`, `trade` and `earn`
-limits are taken as gravit's, so your own paper positions on such a venue are left out with them,
-and a venue the seat's limits no longer name (revoked, re-keyed) counts as yours again. The Account
-writes an owner's `*` on a `venues` or `trade` approval (an `earn` one refuses it) out as every
-venue then on the account, paper venues included, so a seat approved that way leaves every paper
-position of yours out of the names; a real position is never left out. A failed read before any good one leaves the file's names alone; after a good one, a
+paper positions are left out: the paper venues named in its seat's `trade` limits — the one limit
+that lets the seat open a position — are taken as gravit's, so your own paper positions on such a
+venue are left out with them, and a venue the seat's limits no longer name (revoked, re-keyed)
+counts as yours again. A `venues` approval (it moves money) and an `earn` one (it supplies money)
+name no venue here: the Account writes an owner's `*` on a `venues` approval out as every venue then
+on the account, and such a seat no longer leaves every paper position of yours out of the names. An
+owner's `*` on a `trade` limit is written out the same way and still leaves every paper position on
+the account out; a real position is never left out. A failed read before any good one leaves the file's names alone; after a good one, a
 failed refresh keeps the last good holdings, still judged, until a read succeeds, and the status's
 `holdings` gives the reason (`ok` otherwise).
 
@@ -4983,8 +5010,11 @@ reads: the follows read above (`GET /data/desk/follows`, every 15 s) and the new
 - **A row for each name** the step judges. First each follow of the read, in the store's order: its
   label (a US share's ticker, else its name) and its listing word (`unlisted`, `person`, `index`,
   or the market's code, `US`, `HK`, `KR`, `TW`, `CN`); what it is matched by — its status row's
-  `matchedBy`, or its name and names before the step has a row for it; its last story sent within
-  30 days, from the follows read (New York's `MM-DD HH:MM` and the line), else `—`; and **Stop**.
+  `matchedBy`, or its name and names before the step has a row for it; its last story pushed or
+  updated within 30 days, whether or not the send arrived (a send the outlet refused, or one the
+  Account held for its quiet hours, is the row's `last` at once, while its Feed card says
+  `Undelivered` or `Held back`), or held for the quiet hours and brought by a catch-up that went,
+  from the follows read (New York's `MM-DD HH:MM` and the line), else `—`; and **Stop**.
   Then each status row not drawn as a follow — the rule's tickers, the holdings, the levels, each
   `US` with a grey chip saying where it comes from (`rules.yml`, `holdings`, `levels`) and its
   last story from the status (72 hours) —, and last the market-wide row, `market-wide` with `on`
@@ -5026,11 +5056,15 @@ minute.
 - The follow keys known live in memory, and a restart reads on after its cursor, so a follow
   confirmed after the last poll before a restart is taken as known after it: what the bus took in
   after that poll (at most 30 minutes old) is judged about it, not seeded.
-- A name may hold a look-alike of the middle dot (GREEK ANO TELEIA, KATAKANA MIDDLE DOT) with spaces
-  beside it, or an invisible mark beside a middle dot, and the phone's first line then reads as if
-  it had one more part.
 - A story a catch-up only counted (`另有 <n> 条，见 Desk`) shows as a follow's `last` though its line
   never reached the phone.
+- A follow's `last` is the item record's: a push or update the outlet refused, or the Account held
+  for its quiet hours, is its last story pushed though the send did not arrive.
+- A follow stopped and followed again, or a change that moves its key (a US ticker given or taken
+  away), is a new key: the judge is handed no story under the old one, so a later headline on an
+  event already pushed is a new push, and its row's `last` is empty until one is.
+- A KOSDAQ share is labelled and matched as a KOSPI one, `<code>.KS`: its price line names the wrong
+  exchange, and a source's `<code>.KQ` is found only by the follow's names.
 - A price line abroad is stamped with the Market's feed word, not an exchange: `TENCENT` under any
   Hong Kong share or A share, and the feed's own words elsewhere (`NAVER REAL TIME`, `TWSE REAL TIME`).
 - A followed index outside the US is judged at the market-wide bar, whose events and scheduled data
@@ -5225,12 +5259,18 @@ its push as the one row, `news` (the story, its label — `大盘` for a market-
 certainty, line, whether judged, its sources from `news.jsonl`, its updates — each update alert with
 where it went, and each update held past the day's three with no alert, a row `held: "updates"` at
 the time of the poll that judged it, as an alert's — and `late` when its first item was over 10
-minutes old at first sight), and the brief as the card's `reason`: the `annotated` record marked
+minutes old at first sight and the push was sent, queued or is still being sent: a push lost to a
+restart, refused by the outlet or held, by the step or the Account, says nothing of how late it
+was), and the brief as the card's `reason`: the `annotated` record marked
 `post: "news-brief"` of the pass a marked `annotation` naming the push gives, else of the push's own
 pass (a record without the mark is never the brief). With no brief yet, a card is `pending` while
 its push said `简报随后`, went with a message id (or is still being sent) and not as a late replay,
 and is younger than 30 minutes. An update alert carries its `network` as the push row does (none at
-all when held); a news alert the Account answered `quiet hours` is held `quiet`; the push row is
+all when held); a news alert the Account answered `quiet hours` is held `quiet`; a push row or an
+update row held `quiet` is `caughtUp: true` once a `catch-up` record of `news.jsonl` that went
+(neither dropped under MUTE or OFF nor answered undelivered) names its alert — read from the same
+cached parse, so the Feed says of a story the catch-up brought what the Following list's `last` and
+`news_stories`' `reach` say; the push row is
 `promised` when its text ends `简报随后` and it was not replayed after a restart; the brief's reason
 carries `sourcesHead`, its sources part's head as written, and is `no-text` when its first line is the
 lane's no-text line. A push lost to a restart is a card whose row says it was not
@@ -5243,7 +5283,9 @@ own, never in a price card's layout, top to bottom:
 - **The head**: the dot while unseen, `News`, the push's time (`HH:MM ET`) and where the push went —
   `Sent to Telegram` (iMessage, Slack), `Sending`, `Queued`, `Held back: <why>` (`cap`, `muted`,
   `paused` for OFF, `quiet hours` — the step's own window, or the Account answering `quiet hours`:
-  either way the catch-up brings it), or `Undelivered` in the warning tone: a push lost to a restart,
+  either way the catch-up brings it), `Sent in the catch-up` in the sent tone for a quiet hold the
+  catch-up brought (the wire's `caughtUp`; one not caught up yet, dropped under MUTE or OFF, or aged
+  out still reads `Held back: quiet hours`), or `Undelivered` in the warning tone: a push lost to a restart,
   for which the wire gives no reason, or another send the outlet did not take (`paused`, `no
   phone`, a failed send). A news card never says `no reason`: a market-wide or unjudged push has no
   brief by design.
@@ -5253,7 +5295,8 @@ own, never in a price card's layout, top to bottom:
   the price at the push, where the name had a US quote (none for a follow abroad, an unlisted
   company, a person or a market-wide push).
 - **The story's line**, as the phone showed it, and under it, dim, `pushed <n> minutes after it was
-  published` when the item that opened the story was over 10 minutes old at first sight.
+  published` when the item that opened the story was over 10 minutes old at first sight and the push
+  went (or is going): never on a push held back or `Undelivered`.
 - **The brief's first line**: `gravit is writing the brief` while the card is pending; `gravit's
   brief did not come` for a brief record that did not end with gravit's text (refused, timed out,
   cancelled, failed or ended with no text), and, with no record, for a push that promised one and
@@ -5263,7 +5306,7 @@ own, never in a price card's layout, top to bottom:
   without its `简报随后`); nothing for a push no brief was promised to.
 - **Each update, a row**: `Update`, its time, its line and its own delivery word, as the push's —
   `Sent to <network>`, `Queued`, `Sending`, `Held back: <why>` (`quiet hours`, from the step's window
-  or the Account's answer; `cap`, `muted`, `paused`), `Undelivered` — or `Held back: past 3 updates
+  or the Account's answer; `cap`, `muted`, `paused`), `Sent in the catch-up`, `Undelivered` — or `Held back: past 3 updates
   today` for one the day's three had already used, recorded with no alert, at the time of the poll
   that judged it.
 - **The story's sources** as source rows (outlet and `HH:MM ET`, title, host), the first three, then
@@ -5284,7 +5327,7 @@ own, never in a price card's layout, top to bottom:
 The Feed's chips are `All`, `Alerts` (price and filing cards only), `News` (the news cards: drawn on
 every Feed, `News 0` with none), `Reports`, then each name, a news card filed under its label. In
 Chinese the card reads `新闻`, `未经 gravit 判断`, `发布 <n> 分钟后推送`, `gravit 正在写简报`, `gravit 的简报没写成`,
-`更新`, `已拦下：静默时段`, `已拦下：今日更新已满 3 条` and `未送达`; the label, the story's line, its sources and
+`更新`, `已拦下：静默时段`, `已随补发送达`, `已拦下：今日更新已满 3 条` and `未送达`; the label, the story's line, its sources and
 the brief, its `来源` part included, are drawn as written, escaped, the same in either language.
 
 **The three measures**, kept in the ledgers, each by its own read (`~/.dsh`, or your `DSH_HOME`):
@@ -9231,14 +9274,16 @@ PASS is the followed-company-news spec's drill 5 (`docs/superpowers/specs/2026-1
 card in Messages, the Desk's Following list and the Feed's news card ("The watch" › "Follows" and "The news brief"),
 each in both languages.
 
-**The automated half, no network.** `npm test` runs `follows`, `follow-tools`, `follow-routes` and `follow-listing`,
-the client's `follow-card`, `desk-follows`, `desk-following`, `desk-feed-view`, `desk-feed-render`, `desk-feed-items`,
-`desk-page-render`, `desk-page-view` and `app-dom`, and the golden screens in both languages (`words-golden`, 451
-states a language), of which 19 pin these screens: the card's five (`messages-follow-card`, `-listed`, `-stop`,
-`-followed`, `-limit`), the Following list's twelve (`desk-page-following`, `-sources`, `-stop`, `-unreadable`,
-`-refused`, `-held`, `-names`, `-ledger`, `-unread`, `-bus`, `-none`, `-off`) and the Feed's two (`desk-feed-news`,
-`desk-feed-news-open`); since these screens, every Desk state draws the Following tab and every Feed state the `News`
-chip. `FACE_SMOKE=1 npm test` boots `watch-smoke` (case 14: a follow confirmed and removed through the routes; case 15:
+**The automated half, no network.** `npm test` runs `follows`, `follow-tools`, `follow-routes`, `follow-listing` and
+`follow-wire` (the server's real proposal, follows read, news status and Feed handed to the page's views), the client's
+`follow-card`, `desk-follows`, `desk-following`, `desk-feed-view`, `desk-feed-render`, `desk-feed-items`,
+`desk-page-render`, `desk-page-view` and `app-dom`, and the golden screens in both languages (`words-golden`, 454
+states a language), of which 22 pin these screens: the card's seven (`messages-follow-card`, `-listed`, `-stop`,
+`-followed`, `-limit`, `-refused`: the route's own words under the keys, `-unreadable`: the store's line and no keys),
+the Following list's twelve (`desk-page-following`, `-sources`, `-stop`, `-unreadable`, `-refused`, `-held`, `-names`,
+`-ledger`, `-unread`, `-bus`, `-none`, `-off`) and the Feed's three (`desk-feed-news`, `desk-feed-news-open`,
+`desk-feed-news-caught-up`: the `大盘` card `Sent in the catch-up`); since these screens, every Desk state draws the
+Following tab and every Feed state the `News` chip. `FACE_SMOKE=1 npm test` boots `watch-smoke` (case 14: a follow confirmed and removed through the routes; case 15:
 the Feed's builder giving the story's card, its brief the reason) and `routine-propose-smoke` (`follow_propose` and
 `follow_list` among the conversation's tools). No test draws the page in a browser, and **none of the three screens
 has been seen in one**: their markup was checked against the approved mockups through the golden states alone.
@@ -9264,8 +9309,15 @@ step 6 needs a story pushed, a US session's the likeliest.
 4. **A listed follow, from the box.** On the Desk, open the gravit box and ask `关注腾讯`. PASS: the card stands in the
    box's thread too; its kind line reads `company · HK 00700` and its names hold the Market's name for it, or gravit
    says the Market could not be asked; **Follow**, then its row on Following: its name and `HK`.
-5. **A dismissed card.** Ask `关注 Anthropic`, then press **Dismiss**. PASS: `Dismissed`, nothing new on Following,
-   `follows.jsonl` a `dismissed` line.
+5. **A dismissed card, a turn that looked first, and two cards for one name.** Ask `帮我看看 Anthropic 最近怎么了，值得的话关注一下`.
+   PASS: gravit reads before it proposes, and its answer is drawn under its card as any reply (step 1's turn, which
+   only proposed, drew none). Press **Dismiss**: `Dismissed`, nothing new on Following, `follows.jsonl` a `dismissed`
+   line. Then ask `关注 Anthropic` and, before pressing anything, `把 Claude 也加上`: two cards. Press **Follow** on one,
+   then at once on the other. PASS: the first reads `Following`; the other reads `Replaced` once the follows read after
+   the first answer lands, and a press on it before then leaves the route's own words under its keys (`Proposal fp_…
+   is superseded, not pending.`), never `request failed`; `follows.jsonl` a `confirmed` and a `superseded` line. An
+   added name the other card carried is not in the follow: ask gravit to add it as a change. Stop Anthropic on
+   Following when done.
 6. **A story, from headline to brief to update.** With Desk › Feed open on a day a followed or watched name has news.
    PASS: within 15 s of the headline on the phone a `News` card arrives (at once at the top, else behind the pill),
    its head `News`, its time and `Sent to <your network>`; its row the label, `category · certainty` and, for a US
@@ -9299,11 +9351,12 @@ step 6 needs a story pushed, a US session's the likeliest.
 count or a week's wait — a push lost to a restart (`Undelivered`, the warning tone), a brief that did not come
 (refused, timed out, cut by a restart and shown so after its 30 minutes, or promised to a push the Account queued,
 shown at once), the late line, an update held past the day's three, a push held by the news cap; the store unreadable (both of its
-lines), the bus down, the Market's names or the Account's holdings unreadable, the news ledger unreadable; a card
-`Expired`, `Closed` or `Replaced`, and the 40-follow limit's line. The golden states above pin each as drawn; record
-any the live face shows during the drill, with what the page drew. Two can be staged when the day allows: a story
-during `/mute 30m` reads `Held back: muted`, and one inside the Account's quiet hours reads `Held back: quiet hours`,
-and keeps that word after the catch-up brings it (the Feed reads no catch-up).
+lines, and the card's line with no keys), the bus down, the Market's names or the Account's holdings unreadable, the
+news ledger unreadable; a card `Expired` or `Closed`, and the 40-follow limit's line. The golden states above pin each
+as drawn; record any the live face shows during the drill, with what the page drew. Two can be staged when the day
+allows: a story during `/mute 30m` reads `Held back: muted`, and one inside the Account's quiet hours reads `Held back:
+quiet hours` until the catch-up after the window brings it, then `Sent in the catch-up` (`已随补发送达`), as the
+Following list's row and `news_stories` count it sent.
 
 **PASS is steps 1–10**; step 6 may land on another day. Record the date, the commit, each step's outcome and any
 wording to change in `DEVELOPMENT.md` §7.4's manual **Desk** rows.
