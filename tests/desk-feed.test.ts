@@ -11,7 +11,9 @@ import { RECORD_FILE } from "../plugins/readthrough/lib/record.mjs";
 import { splitSources } from "../src/desk-sources.ts";
 import { HttpError } from "../src/http.ts";
 import { recorder } from "./route-recorder.ts";
-import { buildFeed, deskFeed, DIRECTIONS_FILE, FEED_BAD_QUERY, FEED_LIMIT_DEFAULT, FEED_LIMIT_MAX, pageOf, parseFeedQuery, READ_THROUGH_DIR, registerDeskFeedRoute, type DirectionLine, type FeedAlertItem, type FeedReportItem, type FeedAlertRow, type FeedItem, type PictureLookup } from "../src/desk-feed.ts";
+import { buildFeed, deskFeed, DIRECTIONS_FILE, FEED_BAD_QUERY, FEED_LIMIT_DEFAULT, FEED_LIMIT_MAX, isAlertsLine, NEWS_LATE_MS, pageOf, parseFeedQuery, READ_THROUGH_DIR, registerDeskFeedRoute, type DirectionLine, type FeedAlertItem, type FeedReportItem, type FeedAlertRow, type FeedItem, type FeedSource, type PictureLookup } from "../src/desk-feed.ts";
+import { NEWS_BRIEF_FOLLOWS, NEWS_BRIEF_INVITE, NEWS_BRIEF_SOURCE } from "../src/news-brief.ts";
+import { NEWS_FILE } from "../src/news-ledger.ts";
 
 /** 15:00 New York on Friday 2026-11-13. */
 const FRIDAY = Date.parse("2026-11-13T20:00:00.000Z");
@@ -391,22 +393,277 @@ test("lines the guards refuse are skipped", () => {
   assert.equal(byId(items, "g-1").alerts.length, 1);
 });
 
-test("a news alert is left out of the Feed until plan 4's card, and the other cards stand", () => {
-  /* a news alert as the news step records it (src/watch-eval.ts NewsTrigger), sent and delivered, beside a price alert's
-   * answered pass: spec §7's Feed rows for news are plan 4's */
-  const t = "2026-11-13T15:30:00.000Z";
-  const news = {
-    t, kind: "alert", id: "a-news", pass: "p-news", date: "2026-11-13", key: "news:s-000000000001", market: "us", symbol: "NVDA", label: "news",
+/* ---------- plan 4, task 10: the news card ---------- */
+
+/** The NVDA SEC story's line, as the judge wrote it. */
+const NVDA_LINE = "据路透报道，美国 SEC 对英伟达的调查聚焦其会计处理";
+/** The story's push as the phone got it, its last line the price: no brief promised. */
+const NVDA_PUSHED = `NVDA · 监管与诉讼 · 媒体报道\n${NVDA_LINE}\n来源：Benzinga 14:02 · 财联社 14:03 · 富途 14:04 (ET)\nNVDA 132.61 −1.20%`;
+/** The same push with a brief promised. */
+const NVDA_PROMISED = `${NVDA_PUSHED}\n${NEWS_BRIEF_FOLLOWS}`;
+/** The push's time: 14:05 New York on Friday 2026-11-13. */
+const PUSH_T = "2026-11-13T19:05:00.000Z";
+
+/** One news `alert` line as the news step records it (src/news-step.ts `finish`; src/watch-eval.ts `NewsTrigger`, its
+ * eleven fields): a push of `story` about NVDA at `t`, sent, no brief promised. `more` overrides the line's fields, and
+ * under `trigger` the trigger's. */
+const newsAlert = (story: string, t: string, more: Record<string, unknown> = {}): Record<string, unknown> => {
+  const { trigger, ...rest } = more as { trigger?: Record<string, unknown> };
+  const n = ++seq;
+  return {
+    t, kind: "alert", id: `na${n}`, pass: `np${n}`, date: t.slice(0, 10), key: `news:${story}`, market: "us", symbol: "NVDA", label: "news",
     trigger: {
-      type: "news", story: "s-000000000001", items: ["cls:1"], category: "监管与诉讼", certainty: "媒体报道", about: "NVDA", decision: "push", judged: true,
-      label: "NVDA", line: "L", text: "NVDA · 监管与诉讼 · 媒体报道\nL",
+      type: "news", story, items: [`benzinga:${n}`], category: "监管与诉讼", certainty: "媒体报道", about: "NVDA", decision: "push", judged: true,
+      label: "NVDA", line: NVDA_LINE, text: NVDA_PUSHED, ...trigger,
     },
-    gap: false, quote: null, holding: null, plan: null, source: { file: "desk/rules.yml", index: 0 }, decision: "send", annotate: false,
+    gap: false, quote: { market: "us", price: 132.61, asOf: t, feed: "f", status: "ok", prevClose: 134.22, chgPct: -1.2, receivedAt: t },
+    holding: null, plan: null, source: { file: "desk/rules.yml", index: 0 }, decision: "send", annotate: false, ...rest,
   };
-  const items = buildFeed({ records: [...answeredEarlier(), news, delivered("a-news", { sent: ["telegram:9"] })], fetches: [], now: FRIDAY });
-  assert.deepEqual(items.map((i) => [i.kind, i.id]), [["alert", "pa"]], "the price card alone");
-  assert.deepEqual(byId(items, "pa").alerts.map((r) => r.id), ["n-early"]);
-  assert.equal(byId(items, "pa").reason?.headline, "AI 交易整体降杠杆，拖累芯片股");
+};
+/** A news brief's `annotation` line on `pass`, naming the push `id` (src/watch.ts `noteAnnotation`). */
+const briefAnnotation = (pass: string, id: string, t: string): Record<string, unknown> => ({ ...annotation(pass, [id], t), post: NEWS_BRIEF_SOURCE });
+/** A news brief as the agent wrote it, the face's invitation last. */
+const NVDA_BRIEF = [
+  "发生了什么：据路透报道，美国 SEC 对英伟达的调查聚焦其会计处理。",
+  "和你有关：NVDA（你持有）",
+  "市场反应：NVDA 盘中 -1.2%，SMH -0.8%",
+  "来源：Reuters 14:01 ET · Benzinga 14:02 ET",
+  NEWS_BRIEF_INVITE,
+].join("\n");
+
+/** One `item` line of `news.jsonl` naming `story`, seen at 14:04:30 New York (src/news-ledger.ts `NewsItemRecord`). */
+const newsItem = (id: string, story: string, outlet: string, time: string, title: string, url: string | null, more: Record<string, unknown> = {}): Record<string, unknown> => ({
+  t: PUSH_T, kind: "item", id, source: id.slice(0, id.indexOf(":")), outlet, time, seenAt: "2026-11-13T19:04:30.000Z", title, url,
+  titleKey: title.toLowerCase(), matches: [{ key: "NVDA", how: "ticker", via: "NVDA" }], decision: "same", story, ...more,
+});
+/** One `story` line of `news.jsonl` about NVDA. */
+const newsStory = (id: string, firstItem: string, more: Record<string, unknown> = {}): Record<string, unknown> =>
+  ({ t: PUSH_T, kind: "story", id, about: "NVDA", label: "NVDA", category: "监管与诉讼", certainty: "媒体报道", line: NVDA_LINE, firstItem, ...more });
+/** The NVDA SEC story `s-a` in `news.jsonl`: its record, its pushed item and two more sources, ledger order unlike time order. */
+const storyA = (): Record<string, unknown>[] => [
+  newsStory("s-a", "benzinga:1"),
+  newsItem("cls:1", "s-a", "财联社", "2026-11-13T19:03:00.000Z", "英伟达遭美国 SEC 调查", null),
+  newsItem("benzinga:1", "s-a", "Benzinga", "2026-11-13T19:02:00.000Z", "Nvidia faces SEC probe over accounting, Reuters says", "https://www.benzinga.com/news/26/11/nvidia-sec", { decision: "push" }),
+  newsItem("futu:1", "s-a", "富途", "2026-11-13T19:04:00.000Z", "SEC 调查英伟达会计处理", "https://news.futunn.com/flash/1", { decision: "dup", of: "benzinga:1" }),
+];
+/** `storyA`'s sources as the card draws them: oldest first, each through `feedSourceOf`. */
+const STORY_A_SOURCES: FeedSource[] = [
+  { outlet: "Benzinga", time: "2026-11-13T19:02:00.000Z", title: "Nvidia faces SEC probe over accounting, Reuters says", url: "https://www.benzinga.com/news/26/11/nvidia-sec", host: "benzinga.com" },
+  { outlet: "财联社", time: "2026-11-13T19:03:00.000Z", title: "英伟达遭美国 SEC 调查" },
+  { outlet: "富途", time: "2026-11-13T19:04:00.000Z", title: "SEC 调查英伟达会计处理", url: "https://news.futunn.com/flash/1", host: "news.futunn.com" },
+];
+
+test("a news push is a card of its own beside the price cards", () => {
+  const push = newsAlert("s-a", PUSH_T, { id: "na-a", pass: "np-a" });
+  const sent = delivered("na-a", { sent: ["imessage:m-a"] });
+  const items = buildFeed({ records: [...answeredEarlier(), push, sent], fetches: [], news: storyA(), now: FRIDAY });
+  assert.deepEqual(items.map((i) => [i.kind, i.id]), [["alert", "news:s-a"], ["alert", "pa"]]);
+
+  /* the price card as before: its alert its symbol's first that day, nothing folded into it */
+  const pa = byId(items, "pa");
+  assert.deepEqual(pa.alerts.map((r) => [r.id, r.nth]), [["n-early", 1]]);
+  assert.equal(pa.reason?.headline, "AI 交易整体降杠杆，拖累芯片股");
+  assert.ok(!("folded" in pa));
+  assert.ok(!("news" in pa));
+
+  const card = byId(items, "news:s-a");
+  assert.equal(card.t, PUSH_T);
+  assert.equal(card.updatedAt, PUSH_T);
+  assert.equal(card.pending, false);
+  for (const key of ["reason", "direction", "folded"]) assert.ok(!(key in card), key);
+  assert.deepEqual(card.alerts, [{
+    id: "na-a", t: PUSH_T, symbol: "NVDA", market: "us", kind: "news", movePct: null, price: 132.61, session: null, nth: 1,
+    delivery: "sent", network: "imessage", label: "news", threshold: null,
+  }]);
+  assert.deepEqual(card.news, {
+    story: "s-a", about: "NVDA", label: "NVDA", category: "监管与诉讼", certainty: "媒体报道", line: NVDA_LINE, judged: true,
+    sources: STORY_A_SOURCES, updates: [],
+  });
+
+  /* a story news.jsonl does not hold: the card from its trigger, no source */
+  const bare = byId(buildFeed({ records: [push, sent], fetches: [], now: FRIDAY }), "news:s-a");
+  assert.deepEqual(bare.news!.sources, []);
+  assert.equal(bare.news!.line, NVDA_LINE);
+});
+
+test("the brief is the card's reason once written; pending while promised and young; the headline alone past 30 minutes or when none was promised", () => {
+  const ms = Date.parse(PUSH_T);
+  const push = (more: Record<string, unknown> = {}): Record<string, unknown> =>
+    newsAlert("s-b", PUSH_T, { id: "nb-1", pass: "pb", trigger: { text: NVDA_PROMISED }, ...more });
+  const sent = delivered("nb-1", { sent: ["imessage:m-b"] });
+  const opened = briefAnnotation("pb", "nb-1", "2026-11-13T19:05:10.000Z");
+  const written = (more: Record<string, unknown> = {}): Record<string, unknown> =>
+    annotated("pb", "2026-11-13T19:08:00.000Z", NVDA_BRIEF, { post: NEWS_BRIEF_SOURCE, sent: ["imessage:m-brief"], ...more });
+  const card = (records: Record<string, unknown>[], now: number): FeedAlertItem => byId(buildFeed({ records, fetches: [], now }), "news:s-b");
+  const HEADLINE = "发生了什么：据路透报道，美国 SEC 对英伟达的调查聚焦其会计处理。";
+
+  /* written: the annotated line of the brief's pass, read as a reason under the card's label */
+  const answered = card([push(), sent, opened, written()], ms + 5 * 60_000);
+  assert.equal(answered.pending, false);
+  assert.equal(answered.reason!.headline, HEADLINE);
+  assert.equal(answered.reason!.basis, null);
+  assert.equal(answered.reason!.sessionId, "s-pb");
+  assert.equal(answered.reason!.outcome, "ended");
+  assert.deepEqual(answered.reason!.sources, [{ outlet: "Reuters", time: "14:01 ET" }, { outlet: "Benzinga", time: "14:02 ET" }]);
+  assert.ok(answered.reason!.text.endsWith(NEWS_BRIEF_INVITE));
+  assert.equal(answered.updatedAt, "2026-11-13T19:08:00.000Z");
+  assert.deepEqual(answered.alerts.map((r) => r.id), ["nb-1"]);
+  /* a brief written past the cut, its invitation gone, is a reason all the same */
+  assert.equal(card([push(), sent, opened, written({ text: NVDA_BRIEF.slice(0, 40), cut: true })], ms + 5 * 60_000).reason!.cut, true);
+  /* the window caught it: the Account held it (sent none), and it is on the Desk */
+  assert.equal(card([push(), sent, opened, written({ sent: [] })], ms + 5 * 60_000).reason!.headline, HEADLINE);
+  /* the pass the last annotation naming the push names, when it is not the push's own */
+  const other = card([push(), sent, briefAnnotation("pz", "nb-1", "2026-11-13T19:05:10.000Z"), annotated("pz", "2026-11-13T19:09:00.000Z", NVDA_BRIEF, { post: NEWS_BRIEF_SOURCE })], ms + 5 * 60_000);
+  assert.equal(other.reason!.sessionId, "s-pz");
+
+  /* not yet written: pending while promised, sent and young */
+  assert.equal(card([push(), sent, opened], ms + 5 * 60_000).pending, true);
+  assert.equal(card([push(), sent], ms + 5 * 60_000).pending, true, "before the brief's annotation too");
+  assert.equal(card([push()], ms + 30_000).pending, true, "while its send is under way");
+  const old = card([push(), sent, opened], ms + 31 * 60_000);
+  assert.equal(old.pending, false);
+  assert.ok(!("reason" in old));
+  assert.equal(card([push(), sent, opened], ms + 30 * 60_000).pending, false, "30 minutes is past");
+
+  /* none promised: the push ends in its price line */
+  assert.equal(card([push({ trigger: { text: NVDA_PUSHED } }), sent], ms + 5 * 60_000).pending, false);
+  /* promised, but no brief will come: not delivered, queued, replayed, lost to a restart */
+  const never: [string, Record<string, unknown>][] = [
+    ["undelivered", delivered("nb-1", { undelivered: "send failed: outlet down" })],
+    ["queued", delivered("nb-1", { queued: true })],
+    ["replayed", delivered("nb-1", { sent: ["imessage:m-b"] }, { replayed: true })],
+    ["lost", delivered("nb-1", { undelivered: "lost to a restart" })],
+  ];
+  for (const [name, d] of never) assert.equal(card([push(), d], ms + 5 * 60_000).pending, false, name);
+});
+
+test("an update folds into its story's card with its own delivery word; price and news cards never fold into each other", () => {
+  const UPDATE_1 = "英伟达回应：尚未收到 SEC 的正式通知（公司声明）";
+  const UPDATE_2 = "SEC 发言人：不评论个案";
+  const update = (id: string, t: string, line: string, more: Record<string, unknown> = {}): Record<string, unknown> =>
+    newsAlert("s-c", t, { id, ...more, trigger: { decision: "update", items: [`cls:${id}`], line, text: `NVDA · 更新 · 监管与诉讼\n${line}\n上一条 14:05：${NVDA_LINE}` } });
+  const records = [
+    newsAlert("s-c", PUSH_T, { id: "nc-0" }), delivered("nc-0", { sent: ["imessage:m-c"] }),
+    update("nc-1", "2026-11-13T19:31:00.000Z", UPDATE_1, { decision: "suppressed", suppressed: "cap" }),
+    alert("NVDA", "2026-11-13T19:40:00.000Z", { id: "pr-1", decision: "suppressed", suppressed: "cooldown" }),
+    update("nc-2", "2026-11-13T19:45:00.000Z", UPDATE_2), delivered("nc-2", { sent: ["imessage:m-c2"] }),
+  ];
+  /* the update item's fact differs from what the phone showed: the row is the alert's line */
+  const news = [
+    newsStory("s-c", "benzinga:c"),
+    newsItem("benzinga:c", "s-c", "Benzinga", "2026-11-13T19:02:00.000Z", "Nvidia faces SEC probe", null, { decision: "push" }),
+    newsItem("cls:nc-1", "s-c", "财联社", "2026-11-13T19:30:00.000Z", "英伟达回应", null, { decision: "held", reason: "cap", fact: "公司称未收到通知" }),
+  ];
+  const items = buildFeed({ records, fetches: [], news, now: FRIDAY });
+  assert.deepEqual(items.map((i) => i.id), ["pr-1", "news:s-c"]);
+
+  const price = byId(items, "pr-1");
+  assert.deepEqual(price.alerts.map((r) => [r.id, r.nth]), [["pr-1", 1]], "a news alert is no price alert's earlier one");
+  assert.ok(!("folded" in price));
+  assert.ok(!("news" in price));
+
+  const card = byId(items, "news:s-c");
+  assert.deepEqual(card.alerts.map((r) => r.id), ["nc-0"], "one row: the push");
+  assert.ok(!("folded" in card));
+  assert.equal(card.updatedAt, "2026-11-13T19:45:00.000Z");
+  assert.deepEqual(card.news!.updates, [
+    { id: "nc-1", t: "2026-11-13T19:31:00.000Z", line: UPDATE_1, delivery: "held", held: "cap" },
+    { id: "nc-2", t: "2026-11-13T19:45:00.000Z", line: UPDATE_2, delivery: "sent" },
+  ]);
+  assert.deepEqual(card.news!.sources.map((s) => s.outlet), ["Benzinga", "财联社"]);
+
+  /* an earlier price card that day: a lone price alert after the push folds into it, never into the news card */
+  const withEarlier = buildFeed({ records: [...answeredEarlier(), ...records], fetches: [], news, now: FRIDAY });
+  assert.deepEqual(withEarlier.map((i) => i.id), ["news:s-c", "pa"]);
+  assert.deepEqual(byId(withEarlier, "pa").folded, { count: 1, lastT: "2026-11-13T19:40:00.000Z", lastPrice: 10 });
+  assert.deepEqual(byId(withEarlier, "news:s-c").news!.updates.map((u) => u.id), ["nc-1", "nc-2"]);
+
+  /* an update recorded before its push in time order: the push is still the push */
+  const early = buildFeed({ records: [update("nc-x", "2026-11-13T19:00:00.000Z", UPDATE_1), newsAlert("s-c", PUSH_T, { id: "nc-y" })], fetches: [], now: FRIDAY });
+  const c = byId(early, "news:s-c");
+  assert.equal(c.t, PUSH_T);
+  assert.deepEqual(c.alerts.map((r) => r.id), ["nc-y"]);
+  assert.deepEqual(c.news!.updates.map((u) => u.id), ["nc-x"]);
+});
+
+test("a market-wide story is a card under 大盘", () => {
+  const t = "2026-11-13T20:21:00.000Z";
+  const line = "伊朗方面称，伊斯兰革命卫队打击了巴林境内的美军基地";
+  const records = [
+    newsAlert("s-m", t, {
+      id: "nm-1", symbol: "大盘", quote: null,
+      trigger: { about: "market", label: "大盘", category: "大盘", line, text: `大盘 · 媒体报道\n${line}\n来源：财联社 15:21 · 东方财富 15:21 (ET)\nSPY 590.12 −0.80% · QQQ 510.40 −1.10%` },
+    }),
+    delivered("nm-1", { sent: ["imessage:m-m"] }),
+  ];
+  const card = byId(buildFeed({ records, fetches: [], now: Date.parse(t) + 60_000 }), "news:s-m");
+  assert.deepEqual(card.alerts.map((r) => [r.symbol, r.kind, r.price, r.label]), [["大盘", "news", null, "news"]]);
+  assert.equal(card.news!.about, "market");
+  assert.equal(card.news!.label, "大盘");
+  assert.equal(card.news!.category, "大盘");
+  assert.equal(card.news!.certainty, "媒体报道");
+  assert.equal(card.pending, false);
+});
+
+test("held for quiet hours, a push without a judgment and a late push say so", () => {
+  const ms = Date.parse(PUSH_T);
+  const now = ms + 60 * 60_000;
+  const quiet = byId(buildFeed({ records: [newsAlert("s-q", PUSH_T, { id: "nq-1", decision: "suppressed", suppressed: "quiet" })], fetches: [], now }), "news:s-q");
+  assert.equal(quiet.alerts[0]!.delivery, "held");
+  assert.equal(quiet.alerts[0]!.held, "quiet");
+  assert.equal(quiet.alerts[0]!.network, null);
+  assert.equal(quiet.pending, false);
+
+  const title = "Nvidia faces SEC probe over accounting, Reuters says";
+  const unjudged = newsAlert("s-u", PUSH_T, { id: "nu-1", trigger: { judged: false, category: "其他重大", line: title, text: `NVDA\n${title}\nNVDA 132.61 −1.20%` } });
+  const u = byId(buildFeed({ records: [unjudged, delivered("nu-1", { sent: ["imessage:m-u"] })], fetches: [], now }), "news:s-u");
+  assert.equal(u.news!.judged, false);
+  assert.equal(u.news!.line, title);
+  assert.equal(byId(buildFeed({ records: [newsAlert("s-j", PUSH_T, { trigger: { judged: "yes" } })], fetches: [], now }), "news:s-j").news!.judged, true, "true unless false");
+
+  /* late: the pushed item's age at first sight (its seenAt less its time), as the phone's 发布于 says, past 10 minutes -
+   * never the push's own time, three minutes after the sight here */
+  assert.equal(NEWS_LATE_MS, 600_000);
+  const SEEN = Date.parse("2026-11-13T19:04:30.000Z");
+  const lateOf = (ageMs: number): FeedAlertItem => {
+    const news = [newsStory("s-l", "benzinga:l"), newsItem("benzinga:l", "s-l", "Benzinga", at(SEEN - ageMs), title, null, { decision: "push" })];
+    return byId(buildFeed({ records: [newsAlert("s-l", at(SEEN + 3 * 60_000), { id: "nl-1" })], fetches: [], news, now }), "news:s-l");
+  };
+  assert.equal(lateOf(14 * 60_000).news!.late, 14);
+  assert.equal(lateOf(11 * 60_000).news!.late, 11);
+  assert.ok(!("late" in lateOf(10 * 60_000).news!), "10 minutes is not past 10, though the push came 13 minutes after the source");
+  assert.ok(!("late" in lateOf(10 * 60_000 + 59_000).news!), "whole minutes");
+  assert.ok(!("late" in lateOf(2 * 60_000).news!));
+  /* no item record of the story's first item: nothing to say */
+  const noItem = byId(buildFeed({ records: [newsAlert("s-l", PUSH_T)], fetches: [], news: [newsStory("s-l", "benzinga:l")], now }), "news:s-l");
+  assert.ok(!("late" in noItem.news!));
+});
+
+test("a push lost to a restart is a card saying it was not delivered, from its trigger alone", () => {
+  const ms = Date.parse(PUSH_T);
+  const records = [newsAlert("s-lost", PUSH_T, { id: "nx-1", trigger: { text: NVDA_PROMISED } }), delivered("nx-1", { undelivered: "lost to a restart" })];
+  const card = byId(buildFeed({ records, fetches: [], news: storyA(), now: ms + 5 * 60_000 }), "news:s-lost");
+  assert.equal(card.alerts[0]!.delivery, "undelivered");
+  assert.equal(card.alerts[0]!.network, null);
+  assert.equal(card.pending, false);
+  assert.equal(card.news!.line, NVDA_LINE);
+  assert.deepEqual(card.news!.sources, []);
+});
+
+test("the guards keep a news alert and a news brief's lines", () => {
+  const push = newsAlert("s-g", PUSH_T, { id: "ng-1" });
+  assert.equal(isAlertsLine(push), true);
+  assert.equal(isAlertsLine(briefAnnotation("png", "ng-1", PUSH_T)), true);
+  assert.equal(isAlertsLine(annotated("png", PUSH_T, NVDA_BRIEF, { post: NEWS_BRIEF_SOURCE })), true);
+  /* a news trigger without what the card reads is refused */
+  const trigger = push.trigger as Record<string, unknown>;
+  for (const key of ["story", "about", "label", "category", "certainty", "line", "text"]) {
+    const { [key]: _gone, ...rest } = trigger;
+    assert.equal(isAlertsLine({ ...push, trigger: rest }), false, key);
+  }
+  assert.equal(isAlertsLine({ ...push, trigger: { ...trigger, decision: "held" } }), false);
+  assert.equal(isAlertsLine({ ...push, trigger: { ...trigger, story: "" } }), false);
+  assert.equal(isAlertsLine({ ...push, trigger: { ...trigger, type: "rumour" } }), false);
 });
 
 /* ---------- plan 2, task 3: report cards and the read-through ---------- */
@@ -731,4 +988,52 @@ test("an absent directions.jsonl keeps the built list too", async () => {
   const a = (await deskFeed({ home: h, now: () => FRIDAY })).items;
   const b = (await deskFeed({ home: h, now: () => FRIDAY })).items;
   assert.equal(a[0], b[0]);
+});
+
+/* ---------- plan 4, task 10: news.jsonl through the route's read ---------- */
+
+test("an absent or unreadable news.jsonl leaves the cards without sources, never a failed feed", async () => {
+  const h = await home();
+  await mkdir(deskDir(h), { recursive: true });
+  await writeFile(join(deskDir(h), ALERTS_FILE), jsonl([newsAlert("s-a", PUSH_T, { id: "na-r" }), delivered("na-r", { sent: ["imessage:m-r"] })]));
+  const NEWS_PATH = join(deskDir(h), NEWS_FILE);
+  await writeFile(NEWS_PATH, jsonl(storyA()));
+  const read = async (): Promise<FeedAlertItem> => byId((await deskFeed({ home: h, now: () => FRIDAY })).items, "news:s-a");
+
+  const first = await read();
+  assert.deepEqual(first.news!.sources, STORY_A_SOURCES);
+  assert.equal(await read(), first, "unchanged ledgers: the build is kept");
+
+  await writeFile(NEWS_PATH, jsonl([newsItem("ths:1", "s-a", "同花顺", "2026-11-13T19:04:20.000Z", "英伟达被查", null)]), { flag: "a" });
+  assert.deepEqual((await read()).news!.sources.map((s) => s.outlet), ["Benzinga", "财联社", "富途", "同花顺"], "an append to news.jsonl builds again");
+
+  await rm(NEWS_PATH);
+  const absent = await read();
+  assert.deepEqual(absent.news!.sources, []);
+  assert.equal(await read(), absent, "an absent news.jsonl keeps the build");
+
+  await mkdir(NEWS_PATH);
+  const unreadable = await read();
+  assert.deepEqual(unreadable.news!.sources, []);
+  assert.equal(unreadable.news!.line, NVDA_LINE);
+  assert.equal(await read(), unreadable, "an unreadable news.jsonl keeps the build");
+});
+
+test("a promised brief's card turns at 30 minutes through the kept build", async () => {
+  const h = await home();
+  await mkdir(deskDir(h), { recursive: true });
+  await writeFile(join(deskDir(h), ALERTS_FILE), jsonl([
+    newsAlert("s-t", PUSH_T, { id: "nt-1", trigger: { text: NVDA_PROMISED } }), delivered("nt-1", { sent: ["imessage:m-t"] }),
+  ]));
+  const ms = Date.parse(PUSH_T);
+  let clock = ms + 10 * 60_000;
+  const read = async (): Promise<FeedAlertItem> => byId((await deskFeed({ home: h, now: () => clock })).items, "news:s-t");
+  const young = await read();
+  assert.equal(young.pending, true);
+  clock = ms + 29 * 60_000;
+  assert.equal(await read(), young, "before the turn: nothing built");
+  clock = ms + 30 * 60_000;
+  const turned = await read();
+  assert.notEqual(turned, young);
+  assert.equal(turned.pending, false);
 });

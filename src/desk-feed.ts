@@ -2,7 +2,10 @@
  * one annotation pass - the alerts a post named, a row each, and the reason gravit wrote for it (the `annotated`
  * line) - or, for an alert with no pass of its own, a card under its own id. A card whose check is still running is
  * pending; a later alert of the same symbol and New York day that has nothing of its own folds into that day's latest
- * card. The ledgers' guards and cached reads live here.
+ * card. A news card is one story the news step pushed (src/news-step.ts): its push a row, its later alerts folded under
+ * it as updates, the story's sources from `news.jsonl`, and the news brief (src/news-brief.ts) as its reason once
+ * written; a news alert is no part of the price cards - their count, their fold or their latest. The ledgers' guards
+ * and cached reads live here.
  *
  * Data only: texts pass through as written - the server never escapes; the page words everything. Reads only: no
  * network, no picture `enqueue`, nothing written. A line the guards refuse - torn, half written, of another shape - is
@@ -10,7 +13,7 @@
  *
  * src/desk.ts loads this module and this module reads the ledgers through src/desk.ts:
  * neither uses the other at module top level, so the cycle is safe. The watch's modules and the picture store are
- * named for their types alone (tests/desk-weight.test.ts). */
+ * named for their types alone; the news ledger and the news brief's words are light (tests/desk-weight.test.ts). */
 import { readFile, stat } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
@@ -21,6 +24,8 @@ import { causeOf, readReply } from "./desk-reply.ts";
 import { SOURCES_MAX, splitSources, type SourceRef } from "./desk-sources.ts";
 import { etDate } from "./et.ts";
 import { fencedGet, HttpError, isTrustedDataRequest } from "./http.ts";
+import { NEWS_BRIEF_FOLLOWS } from "./news-brief.ts";
+import { isNewsRecord, NEWS_FILE, storiesOf, type NewsItemRecord, type NewsRecord, type NewsStory } from "./news-ledger.ts";
 import { ROUTINES_LEDGER } from "./routines.ts";
 import type { RouteRegistrar } from "./static.ts";
 
@@ -29,10 +34,14 @@ import type { RouteRegistrar } from "./static.ts";
 export interface FeedSource { outlet: string; time?: string; title?: string; url?: string; host?: string; picture?: string }
 export interface FeedAlertRow {
   id: string; t: string; symbol: string; market: string;
-  kind: "move" | "gap" | "level" | "filing";
+  /** A news push's row is `news`: its symbol the story's label (a ticker, a follow's name or `大盘`), its move, session
+   * and threshold null. */
+  kind: "move" | "gap" | "level" | "filing" | "news";
   movePct: number | null; price: number | null;
   /** phase "pre" is "pre", "after" is "post", else null; "overnight" is never sent (the watch has no such phase). */
   session: "pre" | "post" | "overnight" | null;
+  /** Among its symbol's alerts of its New York day, held ones counted, in time order; a news row, counted among no
+   * symbol's, is 1. */
   nth: number;
   delivery: "sent" | "queued" | "undelivered" | "pending" | "held";
   network: "imessage" | "telegram" | "slack" | null;
@@ -43,9 +52,26 @@ export interface FeedAlertRow {
 }
 export interface FeedReason { headline: string; basis: string | null; text: string; sources: FeedSource[]; sessionId: string; pages: number; outcome: string; cut: boolean }
 export interface FeedDirection { peers: string[]; verdict: string; logic: string }
+/** A news card's later alert of its story: its own delivery word, and the line the phone showed (its `trigger.line`). */
+export interface FeedNewsUpdate { id: string; t: string; line: string; delivery: FeedAlertRow["delivery"]; held?: FeedHeld }
+/** A news card's story, from its push's trigger (src/watch-eval.ts `NewsTrigger`) and `news.jsonl`. */
+export interface FeedNews {
+  /** `about`: a US ticker, a follow's id or `market`; `label`: what the phone's first line names - `NVDA`, `OpenAI`, `大盘`. */
+  story: string; about: string; label: string;
+  category: string; certainty: string; line: string;
+  /** `false` for a headline pushed without a judgment. */
+  judged: boolean;
+  /** The story's sources, oldest first, each `time` ISO as `news.jsonl` has it; none when the ledger holds no such story. */
+  sources: FeedSource[];
+  updates: FeedNewsUpdate[];
+  /** The pushed item's age at first sight in whole minutes, past {@link NEWS_LATE_MS}; absent otherwise. */
+  late?: number;
+}
 export interface FeedAlertItem {
   kind: "alert"; id: string; t: string; updatedAt: string; alerts: FeedAlertRow[]; pending: boolean;
   reason?: FeedReason; direction?: FeedDirection; folded?: { count: number; lastT: string; lastPrice: number | null };
+  /** A news card's story: the card's id is `news:<story>` and its one row the push. */
+  news?: FeedNews;
 }
 export interface FeedReportItem {
   kind: "report"; id: string; t: string; updatedAt: string; routine: { id: string; name: string };
@@ -57,8 +83,13 @@ export type FeedItem = FeedAlertItem | FeedReportItem;
 /** How long a pass with no reply stays pending, from its first alert: a check a restart cut off ends after this. */
 export const PENDING_MAX_MS = 1_800_000;
 
-/** Why the gate held an alert back, as its `suppressed` says. */
-export type FeedHeld = "cooldown" | "cap" | "muted" | "off" | "window";
+/** How old a pushed item may be at first sight and a news card say nothing of it: past this, in whole minutes, the
+ * card's `late` says how old, as the phone's `发布于 <n> 分钟前` does (src/news-text.ts `sourcesLine`). */
+export const NEWS_LATE_MS = 600_000;
+
+/** Why the gate held an alert back, as its `suppressed` says; `quiet` is a news alert's alone, held in quiet hours for
+ * the catch-up. */
+export type FeedHeld = "cooldown" | "cap" | "muted" | "off" | "window" | "quiet";
 
 /** What the Feed reads of the picture store: its lookup, and its version (moves whenever a lookup may answer otherwise).
  * A lookup with no version cannot say it held, so the built Feed is never kept for it. */
@@ -66,35 +97,60 @@ export type PictureLookup = Pick<PictureStore, "lookup"> & Partial<Pick<PictureS
 
 /* ---------- the records ---------- */
 
-type Trigger = { type: FeedAlertRow["kind"]; rule?: string; pct?: unknown; price?: unknown };
-export type AlertLine = {
+/** A price, level or filing alert's trigger, by the fields read of it. */
+type PriceTrigger = { type: "move" | "gap" | "level" | "filing"; rule?: string; pct?: unknown; price?: unknown };
+/** A news alert's trigger (src/watch-eval.ts `NewsTrigger`), by the fields its card reads: `judged` is read as true
+ * unless `false`; `items` is not read. */
+type NewsTriggerLine = {
+  type: "news"; story: string; about: string; decision: "push" | "update"; judged?: unknown; label: string;
+  category: string; certainty: string; line: string; text: string;
+};
+type AlertFields = {
   t: string; kind: "alert"; id: string; pass: string; market: string; symbol: string; label: string;
-  trigger: Trigger; quote?: { chgPct?: unknown; price?: unknown } | null; decision: "send" | "suppressed"; suppressed?: string;
+  quote?: { chgPct?: unknown; price?: unknown } | null; decision: "send" | "suppressed"; suppressed?: string;
   phase?: unknown; annotate?: unknown; plan?: unknown;
 };
+/** A price, level or filing alert: the price cards' placement takes these alone. */
+type PriceAlertLine = AlertFields & { trigger: PriceTrigger };
+/** A news alert: its story's news card takes it. */
+type NewsAlertLine = AlertFields & { trigger: NewsTriggerLine };
+export type AlertLine = PriceAlertLine | NewsAlertLine;
 export type DeliveredLine = { t: string; kind: "delivered"; id: string; delivery: { sent?: unknown; queued?: unknown; undelivered?: unknown }; replayed?: unknown };
-export type AnnotationLine = { t: string; kind: "annotation"; pass: string; alerts?: unknown; result?: unknown };
+/** `post` marks a news brief's line (src/news-brief.ts `NEWS_BRIEF_SOURCE`), here as on `annotated`; not read. */
+export type AnnotationLine = { t: string; kind: "annotation"; pass: string; alerts?: unknown; result?: unknown; post?: unknown };
 export type AnnotatedLine = {
   t: string; kind: "annotated"; pass: string; sessionId: string; outcome: string; text: string;
-  directions?: unknown; cut?: unknown; sources?: unknown;
+  directions?: unknown; cut?: unknown; sources?: unknown; post?: unknown;
 };
 export type AlertsLine = AlertLine | DeliveredLine | AnnotationLine | AnnotatedLine;
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const isText = (x: unknown): x is string => typeof x === "string";
 const isFiniteNumber = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+/** The price triggers; a `news` trigger is checked by {@link isNewsTrigger}. */
 const TRIGGERS: ReadonlySet<unknown> = new Set(["move", "gap", "level", "filing"]);
-const HELD: ReadonlySet<unknown> = new Set(["cooldown", "cap", "muted", "off", "window"]);
+const HELD: ReadonlySet<unknown> = new Set(["cooldown", "cap", "muted", "off", "window", "quiet"]);
 const NETWORKS: ReadonlySet<unknown> = new Set(["imessage", "telegram", "slack"]);
 
+/** Whether `x` is a news alert's trigger, by the fields its card reads: a story that is a key (not empty), a push or an
+ * update, and its words as text. */
+function isNewsTrigger(x: Record<string, unknown>): boolean {
+  return x.type === "news" && isText(x.story) && x.story !== "" && isText(x.about) && (x.decision === "push" || x.decision === "update")
+    && isText(x.label) && isText(x.category) && isText(x.certainty) && isText(x.line) && isText(x.text);
+}
+
+/** Whether `a` is a news alert. */
+const isNewsAlert = (a: AlertLine): a is NewsAlertLine => a.trigger.type === "news";
+
 /** Whether `x` is one of the four lines of `alerts.jsonl` the Feed and News read, by the fields they require of each; a
- * `batch` line, and any other, is not. */
+ * `batch` line, and any other, is not. A news brief's `annotation` and `annotated` lines are kept as any others are. */
 export function isAlertsLine(x: unknown): x is AlertsLine {
   if (!isObject(x) || !isText(x.t)) return false;
   switch (x.kind) {
     case "alert":
       return isText(x.id) && isText(x.pass) && isText(x.market) && isText(x.symbol) && x.symbol !== "" && isText(x.label)
-        && isObject(x.trigger) && TRIGGERS.has(x.trigger.type) && (x.trigger.rule === undefined || isText(x.trigger.rule))
+        && isObject(x.trigger)
+        && (TRIGGERS.has(x.trigger.type) ? x.trigger.rule === undefined || isText(x.trigger.rule) : isNewsTrigger(x.trigger))
         && (x.quote === undefined || x.quote === null || isObject(x.quote))
         && (x.decision === "send" || x.decision === "suppressed");
     case "delivered":
@@ -157,6 +213,22 @@ export function readAlertsLines(home: string): Promise<AlertsLine[]> {
  * @returns rejects when the file exists but cannot be read; an absent one is empty. */
 export function readReportLines(home: string): Promise<ReportLine[]> {
   return readCached(reportCache, home, ROUTINES_LEDGER, isReportLine);
+}
+
+const newsCache: ParseCache<NewsRecord> = new Map();
+/** No news record: one array, so an unreadable `news.jsonl` leaves the built Feed kept ({@link deskFeed}). */
+const NO_NEWS: NewsRecord[] = [];
+
+/** The records of `news.jsonl` its guard keeps (src/news-ledger.ts `isNewsRecord`), parsed again only when its size or
+ * mtime moved. The ledger is the news step's, not the Feed's own: an absent or unreadable one is no record, never a
+ * failure - a news card then has no sources. */
+export async function readNewsLines(home: string): Promise<NewsRecord[]> {
+  try {
+    return await readCached(newsCache, home, NEWS_FILE, isNewsRecord);
+  } catch {
+    newsCache.delete(home);
+    return NO_NEWS;
+  }
 }
 
 /** The pages each session opened - one entry a session, its `desk-fetch` events counted - per home, valid while the
@@ -286,12 +358,12 @@ function networkOf(d: DeliveredLine | undefined): FeedAlertRow["network"] {
   return NETWORKS.has(net) ? net as FeedAlertRow["network"] : null;
 }
 
-function sessionOf(a: AlertLine): FeedAlertRow["session"] {
+function sessionOf(a: PriceAlertLine): FeedAlertRow["session"] {
   if (a.market !== "us") return null;
   return a.phase === "pre" ? "pre" : a.phase === "after" ? "post" : null;
 }
 
-function thresholdOf(a: AlertLine): number | null {
+function thresholdOf(a: PriceAlertLine): number | null {
   const kind = a.trigger.type;
   const v = kind === "move" || kind === "gap" ? a.trigger.pct : kind === "level" ? a.trigger.price : undefined;
   return isFiniteNumber(v) ? v : null;
@@ -311,9 +383,19 @@ type PassState = "answered" | "pending" | "unanswered";
 /** A card while it is built. */
 type Card = {
   id: string; pass?: string; pending: boolean;
-  rows: FeedAlertRow[]; alerts: AlertLine[];
+  rows: FeedAlertRow[]; alerts: PriceAlertLine[];
   folded?: { count: number; lastT: string; lastPrice: number | null };
 };
+
+/** What a market-wide story's card is under: copied from src/news-text.ts `NEWS_MARKET_LABEL` (heavy), which a
+ * market-wide story's label already is. */
+const MARKET_WIDE_LABEL = "大盘";
+/** What a market-wide story is about (src/news-ledger.ts `NewsStory.about`). */
+const MARKET_WIDE = "market";
+
+/** Whether a delivered line holds a message id the news step can reply under: its first `sent` id, as text
+ * (src/news-step.ts `finish` gives a brief only for one). */
+const hasSentId = (d: DeliveredLine): boolean => Array.isArray(d.delivery.sent) && isText(d.delivery.sent[0]);
 
 /**
  * The Feed's alert cards from the lines of `alerts.jsonl`, newest first by `t`, ties by `id` ascending.
@@ -330,9 +412,20 @@ type Card = {
  * Alerts are placed in time order, stable on file order: answered and pending ones join their pass's card and never
  * fold; an unanswered or lone one folds into the latest card of its symbol and New York day when there is one, else
  * joins its pass's card (unanswered) or one under its own id (lone). Every row placed makes its card that latest.
+ *
+ * News alerts (a `news` trigger) are no part of that placement - no `nth`, fold or latest of theirs: a story's alerts,
+ * in time order, are one card under `news:<story>` ({@link FeedNews}). Its push is the first that is one (else its
+ * first alert), its `t` the card's and its row the card's one; the others are its `updates`, oldest first, each line
+ * its trigger's (what the phone showed). The story's sources are `news.jsonl`'s, none when it holds no such story; its
+ * `late`, the age at first sight of the item the story was opened by. The news brief is the `annotated` line of the
+ * pass the last `annotation` naming the push names - else of the push's own pass -, read as a reason under the card's
+ * label; until it is there the card is pending while its push promised one (its text ends `简报随后`), went out with a
+ * message id and not as a replay (or is still being sent), and is younger than {@link PENDING_MAX_MS}. A market-wide
+ * story's card is under `大盘`.
  * @param input - `records`, the lines of `alerts.jsonl` (any line the guards refuse is skipped); `fetches`, the
  *   ledger's `desk-fetch` events (or a session once with its `pages` counted); `pictures`, the store a link's picture,
- *   title and site are looked up in; `now`, in ms since the epoch.
+ *   title and site are looked up in; `news`, the records of `news.jsonl` (any the ledger's guard refuses is skipped);
+ *   `now`, in ms since the epoch.
  */
 export function buildFeed(input: FeedInput): FeedItem[] {
   return build(input).items;
@@ -340,23 +433,26 @@ export function buildFeed(input: FeedInput): FeedItem[] {
 
 type FeedInput = {
   records: readonly unknown[]; fetches: readonly { sessionId: string; pages?: number }[]; pictures?: PictureLookup; now: number;
-  reports?: readonly unknown[]; directions?: ReadonlyMap<string, DirectionLine>;
+  reports?: readonly unknown[]; directions?: ReadonlyMap<string, DirectionLine>; news?: readonly unknown[];
 };
 
-/** {@link buildFeed}'s items, and `turnsAt`: the first instant a pending pass or a waiting alert stops being young, so the
- * same inputs build otherwise from then (Infinity when none is young). */
+/** {@link buildFeed}'s items, and `turnsAt`: the first instant a pending pass, a waiting alert or a pending news card
+ * stops being young, so the same inputs build otherwise from then (Infinity when none is young). */
 function build(input: FeedInput): { items: FeedItem[]; turnsAt: number } {
   const { now, pictures } = input;
   let turnsAt = Infinity;
-  const alerts: AlertLine[] = [];
+  const alerts: PriceAlertLine[] = [];
+  const newsAlerts: NewsAlertLine[] = [];
   const delivered = new Map<string, DeliveredLine>();
   const annotated = new Map<string, AnnotatedLine>();
   const annotationOfAlert = new Map<string, AnnotationLine>();
   const annotationOfPass = new Map<string, AnnotationLine>();
   for (const r of input.records) {
     if (!isAlertsLine(r)) continue;
-    if (r.kind === "alert") alerts.push(r);
-    else if (r.kind === "delivered") delivered.set(r.id, r);
+    if (r.kind === "alert") {
+      if (isNewsAlert(r)) newsAlerts.push(r);
+      else alerts.push(r);
+    } else if (r.kind === "delivered") delivered.set(r.id, r);
     else if (r.kind === "annotated") annotated.set(r.pass, r);
     else {
       if (r.pass !== "") annotationOfPass.set(r.pass, r);
@@ -364,29 +460,32 @@ function build(input: FeedInput): { items: FeedItem[]; turnsAt: number } {
     }
   }
   const msOf = new Map<AlertLine, number>();
-  for (const a of alerts) msOf.set(a, Date.parse(a.t));
+  for (const a of [...alerts, ...newsAlerts]) msOf.set(a, Date.parse(a.t));
   const ms = (a: AlertLine): number => {
     const v = msOf.get(a)!;
     return Number.isFinite(v) ? v : 0;
   };
-  const ordered = alerts.map((a, i) => ({ a, i })).sort((x, y) => ms(x.a) - ms(y.a) || x.i - y.i).map((x) => x.a);
+  /** `list` in time order, stable on file order. */
+  const inTimeOrder = <A extends AlertLine>(list: readonly A[]): A[] =>
+    list.map((a, i) => ({ a, i })).sort((x, y) => ms(x.a) - ms(y.a) || x.i - y.i).map((x) => x.a);
+  const ordered = inTimeOrder(alerts);
   /* each alert's New York day, read once (an Intl format costs microseconds, and a day is asked for three times) */
-  const dayMemo = new Map<AlertLine, string>();
-  const dayOf = (a: AlertLine): string => {
+  const dayMemo = new Map<PriceAlertLine, string>();
+  const dayOf = (a: PriceAlertLine): string => {
     let day = dayMemo.get(a);
     if (day === undefined) { day = etDate(new Date(ms(a))); dayMemo.set(a, day); }
     return day;
   };
 
   /* each alert's pass, and each pass's first alert */
-  const passOf = new Map<AlertLine, string>();
+  const passOf = new Map<PriceAlertLine, string>();
   for (const a of alerts) {
     const ann = annotationOfAlert.get(a.id);
     if (ann !== undefined && ann.pass !== "") passOf.set(a, ann.pass);
     /* an older record's pass has no annotation line at all; once a pass has one, only the alerts it names are its */
     else if (a.pass !== "" && annotated.has(a.pass) && !annotationOfPass.has(a.pass)) passOf.set(a, a.pass);
   }
-  const firstOf = (key: (a: AlertLine) => string | undefined): Map<string, number> => {
+  const firstOf = (key: (a: PriceAlertLine) => string | undefined): Map<string, number> => {
     const first = new Map<string, number>();
     for (const a of alerts) {
       const k = key(a);
@@ -408,7 +507,7 @@ function build(input: FeedInput): { items: FeedItem[]; turnsAt: number } {
     const result = annotationOfPass.get(pass)?.result ?? "opened";
     return result !== "refused" && young(firstOfPass.get(pass)) ? "pending" : "unanswered";
   };
-  const waiting = (a: AlertLine): boolean => {
+  const waiting = (a: PriceAlertLine): boolean => {
     if (a.decision !== "send" || a.annotate !== true) return false;
     if (!((a.market === "us" && (a.trigger.type === "move" || a.trigger.type === "gap")) || isText(a.plan))) return false;
     const d = delivered.get(a.id);
@@ -416,8 +515,8 @@ function build(input: FeedInput): { items: FeedItem[]; turnsAt: number } {
     return a.pass !== "" && young(firstOfOwnPass.get(a.pass));
   };
 
-  /* nth: among the symbol's alerts of its New York day, held ones counted, in time order */
-  const nthOf = new Map<AlertLine, number>();
+  /* nth: among the symbol's alerts of its New York day, held ones counted, in time order (news alerts are no symbol's) */
+  const nthOf = new Map<PriceAlertLine, number>();
   const counted = new Map<string, number>();
   for (const a of ordered) {
     const k = `${a.symbol}\n${dayOf(a)}`;
@@ -426,7 +525,7 @@ function build(input: FeedInput): { items: FeedItem[]; turnsAt: number } {
     nthOf.set(a, n);
   }
 
-  const rowOf = (a: AlertLine): FeedAlertRow => {
+  const rowOf = (a: PriceAlertLine): FeedAlertRow => {
     const kind = a.trigger.type;
     const chg = a.quote?.chgPct;
     const d = delivered.get(a.id);
@@ -455,7 +554,7 @@ function build(input: FeedInput): { items: FeedItem[]; turnsAt: number } {
     }
     return card;
   };
-  const place = (card: Card, a: AlertLine): void => {
+  const place = (card: Card, a: PriceAlertLine): void => {
     card.rows.push(rowOf(a));
     card.alerts.push(a);
     latest.set(`${a.symbol}\n${dayOf(a)}`, card);
@@ -505,8 +604,9 @@ function build(input: FeedInput): { items: FeedItem[]; turnsAt: number } {
     }
     return undefined;
   };
-  const reasonOf = (pass: string, r: AnnotatedLine, dropReadThrough: boolean): FeedReason => {
-    const reply = readReply(r.text, symbolsOfPass.get(pass) ?? [], { dropReadThrough });
+  /* `symbols`: the pass's, a reply's first line naming one of them is read as `<symbol> · <headline>` */
+  const reasonOf = (symbols: readonly string[], r: AnnotatedLine, dropReadThrough: boolean): FeedReason => {
+    const reply = readReply(r.text, symbols, { dropReadThrough });
     const refs = recordSources(r.sources) ?? reply.sources;
     return {
       headline: reply.headline, basis: reply.basis, text: reply.text,
@@ -534,10 +634,72 @@ function build(input: FeedInput): { items: FeedItem[]; turnsAt: number } {
     items.push({
       kind: "alert", id: card.id, t: rows[0]!.t, updatedAt: latestOf(times), alerts: rows,
       pending: card.pending,
-      ...(answer === undefined ? {} : { reason: reasonOf(card.pass!, answer, direction !== undefined) }),
+      ...(answer === undefined ? {} : { reason: reasonOf(symbolsOfPass.get(card.pass!) ?? [], answer, direction !== undefined) }),
       ...(direction === undefined ? {} : { direction }),
       ...(card.folded !== undefined && card.folded.count >= 1 ? { folded: card.folded } : {}),
     });
+  }
+
+  /* news cards: a story's alerts, in time order, as one card */
+  const byStory = new Map<string, NewsAlertLine[]>();
+  for (const a of inTimeOrder(newsAlerts)) {
+    const list = byStory.get(a.trigger.story);
+    if (list === undefined) byStory.set(a.trigger.story, [a]);
+    else list.push(a);
+  }
+  if (byStory.size > 0) {
+    const newsRecords = (input.news ?? []).filter(isNewsRecord);
+    const stories = new Map(storiesOf(newsRecords, now, now).map((s) => [s.id, s]));
+    /* each story's item records by id, the first of each: the one a story was opened by gives its `late` */
+    const itemOf = new Map<string, NewsItemRecord>();
+    for (const r of newsRecords) {
+      if (r.kind !== "item" || r.story === undefined) continue;
+      const key = `${r.story}\n${r.id}`;
+      if (!itemOf.has(key)) itemOf.set(key, r);
+    }
+    const lateOf = (story: NewsStory | undefined): number | undefined => {
+      const first = story === undefined ? undefined : itemOf.get(`${story.id}\n${story.firstItem}`);
+      if (first === undefined) return undefined;
+      const minutes = Math.floor((Date.parse(first.seenAt) - Date.parse(first.time)) / 60_000);
+      return minutes * 60_000 > NEWS_LATE_MS ? minutes : undefined;
+    };
+    for (const [id, list] of byStory) {
+      const push = list.find((a) => a.trigger.decision === "push") ?? list[0]!;
+      const { trigger } = push;
+      const label = trigger.about === MARKET_WIDE ? MARKET_WIDE_LABEL : trigger.label;
+      const d = delivered.get(push.id);
+      const dv = deliveryOf(push, d);
+      const row: FeedAlertRow = {
+        id: push.id, t: push.t, symbol: push.symbol, market: push.market, kind: "news",
+        movePct: null, price: priceOf(push), session: null, nth: 1,
+        ...dv,
+        network: dv.delivery === "sent" ? networkOf(d) : null,
+        label: push.label,
+        threshold: null,
+      };
+      const named = annotationOfAlert.get(push.id);
+      const briefPass = named !== undefined && named.pass !== "" ? named.pass : push.pass;
+      const brief = briefPass === "" ? undefined : annotated.get(briefPass);
+      /* a brief is still to come: promised, sent with an id to reply under (or still being sent), not replayed, young */
+      const pending = brief === undefined && push.decision === "send" && trigger.text.endsWith(NEWS_BRIEF_FOLLOWS)
+        && (d === undefined || (hasSentId(d) && d.replayed !== true)) && young(ms(push));
+      const story = stories.get(id);
+      const late = lateOf(story);
+      const updates = list.filter((a) => a !== push).map((a): FeedNewsUpdate => ({ id: a.id, t: a.t, line: a.trigger.line, ...deliveryOf(a, delivered.get(a.id)) }));
+      items.push({
+        kind: "alert", id: `news:${id}`, t: push.t,
+        updatedAt: latestOf([...list.map((a) => a.t), ...(brief === undefined ? [] : [brief.t])]),
+        alerts: [row], pending,
+        ...(brief === undefined ? {} : { reason: reasonOf([label], brief, false) }),
+        news: {
+          story: id, about: trigger.about, label, category: trigger.category, certainty: trigger.certainty, line: trigger.line,
+          judged: trigger.judged !== false,
+          sources: (story?.sources ?? []).map((s) => feedSourceOf({ outlet: s.outlet, time: s.time, title: s.title, ...(s.url === null ? {} : { url: s.url }) }, pictures)),
+          updates,
+          ...(late === undefined ? {} : { late }),
+        },
+      });
+    }
   }
 
   /* report cards: a routine's runs of one New York day */
@@ -635,32 +797,35 @@ export interface FeedDeps { home: string; now?: () => number; pictures?: Picture
  * build the same items. */
 interface Built {
   records: readonly unknown[]; reports: readonly unknown[]; fetches: readonly unknown[]; directions: ReadonlyMap<string, DirectionLine>;
+  news: readonly unknown[];
   pictures: PictureLookup | undefined; version: number | undefined; builtAt: number; turnsAt: number; items: FeedItem[];
 }
 const builtCache = new Map<string, Built>();
 
-/** One page of the Feed from the four cached reads, the items built again only when an input moved (a ledger, the
+/** One page of the Feed from the five cached reads, the items built again only when an input moved (a ledger, the
  * pictures' version, or the clock past a pending card's turn); the page is cut per query. A desk ledger that exists
- * but cannot be read rejects. */
+ * but cannot be read rejects - but `news.jsonl`, the news step's, which is then no record ({@link readNewsLines}). */
 export async function deskFeed(deps: FeedDeps, query: FeedQuery = {}): Promise<FeedAnswer> {
   const now = (deps.now ?? Date.now)();
   const records = await readAlertsLines(deps.home);
   const reports = await readReportLines(deps.home);
   const fetches = await readPages(deps.home);
   const directions = await readDirections(deps.home);
+  const news = await readNewsLines(deps.home);
   const { pictures } = deps;
   const version = pictures?.version?.();
   const hit = builtCache.get(deps.home);
   let items: FeedItem[];
   if (
     hit !== undefined && hit.records === records && hit.reports === reports && hit.fetches === fetches && hit.directions === directions &&
+    hit.news === news &&
     hit.pictures === pictures && (pictures === undefined || (version !== undefined && hit.version === version)) &&
     now >= hit.builtAt && now < hit.turnsAt
   ) {
     items = hit.items;
   } else {
-    const built = build({ records, fetches, reports, directions, now, ...(pictures === undefined ? {} : { pictures }) });
-    builtCache.set(deps.home, { records, reports, fetches, directions, pictures, version, builtAt: now, turnsAt: built.turnsAt, items: built.items });
+    const built = build({ records, fetches, reports, directions, news, now, ...(pictures === undefined ? {} : { pictures }) });
+    builtCache.set(deps.home, { records, reports, fetches, directions, news, pictures, version, builtAt: now, turnsAt: built.turnsAt, items: built.items });
     items = built.items;
   }
   return pageOf(items, query.before ?? now, query.limit ?? FEED_LIMIT_DEFAULT);
