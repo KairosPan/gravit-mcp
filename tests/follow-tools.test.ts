@@ -2,12 +2,12 @@
 /** The conversation's two follow tools (src/follow-tools.ts) over the real store (src/follows.ts) and a fake Market:
  * the tools and their descriptions, the operator-turn guard, the secret check, an unlisted follow proposed without the
  * Market, a listed one checked against it - refused when the Market lists no such symbol or cannot be asked (plan 3's
- * Review Focus 3) -, a Hong Kong follow taking the Market's symbol and name, a change and a stop, the list of follows
- * and waiting cards, and that no tool confirms, dismisses or removes a follow. The Market's two reads are fakes
- * answering by query and recording each query asked; a query they were not given is a 404 with no JSON. The tools act
- * on the store through ops whose confirm, dismiss and remove throw, so a tool that reached one fails its case. Each
- * case's harness home sits INSIDE the repository, under tests/tmp/follow-tools-<pid>/, and is removed afterwards.
- * Every secret here is made up. Offline. */
+ * Review Focus 3) -, a new Hong Kong follow taking the Market's symbol and name, a change and a stop, the list of
+ * follows and waiting cards - a card past the store's proposal lifetime left out -, and that no tool confirms,
+ * dismisses or removes a follow. The Market's two reads are fakes answering by query and recording each query asked; a
+ * query they were not given is a 404 with no JSON. The tools are handed the store's `propose` alone, as their type
+ * asks: a tool that reached any other act would fail its case. Each case's harness home sits INSIDE the repository,
+ * under tests/tmp/follow-tools-<pid>/, and is removed afterwards. Every secret here is made up. Offline. */
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -19,7 +19,7 @@ import { deskDir } from "../src/desk.ts";
 import type { DeskToolDefinition } from "../src/desk-tools.ts";
 import type { ListingReads } from "../src/follow-listing.ts";
 import { FOLLOW_CARRIES_SECRET, FOLLOW_NO_MARKET, followToolDefinitions } from "../src/follow-tools.ts";
-import { followOps, loadFollows, type FollowOps } from "../src/follows.ts";
+import { followOps, loadFollows } from "../src/follows.ts";
 import { OPERATOR_ONLY } from "../src/task-tools.ts";
 import type { UpstreamAnswer } from "../src/upstream-proxy.ts";
 
@@ -69,6 +69,8 @@ const ANSWERS: { explore: Record<string, UpstreamAnswer>; quotes: Record<string,
     "pairs=tw%7C2317": rows({ venue: "tw", symbol: "2317", market: { name: "2317", price: 200 } }),
     "pairs=hk%7C09988": rows({ venue: "hk", symbol: "09988", market: { name: "9988.hk", price: 80 } }),
     "pairs=hk%7C00388": rows({ venue: "hk", symbol: "00388", market: { name: "388", price: 300 } }),
+    /* a name a source should never have sent: it holds a key */
+    "pairs=kr%7C000660": rows({ venue: "kr", symbol: "000660", market: { name: `Hynix ${KEY}`, price: 180_000 } }),
     "pairs=ix%7Cjp%3An225": rows({ venue: "ix", symbol: "jp:n225", market: { name: "N225", price: 39_000 } }),
   },
 };
@@ -91,19 +93,17 @@ const DOWN: ListingReads = { explore: async () => ({ unreachable: "ECONNREFUSED"
 
 /* ---------- the tools ---------- */
 
-/** The two tools over a fresh home, on ops whose confirm, dismiss and remove throw; `ops`, the store's own, for a case
- * to make follows with. `operator` and `origin` are read on every call; `reads` is the Market's (the fake by default,
- * null for none wired). */
-function setup(over: { operator?: () => boolean; origin?: () => TaskOrigin; reads?: ListingReads | null } = {}) {
+/** The two tools over a fresh home, handed the store's `propose` alone; `ops`, the store's own, for a case to make
+ * follows with. `operator` and `origin` are read on every call; `reads` is the Market's (the fake by default, null for
+ * none wired); `now`, the tools' clock (the wall clock by default). */
+function setup(over: { operator?: () => boolean; origin?: () => TaskOrigin; reads?: ListingReads | null; now?: () => number } = {}) {
   const home = freshHome();
   const ops = followOps({ home });
-  const never = (act: string) => async (): Promise<never> => { throw new Error(`a follow tool reached ${act}`); };
-  const proposeOnly: FollowOps = { ...ops, confirm: never("confirm"), dismiss: never("dismiss"), remove: never("remove") };
   const fake = market();
   const reads = over.reads === null ? undefined : over.reads ?? fake.reads;
-  const defs = followToolDefinitions(proposeOnly, {
+  const defs = followToolDefinitions({ propose: (input) => ops.propose(input) }, {
     home, operatorTurn: over.operator ?? (() => true), ...(over.origin === undefined ? {} : { turnOrigin: over.origin }), hasSecret,
-    ...(reads === undefined ? {} : { listing: reads }),
+    ...(reads === undefined ? {} : { listing: reads }), ...(over.now === undefined ? {} : { now: over.now }),
   });
   return { home, ops, defs, asked: fake.asked, propose: byName(defs, "follow_propose"), list: byName(defs, "follow_list") };
 }
@@ -135,13 +135,13 @@ async function nothingStored(home: string): Promise<void> {
 /* ---------- the cases ---------- */
 
 const PROPOSE_DESCRIPTION =
-  "Propose following a name's news: a company listed anywhere or nowhere, a share, an index or a person. Use it when the operator asks to follow something's news, to watch it, or to stop following it (then replaces with remove: true). Only in a turn the operator's message opened. It adds nothing: the operator sees a card in the browser and confirms it there. Until they do, the name is not followed: never say it is. kind is company, share, index or person. listing is US, HK, KR, TW, CN or index with symbol as the Market writes it (NVDA, 00700, 005930, 2330, 600519, jp:n225), or unlisted; a person has none and needs a note naming the companies it bears on. names are 1 to 10 names it is matched by in Chinese and English news, people and products included (OpenAI, 奥特曼, Sam Altman, ChatGPT). replaces is the id of the follow this changes. A price threshold is not a follow: the operator writes it in desk/rules.yml.";
+  "Propose following a name's news: a company listed anywhere or nowhere, a share, an index or a person. Use it when the operator asks to follow something's news, to watch it, or to stop following it (then replaces with remove: true). Only in a turn the operator's message opened. It adds nothing: the operator sees a card in the browser and confirms it there. Until they do, nothing changes: never say it is done. kind is company, share, index or person. listing is US, HK, KR, TW, CN or index with symbol as the Market writes it (NVDA, 00700, 005930, 2330, 600519, jp:n225), or unlisted; a person has none and needs a note naming the companies it bears on. names are 1 to 10 names it is matched by in Chinese and English news, people and products included (OpenAI, 奥特曼, Sam Altman, ChatGPT). replaces is the id of the follow this changes. A price threshold is not a follow: the operator writes it in desk/rules.yml.";
 
 test("the two tools, in order, with their descriptions", () => {
   const { defs, propose, list } = setup();
   assert.deepEqual(defs.map((d) => d.name), ["follow_propose", "follow_list"]);
   assert.equal(propose.description, PROPOSE_DESCRIPTION);
-  for (const needle of ["desk/rules.yml", "remove: true", "confirms it there", "never say it is"]) assert.ok(propose.description.includes(needle), needle);
+  for (const needle of ["desk/rules.yml", "remove: true", "confirms it there", "nothing changes: never say it is done"]) assert.ok(propose.description.includes(needle), needle);
   assert.equal(list.description, "The names the operator follows and the cards still waiting: ids, names, kinds, listings, what each is matched by.");
   /* none required: the code says what each case needs */
   assert.equal("required" in propose.parameters, false);
@@ -153,6 +153,8 @@ test("the two tools, in order, with their descriptions", () => {
     assert.equal(tool.timeoutMs, 15_000);
   }
   assert.deepEqual(propose.presentCall({ name: "OpenAI" }), { card: "generic", title: "Propose follow: OpenAI", kind: "read" });
+  /* a stop is titled by the follow it stops */
+  assert.deepEqual(propose.presentCall({ replaces: "f_0123abcd", remove: true }), { card: "generic", title: "Propose stop: f_0123abcd", kind: "read" });
 });
 
 test("outside an operator's turn it is refused with OPERATOR_ONLY and nothing is stored", async () => {
@@ -242,7 +244,9 @@ test("the Market not answering refuses a listed follow and lets an unlisted one 
   await nothingStored(worded.home);
   const out = await propose.execute(OPENAI, exec) as Answer;
   assert.equal(out.ok, true);
-  assert.deepEqual((await pending(home)).map((p) => p.id), [out.proposal], "the unlisted one alone is stored");
+  const person = await propose.execute(ALTMAN, exec) as Answer;
+  assert.deepEqual([person.ok, person.listing], [true, null], "a person has no listing to check");
+  assert.deepEqual((await pending(home)).map((p) => p.id), [out.proposal, person.proposal], "the unlisted one and the person alone are stored");
 
   /* no Market wired at all */
   assert.equal(FOLLOW_NO_MARKET, "the Market's reads are not wired here, so a listed follow cannot be checked; tell the operator");
@@ -251,10 +255,12 @@ test("the Market not answering refuses a listed follow and lets an unlisted one 
   await assert.rejects(bare.propose.execute(NVDA, exec), { message: FOLLOW_NO_MARKET });
   await nothingStored(bare.home);
   assert.equal((await bare.propose.execute(OPENAI, exec) as Answer).ok, true);
+  assert.equal((await bare.propose.execute(ALTMAN, exec) as Answer).ok, true);
+  assert.equal((await pending(bare.home)).length, 2);
 });
 
-test("a Hong Kong follow takes the Market's symbol and name", async () => {
-  const { home, propose, asked } = setup();
+test("a Hong Kong follow takes the Market's symbol and name; a change keeps the names it is given", async () => {
+  const { home, ops, propose, asked } = setup();
   const out = await propose.execute(TENCENT, exec) as Answer;
   assert.equal(out.symbol, "00700");
   assert.deepEqual(out.names, ["腾讯控股", "腾讯", "TENCENT"]);
@@ -273,6 +279,12 @@ test("a Hong Kong follow takes the Market's symbol and name", async () => {
   /* a US share takes the Market's ticker and never its name */
   const us = await propose.execute(NVDA, exec) as Answer;
   assert.deepEqual([us.symbol, us.names], ["NVDA", ["NVIDIA", "英伟达"]]);
+
+  /* a change that drops the Market's name keeps it dropped; it still takes the Market's symbol */
+  const followed = (await ops.confirm(out.proposal)).follow;
+  assert.deepEqual(followed.names, ["腾讯控股", "腾讯", "TENCENT"]);
+  const change = await propose.execute({ ...TENCENT, names: ["腾讯控股", "腾讯", "微信"], replaces: followed.id }, exec) as Answer;
+  assert.deepEqual([change.symbol, change.names, change.replaces], ["00700", ["腾讯控股", "腾讯", "微信"], followed.id]);
 });
 
 test("a Market name that is no name to match by is not appended", async () => {
@@ -293,6 +305,10 @@ test("a Market name that is no name to match by is not appended", async () => {
   assert.deepEqual([hkex.symbol, hkex.names], ["00388", ["港交所", "HKEX"]], "digits alone are a code, whatever their zeros");
   const nikkei = await propose.execute({ name: "日经225", kind: "index", listing: "index", symbol: "JP:N225", names: ["日经225", "Nikkei"] }, exec) as Answer;
   assert.deepEqual([nikkei.symbol, nikkei.names], ["jp:n225", ["日经225", "Nikkei"]]);
+  /* a Market name the secret check flags */
+  const hynix = await propose.execute({ name: "SK hynix", kind: "share", listing: "KR", symbol: "000660", names: ["SK hynix", "海力士"] }, exec) as Answer;
+  assert.deepEqual([hynix.symbol, hynix.names], ["000660", ["SK hynix", "海力士"]]);
+  assert.equal(JSON.stringify(hynix).includes(KEY), false);
 });
 
 test("replaces and remove", async () => {
@@ -354,13 +370,26 @@ test("follow_list: the follows and the waiting cards; an unreadable store answer
   fitsSchema(list, broken);
 });
 
+test("follow_list leaves out a card past the store's 7-day proposal lifetime, and sweeps nothing", async () => {
+  const T0 = Date.parse("2026-11-20T15:00:00.000Z");
+  const { home, list } = setup({ now: () => T0 + 7 * 86_400_000 + 1 });
+  let at = T0;
+  const clocked = followOps({ home, now: () => at });
+  const old = await clocked.propose({ ...OPENAI, origin: WEB });
+  at = T0 + 1;
+  const edge = await clocked.propose({ name: "Anthropic", kind: "company", listing: "unlisted", names: ["Anthropic"], origin: WEB });
+  /* 7 days and 1 ms old: left out; 7 days exactly: still waiting, as the store's sweep counts it */
+  assert.deepEqual(await list.execute({}, exec), { follows: [], pending: [{ proposal: edge.id, name: "Anthropic" }] });
+  assert.deepEqual((await pending(home)).map((p) => p.id), [old.id, edge.id], "the store is not swept by a read");
+});
+
 test("no tool confirms, dismisses or removes a follow: the module calls none of the store's acts that do", async () => {
   const source = await readFile(join(FACE, "src", "follow-tools.ts"), "utf8");
   assert.match(source, /\bops\.propose\(/, "the store is reached through ops");
   assert.deepEqual([...source.matchAll(/\bops\s*(\.\s*\w+|\[)/g)].map((m) => m[0].replace(/\s/g, "")), ["ops.propose", "ops.propose"], "ops' propose alone");
   assert.doesNotMatch(source, /\b(confirm|dismiss|remove)\s*\(/, "no call of confirm, dismiss or remove");
   assert.doesNotMatch(source, /\b(confirm|dismiss|remove)\b[^;]*\}\s*=\s*ops\b/, "none taken out of ops");
-  /* and the tools, run over ops whose three acts throw, never reach one (every case above runs on them too) */
+  /* and the tools, handed the store's propose alone (every case above is too), run each path without reaching another act */
   const { ops, propose, list } = setup();
   const id = (await ops.confirm((await ops.propose({ ...OPENAI, origin: WEB })).id)).follow.id;
   await propose.execute({ ...OPENAI, names: ["OpenAI"], replaces: id }, exec);

@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { TaskView } from "../src/task-view.ts";
 import { phoneConversation, routerEnabled, installRouter, installTasks, RECOVERY_NOTE, CONTINUE_NOTE, IDLE_DISPOSE_MS, type TasksDeps, type TasksHandle } from "../src/tasks.ts";
 import type { ConversationHandle, TaskOrigin } from "../src/conversation.ts";
+import { followOps } from "../src/follows.ts";
 import type { EventLike, MessageLike } from "../src/room-rules.ts";
 import type { AgentLike } from "../src/room.ts";
 import { FakeAgent, FakeSession, FakeTree, toolResultMessage } from "./room-fake.ts";
@@ -341,6 +342,10 @@ test("given home, the conversation carries the task tools, the routine tools, th
   await tasks.ready;
   await h.tree.clock.flush();
   assert.deepEqual(h.conv.tools.map((x) => x.name), [...TASK_TOOLS, "routine_propose", "routine_list", "follow_propose", "follow_list"]);
+
+  /* the follow tools read the install's clock: a card proposed at its now is waiting, though the wall clock is weeks on */
+  const card = await followOps({ home: join(TMP, "tools-home"), now: () => AT }).propose({ name: "OpenAI", kind: "company", listing: "unlisted", names: ["OpenAI"], origin: { kind: "web" } });
+  assert.deepEqual(await h.tool("follow_list").execute({}), { follows: [], pending: [{ proposal: card.id, name: "OpenAI" }] });
 });
 
 test("GET /data/tasks/one reads a task the rail has let go", async (t) => {

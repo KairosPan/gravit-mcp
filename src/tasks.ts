@@ -492,6 +492,8 @@ export function installTasks(webServer: RouteRegistrar, deps: TasksDeps): TasksH
     ...routineToolDefinitions(routineOps({ home: deps.home, log }), { home: deps.home, operatorTurn, turnOrigin, hasSecret }),
     ...followToolDefinitions(followOps({ home: deps.home, log }), {
       home: deps.home, operatorTurn, turnOrigin, hasSecret, ...(deps.listing === undefined ? {} : { listing: deps.listing }),
+      /* a waiting card's age is judged by the install's clock */
+      ...(deps.now === undefined ? {} : { now: deps.now }),
     }),
   ];
   const offTools = equipConversation(ctx, isConversation, [...taskToolDefinitions(ops, operatorTurn, turnOrigin), ...storeTools], { log });

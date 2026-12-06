@@ -13,14 +13,19 @@
  * proposal is checked as the store checks it (src/follow-shape.ts `checkFollowVersion`, its refusal as it is); a listed
  * one is then asked of the Market (src/follow-listing.ts `checkListing`) and refused in words when the Market lists no
  * such symbol or could not be asked - nothing is stored, and an unlisted one never asks -; found, it takes the Market's
- * symbol and, for a listing outside the US, the Market's name for it among its names when there is room (the plan's
- * decision 4; the listing's own forms are added where the news is matched, never stored). A `FollowError` from the
- * store reaches the model as its message (dsh hands a thrown error to the model as "Error: <message>").
+ * symbol and, for a new follow listed outside the US, the Market's name for it among its names when there is room (the
+ * plan's decision 4; the listing's own forms are added where the news is matched, never stored). A change keeps the
+ * names it is given, so a name the operator dropped stays dropped. A `FollowError` from the store reaches the model as
+ * its message (dsh hands a thrown error to the model as "Error: <message>").
+ *
+ * `follow_list` reads the store and sweeps nothing: a card waiting longer than the store's proposal lifetime
+ * (src/routines.ts `PROPOSAL_TTL_MS`, which src/follows.ts expires by) is left out, as the store's next act will expire it.
  *
  * When to follow is told to gravit by `follow_propose`'s own description alone: no prompt file names these tools.
  *
  * No tool here confirms, dismisses or removes a follow, and nothing here calls the store's acts that do: only the
- * operator's click does (tests/follow-tools.test.ts reads this file for it).
+ * operator's click does. The tools are handed the store's `propose` alone (tests/follow-tools.test.ts reads this file
+ * for it too).
  * @module
  */
 import type { TaskOrigin } from "./conversation.ts";
@@ -30,6 +35,7 @@ import {
   checkFollowVersion, FOLLOW_KINDS, FOLLOW_LISTINGS, FOLLOW_MATCH_MAX, FOLLOW_MATCH_MIN, FOLLOW_NAME_MAX, FOLLOW_NAMES_MAX, FOLLOW_NOTE_MAX,
   FollowError, loadFollows, type FollowOps, type FollowProposal, type FollowVersion, type Listing,
 } from "./follows.ts";
+import { PROPOSAL_TTL_MS } from "./routines.ts";
 import { OPERATOR_ONLY } from "./task-tools.ts";
 
 /** What `follow_propose` throws when the name, the symbol, a name or the note carries a secret. */
@@ -39,14 +45,15 @@ export const FOLLOW_NO_MARKET = "the Market's reads are not wired here, so a lis
 
 /** What the tools close over: the harness home, whose store `follow_list` reads; `operatorTurn()`, read on every
  * proposal; `turnOrigin()`, the proposal's origin (`web` when absent); `hasSecret`, the face's secret check over one
- * text; and `listing`, the Market's two reads a listed follow is checked against (absent: a listed follow is refused
- * with {@link FOLLOW_NO_MARKET}). */
+ * text; `listing`, the Market's two reads a listed follow is checked against (absent: a listed follow is refused
+ * with {@link FOLLOW_NO_MARKET}); and `now`, the clock a waiting card's age is judged by (`Date.now` when absent). */
 export interface FollowToolDeps {
   home: string;
   operatorTurn: () => boolean;
   turnOrigin?: () => TaskOrigin;
   hasSecret: (text: string) => boolean;
   listing?: ListingReads;
+  now?: () => number;
 }
 
 /** The longest symbol a call hands in, in characters: a share's code, or an index's `<region>:<id>` (the world list's
@@ -70,16 +77,18 @@ const notChecked = (listing: Listing, symbol: string, reason: string): string =>
  * is when there is no room under {@link FOLLOW_NAMES_MAX}, the name is blank or already among them, or it is a code
  * rather than a name: digits alone, the symbol, its id after a region, a form a source writes the listing in or the
  * label a price line calls it, or the code before such a form's dot (a source with no name for a share answers its
- * code, and a bare code would match unrelated numbers) - each compared without case -, or when the store's own check
- * would not take it as a name to match (2 to 40 characters on one line).
+ * code, and a bare code would match unrelated numbers) - each compared without case -, or when the face's secret check
+ * flags it, or the store's own check would not take it as a name to match (2 to 40 characters on one line).
  */
-function withMarketName(version: FollowVersion, listing: Exclude<Listing, "US">, symbol: string, marketName: string): FollowVersion {
+function withMarketName(
+  version: FollowVersion, listing: Exclude<Listing, "US">, symbol: string, marketName: string, hasSecret: (text: string) => boolean,
+): FollowVersion {
   const name = marketName.trim();
   const folded = name.toLowerCase();
   const codes = [symbol, symbol.slice(symbol.indexOf(":") + 1), listingLabel(listing, symbol), ...listingForms(listing, symbol)]
     .flatMap((code) => [code, code.split(".")[0] ?? code]);
   const taken = [...version.names, ...codes].map((text) => text.toLowerCase());
-  if (name === "" || /^\d+$/.test(name) || version.names.length >= FOLLOW_NAMES_MAX || taken.includes(folded)) return version;
+  if (name === "" || /^\d+$/.test(name) || version.names.length >= FOLLOW_NAMES_MAX || taken.includes(folded) || hasSecret(name)) return version;
   const checked = checkFollowVersion({ ...version, names: [...version.names, name] });
   return checked.ok ? checked.version : version;
 }
@@ -93,11 +102,14 @@ const answerOf = (p: FollowProposal): Record<string, unknown> => ({
   ...(p.remove === true ? { remove: true } : {}),
 });
 
-/** The two tools over `ops`, in this order. */
-export function followToolDefinitions(ops: FollowOps, deps: FollowToolDeps): DeskToolDefinition[] {
+/** The two tools over the store's `propose` - the one act they are handed -, in this order. */
+export function followToolDefinitions(ops: Pick<FollowOps, "propose">, deps: FollowToolDeps): DeskToolDefinition[] {
+  const now = deps.now ?? Date.now;
+
   /** `version` as the Market lists it: an unlisted one or a person's as it is; a listed one checked, refused when the
-   * Market lists no such symbol or could not be asked, else with the Market's symbol and, outside the US, its name. */
-  async function asListed(version: FollowVersion): Promise<FollowVersion> {
+   * Market lists no such symbol or could not be asked, else with the Market's symbol and - for a new follow (`isNew`)
+   * outside the US - its name. */
+  async function asListed(version: FollowVersion, isNew: boolean): Promise<FollowVersion> {
     const { listing, symbol } = version;
     if (listing === null || listing === "unlisted" || symbol === undefined) return version;
     if (deps.listing === undefined) throw new Error(FOLLOW_NO_MARKET);
@@ -105,7 +117,7 @@ export function followToolDefinitions(ops: FollowOps, deps: FollowToolDeps): Des
     if ("unreachable" in check) throw new Error(notChecked(listing, symbol, check.unreachable));
     if (!check.found) throw new Error(`the Market lists no ${listing} ${symbol}: ${check.refusal}`);
     const found = { ...version, symbol: check.symbol };
-    return listing === "US" ? found : withMarketName(found, listing, check.symbol, check.name);
+    return listing === "US" || !isNew ? found : withMarketName(found, listing, check.symbol, check.name, deps.hasSecret);
   }
 
   const propose: DeskToolDefinition = {
@@ -114,7 +126,7 @@ export function followToolDefinitions(ops: FollowOps, deps: FollowToolDeps): Des
       "Propose following a name's news: a company listed anywhere or nowhere, a share, an index or a person. " +
       "Use it when the operator asks to follow something's news, to watch it, or to stop following it (then replaces with remove: true). " +
       "Only in a turn the operator's message opened. " +
-      "It adds nothing: the operator sees a card in the browser and confirms it there. Until they do, the name is not followed: never say it is. " +
+      "It adds nothing: the operator sees a card in the browser and confirms it there. Until they do, nothing changes: never say it is done. " +
       "kind is company, share, index or person. " +
       "listing is US, HK, KR, TW, CN or index with symbol as the Market writes it (NVDA, 00700, 005930, 2330, 600519, jp:n225), or unlisted; a person has none and needs a note naming the companies it bears on. " +
       "names are 1 to 10 names it is matched by in Chinese and English news, people and products included (OpenAI, 奥特曼, Sam Altman, ChatGPT). " +
@@ -167,13 +179,20 @@ export function followToolDefinitions(ops: FollowOps, deps: FollowToolDeps): Des
         if (typeof text === "string" && deps.hasSecret(text)) throw new Error(FOLLOW_CARRIES_SECRET);
       }
       const origin = deps.turnOrigin?.() ?? { kind: "web" as const };
-      const replacing = replaces === undefined ? {} : { replaces };
+      /* null is absent, as the store reads it */
+      const isNew = replaces === undefined || replaces === null;
+      const replacing = isNew ? {} : { replaces };
       if (remove === true) return answerOf(await ops.propose({ ...replacing, remove: true, origin }));
       const checked = checkFollowVersion({ name, kind, listing, symbol, names, note });
       if (!checked.ok) throw new FollowError("invalid", checked.error);
-      return answerOf(await ops.propose({ ...(await asListed(checked.version)), ...replacing, origin }));
+      return answerOf(await ops.propose({ ...(await asListed(checked.version, isNew)), ...replacing, origin }));
     },
-    presentCall: (args) => ({ card: "generic", title: `Propose follow: ${String(objectOf(args).name ?? "")}`, kind: "read" }),
+    presentCall: (args) => {
+      const { name, replaces, remove } = objectOf(args);
+      /* a stop is titled by the follow it stops: it carries no name of its own */
+      const title = remove === true ? `Propose stop: ${String(replaces ?? "")}` : `Propose follow: ${String(name ?? "")}`;
+      return { card: "generic", title, kind: "read" };
+    },
   };
 
   const list: DeskToolDefinition = {
@@ -215,12 +234,15 @@ export function followToolDefinitions(ops: FollowOps, deps: FollowToolDeps): Des
     async execute() {
       const load = await loadFollows(deps.home);
       if (!load.ok) return { error: load.error };
+      const at = now();
+      /* still waiting: pending and no older than the store's sweep allows */
+      const waiting = (p: FollowProposal): boolean => p.state === "pending" && at - Date.parse(p.proposedAt) <= PROPOSAL_TTL_MS;
       return {
         follows: load.store.follows.map((f) => ({
           id: f.id, name: f.name, kind: f.kind, listing: f.listing, names: [...f.names],
           ...(f.symbol === undefined ? {} : { symbol: f.symbol }), ...(f.note === undefined ? {} : { note: f.note }),
         })),
-        pending: load.store.proposals.filter((p) => p.state === "pending").map((p) => ({
+        pending: load.store.proposals.filter(waiting).map((p) => ({
           proposal: p.id, name: p.name, ...(p.replaces === undefined ? {} : { replaces: p.replaces }), ...(p.remove === true ? { remove: true } : {}),
         })),
       };
