@@ -28,7 +28,7 @@
  * `main.ts` hands to `seat.ts`: `/data/seat.json` and `/data/account` share
  * one upstream read. {@link createAccountReader} is that read without a
  * route, for a seat route handed none. Beside it are the `positions`,
- * `market` and `identity` reads in process, through their routes' caches, and the
+ * `market`, `identity` and `holdings` reads in process, through their routes' caches, and the
  * `overview` read, in process alone and never kept, which the memory gate
  * reads (src/memory-gate.ts `gateAccount`), and the `exchange` post, in
  * process alone, which the memory's owner acts forward a signed attest
@@ -391,7 +391,9 @@ const originHeader = (req: IncomingMessage): Record<string, string> => {
  * through one cache, so the seat route `main.ts` hands it to shares that route's upstream read. `positions` and
  * `market` are those routes' reads in process, through the same caches their routes are served from, each asked past
  * its TTL when called with `fresh`; `identity` is the `identity` route's read in process, under the same rule - the
- * quiet window the news step reads (src/quiet-hours.ts, spec 2026-12-04 §5.9). `overview` is
+ * quiet window the news step reads (src/quiet-hours.ts, spec 2026-12-04 §5.9); `holdings` is the `holdings` route's
+ * read in process, under the same rule - what the operator holds, real (`""`) and paper (`paper=1`), which the news
+ * rule's `holdings` joins (src/news-holdings.ts, spec 2026-12-04 §5.3). `overview` is
  * `GET /api/overview` in process alone - no face route reaches it - asked afresh each time, cut at
  * {@link OVERVIEW_ABORT_MS}, `{ unreachable: "disabled" }` with nothing asked under a disabled row. `exchange` is
  * `POST /api/exchange` in process alone, the envelope it is given sent as JSON - the memory's owner acts
@@ -402,7 +404,8 @@ export function registerAccountProxy(
   webServer: RouteRegistrar,
   deps: AccountProxyDeps = {},
 ): {
-  reader: AccountReader; positions: UpstreamRouteRead; market: UpstreamRouteRead; identity: UpstreamRouteRead; overview: () => Promise<UpstreamAnswer>;
+  reader: AccountReader; positions: UpstreamRouteRead; market: UpstreamRouteRead; identity: UpstreamRouteRead; holdings: UpstreamRouteRead;
+  overview: () => Promise<UpstreamAnswer>;
   exchange: (envelope: unknown) => Promise<UpstreamAnswer>; dispose(): void;
 } {
   const s = settingsOf(deps);
@@ -427,6 +430,7 @@ export function registerAccountProxy(
     positions: mounted.read.get("/data/account/positions")!,
     market: mounted.read.get("/data/account/market")!,
     identity: mounted.read.get("/data/account/identity")!,
+    holdings: mounted.read.get("/data/account/holdings")!,
     overview: () => (s.disabled ? Promise.resolve({ unreachable: "disabled" }) : askUpstream(s.doFetch, `${s.url}/api/overview`, OVERVIEW_ABORT_MS)),
     exchange: (envelope) => (s.disabled
       ? Promise.resolve({ unreachable: "disabled" })

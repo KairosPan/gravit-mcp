@@ -1493,6 +1493,31 @@ test("the identity read is its route's, in process, through its cache", async ()
   assert.equal(disabled.fetched.length, 0, "a disabled row asks nothing");
 });
 
+test("the holdings read is its route's, in process, through its cache", async () => {
+  const paper = '{"ok":true,"paper":true,"rows":[{"key":"equity:AAPL","class":"equity","venues":[{"venue":"my-paper","amount":5}]}]}';
+  const real = '{"ok":true,"rows":[]}';
+  let now = NOW;
+  const { routes, fetched, inits, proxy } = proxyWith(async (url) => ok(new URL(url).search === "?paper=1" ? paper : real), () => now);
+  assert.deepEqual(await proxy.holdings("paper=1"), { status: 200, body: paper });
+  assert.deepEqual(fetched, [`${URL_}/api/account/holdings?paper=1`]);
+  assert.equal(inits[0].method ?? "GET", "GET");
+  now = NOW + ACCOUNT_TTL_MS.holdings - 1;
+  assert.deepEqual(await proxy.holdings("paper=1"), { status: 200, body: paper });
+  assert.equal(fetched.length, 1, "a second read within 8 s asks nothing");
+  assert.equal((await call(routes, "/data/account/holdings?paper=1")).body, paper);
+  assert.equal(fetched.length, 1, "the route is served the in-process read's kept answer: one cache");
+  assert.deepEqual(await proxy.holdings(""), { status: 200, body: real });
+  assert.equal(fetched.at(-1), `${URL_}/api/account/holdings`, "the real read is its own query");
+  now = NOW + ACCOUNT_TTL_MS.holdings;
+  assert.deepEqual(await proxy.holdings("paper=1"), { status: 200, body: paper });
+  assert.equal(fetched.length, 3, "past its 8 s, the Account is asked again");
+  assert.equal(ACCOUNT_TTL_MS.holdings, 8_000);
+  assert.equal(routes.length, 46, "no route is added");
+  const disabled = proxyWith(answering(paper), () => NOW, { disabled: true });
+  assert.deepEqual(await disabled.proxy.holdings("paper=1"), { unreachable: "disabled" });
+  assert.equal(disabled.fetched.length, 0, "a disabled row asks nothing");
+});
+
 test("overview in process: GET /api/overview, never kept, `disabled` honoured, and no route of its own", async () => {
   const overview = '{"approvals":[{"id":"ap-1","status":"pending"}]}';
   const { routes, fetched, inits, proxy } = proxyWith(answering(overview));
