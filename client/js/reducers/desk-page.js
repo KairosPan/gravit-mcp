@@ -2,7 +2,9 @@
 // plan 2 Task 7): /data/desk/routines as it last answered under `routines`, a failed read keeping the routines it had; the routine
 // row opened (`rOpen`), the one asked to delete (`rAsk`), the acts under way by id (`rBusy`: `test`) and a refused act's line
 // by id (`rSaid`); and a routine card's refused answer by its proposal's id (`pSaid`: `limit` or `failed`, plan 3 Task 3)
-// and its answer in flight (`pBusy`), its keys hidden meanwhile. And the Feed (host/desk-feed.js, desk-feed plan 3 Task 2):
+// and its answer in flight (`pBusy`), its keys hidden meanwhile; the follows read (host/desk-follows.js, followed-news plan 3
+// Task 9) under `follows`, a follow card's answer in flight and refusal by its proposal's id (`fpBusy`, `fpSaid`). And the
+// Feed (host/desk-feed.js, desk-feed plan 3 Task 2):
 // `deskPage.feed` holds the items shown, the arrivals waiting behind the pill, Earlier's state, the filter, the cards opened
 // and their sources unfolded by id, this visit's seen mark and the dots cleared by id; the mark itself is `state.feedSeen`
 import { mergeFeed, appendEarlier, takeArrived, latestUpdate, picturesOf } from '../host/desk-feed-items.js';
@@ -98,4 +100,11 @@ export const reducers = {
   deskProposalBusy: (s, { proposal, busy = false } = {}) => (isId(proposal) ? deskPage(s, { pBusy: keyed(s.deskPage.pBusy ?? {}, proposal, busy === true ? true : null) }) : s),
   deskProposalSaid: (s, { proposal, said = null } = {}) => (isId(proposal)
     ? deskPage(s, { pSaid: keyed(s.deskPage.pSaid ?? {}, proposal, said === 'limit' || said === 'failed' ? said : null) }) : s),
+  // the follows read (host/desk-follows.js, followed-news plan 3 Task 9): a failed read keeps what it had; a follow card's
+  // answer in flight (`fpBusy`) and its refusal (`fpSaid`: `limit` or `failed`) by its proposal's id
+  deskFollowsLoaded: (s, { data, at } = {}) => deskPage(s, { follows: { status: 'ready', data, at, message: null } }),
+  deskFollowsFailed: (s, { at, message = null } = {}) => deskPage(s, { follows: { ...s.deskPage.follows, status: 'error', at, message } }),
+  deskFollowProposalBusy: (s, { proposal, busy = false } = {}) => (isId(proposal) ? deskPage(s, { fpBusy: keyed(s.deskPage.fpBusy ?? {}, proposal, busy === true ? true : null) }) : s),
+  deskFollowProposalSaid: (s, { proposal, said = null } = {}) => (isId(proposal)
+    ? deskPage(s, { fpSaid: keyed(s.deskPage.fpSaid ?? {}, proposal, said === 'limit' || said === 'failed' ? said : null) }) : s),
 };

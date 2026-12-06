@@ -44,7 +44,7 @@ import { VIEW_1027 } from './lunhui-view.js';
 import { EVENT_VIEW, EVENT_VIEW_ID, EVENT_VIEW_WITH_B, EVENT_VIEW_V2, EVENT_VIEW_V2_ID, EVENT_VIEW_V2_RAW } from './event-view.js';
 import { stockDrawerHtml } from '../../../client/js/render/lunhui/stock.js';
 import { deskStatus, DESK_NOW } from './desk-status.js';
-import { deskPageStatus, deskRoutines } from './desk-page.js';
+import { deskPageStatus, deskRoutines, deskFollows, followProposal } from './desk-page.js';
 import {
   memoryLessons, memoryNotConnected, memoryWaiting, memoryProposals, armedLesson, changedLesson, unarmedLesson, retiredLesson, refusedLesson, brokenLesson, memoryReseal,
   memoryDecisions, memoryDecisionRows, memoryWaitingProposals, memoryHealthFull,
@@ -517,6 +517,40 @@ export function namedStates() {
     // the Desk's notice and the Feed's own states (desk-feed plan 3 Task 5): muted, stopped, no prices, the status unavailable;
     // More sources with a visit's dots and the box standing; an arrival behind the pill; Earlier refused
     ...deskFeedStates(),
+    // the follow card in Messages (followed-news plan 3 Task 9): OpenAI pending, the turn's closing words left out; 腾讯控股
+    // pending, listed in Hong Kong; OpenAI's stop pending; OpenAI followed, with View on Desk; a confirm refused for the limit
+    ...followCardStates(),
+  ];
+}
+
+// the follow card's states (followed-news plan 3 Task 9): gravit's one conversation with the operator's ask, the words before
+// the call, the card lifted from the result and the closing words the thread leaves out, under a follows read at the desk
+// status' own clock
+function followCardStates() {
+  const OPENAI = { callId: 'f1', proposal: 'fp_0a1b2c3d', sha256: 'c'.repeat(64), name: 'OpenAI', kind: 'company', listing: 'unlisted', names: ['OpenAI', '奥特曼', 'Sam Altman', 'ChatGPT'] };
+  const TENCENT = { callId: 'f1', proposal: 'fp_1b2c3d4e', sha256: 'd'.repeat(64), name: '腾讯控股', kind: 'company', listing: 'HK', symbol: '00700', names: ['腾讯控股', '腾讯', 'TENCENT'] };
+  const STOP = { ...OPENAI, proposal: 'fp_2c3d4e5f', sha256: 'e'.repeat(64), replaces: 'f_7c1e04b9', remove: true };
+  const thread = (card, ask) => [
+    m('fc1', { seq: 1, from: 'you', text: ask }),
+    m('fc2', { seq: 2, text: card.remove ? 'Proposing to stop following it.' : 'Proposing it as a follow.', data: { markdown: true } }),
+    m('tf1', { seq: 3, kind: 'tool', text: '', data: { callId: 'f1', name: 'follow_propose', result: '', isError: false } }),
+    m('ff1', { seq: 3, kind: 'follow', text: card.name, data: card }),
+    m('fc4', { seq: 4, text: "I've proposed it; confirm the card above.", data: { markdown: true } }),
+  ];
+  // the proposal the read holds for a card, as src/follow-routes.ts answers it
+  const held = (card, over = {}) => {
+    const { callId: _callId, proposal, ...fields } = card;
+    return followProposal({ id: proposal, ...fields, ...over });
+  };
+  const at = (card, proposal, ask) => R.deskFollowsLoaded(onConv(R.hostList(emptyState(), { conversations: [conv('s1', { messages: thread(card, ask), loaded: true })], channels: [], bots: [] }), 's1'),
+    { data: deskFollows({ proposals: [proposal] }), at: DESK_NOW });
+  const ask = "Follow OpenAI's news for me. Count Sam Altman and ChatGPT too.";
+  return [
+    ['messages-follow-card', at(OPENAI, held(OPENAI), ask)],
+    ['messages-follow-listed', at(TENCENT, held(TENCENT), 'Follow Tencent in Hong Kong.')],
+    ['messages-follow-stop', at(STOP, held(STOP), 'Stop following OpenAI.')],
+    ['messages-follow-followed', at(OPENAI, held(OPENAI, { state: 'confirmed', settledAt: '2026-11-02T15:00:00.000Z', follow: 'f_7c1e04b9' }), ask)],
+    ['messages-follow-limit', R.deskFollowProposalSaid(at(OPENAI, held(OPENAI), ask), { proposal: OPENAI.proposal, said: 'limit' })],
   ];
 }
 
@@ -1522,7 +1556,8 @@ const CONTENT_FIELDS = new Set([
 // order (venue · side size · type · status · who) and an agent's limit (scope · status · allow); an event analog view and its
 // task as the face read them (the worker's and web pages' words); the desk's news as the face answered it (its ledgers' and
 // gravit's words), and a routine's when line and instruction (the face's line, the operator's words), a routine card's too
-// (gravit's call and the face's when line) and a proposal's the read holds; the gate the face kept for an order card's call
+// (gravit's call and the face's when line) and a proposal's the read holds, and the names a follow card's proposal is matched
+// by (gravit's and the Market's, as the store holds them); the gate the face kept for an order card's call
 // (the face's order words and sentences, the memory's lessons), and of a Lunhui run's leaders the memory's words: a lesson's
 // words, what an untold lesson needs, a leader's fault; and of a Memory screen's read not connected the face's words and the
 // command that makes the home, and of a failed read the memory's own why; of its lessons read the memory's texts - each card's
@@ -1538,7 +1573,7 @@ const CONTENT = [['memoryGate', '*', 'gate'], ['memoryLunhui', '*', 'lessons', '
   ['account', 'data', 'orders'], ['account', 'agents', 'data', 'agents', 'limits'], ['analog', 'views', '*', 'view'], ['analog', 'tasks', '*', 'task'],
   ['deskPage', 'feed', 'items'], ['deskPage', 'feed', 'arrived'], ['desk', 'data', 'watch', 'markets', 'us', 'lastError'],
   ['deskPage', 'routines', 'data', 'routines', 'when'], ['deskPage', 'routines', 'data', 'routines', 'instruction'],
-  ['conversations', 'messages', 'data', 'when'], ['conversations', 'messages', 'data', 'instruction'],
+  ['conversations', 'messages', 'data', 'when'], ['conversations', 'messages', 'data', 'instruction'], ['conversations', 'messages', 'data', 'names'],
   ['deskPage', 'routines', 'data', 'proposals', 'when'], ['deskPage', 'routines', 'data', 'proposals', 'instruction'], ['deskPage', 'routines', 'data', 'proposals', 'replacesName'],
   ['memoryPage', '*', 'data', 'say'], ['memoryPage', '*', 'data', 'command'], ['memoryPage', '*', 'why'], ['memoryPage', 'lessons', 'data', 'reseal'],
   ['memoryPage', 'lessons', 'data', 'lessons', 'id'], ['memoryPage', 'lessons', 'data', 'lessons', 'fault'], ['memoryPage', 'lessons', 'data', 'lessons', '*', 'text'], ['memoryPage', 'lessons', 'data', 'lessons', '*', 'fault'],

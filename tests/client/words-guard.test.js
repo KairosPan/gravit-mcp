@@ -22,7 +22,7 @@ const KEPT_FILES = {
 };
 
 // the en-kept markers under client/js
-const EN_KEPT = 77;
+const EN_KEPT = 78;
 
 const texts = src => englishLiterals(src, 'snippet.js').map(l => l.text);
 

@@ -1,5 +1,5 @@
 // The Desk page's fixtures: the desk's status as the page reads it (desk-status.js's, monitoring: no mute, its two rules
-// listed) and the routines' status.
+// listed), the routines' status and the follows' read.
 import { deskStatus } from './desk-status.js';
 
 // the desk's status on the Desk page: monitoring US shares, its last poll a good one (no notice), no mute, desk/rules.yml's
@@ -46,5 +46,20 @@ export function deskRoutines(over = {}) {
     running: 'idea-screening:test:2026-11-02T14:58:00.000Z',
     queued: [],
     ...over,
+  };
+}
+
+// A FollowsStatus as GET /data/desk/follows answers it (src/follow-routes.ts): the store read, no follow and no proposal
+// unless given.
+export function deskFollows(over = {}) {
+  return { ok: true, load: { ok: true }, follows: [], proposals: [], ...over };
+}
+
+// A proposal as that read holds it (src/follow-routes.ts FollowProposalView): OpenAI, unlisted, waiting since 14:59 on
+// DESK_NOW's day, its version's sha256 `c…c`.
+export function followProposal(over = {}) {
+  return {
+    id: 'fp_0a1b2c3d', name: 'OpenAI', kind: 'company', listing: 'unlisted', names: ['OpenAI', '奥特曼', 'Sam Altman', 'ChatGPT'],
+    sha256: 'c'.repeat(64), origin: { kind: 'web' }, proposedAt: '2026-11-02T14:59:00.000Z', state: 'pending', ...over,
   };
 }

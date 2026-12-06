@@ -20,6 +20,7 @@ import { railView } from '../host/turns-view.js';
 import { reportViews, reportTaskFailure } from '../host/analog.js';
 import { eventTablesHtml } from './event-table.js';
 import { routineCardOf } from '../host/desk-page-view.js';
+import { followCardOf } from '../host/follow-view.js';
 import { routineClosings } from '../host/kinds.js';
 import { tagWords } from '../host/page-tag.js';
 import { gateOf } from '../host/memory-gate.js';
@@ -175,6 +176,45 @@ function routineCard(m, state) {
     `${c.note ? `<div class="dim">${esc(c.note)}</div>` : ''}${above}${ask}${under}${settled}</div>`;
 }
 
+// the follow card (followed-news plan 3 Task 9, spec 2026-12-04 §5.3b, the approved mockups): what the proposal stored, its chip
+// from the follows read; while it waits, what it is matched by, its note and what news it brings, Dismiss and Follow (a
+// removal: Keep and Stop) and a refused answer's line under them; settled, its head and kind line alone, View on Desk once
+// followed. Every string from the store escaped
+function followChip(c) {
+  switch (c) {
+    case 'new': return chip(t('thread.follow.new'));
+    case 'change': return chip(t('thread.follow.change'));
+    case 'stop': return chip(t('thread.follow.stopping'));
+    case 'followed': return chip(t('thread.follow.followed'), 'up');
+    case 'changed': return chip(t('thread.follow.changed'), 'up');
+    case 'stopped': return chip(t('thread.follow.stopped'));
+    case 'kept': return chip(t('thread.follow.kept'));
+    case 'dismissed': return chip(t('thread.follow.dismissed'));
+    case 'replaced': return chip(t('thread.follow.replaced'));
+    case 'expired': return chip(t('thread.follow.expired'));
+    case null: return '';   // no follows read yet: nothing to say
+    default: return chip(t('thread.follow.closed'));
+  }
+}
+const followRow = (label, value) => `<span class="fl-label">${label}</span><span class="fl-value">${esc(value)}</span>`;
+function followCard(m, state) {
+  const follows = state?.deskPage?.follows;
+  const id = m.data?.proposal;
+  const c = followCardOf(m, follows?.data, { refused: state?.deskPage?.fpSaid?.[id] ?? null, busy: state?.deskPage?.fpBusy?.[id] === true });
+  const stop = c.title === 'stop';
+  const title = stop ? th('thread.follow.stopTitle', { name: c.name }) : th('thread.follow.title', { name: c.name });
+  const head = `<div class="card-head"><div class="card-title">${title}</div>${followChip(c.chip)}</div>${c.kindLine ? `<div class="dim">${esc(c.kindLine)}</div>` : ''}`;
+  if (c.settled) return `<div class="card orange">${head}${c.desk ? `<div class="fl-done"><a href="#/desk/following">${th('thread.follow.viewOnDesk')}</a></div>` : ''}</div>`;
+  // a removal brings no news: nothing more will be sent
+  const rows = followRow(th('thread.follow.matchedBy'), c.names.join(' · ')) + (c.note ? followRow(th('thread.follow.note'), c.note) : '') +
+    (stop ? '' : followRow(th('thread.follow.news'), t('thread.follow.newsLine')));
+  const keyOf = (look, label, action) => `<button${attrs({ type: 'button', class: look, 'data-action': action, 'data-proposal': c.proposal })}>${label}</button>`;
+  const keys = !c.keys ? '' : `<div class="keys right fl-keys">${keyOf('btn-sm', stop ? th('thread.follow.keep') : th('thread.follow.dismiss'), 'followNo')}` +
+    `${stop ? keyOf('btn-danger', th('thread.follow.stop'), 'followYes') : keyOf('btn-primary small', th('thread.follow.follow'), 'followYes')}</div>`;
+  const refusal = c.line ? `<div class="rt-said">${esc(c.line === 'limit' ? t('thread.follow.limit') : t('desk.requestFailed'))}</div>` : '';
+  return `<div class="card orange">${head}<div class="fl-grid">${rows}</div>${keys}${refusal}</div>`;
+}
+
 // a block that needs Messages' width, in the box's compact thread (box spec §6.5): its name and a link to Messages
 const stub = name => `<div class="gbox-stub"><span>${esc(name)}</span><a href="#/messages">${th('gbox.open')} ›</a></div>`;
 
@@ -208,6 +248,8 @@ function body(m, conv, state, { rail = false, compact = false } = {}) {
       return `<div class="bubble green"><div class="line">${chip(d.status ?? t('thread.receipt.accepted'), 'up')}<span>${esc(m.text)}</span></div></div>`;
     case 'routine':
       return routineCard(m, state);
+    case 'follow':
+      return followCard(m, state);
     case 'refusal':
       return `<div class="card red">${d.code ? chip(`✗ ${d.code}`, 'down') : ''}<div>${esc(m.text)}</div></div>`;
     default:

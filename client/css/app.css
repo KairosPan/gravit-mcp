@@ -605,6 +605,14 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .rt-said { font-size: calc(13px * var(--fs)); color: var(--warn-text); }
 .rt-done { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: calc(13px * var(--fs)); }
 .rt-done a { font-weight: 600; white-space: nowrap; }
+/* the follow card (followed-news plan 3 Task 9, the approved mockup): its labelled rows - Matched by, Note, News - a grid of
+   label and value; its text keys centred on one line; a settled card's View on Desk at its right */
+.fl-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; align-items: baseline; }
+.fl-label { font-size: calc(12px * var(--fs)); font-weight: 600; color: var(--dim); white-space: nowrap; }
+.fl-value { font-size: calc(13px * var(--fs)); line-height: 1.55; overflow-wrap: anywhere; }
+.fl-keys { align-items: center; }
+.fl-done { display: flex; justify-content: flex-end; font-size: calc(13px * var(--fs)); }
+.fl-done a { font-weight: 600; white-space: nowrap; }
 
 /* ---- the composer ---- */
 .composer { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 12px 28px 18px; border-top: 1px solid var(--border); margin: 0; }

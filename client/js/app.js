@@ -29,6 +29,7 @@ import { startDesk } from './host/desk.js';
 import { startDeskFeed } from './host/desk-feed.js';
 import { picturesOf } from './host/desk-feed-items.js';
 import { startDeskRoutines } from './host/desk-routines.js';
+import { startDeskFollows } from './host/desk-follows.js';
 import { startMemoryPage } from './host/memory-page.js';
 import { startMemoryActs } from './host/memory-acts.js';
 import { startAccount } from './host/account.js';
@@ -521,6 +522,9 @@ export function boot(win, host = {}) {
   const deskFeed = startDeskFeed({ store, getJson, schedule, cancelTimer, now, atTop });
   // the Desk page's routines: read while the Desk shows; a switch, a Test and a Delete, each read again after it answers
   const deskRoutines = startDeskRoutines({ store, getJson, postJson, schedule, cancelTimer, now });
+  // the follows (followed-news plan 3 Task 9): read while the Desk or Messages, where the follow cards are, shows; a card's
+  // Follow and Dismiss, the follows read again after each answers
+  const deskFollows = startDeskFollows({ store, getJson, postJson, schedule, cancelTimer, now });
   // the Memory screen's reads: its open tab's and what waits, read while it shows
   const memoryPage = startMemoryPage({ store, getJson, schedule, cancelTimer, now });
   // the owner's acts on the Memory screen: prepared at the face and the Account, signed by the owner device, posted through
@@ -550,14 +554,15 @@ export function boot(win, host = {}) {
   // a room member's trace, read without activating the member's session
   const traces = startTraces({ store, call, loadMemberTrace, now });
   // the quotes run only while Markets is on screen in a visible tab, the desk's status while Markets or the Desk is, the Desk's
-  // Feed while the Desk is (either tab), the routines while the Desk, Messages or the open gravit box (their routine cards) is, the memory's
-  // reads while Memory is, on its open tab; Trade's picks only while Trade is
+  // Feed while the Desk is (either tab), the routines and the follows while the Desk, Messages or the open gravit box (their
+  // routine and follow cards) is, the memory's reads while Memory is, on its open tab; Trade's picks only while Trade is
   const showMarkets = () => {
     const { screen, tab } = store.get().route;
     markets.show(screen === 'markets' && !doc.hidden);
     desk.show((screen === 'markets' || screen === 'desk') && !doc.hidden);
     deskFeed.show(screen === 'desk' && !doc.hidden);
     deskRoutines.show((screen === 'desk' || screen === 'messages' || boxOpenHere(store.get())) && !doc.hidden);
+    deskFollows.show((screen === 'desk' || screen === 'messages' || boxOpenHere(store.get())) && !doc.hidden);
     memoryPage.show(screen === 'memory' && !doc.hidden, tab);
   };
   // Embedded browsers may report hidden before their first visibility event. Opening Markets or choosing a source still
@@ -2095,6 +2100,10 @@ export function boot(win, host = {}) {
     // a routine card's two answers in the thread (plan 3 Task 3): ✓ adds the routine, ✗ dismisses it; the card settles on the read after
     routineYes: el => { void deskRoutines.confirm(el.dataset.proposal); },
     routineNo: el => { void deskRoutines.dismiss(el.dataset.proposal); },
+    // a follow card's two answers (followed-news plan 3 Task 9): Follow (a removal's Stop) confirms, Dismiss (its Keep) dismisses;
+    // the card settles on the read after
+    followYes: el => { void deskFollows.confirm(el.dataset.proposal); },
+    followNo: el => { void deskFollows.dismiss(el.dataset.proposal); },
     // the star, on or off as it is drawn: an Account key in the Account's own list (signed, on a page that signs) or store, a cn
     // id on the face's list
     toggleWatch: el => {

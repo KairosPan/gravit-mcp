@@ -185,20 +185,48 @@ export function routineLift(name, args, text, isError, callId) {
     },
   };
 }
-// the tool results that lift a message of their own: a seat write's receipt or refusal, gravit's composed answer, the routine card
+// gravit's proposed follow (followed-news plan 3 Task 9, spec 2026-12-04 §5.3b): an ok `follow_propose` result is the follow
+// card - the proposal as the store holds it, from the result and never from the call's arguments (the tool takes the Market's
+// symbol and may add the Market's name): its id and sha256, name, kind, listing (null for a person), names, symbol, note, the
+// follow it replaces and whether it stops it - so a card always shows what that call stored; its state is the follows read's
+// (host/follow-view.js followCardOf). A refusal (a tool error the model can fix), a result not ok or with no proposal id, and
+// another tool lift nothing.
+export const FOLLOW_TOOL = 'follow_propose';
+// the face registers it under its bare name on the conversation's own layer: a foreign server's tool of that name is not it
+const isFollowTool = name => name === FOLLOW_TOOL;
+export function followLift(name, _args, text, isError, callId) {
+  if (!isFollowTool(name) || isError) return null;
+  const v = parseArgs(text);
+  if (v.ok !== true || typeof v.proposal !== 'string' || v.proposal === '') return null;
+  const str = x => (typeof x === 'string' ? x : '');
+  return {
+    kind: 'follow', text: str(v.name),
+    data: {
+      callId, proposal: v.proposal, sha256: str(v.sha256), name: str(v.name), kind: str(v.kind),
+      listing: typeof v.listing === 'string' ? v.listing : null,
+      names: Array.isArray(v.names) ? v.names.filter(n => typeof n === 'string') : [],
+      ...(typeof v.symbol === 'string' ? { symbol: v.symbol } : {}), ...(typeof v.note === 'string' ? { note: v.note } : {}),
+      ...(typeof v.replaces === 'string' ? { replaces: v.replaces } : {}), ...(v.remove === true ? { remove: true } : {}),
+    },
+  };
+}
+// the tool results that lift a message of their own: a seat write's receipt or refusal, gravit's composed answer, the routine card,
+// the follow card
 function liftOf(name, args, text, isError, callId) {
   const [prefix, lift] = isSeatWriteTool(name) ? ['r', seatLift(name, args, text, isError, callId)]
-    : isProposeTool(name) ? ['u', routineLift(name, args, text, isError, callId)] : ['p', presentLift(name, args, text, isError, callId)];
+    : isProposeTool(name) ? ['u', routineLift(name, args, text, isError, callId)]
+      : isFollowTool(name) ? ['f', followLift(name, args, text, isError, callId)] : ['p', presentLift(name, args, text, isError, callId)];
   return lift && { id: `${prefix}${callId}`, ...lift };
 }
 
 // who a line is from when it is not gravit's: the operator, and the face's own lines
 const NOT_GRAVIT = new Set(['you', 'system']);
 /** The ids of the gravit words the thread does not draw (spec 2026-11-14 §6.5, "the reply is the card alone"): a turn whose
- *  last tool call is an ok `routine_propose` ends on its card, so gravit's words after the card - up to the next message that
- *  is not gravit's (the next turn's opening line), or the list's end - are its closing text. Another tool call after the card
- *  makes them that call's, kept; words before the call are kept; a refused proposal lifts no card and hides nothing. The
- *  messages stay in the store (the preview, the turn rail's excerpt and the phone keep them); only the thread leaves them out.
+ *  last tool call is an ok `routine_propose` or `follow_propose` (followed-news plan 3, decision 12) ends on its card, so
+ *  gravit's words after the card - up to the next message that is not gravit's (the next turn's opening line), or the list's
+ *  end - are its closing text. Another tool call after the card makes them that call's, kept; words before the call are kept;
+ *  a refused proposal lifts no card and hides nothing. The messages stay in the store (the preview, the turn rail's excerpt
+ *  and the phone keep them); only the thread leaves them out.
  *  gravit's words are told by who did NOT say them: the one conversation runs on the `gravit-router` preset, so its words
  *  carry that preset as `from` (host/live.js speakerOf), never `gravit`; the operator's are `you`, the face's own `system`. */
 export function routineClosings(messages) {
@@ -206,7 +234,7 @@ export function routineClosings(messages) {
   let held = null;   // the words after a card, while no other call has followed it
   const flush = () => { if (held) for (const id of held) out.add(id); held = null; };
   for (const m of Array.isArray(messages) ? messages : []) {
-    if (m.kind === 'routine') { held = []; continue; }
+    if (m.kind === 'routine' || m.kind === 'follow') { held = []; continue; }
     if (held === null) continue;
     if (m.kind === 'tool') held = null;
     else if (NOT_GRAVIT.has(m.from)) flush();

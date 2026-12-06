@@ -3,6 +3,7 @@ import { TASKS_POLL_MS } from '../../client/js/host/tasks.js';
 import { DESK_POLL_MS } from '../../client/js/host/desk-view.js';
 import { DESK_FEED_POLL_MS } from '../../client/js/host/desk-feed.js';
 import { DESK_ROUTINES_POLL_MS } from '../../client/js/host/desk-routines.js';
+import { DESK_FOLLOWS_POLL_MS } from '../../client/js/host/desk-follows.js';
 import { MEMORY_POLL_MS } from '../../client/js/host/memory-page.js';
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,7 +22,7 @@ import { rebuildQuery } from '../../src/account-proxy.ts';
 import { sayOf, setTable, said as wordLine, wordsEpoch } from '../../client/js/i18n/words.js';
 import { EN } from '../../client/js/i18n/en.js';
 import { ZH } from '../../client/js/i18n/zh.js';
-import { deskPageStatus, deskRoutines } from './helpers/desk-page.js';
+import { deskPageStatus, deskRoutines, deskFollows, followProposal } from './helpers/desk-page.js';
 import { deskFeed, feedAlert, feedRow, feedReason, FEED_ITEMS } from './helpers/desk-feed.js';
 import { memoryDecisions, memoryDecisionRows, memoryLessons, armedLesson, changedLesson, memoryWaiting, memoryWaitingProposals } from './helpers/memory-page.js';
 
@@ -66,6 +67,7 @@ function host({ rows = [], pages = {}, meta = { ok: true, archived: [], deleted:
     '/data/bots.json': { ok: true, bots: [{ id: 'buffett', name: 'Buffett Type', description: '', homeCwd: '/r/bots/buffett/home', soul: '# B', revision: 'r1', isDefault: false, listed: true, skills: [], setupIssues: [] }] },
     '/data/modules.json': modulesListing(),
     '/data/desk/feed': { ok: true, items: [], hasMore: false },
+    '/data/desk/follows': { ok: true, load: { ok: true }, follows: [], proposals: [] },
   };
   const newest = () => [...rows].filter(r => !meta.archived.includes(r.sessionId)).sort((x, y) => y.updatedAt - x.updatedAt)[0]?.sessionId ?? null;
   inventory['/data/tasks'] = () => ({ ok: true, conversation: conversation === undefined ? newest() : conversation, tasks });
@@ -824,44 +826,46 @@ test("typing in the search box searches; a star watches and writes the face's ke
 });
 
 // the Desk page (desk-page plan 1 Task 3, desk-feed plan 3 Task 5): the desk's status polls on Markets and on the Desk, the Feed
-// and the routines on the Desk alone - either tab - and a hidden tab stops them all
-test('the Desk reads its Feed, its routines and the desk status; the Feed polls on either tab, not on Markets, not hidden', async () => {
+// on the Desk alone, the routines and the follows (followed-news plan 3 Task 9) on the Desk and Messages - either tab - and a
+// hidden tab stops them all
+test('the Desk reads its Feed, its routines, its follows and the desk status; the Feed polls on either tab, not on Markets, not hidden', async () => {
   const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
   const h = host({ rows: [row('s1')] });
   const timers = new HeldTimers(ms => ms === DESK_POLL_MS || ms === DESK_FEED_POLL_MS);
   const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers, now: () => 1_000_000 });
   await h.ready();
   // a clock that stands still, so a screen shown again inside a poll re-arms it whole; counted against Markets, as the tasks'
-  // poll may share the Feed's and the routines' period (one period: the Desk holds both)
+  // poll may share the Feed's, the routines' and the follows' period (one period: the Desk holds all three)
   assert.equal(DESK_ROUTINES_POLL_MS, DESK_FEED_POLL_MS);
+  assert.equal(DESK_FOLLOWS_POLL_MS, DESK_FEED_POLL_MS);
   const held = ms => timers.delays().filter(x => x === ms).length;
   assert.deepEqual(store.get().route, { screen: 'desk', id: null });
-  assert.ok(['/data/desk/feed', '/data/desk/status', '/data/desk/routines'].every(p => h.reads.includes(p)), 'all three read on entering the Desk');
+  assert.ok(['/data/desk/feed', '/data/desk/status', '/data/desk/routines', '/data/desk/follows'].every(p => h.reads.includes(p)), 'all four read on entering the Desk');
   assert.equal(held(DESK_POLL_MS), 1, 'the status polls on the Desk');
   const onDesk = held(DESK_FEED_POLL_MS);
   f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'routines' } });
   await settle();
   assert.equal(f.win.location.hash, '#/desk/routines');
   assert.equal(held(DESK_POLL_MS), 1, 'the status polls on Routines');
-  assert.equal(held(DESK_FEED_POLL_MS), onDesk, 'and the Feed and the routines, as on the Feed');
+  assert.equal(held(DESK_FEED_POLL_MS), onDesk, 'and the Feed, the routines and the follows, as on the Feed');
   f.win.location.hash = '#/markets';
   await settle();
   assert.equal(held(DESK_POLL_MS), 1, 'and on Markets');
-  assert.equal(held(DESK_FEED_POLL_MS), onDesk - 2, 'neither the Feed nor the routines poll on Markets');
+  assert.equal(held(DESK_FEED_POLL_MS), onDesk - 3, 'neither the Feed, the routines nor the follows poll on Markets');
   f.win.location.hash = '#/desk';
   await settle();
   assert.equal(held(DESK_POLL_MS), 1);
-  assert.equal(held(DESK_FEED_POLL_MS), onDesk, 'back on the Desk both poll again');
+  assert.equal(held(DESK_FEED_POLL_MS), onDesk, 'back on the Desk all three poll again');
   f.doc.hidden = true;
   f.fire('doc', 'visibilitychange');
   assert.equal(held(DESK_POLL_MS), 0, 'hidden: the status stops');
-  assert.equal(held(DESK_FEED_POLL_MS), onDesk - 2, 'and the Feed and the routines');
+  assert.equal(held(DESK_FEED_POLL_MS), onDesk - 3, 'and the Feed, the routines and the follows');
   f.doc.hidden = false;
   f.fire('doc', 'visibilitychange');
   f.win.location.hash = '#/messages';
   await settle();
   assert.equal(held(DESK_POLL_MS), 0, 'on Messages neither the status');
-  assert.equal(held(DESK_FEED_POLL_MS), onDesk - 1, 'nor the Feed; the routines poll there, for the routine cards (plan 3 Task 3)');
+  assert.equal(held(DESK_FEED_POLL_MS), onDesk - 1, 'nor the Feed; the routines and the follows poll there, for their cards');
 });
 
 // the Desk's switch (desk-feed plan 3 R1): the tab is the route's id, so the address bar, a reload and a link keep it
@@ -1241,6 +1245,48 @@ test("a routine card in Messages: the reply is the card alone; ✓ adds it and t
   await settle();
   assert.match(f.html(), /That schedule was refused; which time\?/, "a refused proposal's words are drawn");
   assert.equal(store.get().route.screen, 'messages');
+  store.timers.clear();
+});
+
+// the follow card (followed-news plan 3 Task 9): an ok follow_propose drawn as the card alone; the follows read on Messages
+// (the Desk's own read is pinned with the Desk's polls above); Follow posts { proposal } to confirm and the card settles on the
+// read after it; Dismiss posts to dismiss
+test('a follow card in Messages: the follows read there; Follow posts to confirm and the card settles; Dismiss dismisses', async () => {
+  const f = fakeWindow({ hash: '#/messages', storage: memoryStorage() });
+  const h = host({ rows: [row('s1', { agentAvailable: true })], conversation: 's1' });
+  const pending = followProposal();
+  const P = pending.id;
+  h.inventory['/data/desk/follows'] = deskFollows({ proposals: [pending] });
+  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers: new HeldTimers(() => true), now: () => Date.parse('2026-11-02T15:00:00.000Z') });
+  await h.ready();
+  await settle();
+  assert.ok(h.reads.includes('/data/desk/follows'), 'the follows read on Messages');
+  const follow = [...h.streams].reverse().find(x => x.name === 'session/follow' && x.args.request.address.sessionId === 's1');
+  follow.cbs.onItem({ type: 'snapshot', records: [] });
+  const event = e => follow.cbs.onItem({ type: 'event', event: e });
+  const words = (seq, text) => event({ type: 'assistant/message', seq, time: 1756512200000 + seq, surfaceOp: 'append', data: { turn: 4, step: seq, message: { id: `m-${seq}`, role: 'assistant', content: [{ type: 'text', text }], source: { kind: 'model' } } } });
+  const result = { ok: true, proposal: P, sha256: pending.sha256, name: pending.name, kind: pending.kind, listing: pending.listing, names: pending.names };
+  words(40, 'Proposing it as a follow.');
+  event({ type: 'tool/call', seq: 41, time: 1756512200041, data: { turn: 4, step: 41, callId: 'f1', name: 'follow_propose', arguments: JSON.stringify({ name: 'OpenAI', kind: 'company', listing: 'unlisted', names: ['OpenAI', 'Sam Altman'] }) } });
+  event({ type: 'tool/result', seq: 42, time: 1756512200042, surfaceOp: 'append', data: { turn: 4, step: 41, message: { id: 'm-42', role: 'tool', source: { kind: 'tool', callId: 'f1' }, toolCallId: 'f1', content: [{ type: 'text', text: JSON.stringify(result) }], isError: false } } });
+  words(43, 'The card is waiting above.');
+  await settle();
+  assert.match(f.html(), /Proposing it as a follow\./);
+  assert.match(f.html(), /<div class="card-title">Follow · OpenAI<\/div><span class="chip grey">New<\/span>/);
+  assert.match(f.html(), /OpenAI · 奥特曼 · Sam Altman · ChatGPT/, "the proposal's names, as stored");
+  assert.doesNotMatch(f.html(), /The card is waiting above/, 'the closing words are not drawn');
+  h.inventory['/data/desk/follows'] = deskFollows({ proposals: [followProposal({ state: 'confirmed', settledAt: '2026-11-02T15:00:00.000Z', follow: 'f_7c1e04b9' })] });
+  const before = h.reads.filter(p => p === '/data/desk/follows').length;
+  f.click({ tagName: 'BUTTON', dataset: { action: 'followYes', proposal: P } });
+  await settle();
+  assert.deepEqual(h.posted.filter(([p]) => p === '/data/desk/follows/confirm').map(([, b]) => b), [{ proposal: P }]);
+  assert.equal(h.reads.filter(p => p === '/data/desk/follows').length, before + 1, 'read again after the answer');
+  assert.match(f.html(), /<span class="chip up">Following<\/span>/);
+  assert.match(f.html(), /<div class="fl-done"><a href="#\/desk\/following">View on Desk<\/a><\/div>/);
+  assert.doesNotMatch(f.html(), /data-action="followYes"/);
+  f.click({ tagName: 'BUTTON', dataset: { action: 'followNo', proposal: P } });
+  await settle();
+  assert.deepEqual(h.posted.filter(([p]) => p === '/data/desk/follows/dismiss').map(([, b]) => b), [{ proposal: P }]);
   store.timers.clear();
 });
 
