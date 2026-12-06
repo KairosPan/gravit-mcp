@@ -19,6 +19,7 @@ import {
   NEWS_KEY_NAMES,
   newsKeys,
   newsKeysLine,
+  newsOffReasons,
   withoutKeys,
   type KeyRefusal,
 } from "../../src/live/news-keys.ts";
@@ -173,6 +174,53 @@ describe("the news keys", () => {
         `NEWS_ALPACA_SECRET_KEY in ../.env.news: not a key: it holds a space, a quote or a character outside printable ASCII) · ${NOT_SET_FINNHUB}`,
     ]);
     for (const line of rejected) for (const v of VALUES) expect(line).not.toContain(v);
+  });
+
+  it("a name read with a byte-order mark glued to it (a .env.news saved with one) is set but not usable, said in fixed words", () => {
+    // node reads a file that begins with the mark (U+FEFF) as it is: its first name arrives with the mark before it, and is not that name
+    const BOM = ch(0xfeff);
+    const first = newsKeys({ [`${BOM}NEWS_ALPACA_KEY_ID`]: KEY_ID, NEWS_ALPACA_SECRET_KEY: SECRET, NEWS_FINNHUB_KEY: FINNHUB });
+    expect(first).toStrictEqual({ finnhub: FINNHUB, rejected: [{ name: "NEWS_ALPACA_KEY_ID", fault: "bom" }] });
+    expect(newsKeysLine(first)).toBe(
+      "news keys: Benzinga (Alpaca) set but not usable (NEWS_ALPACA_KEY_ID in ../.env.news: the file begins with a byte-order mark: save it as UTF-8 without one) · Finnhub set",
+    );
+    expect(newsKeys({ [`${BOM}NEWS_FINNHUB_KEY`]: FINNHUB })).toStrictEqual({ rejected: [{ name: "NEWS_FINNHUB_KEY", fault: "bom" }] });
+    // the mark is said before any fault of the value; a blank value under it is not set; the name itself, set, wins
+    expect(newsKeys({ [`${BOM}NEWS_FINNHUB_KEY`]: SPACED })).toStrictEqual({ rejected: [{ name: "NEWS_FINNHUB_KEY", fault: "bom" }] });
+    expect(newsKeys({ [`${BOM}NEWS_FINNHUB_KEY`]: "  " })).toStrictEqual({});
+    expect(newsKeys({ [`${BOM}NEWS_FINNHUB_KEY`]: SHORT, NEWS_FINNHUB_KEY: FINNHUB })).toStrictEqual({ finnhub: FINNHUB });
+    for (const v of VALUES) expect(newsKeysLine(first)).not.toContain(v);
+  });
+
+  it("the bus's reason for a keyed source whose key is set but not usable: the names and their faults, never a value", () => {
+    expect(newsOffReasons(newsKeys({}))).toStrictEqual({});
+    expect(newsOffReasons(newsKeys(ALL))).toStrictEqual({});
+    const reasons = [
+      newsOffReasons(newsKeys({ NEWS_FINNHUB_KEY: SHORT })),
+      newsOffReasons(newsKeys({ NEWS_FINNHUB_KEY: SPACED, NEWS_ALPACA_KEY_ID: KEY_ID })),
+      newsOffReasons(newsKeys({ NEWS_ALPACA_KEY_ID: SHORT, NEWS_ALPACA_SECRET_KEY: QUOTED, NEWS_FINNHUB_KEY: FINNHUB })),
+      newsOffReasons(newsKeys({ [`${ch(0xfeff)}NEWS_ALPACA_SECRET_KEY`]: SECRET, NEWS_ALPACA_KEY_ID: KEY_ID })),
+    ];
+    expect(reasons).toStrictEqual([
+      { finnhub: "set but not usable in .env.news: NEWS_FINNHUB_KEY is under 8 or over 200 characters" },
+      {
+        benzinga: "set but not usable in .env.news: NEWS_ALPACA_SECRET_KEY is not set, and the pair is used only whole",
+        finnhub: "set but not usable in .env.news: NEWS_FINNHUB_KEY holds a space, a quote or a character outside printable ASCII",
+      },
+      {
+        benzinga:
+          "set but not usable in .env.news: NEWS_ALPACA_KEY_ID is under 8 or over 200 characters; NEWS_ALPACA_SECRET_KEY holds a space, a quote or a character outside printable ASCII",
+      },
+      { benzinga: "set but not usable in .env.news: NEWS_ALPACA_SECRET_KEY is lost to a byte-order mark: save as UTF-8 without one" },
+    ]);
+    for (const r of reasons) for (const v of VALUES) expect(JSON.stringify(r)).not.toContain(v);
+    // two faults of a pair fit a reason's 200 characters, whichever two
+    const faults = ["length", "characters", "pair", "bom"] as const;
+    for (const a of faults)
+      for (const b of faults) {
+        const said = newsOffReasons({ rejected: [{ name: "NEWS_ALPACA_KEY_ID", fault: a }, { name: "NEWS_ALPACA_SECRET_KEY", fault: b }] }).benzinga!;
+        expect(said.length, `${a} ${b}`).toBeLessThanOrEqual(200);
+      }
   });
 
   it("the Market says its keys at its start, after the 问财 line", () => {
@@ -330,6 +378,14 @@ describe("the news keys", () => {
     expect(withoutKeys([item({ summary: `see https://finnhub.io/api/news?token=${encodeURIComponent(odd)}` })], [odd])).toEqual([]);
     // Alpaca's two keys alike
     expect(withoutKeys([item({ url: `https://data.alpaca.markets/x?k=${KEY_ID}` }), item({ title: SECRET })], [KEY_ID, SECRET])).toEqual([item({ url: null })]);
+    // a key one decoding step away is a key too: written with character references (the bus's own plain text decodes them once more),
+    // or with letters percent-encoded in a link
+    const marked = "key&<1>fixture";
+    expect(withoutKeys([item({ title: "A headline key&amp;&lt;1&gt;fixture" }), item({ summary: "key&#38;&#60;1&#62;fixture" }), clean], [marked])).toEqual([clean]);
+    expect(withoutKeys([item({ url: "https://finnhub.io/api/news?token=%66innhub-key-fixture" })], [FINNHUB])).toEqual([item({ url: null })]);
+    expect(withoutKeys([item({ title: "A headline %66innhub-key-fixture" })], [FINNHUB])).toEqual([]);
+    // a text that does not decode is read as written
+    expect(withoutKeys([item({ title: "100% of the %E0 stake" }), clean], [FINNHUB])).toHaveLength(2);
     // a secret shorter than a key is no secret: it takes nothing away
     for (const none of ["", "AAPL", SHORT]) expect(withoutKeys([clean, item({ title: `${SHORT} AAPL` })], [none]), JSON.stringify(none)).toHaveLength(2);
     expect(withoutKeys([clean], [])).toEqual([clean]);

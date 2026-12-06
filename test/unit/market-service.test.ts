@@ -1,5 +1,8 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { answers, ENV_FILES, envFileLines, LABEL, plan, staleEnvFiles, staleEnvLine } from "../../src/market-service.ts";
 
@@ -63,11 +66,35 @@ describe("the market as a background service", () => {
     expect(envFileLines(p.args, p.args)).toEqual([]);
   });
 
-  it("from another checkout than the installed one, status and restart name that checkout and no file", () => {
+  it("from another checkout than the installed one, status and restart name that checkout, and a file of its own it does not read", () => {
     // a worktree or a clone has no env files of its own: an install from it would move the service there
     const there = ["/n", "--env-file-if-exists=/primary/.env.ifind", "/primary/market/node_modules/tsx/dist/cli.mjs", "/primary/market/src/server.ts", "--port", "4821"];
-    expect(envFileLines(there, p.args)).toEqual(["the installed LaunchAgent runs another checkout, /primary: it reads that checkout's env files, and install is run from there (/primary/market)"]);
+    // a plist installed there before .env.news joined the flags: the line names that checkout's file it does not read, and where to install
+    expect(envFileLines(there, p.args)).toEqual([
+      "the installed LaunchAgent runs another checkout, /primary, and does not read /primary/.env.news: run npm run market:service -- install from there (/primary/market)",
+    ]);
+    // one that reads them all: that checkout's files are read
     expect(envFileLines([...there.slice(0, 2), "--env-file-if-exists=/primary/.env.news", ...there.slice(2)], p.args)).toEqual(["the installed LaunchAgent runs another checkout, /primary: it reads that checkout's env files, and install is run from there (/primary/market)"]);
+    // one that reads neither: both named
+    expect(envFileLines(["/n", ...there.slice(2)], p.args)).toEqual([
+      "the installed LaunchAgent runs another checkout, /primary, and does not read /primary/.env.ifind or /primary/.env.news: run npm run market:service -- install from there (/primary/market)",
+    ]);
+  });
+
+  it("one checkout named by two paths (a link, a folder written in another case) is the same checkout: its stale file is named", () => {
+    const root = mkdtempSync(join(tmpdir(), "market-service-"));
+    try {
+      mkdirSync(join(root, "primary", "market", "src"), { recursive: true });
+      symlinkSync(join(root, "primary"), join(root, "linked"));
+      const planned = plan([], { node: "/n", root: join(root, "primary", "market"), logs: "/l", env: {} }).args;
+      const linked = ["/n", `--env-file-if-exists=${join(root, "primary", ".env.ifind")}`, "/t", join(root, "linked", "market", "src", "server.ts")];
+      expect(envFileLines(linked, planned)).toEqual([staleEnvLine(join(root, "primary", ".env.news"))]);
+      // a folder that does not exist is compared as written
+      const gone = ["/n", "/t", join(root, "gone", "market", "src", "server.ts")];
+      expect(envFileLines(gone, planned)[0]).toMatch(/^the installed LaunchAgent runs another checkout, .*gone, and does not read /);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("writes what it is given as XML text", () => {

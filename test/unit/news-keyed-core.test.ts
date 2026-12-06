@@ -10,11 +10,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMarketCore, newsReaders, realMarketCore } from "../../src/core.ts";
 import type { CnHttp, CnReply } from "../../src/live/cn-http.ts";
 import type { Pace } from "../../src/live/history.ts";
-import { BENZINGA_REST_URL, BENZINGA_STREAM_URL, benzingaHeaders } from "../../src/live/news-benzinga.ts";
+import { BENZINGA_REST_URL, BENZINGA_STREAM_URL, BENZINGA_WORDS, benzingaHeaders } from "../../src/live/news-benzinga.ts";
 import { KEY_REASONS, NEWS_SOURCE_IDS, createNewsBus, type BusAnswer, type BusItem, type NewsBus, type SourceState } from "../../src/live/news-bus.ts";
 import { FLASH_WORDS } from "../../src/live/news-flash.ts";
 import { FINNHUB_BASE, FINNHUB_KEY_HEADER } from "../../src/live/news-finnhub.ts";
-import { KEYED_WORDS, newsKeysLine } from "../../src/live/news-keys.ts";
+import { KEYED_WORDS, newsKeys, newsKeysLine, newsOffReasons } from "../../src/live/news-keys.ts";
 import type { NewsSource } from "../../src/live/news.ts";
 import type { WebSocketLike, WebSocketMaker } from "../../src/live/stream-hub.ts";
 import { mountProtocol } from "../../src/protocol.ts";
@@ -192,9 +192,19 @@ describe("the keyed news readers in the core", () => {
     for (const v of VALUES) for (const line of lines) expect(line).not.toContain(v);
   });
 
-  it("with no usable key a served market answers as it did before the keyed readers: both `off`, saying what to set, nothing opened", async () => {
-    // no key at all, and keys set but not usable (half of Alpaca's pair, a Finnhub key with spaces): the start line says which (below)
-    for (const env of [{}, { NEWS_ALPACA_KEY_ID: KEYS.NEWS_ALPACA_KEY_ID!, NEWS_FINNHUB_KEY: "abc def ghi" }]) {
+  it("with no usable key a served market answers as it did before the keyed readers: both `off`, saying what to set or why the key set is not usable, nothing opened", async () => {
+    // no key at all: what to set, as before; keys set but not usable (half of Alpaca's pair, a Finnhub key with spaces): which and why,
+    // as the start line says it (below), never a value
+    const unusable = { NEWS_ALPACA_KEY_ID: KEYS.NEWS_ALPACA_KEY_ID!, NEWS_FINNHUB_KEY: "abc def ghi" };
+    const offs: Array<[Record<string, string>, string, string]> = [
+      [{}, KEY_REASONS.benzinga, KEY_REASONS.finnhub],
+      [
+        unusable,
+        "set but not usable in .env.news: NEWS_ALPACA_SECRET_KEY is not set, and the pair is used only whole",
+        "set but not usable in .env.news: NEWS_FINNHUB_KEY holds a space, a quote or a character outside printable ASCII",
+      ],
+    ];
+    for (const [env, benzingaOff, finnhubOff] of offs) {
       const socket = noSocket();
       const keyedAsks: string[] = [];
       const keyedHttp: CnHttp = async (url) => {
@@ -203,7 +213,9 @@ describe("the keyed news readers in the core", () => {
       };
       const lines: string[] = [];
       const log = (line: string): void => void lines.push(line);
-      const bus = createNewsBus({ readers: newsReaders({ news: fakeNews, flashHttp: never, env, keyedHttp, WebSocket: socket.WebSocket, pace: noPace, log }), log });
+      // as realMarketCore builds it
+      const readers = newsReaders({ news: fakeNews, flashHttp: never, env, keyedHttp, WebSocket: socket.WebSocket, pace: noPace, log });
+      const bus = createNewsBus({ readers, offReasons: newsOffReasons(newsKeys(env)), log });
       const get = await served(bus);
       // health before any read: plan 1's words
       const idle = await get("/api/health");
@@ -212,14 +224,15 @@ describe("the keyed news readers in the core", () => {
       expect(read.status).toBe(200);
       expect(read.body.sources.map((s: SourceState) => s.id)).toEqual([...NEWS_SOURCE_IDS]);
       expect(read.body.sources.slice(0, 2)).toEqual([
-        { id: "benzinga", state: "off", reason: KEY_REASONS.benzinga },
-        { id: "finnhub", state: "off", reason: KEY_REASONS.finnhub },
+        { id: "benzinga", state: "off", reason: benzingaOff },
+        { id: "finnhub", state: "off", reason: finnhubOff },
       ]);
       const health = await get("/api/health");
       expect(health.body.news).toMatchObject({ benzinga: "off", finnhub: "off" });
       expect(socket.made).toEqual([]);
       expect(keyedAsks).toEqual([]);
       for (const v of VALUES) for (const text of [idle.text, read.text, health.text, ...lines]) expect(text).not.toContain(v);
+      expect(read.text).not.toContain("abc def ghi");
     }
   });
 
@@ -295,6 +308,42 @@ describe("the keyed news readers in the real core", () => {
     expect(fetched).toEqual([]);
   });
 
+  it("the real core's bus says why a key that is set is not usable, as the start line does; with none set, what to set", async () => {
+    vi.stubGlobal("WebSocket", noSocket().WebSocket);
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
+    // a .env.news saved with a byte-order mark: its first name arrives with the mark glued to it
+    const mark = String.fromCodePoint(0xfeff);
+    const sides: Array<[Record<string, string>, SourceState[]]> = [
+      [
+        { [`${mark}NEWS_ALPACA_KEY_ID`]: KEYS.NEWS_ALPACA_KEY_ID!, NEWS_ALPACA_SECRET_KEY: KEYS.NEWS_ALPACA_SECRET_KEY!, NEWS_FINNHUB_KEY: "k3y-zz" },
+        [
+          { id: "benzinga", state: "off", reason: "set but not usable in .env.news: NEWS_ALPACA_KEY_ID is lost to a byte-order mark: save as UTF-8 without one" },
+          { id: "finnhub", state: "off", reason: "set but not usable in .env.news: NEWS_FINNHUB_KEY is under 8 or over 200 characters" },
+        ],
+      ],
+      [
+        {},
+        [
+          { id: "benzinga", state: "off", reason: KEY_REASONS.benzinga },
+          { id: "finnhub", state: "off", reason: KEY_REASONS.finnhub },
+        ],
+      ],
+    ];
+    for (const [env, off] of sides) {
+      vi.unstubAllEnvs();
+      for (const name of [...Object.keys(KEYS), ...Object.keys(KEYS).map((n) => `${mark}${n}`)]) vi.stubEnv(name, undefined);
+      for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+      const core = realMarketCore();
+      try {
+        const said = JSON.stringify(core.newsBus!.read(0, []));
+        expect(core.newsBus!.read(0, []).sources.slice(0, 2)).toEqual(off);
+        for (const v of [...VALUES, "k3y-zz"]) expect(said).not.toContain(v);
+      } finally {
+        await core.close();
+      }
+    }
+  });
+
   it("asked, the real core's keyed readers go out through realCnHttp behind their own guards: a redirect neither followed nor quoted", async () => {
     for (const [name, value] of Object.entries(KEYS)) vi.stubEnv(name, value);
     const stream = alpacaStream("accept");
@@ -316,9 +365,9 @@ describe("the keyed news readers in the real core", () => {
       await vi.waitFor(
         () => {
           answer = bus.read(0, []);
-          // Finnhub held a quarter of an hour by the redirect; Benzinga's stream up, its backfill held the same way
+          // Finnhub held a quarter of an hour by the redirect; Benzinga's stream up, its backfill held the same way, said beside `ok`
           expect(answer.sources[1]).toMatchObject({ id: "finnhub", state: "unavailable", reason: FLASH_WORDS.paused(302) });
-          expect(answer.sources[0]).toMatchObject({ id: "benzinga", state: "ok" });
+          expect(answer.sources[0]).toEqual({ id: "benzinga", state: "ok", reason: BENZINGA_WORDS.restDown(FLASH_WORDS.paused(302)) });
           expect(calls.filter((c) => new URL(c.url).hostname === "data.alpaca.markets")).toHaveLength(1);
         },
         { timeout: 5_000, interval: 50 },

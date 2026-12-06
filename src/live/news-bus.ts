@@ -12,7 +12,8 @@
  * than its mark — the latest time the bus has taken from that source under the same set of symbols since the start. The first items of a
  * set of symbols since a start only set its mark: they are a backlog (a start's first read, a newly followed symbol's first read), not a
  * measure of how late the source runs. A reader's reason is bounded here: one line of plain text, at most FAILURE_MAX characters, an empty
- * one left out. A source no reader reads is `off`, with the key it waits for. A reader's start, stop or state that throws is logged and
+ * one left out. A source no reader reads is `off`, with the key it waits for, or the reason the bus is handed for it (a key that is set
+ * but not usable: NewsBusOptions.offReasons). A reader's start, stop or state that throws is logged and
  * contained: one source failing stops no other; its sink is the bus's own, and the reader contains a throw of it. The bus logs one line,
  * starting with its ISO time, when a source's word changes, never a poll. */
 import { randomBytes } from "node:crypto";
@@ -61,7 +62,7 @@ export const DELAYED_MS = 600_000,
   DELAYED_AGE_MS = 3_600_000;
 /** the most marks kept a source (one a set of symbols), the least recently marked dropped first */
 export const MARKS_MOST = 2_000;
-/** what a keyed source waits for while it has no reader */
+/** what a keyed source waits for while it has no reader, unless the bus is handed another reason for it (NewsBusOptions.offReasons) */
 export const KEY_REASONS: Readonly<Record<"benzinga" | "finnhub", string>> = {
   benzinga: "set NEWS_ALPACA_KEY_ID and NEWS_ALPACA_SECRET_KEY in .env.news",
   finnhub: "set NEWS_FINNHUB_KEY in .env.news",
@@ -86,7 +87,15 @@ const FAILURE_MAX = 200;
  * the host's zone") */
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
-export interface NewsBusOptions { readers: readonly NewsReader[]; clock?: () => number; idleMs?: number; log?: (line: string) => void }
+export interface NewsBusOptions {
+  readers: readonly NewsReader[];
+  clock?: () => number;
+  idleMs?: number;
+  log?: (line: string) => void;
+  /** a keyed source's reason while it has no reader, in place of KEY_REASONS' (core.ts: the names whose key is set but not usable, and
+   * why, never a value), bounded as a reader's reason is; an empty one, or none, leaves KEY_REASONS' */
+  offReasons?: Readonly<Partial<Record<"benzinga" | "finnhub", string>>>;
+}
 export interface NewsBus {
   readonly epoch: string;                                  // 12 hex digits, random per bus (one bus a Market boot)
   read(after: number, symbols: readonly string[]): BusAnswer;
@@ -96,8 +105,6 @@ export interface NewsBus {
   running(): boolean;
   stop(): void;
 }
-
-const keyReason = (id: NewsSourceId): string => (id === "benzinga" || id === "finnhub" ? KEY_REASONS[id] : NOT_READ);
 
 /** a reader's item made safe, or null: an id of `source`'s own of at most ID_MAX characters, `source` itself, zh or en, a time that is an
  * ISO-8601 instant with its offset (INSTANT) and within the day kept (one ahead of `now` is `now`), a title that is not empty; the texts
@@ -161,6 +168,13 @@ export function createNewsBus(o: NewsBusOptions): NewsBus {
   const taken = new Map<NewsSourceId, Taken>([...readers.keys()].map((id) => [id, { samples: [], newest: undefined, marks: new Map() }]));
   /** a log line, starting with its time */
   const say = (line: string): void => log(`${new Date(clock()).toISOString()} ${line}`);
+  /** why a source no reader reads is off: a keyed one's handed reason (bounded as a reader's), else the variables to set; any other's,
+   * NOT_READ */
+  const keyReason = (id: NewsSourceId): string => {
+    if (id !== "benzinga" && id !== "finnhub") return NOT_READ;
+    const handed = plainText(o.offReasons?.[id], FAILURE_MAX);
+    return handed !== "" ? handed : KEY_REASONS[id];
+  };
 
   /** the items, in seq order, and the ids they hold */
   const buffer: BusItem[] = [];

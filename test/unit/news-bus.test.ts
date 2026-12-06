@@ -121,6 +121,25 @@ describe("the news bus", () => {
     expect(createNewsBus({ readers: [] }).epoch).not.toBe(a.epoch);
   });
 
+  it("a keyed source with no reader says the reason it is handed for it (a key set but not usable), else the variables to set", () => {
+    const off = "set but not usable in .env.news: NEWS_FINNHUB_KEY is under 8 or over 200 characters";
+    const bus = createNewsBus({ readers: [], offReasons: { finnhub: off } });
+    const a = bus.read(0, []);
+    expect(a.sources[0]).toEqual({ id: "benzinga", state: "off", reason: "set NEWS_ALPACA_KEY_ID and NEWS_ALPACA_SECRET_KEY in .env.news" });
+    expect(a.sources[1]).toEqual({ id: "finnhub", state: "off", reason: off });
+    // one line of at most 200 characters, as a reader's reason; an empty one, or none, leaves the variables to set
+    const long = createNewsBus({ readers: [], offReasons: { benzinga: `a\nb ${"x".repeat(300)}`, finnhub: "  " } }).read(0, []).sources;
+    expect(long[0]!.reason).toBe(`a b ${"x".repeat(196)}`);
+    expect(long[1]).toEqual({ id: "finnhub", state: "off", reason: "set NEWS_FINNHUB_KEY in .env.news" });
+    // a source that has a reader never says it
+    const r = fakeReader("finnhub");
+    expect(createNewsBus({ readers: [r], offReasons: { finnhub: off }, log: () => undefined }).read(0, []).sources[1]).toEqual({ id: "finnhub", state: "ok" });
+    // with no reason handed, or an empty set of them, the answer is the one with none, byte for byte
+    const plain = JSON.stringify(createNewsBus({ readers: [] }).read(0, []).sources);
+    expect(JSON.stringify(createNewsBus({ readers: [], offReasons: {} }).read(0, []).sources)).toBe(plain);
+    expect(JSON.stringify(createNewsBus({ readers: [], offReasons: { benzinga: undefined } as never }).read(0, []).sources)).toBe(plain);
+  });
+
   it("starts its readers on the first read and stops them ten minutes after the last", () => {
     const r = fakeReader("cls");
     const bus = quietBus(r);

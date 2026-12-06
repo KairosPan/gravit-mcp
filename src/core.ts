@@ -26,7 +26,7 @@ import { benzingaReader } from "./live/news-benzinga.ts";
 import { createNewsBus, type NewsBus, type NewsReader } from "./live/news-bus.ts";
 import { finnhubReader } from "./live/news-finnhub.ts";
 import { flashReaders } from "./live/news-flash.ts";
-import { newsKeys } from "./live/news-keys.ts";
+import { newsKeys, newsOffReasons } from "./live/news-keys.ts";
 import { newsNames, type NewsNames, type UsName } from "./live/news-names.ts";
 import { nasdaqReader } from "./live/news-nasdaq.ts";
 import { publicPrices, type Price } from "./live/prices.ts";
@@ -218,7 +218,8 @@ export function restAnswers(cache: ReadCache, venue: HubVenue): boolean {
  * over `news`'s own headlines (never the read cache's: a kept refusal would answer its one retry), then the five flash readers over one
  * guard of their own over `flashHttp` (news-flash.ts flashHosts). Each keyed and flash reader waits in its own line (`pace`: absent, the
  * process's own, hostLane); Benzinga's two fixed lines go to `log` (absent: the console). With no `env`, no key: the six keyless readers
- * alone, and a keyed source with no reader is `off` on the bus, saying what to set. Built once a core: the bus stops and starts these same
+ * alone, and a keyed source with no reader is `off` on the bus, saying what to set, or, where the bus is handed newsOffReasons (as
+ * realMarketCore hands it), which name is set but not usable and why. Built once a core: the bus stops and starts these same
  * readers, so a host's pause and a refusal of the keys, kept in its guard and in its reader, outlive a stop of the bus */
 export function newsReaders(o: {
   news: NewsSource;
@@ -243,7 +244,7 @@ export function newsReaders(o: {
 /** THE MAIN'S CORE, over the real network: every keyless source, the venues' streams joined with each source's own background reader
  * (the US stocks line's), Tencent's China, Hong Kong, Korea, Taiwan and the world's indices (one Eastmoney client between Hong Kong's backup
  * and the indices', and one polite guard over the other local hosts, so a pause of a host holds for every source that asks it), the option
- * chains and Ornn's compute indices over that same guard (Deribit, OKX, Nasdaq, Ornn; the US list priced by the US stocks line), the exchanges' prices, Nasdaq's headlines and the news bus over its readers (newsReaders, built here once: the six keyless ones, and Benzinga's and Finnhub's when this process's environment holds their keys, from .env.news), a US share's names (the US stocks line's English, Tencent's Chinese over that same guard), Lunhui's relay and iFinD (its token from this process's environment),
+ * chains and Ornn's compute indices over that same guard (Deribit, OKX, Nasdaq, Ornn; the US list priced by the US stocks line), the exchanges' prices, Nasdaq's headlines and the news bus over its readers (newsReaders, built here once: the six keyless ones, and Benzinga's and Finnhub's when this process's environment holds their keys, from .env.news; a key set there but not usable is said on the bus as the start line says it, newsOffReasons), a US share's names (the US stocks line's English, Tencent's Chinese over that same guard), Lunhui's relay and iFinD (its token from this process's environment),
  * and the AKShare sidecar (MARKET_AKSHARE_BIN), started on first use. No socket opens and no child starts until something is asked */
 export function realMarketCore(): MarketCore {
   const cache = new ReadCache();
@@ -267,7 +268,7 @@ export function realMarketCore(): MarketCore {
     cryptoOptions: cryptoOptions({ http: local }),
     usOptions: (quote) => usOptions({ http: local, quote }),
     news,
-    newsBus: createNewsBus({ readers: newsReaders({ news, flashHttp: realCnHttp, env: process.env }) }),
+    newsBus: createNewsBus({ readers: newsReaders({ news, flashHttp: realCnHttp, env: process.env }), offReasons: newsOffReasons(newsKeys(process.env)) }),
     newsNames: (english) => newsNames({ english, http: local }),
     ornn: ornnSource({ http: local }),
     price: publicPrices(),

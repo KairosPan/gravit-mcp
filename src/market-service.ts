@@ -13,11 +13,11 @@
  * names those files' paths (node's --env-file-if-exists, each read at each start when it exists), never their contents, and this
  * installer never reads them. They are the files of the checkout it is installed from: a worktree or a clone has none of its own. A
  * restart keeps the plist's old arguments, so a plist installed before a file joined ENV_FILES does not read it: status and restart name
- * that file, and install writes the plist again. Run from another checkout than the installed one, they name the installed checkout
- * instead, from which install is run.
+ * that file, and install writes the plist again. Run from another checkout than the installed one (its package folder compared by its real
+ * path), they name the installed checkout instead, from which install is run, and any of that checkout's files the plist does not read.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -155,12 +155,30 @@ const packageOf = (args: readonly string[]): string | undefined => {
   return server === undefined ? undefined : dirname(dirname(server));
 };
 
+/** whether two package folders are one: the same path, or, when both exist, the same real path (a link, or a folder written in another
+ * case on a case-insensitive disk) */
+const sameFolder = (a: string, b: string): boolean => {
+  if (a === b) return true;
+  try {
+    return existsSync(a) && existsSync(b) && realpathSync.native(a) === realpathSync.native(b);
+  } catch {
+    return false;
+  }
+};
+
 /** what status and restart print of the installed LaunchAgent's env files, after their own line. A plist installed from another checkout
- * (the primary, while this is a worktree or a clone) reads that checkout's files, and an install from here would move the service to this
- * checkout, whose files may not exist: one line names that checkout, and no file is compared. Otherwise a line for each stale file. */
+ * (the primary, while this is a worktree or a clone) is compared with that checkout's own files, never this one's, since an install from
+ * here would move the service to this checkout, whose files may not exist: one line names that checkout, and either says it reads that
+ * checkout's env files or names those it does not read and says to install from there. Otherwise a line for each stale file. */
 export function envFileLines(installedArgs: readonly string[], planned: readonly string[]): string[] {
   const there = packageOf(installedArgs);
-  if (there !== undefined && there !== packageOf(planned)) return [`the installed LaunchAgent runs another checkout, ${dirname(there)}: it reads that checkout's env files, and install is run from there (${there})`];
+  const here = packageOf(planned);
+  if (there !== undefined && (here === undefined || !sameFolder(there, here))) {
+    const repo = dirname(there);
+    const missing = staleEnvFiles(installedArgs, ENV_FILES.map((f) => `${ENV_FLAG}${join(repo, f)}`));
+    if (missing.length === 0) return [`the installed LaunchAgent runs another checkout, ${repo}: it reads that checkout's env files, and install is run from there (${there})`];
+    return [`the installed LaunchAgent runs another checkout, ${repo}, and does not read ${missing.join(" or ")}: run npm run market:service -- install from there (${there})`];
+  }
   return staleEnvFiles(installedArgs, planned).map(staleEnvLine);
 }
 

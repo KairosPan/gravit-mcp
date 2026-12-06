@@ -1,7 +1,8 @@
 /** THE NEWS KEYS: what the two keyed news readers (Benzinga through Alpaca's market-data host, and Finnhub) share (spec
  * 2026-12-04-followed-company-news-design.md §5.2, "Keys"). The keys are three names in the Market's environment, which it reads from
  * NEWS_ENV_FILE at the repository's root (newsKeys); its start line says which are set, which are set but not usable and why, and never a
- * value (newsKeysLine). A keyed host is asked through its own guard (keyedHosts: its hosts only, https, a GET with no body, a host paused
+ * value (newsKeysLine), and so does the bus's reason for a source whose key is set but not usable (newsOffReasons). A keyed host is asked
+ * through its own guard (keyedHosts: its hosts only, https, a GET with no body, a host paused
  * a quarter of an hour after a 403, a 429 or a redirect). A refusal of the keys (Benzinga's: a REST 401, or the stream's authentication
  * error; Finnhub's: a 401, or a 403 on its general news) holds its reader until the New York date changes (credentialHold), said in
  * KEYED_WORDS from the status alone; only a restart clears it sooner. An item that
@@ -11,14 +12,19 @@ import { et } from "../calendar.ts";
 import type { CnHttp } from "./cn-http.ts";
 import { politeHosts } from "./local-http.ts";
 import type { BusItemIn } from "./news-bus.ts";
+import { plainText, RAW_MAX } from "./news-text.ts";
 
 /** the file the keys are kept in, at the repository's root (gitignored), read by the Market's scripts beside .env.ifind */
 export const NEWS_ENV_FILE = ".env.news";
 /** the three names the Market reads: Alpaca's key id and secret (a pair, taken only whole) and Finnhub's key */
 export const NEWS_KEY_NAMES = ["NEWS_ALPACA_KEY_ID", "NEWS_ALPACA_SECRET_KEY", "NEWS_FINNHUB_KEY"] as const;
 export type NewsKeyName = (typeof NEWS_KEY_NAMES)[number];
-/** why a name that is set gives no key: its length, a character a key does not hold, or (Alpaca's) the other half of the pair not set */
-export type NewsKeyFault = "length" | "characters" | "pair";
+/** why a name that is set gives no key: its length, a character a key does not hold, (Alpaca's) the other half of the pair not set, or the
+ * name read with a byte-order mark glued to it (a file saved with one: node's loader keeps the mark, so the file's first name arrives as
+ * another) */
+export type NewsKeyFault = "length" | "characters" | "pair" | "bom";
+/** the byte-order mark (U+FEFF, the zero-width no-break space) a file saved "with BOM" begins with */
+const BOM = String.fromCodePoint(0xfeff);
 
 export interface NewsKeys {
   alpaca?: { keyId: string; secret: string };
@@ -45,13 +51,21 @@ function readKey(raw: string | undefined): { key: string } | { fault: "length" |
   return { key };
 }
 
+/** what `name` holds in `env`: readKey's answer; not set, but set with the byte-order mark before it (not blank): that fault */
+function readName(env: Readonly<Record<string, string | undefined>>, name: NewsKeyName): { key: string } | { fault: "length" | "characters" | "bom" } | null {
+  const read = readKey(env[name]);
+  if (read !== null) return read;
+  return readKey(env[`${BOM}${name}`]) !== null ? { fault: "bom" } : null;
+}
+
 /** the keys `env` holds under NEWS_KEY_NAMES: each trimmed; under 8 or over 200 characters, or a character outside printable ASCII or a
- * quote inside: no key, its name in `rejected`; Alpaca's pair only whole, a half set alone naming the other half in `rejected` */
+ * quote inside: no key, its name in `rejected`; a name found only with the byte-order mark before it: no key, its name in `rejected`;
+ * Alpaca's pair only whole, a half set alone naming the other half in `rejected` */
 export function newsKeys(env: Readonly<Record<string, string | undefined>>): NewsKeys {
   const [idName, secretName, finnhubName] = NEWS_KEY_NAMES;
-  const id = readKey(env[idName]);
-  const secret = readKey(env[secretName]);
-  const finnhub = readKey(env[finnhubName]);
+  const id = readName(env, idName);
+  const secret = readName(env, secretName);
+  const finnhub = readName(env, finnhubName);
   const rejected: { name: NewsKeyName; fault: NewsKeyFault }[] = [];
   let alpaca: { keyId: string; secret: string } | undefined;
   if (id !== null && "key" in id && secret !== null && "key" in secret) alpaca = { keyId: id.key, secret: secret.key };
@@ -74,7 +88,28 @@ const FAULT_WORDS: Readonly<Record<NewsKeyFault, string>> = {
   length: `not a key: under ${KEY_LEAST} or over ${KEY_MOST} characters`,
   characters: "not a key: it holds a space, a quote or a character outside printable ASCII",
   pair: "not set, and the pair is used only whole",
+  bom: "the file begins with a byte-order mark: save it as UTF-8 without one",
 };
+/** a fault in the bus's words, after its name (newsOffReasons): short, so that two of them fit a reason's 200 characters */
+const OFF_WORDS: Readonly<Record<NewsKeyFault, string>> = {
+  length: "is under 8 or over 200 characters",
+  characters: "holds a space, a quote or a character outside printable ASCII",
+  pair: "is not set, and the pair is used only whole",
+  bom: "is lost to a byte-order mark: save as UTF-8 without one",
+};
+
+/** the news bus's reason for a keyed source that has no reader because a name it needs is set but not usable (news-bus.ts
+ * NewsBusOptions.offReasons, in place of its "set …"): each such name with its fault, never a value; none for a source with no such name */
+export function newsOffReasons(keys: NewsKeys): Partial<Record<"benzinga" | "finnhub", string>> {
+  const [idName, secretName, finnhubName] = NEWS_KEY_NAMES;
+  const said = (names: readonly NewsKeyName[]): string => {
+    const faults = (keys.rejected ?? []).filter((r) => names.includes(r.name)).map((r) => `${r.name} ${OFF_WORDS[r.fault]}`);
+    return faults.length === 0 ? "" : `set but not usable in ${NEWS_ENV_FILE}: ${faults.join("; ")}`;
+  };
+  const benzinga = said([idName, secretName]);
+  const finnhub = said([finnhubName]);
+  return { ...(benzinga !== "" ? { benzinga } : {}), ...(finnhub !== "" ? { finnhub } : {}) };
+}
 
 /** the Market's start line: which keys it holds, which are set but not usable and why, and where each is set (the file named from
  * market/, where the Market runs); never a value */
@@ -167,14 +202,25 @@ export function credentialHold(vendor: "Alpaca" | "Finnhub", clock: () => number
   };
 }
 
+/** `text` percent-decoded, or as written when it does not decode */
+const decoded = (text: string): string => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+};
+
 /** `items` with no key left in them, as a keyed reader hands its built items to the sink (it applies this to them first, with its own
  * keys): a url holding a secret becomes null; an item whose title or summary holds one (or its id or outlet) is dropped. A secret is
- * looked for as written and as a URL's query would encode it; one shorter than a key (KEY_LEAST) is no secret. The items handed in are
- * not changed */
+ * looked for as written and as a URL's query would encode it, in each text as written and one decoding step on: its character references
+ * decoded as the bus's own plain text decodes them again (news-text.ts plainText), and its percent-encoding decoded. One shorter than a key
+ * (KEY_LEAST) is no secret. The items handed in are not changed */
 export function withoutKeys(items: readonly BusItemIn[], secrets: readonly string[]): BusItemIn[] {
   const forms = [...new Set(secrets.filter((s) => s.length >= KEY_LEAST).flatMap((s) => [s, encodeURIComponent(s)]))];
   if (forms.length === 0) return [...items];
-  const holds = (text: unknown): boolean => typeof text === "string" && forms.some((f) => text.includes(f));
+  const holds = (text: unknown): boolean =>
+    typeof text === "string" && [text, plainText(text, RAW_MAX), decoded(text)].some((t) => forms.some((f) => t.includes(f)));
   const out: BusItemIn[] = [];
   for (const item of items) {
     if (holds(item.title) || holds(item.summary) || holds(item.id) || holds(item.outlet)) continue;
