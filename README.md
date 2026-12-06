@@ -4425,14 +4425,15 @@ alert is.
 `market: true`). So a face restarted on this code polls the bus every 30 seconds, judges what it
 finds on the desk's route under `budget.newsTokens` (5,000,000 tokens a New York day unless
 `standing.yml` says otherwise), and pushes to the phone. With no `news.cursor` (or a torn or
-unreadable one) it seeds first. The Market's readers run only for ten minutes after a read, so at a
-first start the bus answers nothing while its sources say `not read yet`: such an answer (no item,
-and a source that is not `off` saying `not read yet`) neither ends seeding nor writes the cursor,
-and the step asks again 30 s later. The first answer that carries items, or in which no such
-source says `not read yet` — and in any case the first answer 3 minutes or more after the run's
-first — is the seeding one: what it holds that matches a name or passes the market-wide gate is
-recorded `seeded`, nothing from the bus's first pages is sent, and only then is `news.cursor`
-written. A Market without the bus (one older
+unreadable one) it seeds first. The Market's readers run only for ten minutes after a read and
+start some seconds apart, so at a first start their first pages come over several answers, each
+reader saying `not read yet` until its first read ends (and while the Market's buffer is still
+empty, the bus answers nothing at all). Seeding lasts until an answer in which no source that is
+not `off` says `not read yet` — every source has read once — and 3 minutes after the run's first
+answer at most: every answer meanwhile, and the one that ends it, is seeded (what it holds that
+matches a name or passes the market-wide gate is recorded `seeded`), nothing from the bus's first
+pages is sent, and only then is `news.cursor` written, so a restart while seeding seeds again. A
+Market whose sources have all read already seeds its first answer and goes on. A Market without the bus (one older
 than followed-news plan 1) answers 404: after ten minutes of failed reads the phone gets
 `新闻总线不可用：the Market answered 404`, once a run a New York day, and the price watch goes on as
 before. Deleting the rule pushes no news, and the news step then reads nothing; but the why post
@@ -4480,10 +4481,11 @@ matches nothing and fails the market-wide gate is not recorded; a copy of a titl
 hours from its first sight; the title key drops case, spaces, punctuation, symbols and a leading
 dateline) is `dup` and joins its story — an item recorded `unjudged` holds its id but never its
 title, so another source's copy of it is judged once the judge is back; the items of the seeding
-answer (above) are `seeded`; one more than 30 minutes old at first sight is `stale` (a
+answers (above) are `seeded`; one more than 30 minutes old at first sight is `stale` (a
 face that was down, a Market restart's backfill, late copies); the rest wait for the judge. Each
 poll judges the 20 oldest name candidates in one call, the market-wide ones in a call of their own
-every 2 minutes.
+every 2 minutes; a waiting candidate more than 30 minutes old by the time its batch is taken (the
+bus down, the rule out for a while) is recorded `stale` instead, never judged.
 
 **The judge** (src/news-judge.ts) is one tool-less call on the desk's route a batch, at most 4,000
 output tokens and 45 s, its prompt a constant of the face's (`GRAVIT.md` and the profiles gain
@@ -4515,12 +4517,12 @@ no `dailyTokens`), counts the judge's tokens since 00:00 ET apart from the desk'
 Past 80%, the queued market-wide
 candidates but 财联社's important ones go unjudged; spent, no call is made, and the phone hears so
 once a run a New York day. A batch with no judgment — no judge, a call that failed, timed out or
-answered no JSON array (and no whole object of a cut one), the cap spent — pushes each name's
-candidate matched by tag or name whose title holds a hard word (`SEC`, `调查`, `起诉`, `财报`, `收购`,
-`probe`, `lawsuit`, `earnings`, …: src/news-match.ts) under `未经 gravit 判断`, its title cleaned as
-a judged line is (links and markup removed, at most 200 code points; a title cleaned to nothing is
-`unjudged` and not pushed), and records the rest `unjudged`; a market-wide item is never pushed
-unjudged. Three such batches in a row, the cap's aside, say so once a run a New York day.
+answered no JSON array (and no whole object of a cut one), the cap spent — cleans each name's
+candidate's title as a judged line is (links and markup removed, at most 200 code points) and
+pushes, under `未经 gravit 判断`, each one matched by tag or name whose cleaned title holds a hard
+word (`SEC`, `调查`, `起诉`, `财报`, `收购`, `probe`, `lawsuit`, `earnings`, …: src/news-match.ts); it
+records the rest `unjudged`, a title whose only hard word sat inside a link among them; a
+market-wide item is never pushed unjudged. Three such batches in a row, the cap's aside, say so once a run a New York day.
 
 **What goes to the phone**, the step's own gate first: OFF, then MUTE (each recorded, nothing
 sent, no catch-up: silence was asked for), then quiet hours (not for an `urgent` rule), then the
@@ -4607,18 +4609,19 @@ an `alert`: one said inside the Account's quiet hours is refused there and not t
 **How to stop it without a restart.**
 - Comment the news rule out of `desk/rules.yml`. The watch reads the file again at its next tick
   and from then on ticks the news step only while the book has a news rule: no poll, no judgment,
-  no send, no cap line, no catch-up (a poll already under way finishes). What the step holds is not
-  sent or judged while the rule is out, but it is not dropped either: put the rule back in the same
-  run and its queued candidates are judged at the next poll, and a catch-up still waiting goes (its
-  held alerts under 16 hours old). A restart without the rule forgets the queue; `news.cursor`
+  no send, no cap line, no catch-up (a poll already under way finishes). The step stops and keeps
+  its queue: put the rule back in the same run and a queued candidate is judged when its batch is
+  next taken (the next poll; a market-wide one, the next market-wide batch) if it is 30 minutes old
+  or less by then, else recorded `stale`, never judged; a catch-up still waiting goes
+  (its held alerts under 16 hours old). A restart without the rule forgets the queue; `news.cursor`
   stays held back before it, so a rule restored later reads those items again (more than 30
   minutes old by then, they are `stale`).
 - MUTE or OFF: each push or update is recorded `suppressed: muted` or `off`, its item `held`, and
   nothing is sent — no catch-up for it, and a catch-up or a cap line that falls due is recorded
   dropped. The judge still runs and spends its tokens: the hold is at the send.
 - Lower `budget.newsTokens` in `standing.yml` (it may be set alone; the clock row reads the file
-  every 30 s). That stops the judge's spend, not the phone: past the cap, a name's hard-word titles
-  still go `未经 gravit 判断`, under the news cap's 6 an hour.
+  every 30 s). That stops the judge's spend, not the phone: past the cap, a name's titles whose
+  cleaned text holds a hard word still go `未经 gravit 判断`, under the news cap's 6 an hour.
 
 With no news rule the why post and `desk_headlines` still read the bus and the names for the
 symbols they are asked about (above), so the Market's news readers stay awake for ten minutes after
@@ -4633,13 +4636,13 @@ or written), `news ledger` and `news events` (an append to `news.jsonl` or `even
 `news batch` and `news send` (a batch or a send threw: its candidates are recorded `unjudged` with
 the error), `news judge` (a judge that threw instead of answering). A judge call that fails or
 times out writes no stderr line: one or two in a row show only as `news-judge` lines with their
-`outcome` in `events.jsonl` and as `unjudged` items, with the reason, in `news.jsonl`; the third in
-a row is the phone's line.
+`outcome` in `events.jsonl`, as `unjudged` items, with the reason, in `news.jsonl`, and as the
+batch's hard-word name items pushed `未经 gravit 判断`; the third in a row is the phone's line.
 
 **Reading a silent phone from the status** (`news` in `/data/desk/status`): `bus` is `ok` whenever
 the Market answers, even when every source is `refused` or `unavailable` — read `sources` for each
-source's state and reason. `budget` is the reading of the last poll that judged something, not of
-now. `lastPollAt` is set when a poll begins (once `news.jsonl` reads, else `ledgerError` says why);
+source's state and reason. `budget` is the reading of the last poll that had a batch to judge (one
+whose budget was spent among them), not of now. `lastPollAt` is set when a poll begins (once `news.jsonl` reads, else `ledgerError` says why);
 polls never overlap, so a `lastPollAt` that stops moving while the rule is in force means a poll is
 stuck. `queued` counts the candidates waiting for the judge.
 
@@ -4666,9 +4669,9 @@ quiet window at once, and the bus and names reads on first use.
 first sight to the phone, every false match, every story missed that you saw elsewhere; one night
 across quiet hours — the catch-up; one weekend day — the market-wide volume. And the desk drill
 below, which now covers these files: after the restart onto this code (no `news.cursor` yet), the
-first answer that carries items, or the one 3 minutes after the first, seeds and sends nothing, and
-`news.cursor` appears only then; in the first hour, read the `news-judge` lines of `events.jsonl`
-(`outcome`, `tokens`) for the real route's judgments.
+bus's first pages are seeded until every source has read once, three minutes at most, nothing from
+them is sent, and `news.cursor` appears only then; in the first hour, read the `news-judge` lines of
+`events.jsonl` (`outcome`, `tokens`) for the real route's judgments.
 
 
 ## The conversation and its tasks (src/conversation.ts + src/router-preset.ts + src/task-*.ts + src/tasks.ts)

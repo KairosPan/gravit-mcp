@@ -19,12 +19,13 @@
  * restart adds no try and waits for none the run would not have. The first poll of each ET date drops what the step
  * keeps of earlier dates: the keys of the lines said, and the stories' update counts. An unreadable `news.jsonl` is
  * `NEWS_LINES.ledgerUnreadable`, said once in the run; nothing is read from the bus or judged until it reads. No cursor,
- * a torn one or one that cannot be read makes the poll a seeding one: it reads the bus from 0, records `seeded` each
- * item that matches or passes the prefilter and is no copy (a copy is still `dup`), and sends nothing. A cold bus's
- * answer - no item, and a source that is not `off` saying `not read yet`, as the Market's readers do until their first
- * read ends - neither ends seeding nor writes the cursor: seeding ends at the first answer that carries an item or in
- * which no such source says so, and in any case at the first answer {@link NEWS_SEED_WAIT_MS} or more after the run's
- * first, whatever it carries.
+ * a torn one or one that cannot be read starts the run seeding: it reads the bus from 0, records `seeded` each item
+ * that matches or passes the prefilter and is no copy (a copy is still `dup`), and sends nothing. Seeding lasts while a
+ * source that is not `off` says `not read yet` - the Market's readers say it until their first read ends, and start
+ * some seconds apart - and in any case ends at the first answer {@link NEWS_SEED_WAIT_MS} or more after the run's
+ * first: each answer meanwhile is seeded (its ids and title keys held, the next read after it) and writes no cursor, so
+ * a restart seeds again; the answer that ends seeding is seeded too, and the cursor is written after it. A bus whose
+ * sources have all read seeds its first answer and ends seeding at once.
  *
  * THE NAMES are `buildNewsNames` over the rule, the book, the follows and the Account's symbols (a hook that rejects is
  * none, and one line) and the Market's names - asked again (`names(busSymbols(…))`, never with an empty list) when the US
@@ -47,7 +48,9 @@
  * title key held at once.
  *
  * THE BATCHES. Each poll judges the 20 oldest name candidates; the market-wide ones the first poll, then every
- * {@link NEWS_MARKET_BATCH_MS}; an empty batch makes no call. The news budget is read once a poll that judges: past 80%,
+ * {@link NEWS_MARKET_BATCH_MS}; an empty batch makes no call. As a queue's batch is taken, each of its candidates more
+ * than {@link NEWS_STALE_MS} old by then (queued while the rule was out or the bus down) is recorded `stale`, never
+ * judged; one with no usable time is judged as now. The news budget is read once a poll that judges: past 80%,
  * every queued market-wide candidate but 财联社's `importance "high"` ones is `unjudged`; spent, no call is made and
  * `NEWS_LINES.budgetSpent` is said once an ET date. A call is `judge({ system, user: judgeInput(…), signal })`, given the
  * stories of 72 hours on the batch's names (a market-wide batch: the ET day's market-wide stories) and the day's price
@@ -57,9 +60,10 @@
  * a candidate it never reached goes back to the head of its queue unrecorded, once (remembered by id), and missed a
  * second time is `skip`, `judge-missing`. A batch without a judgment - no judge, a failed, timed-out or malformed call
  * (one that throws or rejects is a failed call, its message the error, and one line), or the budget spent -
- * pushes each name candidate matched by tag or name whose title holds a hard word, its title cleaned as a judged line is
- * and cut at {@link NEWS_UNJUDGED_TITLE_MAX} code points (a story `judged: false`, of `其他重大` and `媒体报道`), and
- * records the rest - a title cleaned to nothing among them - `unjudged`; {@link JUDGE_FAILS_LINE} such batches in a row,
+ * pushes each name candidate matched by tag or name whose title, cleaned as a judged line is and cut at
+ * {@link NEWS_UNJUDGED_TITLE_MAX} code points, holds a hard word - that cleaned line (a story `judged: false`, of
+ * `其他重大` and `媒体报道`) - and records the rest - a title whose only hard word sat inside a link among them -
+ * `unjudged`; {@link JUDGE_FAILS_LINE} such batches in a row,
  * the budget's aside, say `NEWS_LINES.judgeFailing` once an ET date. A batch or a send that throws anywhere else once its
  * candidates have left the queue records each one with no record yet `unjudged`, the error's message on one line its
  * reason, and one `fail` line; the poll goes on.
@@ -152,8 +156,8 @@ export const NEWS_NAMES_RETRY_MS = 600_000;
 export const CATCH_UP_CHECK_MS = 60_000;
 /** How many batches in a row without a judgment, the budget's aside, put one line on the phone, once an ET date. */
 export const JUDGE_FAILS_LINE = 3;
-/** How long after the run's first bus answer a cold bus holds seeding open: the answer at or past it is seeded,
- * whatever it carries. */
+/** How long after the run's first bus answer seeding lasts at most while a source still reads its first page: the
+ * answer at or past it is the last seeded, whatever its sources say. */
 export const NEWS_SEED_WAIT_MS = 180_000;
 /** The most code points of a title pushed without a judgment, cleaned as the judge's strings are (src/news-judge.ts
  * `cleanText`): no link or markup survives. */
@@ -326,9 +330,9 @@ type Hold = NonNullable<NewsPush["held"]>;
 /** What the Market's news bus says of a source whose reader has not ended its first read (market/src/live/news-bus.ts
  * `NOT_READ_YET`). */
 const SOURCE_NOT_READ_YET = "not read yet";
-/** Whether `answer` is a cold bus's: no item, and some source that is not `off` has not ended its first read - which is
- * no "no news" (the Market's readers run only for a while after a read, so at a first start none has run). */
-const isCold = (answer: BusAnswer): boolean => answer.items.length === 0 && answer.sources.some((s) => s.state !== "off" && s.reason === SOURCE_NOT_READ_YET);
+/** Whether some source of `answer` that is not `off` has not ended its first read: the Market's readers run only for a
+ * while after a read and start some seconds apart, so at a first start their first pages come over several answers. */
+const stillReading = (answer: BusAnswer): boolean => answer.sources.some((s) => s.state !== "off" && s.reason === SOURCE_NOT_READ_YET);
 
 const JUDGE_MISSING = "judge-missing";
 const PAST_UPDATES = "past 3 updates today";
@@ -382,7 +386,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   /** Where the next poll reads from: the last answer's epoch and `next` (the cursor's at a run's first poll). */
   let readFrom: NewsCursor | undefined;
   let seeding = false;
-  /** When the run's first bus answer came: a cold bus holds seeding open {@link NEWS_SEED_WAIT_MS} from it at most. */
+  /** When the run's first bus answer came: seeding lasts {@link NEWS_SEED_WAIT_MS} from it at most. */
   let firstAnswerAt: number | undefined;
   /** The cursor last written, as `<epoch>:<next>`. */
   let cursorWritten: string | undefined;
@@ -713,6 +717,16 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     return batch;
   }
 
+  /** Out of `list`, as its batch is taken, each candidate whose item is more than {@link NEWS_STALE_MS} old at `at` -
+   * queued long ago (the rule out for a while, the bus down) - recorded `stale` and never judged; an item with no usable
+   * time is kept, judged as now. */
+  function dropStale(list: Candidate[], at: number): void {
+    const old = list.filter((c) => at - Date.parse(c.item.time) > NEWS_STALE_MS);
+    if (old.length === 0) return;
+    for (const c of old) write(itemRecord(c, "stale", {}, at));
+    list.splice(0, list.length, ...list.filter((c) => !old.includes(c)));
+  }
+
   async function readBudget(): Promise<NewsBudgetState | undefined> {
     if (deps.budget === undefined) return undefined;
     try {
@@ -733,6 +747,8 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     for (const id of [...missedOnce]) if (!waiting.has(id)) missedOnce.delete(id);
     const marketDue = lastMarketBatch === undefined || at - lastMarketBatch >= NEWS_MARKET_BATCH_MS;
     if (marketDue) lastMarketBatch = at;
+    dropStale(queue.names, at);
+    if (marketDue) dropStale(queue.market, at);
     const namesBatch = takeOldest(queue.names);
     const market = marketDue && queue.market.length > 0;
     if (namesBatch.length === 0 && !market) return [];
@@ -902,15 +918,15 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     return sends;
   }
 
-  /** A batch without a judgment: each name candidate matched by tag or name whose title holds a hard word, a push of its
-   * title cleaned as a judged line is ({@link NEWS_UNJUDGED_TITLE_MAX}); the rest - a title cleaned to nothing among
-   * them - `unjudged`, `reason` why. */
+  /** A batch without a judgment: each name candidate matched by tag or name whose title, cleaned as a judged line is
+   * ({@link NEWS_UNJUDGED_TITLE_MAX}), holds a hard word, a push of that cleaned line; the rest - a title whose only hard
+   * word sat inside a link among them - `unjudged`, `reason` why. */
   function withoutJudgment(batch: readonly Candidate[], reason: string, at: number): Send[] {
     const sends: Send[] = [];
     for (const c of batch) {
       const via = c.market ? undefined : c.matches.find((m) => m.how === "tag" || m.how === "name");
       const line = cleanText(c.item.title, NEWS_UNJUDGED_TITLE_MAX);
-      if (via === undefined || hardWordOf(c.item.title) === undefined || line === "") {
+      if (via === undefined || hardWordOf(line) === undefined) {
         write(itemRecord(c, "unjudged", { reason }, at));
         continue;
       }
@@ -1193,11 +1209,14 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     const answer = await readBus(at, busSymbols(built));
     if (answer === undefined || stopped) return;
     firstAnswerAt ??= at;
-    /* a cold answer neither ends seeding nor writes the cursor: the next poll reads from where this one did */
-    if (seeding && isCold(answer) && at - firstAnswerAt < NEWS_SEED_WAIT_MS) return;
     sightItems(answer, rule, at);
     readFrom = { epoch: answer.epoch, next: answer.next };
-    seeding = false;
+    /* seeding lasts while a source still reads its first page, NEWS_SEED_WAIT_MS at most: each answer meanwhile is
+     * seeded and writes no cursor, so a restart seeds again; the answer that ends it is seeded too, and the cursor follows */
+    if (seeding) {
+      if (stillReading(answer) && at - firstAnswerAt < NEWS_SEED_WAIT_MS) return;
+      seeding = false;
+    }
     const ctx: PollCtx = { at, rule };
     for (const send of await judgeBatches(ctx)) {
       if (stopped) return;
