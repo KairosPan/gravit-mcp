@@ -553,6 +553,15 @@ test("the brief is the card's reason once written; pending while promised and yo
   assert.equal(answered.alerts[0]!.promised, true);
   assert.equal(old.alerts[0]!.promised, true, "promised, past pending, no brief: the page says it did not come");
   assert.ok(!("promised" in card([push({ trigger: { text: NVDA_PUSHED } }), sent], ms + 5 * 60_000).alerts[0]!));
+  /* a push a crash left unsent is replayed at the next boot without its promise (src/alert-text.ts withoutPromise), though
+   * its recorded text keeps it: the phone was never promised a brief */
+  assert.equal(readFileSync(new URL("../src/alert-text.ts", import.meta.url), "utf8").includes('hit.trigger.type === "news" ? withoutPromise(text) : text'), true);
+  for (const d of [delivered("nb-1", { sent: ["imessage:m-b"] }, { replayed: true }), delivered("nb-1", { undelivered: "send failed: outlet down" }, { replayed: true })]) {
+    const replayed = card([push(), d], ms + 31 * 60_000);
+    assert.ok(!("promised" in replayed.alerts[0]!), "replayed: no promise");
+    assert.equal(replayed.pending, false);
+  }
+  assert.equal(card([push(), delivered("nb-1", { sent: ["imessage:m-b"] }, { replayed: false })], ms + 31 * 60_000).alerts[0]!.promised, true, "only replayed: true");
 });
 
 test("a brief that ended with no text, the lane's line and the invitation after it, is no brief: its outcome is no-text", () => {
@@ -616,7 +625,7 @@ test("an answer of the Account's quiet hours holds a news push or update for the
   const card = byId(buildFeed({ records, fetches: [], now: ms + 5 * 60_000 }), "news:s-k");
   assert.deepEqual([card.alerts[0]!.delivery, card.alerts[0]!.held, card.alerts[0]!.network], ["held", "quiet", null]);
   assert.equal(card.pending, false, "held: no brief to wait for");
-  assert.deepEqual(card.news!.updates, [{ id: "nk-2", t: "2026-11-13T19:31:00.000Z", line: "U", delivery: "held", held: "quiet", network: null }]);
+  assert.deepEqual(card.news!.updates, [{ id: "nk-2", t: "2026-11-13T19:31:00.000Z", line: "U", delivery: "held", held: "quiet" }], "held: no network");
   for (const why of ["lost to a restart", "send failed: outlet down", "paused"]) {
     const other = byId(buildFeed({ records: [records[0]!, delivered("nk-1", { undelivered: why })], fetches: [], now: ms + 5 * 60_000 }), "news:s-k");
     assert.deepEqual([other.alerts[0]!.delivery, other.alerts[0]!.held], ["undelivered", undefined], why);
@@ -656,11 +665,14 @@ test("an update folds into its story's card with its own delivery word; price an
   assert.ok(!("folded" in card));
   assert.equal(card.updatedAt, "2026-11-13T19:45:00.000Z");
   /* the cap-held update's item record (`held`, a fact) has its alert: one row, the alert's, never a second; a sent update
-   * says its network, as the push row does */
+   * says its network, as the push row does; a held one went nowhere and has none */
   assert.deepEqual(card.news!.updates, [
-    { id: "nc-1", t: "2026-11-13T19:31:00.000Z", line: UPDATE_1, delivery: "held", held: "cap", network: null },
+    { id: "nc-1", t: "2026-11-13T19:31:00.000Z", line: UPDATE_1, delivery: "held", held: "cap" },
     { id: "nc-2", t: "2026-11-13T19:45:00.000Z", line: UPDATE_2, delivery: "sent", network: "imessage" },
   ]);
+  /* not sent, not held: null, as the push row says it */
+  const failed = byId(buildFeed({ records: [...records.slice(0, 2), update("nc-3", "2026-11-13T19:50:00.000Z", "U3"), delivered("nc-3", { undelivered: "send failed" })], fetches: [], now: FRIDAY }), "news:s-c");
+  assert.deepEqual(failed.news!.updates, [{ id: "nc-3", t: "2026-11-13T19:50:00.000Z", line: "U3", delivery: "undelivered", network: null }]);
   assert.deepEqual(card.news!.sources.map((s) => s.outlet), ["Benzinga", "财联社"]);
 
   /* an earlier price card that day: a lone price alert after the push folds into it, never into the news card */

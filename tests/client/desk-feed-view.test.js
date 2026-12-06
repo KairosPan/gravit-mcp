@@ -457,9 +457,14 @@ test("a promised brief that never came: past pending with no record, the card sa
   assert.equal(withTable(ZH, () => promised().outcome), 'gravit 的简报没写成');
   assert.equal(cardOf(feedNews({ alerts: [newsRow({ promised: true })], reason: undefined, pending: true })).outcome, null, 'still pending: being written');
   assert.equal(cardOf(feedNews({ alerts: [newsRow()], reason: undefined })).outcome, null, 'none promised');
-  // the phone never got the promise: lost or not delivered, or held for the quiet hours' catch-up
+  // only sent (past pending) or queued: never still sending past the 30 minutes, held or undelivered - the phone never got it
+  assert.equal(promised({ delivery: 'pending', network: null }).outcome, null, 'Sending past 30 minutes: nothing');
+  assert.equal(promised({ delivery: 'pending', network: null }).went[0].text, 'Sending');
   assert.equal(promised({ delivery: 'undelivered', network: null }).outcome, null);
   assert.equal(promised({ delivery: 'held', held: 'quiet', network: null }).outcome, null);
+  assert.equal(promised({ delivery: 'later', network: null }).outcome, null, 'a word it does not know: nothing');
+  // a push a crash left unsent, replayed without its promise: the wire says no promise, so nothing is said of a brief
+  assert.equal(cardOf(feedNews({ alerts: [newsRow()], reason: undefined })).outcome, null);
   // a promised push with its brief: the brief's
   assert.equal(cardOf(news('news:s-nvda')).outcome, null);
   assert.equal(cardOf(news('news:s-nvda')).headline, NVDA_HEADLINE);

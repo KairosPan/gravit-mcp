@@ -221,8 +221,9 @@ function newsCard(item, { unseen, open, sourcesOpen, ask }) {
   const pending = item.pending === true;
   const reason = isRecord(item.reason) ? item.reason : null;
   const ended = !pending && reason !== null && reason.outcome === 'ended';
-  // a promise the phone got (the push went, or waits in the Account's queue) whose brief never came: no record, and past pending
-  const unkept = !pending && reason === null && row?.promised === true && row.delivery !== 'undelivered' && row.delivery !== 'held';
+  // a promise the phone got whose brief never came: no record, and the push sent (past pending) or waiting in the Account's
+  // queue - never one still sending, held or undelivered, nor one a replay sent without its promise (the wire's `promised`)
+  const unkept = !pending && reason === null && row?.promised === true && (row.delivery === 'sent' || row.delivery === 'queued');
   const about = str(n.about);
   const ticker = tickerOf(about);
   const href = ticker ? marketHrefOf('us', ticker) : null;

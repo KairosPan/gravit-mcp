@@ -50,7 +50,7 @@ export interface FeedAlertRow {
   label: string;
   threshold: number | null;
   /** A news push's row alone: its text promised a brief (it ends {@link NEWS_BRIEF_FOLLOWS}, as src/news-brief.ts
-   * `briefsToday` reads it); absent otherwise. */
+   * `briefsToday` reads it) and it was not replayed (a replay goes without the promise); absent otherwise. */
   promised?: true;
 }
 /** `sourcesHead` a news brief's alone: the head of its sources part as the brief wrote it (`来源：`, `**来源**：`), the line
@@ -60,9 +60,9 @@ export interface FeedReason {
   sourcesHead?: string;
 }
 export interface FeedDirection { peers: string[]; verdict: string; logic: string }
-/** A news card's later alert of its story: its own delivery word and network (as the push row has them), and the line the
- * phone showed (its `trigger.line`); or an update the step held with no alert, `held: "updates"`, its line the fact, no
- * network. */
+/** A news card's later alert of its story: its own delivery word and network (as the push row has them, but none at all
+ * when held), and the line the phone showed (its `trigger.line`); or an update the step held with no alert,
+ * `held: "updates"`, its line the fact, no network. */
 export interface FeedNewsUpdate { id: string; t: string; line: string; delivery: FeedAlertRow["delivery"]; held?: FeedHeld; network?: FeedAlertRow["network"] }
 /** A news card's story, from its push's trigger (src/watch-eval.ts `NewsTrigger`) and `news.jsonl`. */
 export interface FeedNews {
@@ -463,10 +463,11 @@ function itemHeldOf(reason: string | undefined): FeedHeld | undefined {
  *
  * News alerts (a `news` trigger) are no part of that placement - no `nth`, fold or latest of theirs: a story's alerts,
  * in time order, are one card under `news:<story>` ({@link FeedNews}). Its push is the first that is one (else its
- * first alert), its `t` the card's and its row the card's one, `promised` when its text promised a brief. A news alert
+ * first alert), its `t` the card's and its row the card's one, `promised` when its text promised a brief and it was not
+ * replayed. A news alert
  * the Account answered with its quiet hours is held `quiet`, as the gate's own hold is (the catch-up brings it). Its
  * `updates`, in one time order: the other alerts, each line its trigger's (what the phone showed), its delivery and
- * network the alert's, and each update the step held with no alert - a `held` item of the story
+ * network the alert's (no network when held), and each update the step held with no alert - a `held` item of the story
  * with a fact that no alert of the story was made of and that did not open it (past the day's three, spec §5.5) -, its
  * `t` the item record's own (the poll that judged it, as an alert's is), its line the fact, held `updates`. The story's
  * sources are `news.jsonl`'s, none when it holds
@@ -744,7 +745,9 @@ function build(input: FeedInput): { items: FeedItem[]; turnsAt: number } {
       const rows: { ms: number; row: FeedNewsUpdate }[] = list.filter((a) => a !== push).map((a) => {
         const d = delivered.get(a.id);
         const dv = newsDeliveryOf(a, d);
-        return { ms: ms(a), row: { id: a.id, t: a.t, line: a.trigger.line, ...dv, network: dv.delivery === "sent" ? networkOf(d) : null } };
+        /* a held update went nowhere: no network at all; any other, the push row's rule */
+        const network = dv.delivery === "held" ? {} : { network: dv.delivery === "sent" ? networkOf(d) : null };
+        return { ms: ms(a), row: { id: a.id, t: a.t, line: a.trigger.line, ...dv, ...network } };
       });
       const named = new Set<string>();
       for (const a of list) if (Array.isArray(a.trigger.items)) for (const item of a.trigger.items) if (isText(item)) named.add(item);
@@ -762,7 +765,9 @@ function build(input: FeedInput): { items: FeedItem[]; turnsAt: number } {
       const label = trigger.about === MARKET_WIDE ? MARKET_WIDE_LABEL : trigger.label;
       const d = delivered.get(push.id);
       const dv = newsDeliveryOf(push, d);
-      const promised = trigger.text.endsWith(NEWS_BRIEF_FOLLOWS);
+      /* a push a crash left unsent is replayed at the next boot without its promise (src/alert-text.ts `withoutPromise`),
+       * though its recorded text keeps it: replayed, it promised the phone nothing */
+      const promised = trigger.text.endsWith(NEWS_BRIEF_FOLLOWS) && d?.replayed !== true;
       const row: FeedAlertRow = {
         id: push.id, t: push.t, symbol: push.symbol, market: push.market, kind: "news",
         movePct: null, price: priceOf(push), session: null, nth: 1,
