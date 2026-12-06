@@ -176,11 +176,13 @@ describe("the news keys", () => {
   });
 
   it("the Market says its keys at its start, after the 问财 line", () => {
+    // server.ts's startLines, which its main prints in order (news-keyed-core.test.ts pins the lines themselves)
     const src = readFileSync(new URL("../../src/server.ts", import.meta.url), "utf8");
-    const said = src.indexOf("console.log(newsKeysLine(newsKeys(process.env)));");
-    expect(said).toBeGreaterThan(src.indexOf("console.log(`问财: "));
-    expect(said).toBeLessThan(src.indexOf("console.log(`AKShare: "));
-    expect(src.indexOf("console.log(`问财: ")).toBeGreaterThan(0);
+    const said = src.indexOf("newsKeysLine(keys),");
+    expect(said).toBeGreaterThan(src.indexOf("`问财: "));
+    expect(said).toBeLessThan(src.indexOf("`AKShare: "));
+    expect(src.indexOf("`问财: ")).toBeGreaterThan(0);
+    expect(src).toContain("for (const line of startLines(srv.url, core, process.env)) console.log(line);");
   });
 
   it("the keyed guard: its hosts, https, GETs only, a pause after 429", async () => {

@@ -1,7 +1,9 @@
 /** THE MARKET'S CORE: what the market's routes answer from — the keyless public sources (each read through the market's own read cache,
  * read-cache.ts keptSource), the stream hub (the venues' streams joined with the US shares' background reader), China, a coin's price,
  * Hong Kong, Korea and Taiwan's shares and the world's cash indices, the option chains (crypto: Deribit and OKX; US: Nasdaq), Ornn's compute indices, Nasdaq's headlines, the news bus, a US share's names, Lunhui's relay and iFinD client, and the AKShare sidecar. `createMarketCore` takes each as it is handed (a test's fakes; absent: none);
- * `realMarketCore` is the main's, built over the real network. It holds no wallet, no home and no key, and writes nothing to disk. */
+ * `realMarketCore` is the main's, built over the real network. It holds no wallet and no home, and writes nothing to disk; its only keys
+ * are iFinD's token and the news keys (live/news-keys.ts), read from this process's environment, held in memory and never in an answer
+ * or a log line. */
 import { createAkshare, akshareCommand, type Akshare } from "./live/akshare.ts";
 import { chinaSource, type ChinaSource } from "./live/china.ts";
 import { cnHosts, realCnHttp, type CnHttp } from "./live/cn-http.ts";
@@ -20,13 +22,16 @@ import { createWencai, wencaiPerDay, type CnWencai } from "./live/cn-wencai.ts";
 import { createCnRelay, type CnRelay } from "./live/cn-relay.ts";
 import { historyKeep, pageWeight, type Pace } from "./live/history.ts";
 import { nasdaqNews, type NewsSource } from "./live/news.ts";
+import { benzingaReader } from "./live/news-benzinga.ts";
 import { createNewsBus, type NewsBus, type NewsReader } from "./live/news-bus.ts";
+import { finnhubReader } from "./live/news-finnhub.ts";
 import { flashReaders } from "./live/news-flash.ts";
+import { newsKeys } from "./live/news-keys.ts";
 import { newsNames, type NewsNames, type UsName } from "./live/news-names.ts";
 import { nasdaqReader } from "./live/news-nasdaq.ts";
 import { publicPrices, type Price } from "./live/prices.ts";
 import { publicSources, type Listing, type PublicSource } from "./live/public-markets.ts";
-import { joinHubs, StreamHub, type HubVenue, type MarketHub } from "./live/stream-hub.ts";
+import { joinHubs, StreamHub, type HubVenue, type MarketHub, type WebSocketMaker } from "./live/stream-hub.ts";
 import type { Candle, CandlePage } from "./live/trade.ts";
 import { HISTORY_KEPT, HISTORY_KEPT_BARS, isBan, keptSource, notServedBy, ReadCache, thrownBy } from "./read-cache.ts";
 import { isRefusal, type Refusal } from "./core/errors.ts";
@@ -206,18 +211,39 @@ export function restAnswers(cache: ReadCache, venue: HubVenue): boolean {
   });
 }
 
-/** THE NEWS BUS'S READERS — plan 5 adds Benzinga's and Finnhub's here, and nothing in news-bus.ts. Nasdaq's per-symbol reader over `news`'s
- * own headlines (never the read cache's: a kept refusal would answer its one retry), then the five flash readers over one guard of their own
- * over `flashHttp` (news-flash.ts flashHosts), each in its feed's line (`pace`: absent, the process's own, hostLane). Built once a core: the
- * bus stops and starts these same readers, so a host's pause, kept in its guard and in its reader, outlives a stop of the bus */
-export function newsReaders(o: { news: NewsSource; flashHttp: CnHttp; pace?: Pace }): NewsReader[] {
-  return [nasdaqReader({ headlines: (s) => o.news.headlines(s) }), ...flashReaders({ http: o.flashHttp, ...(o.pace ? { pace: o.pace } : {}) })];
+/** THE NEWS BUS'S READERS, in NEWS_SOURCE_IDS' order: Benzinga's (news-benzinga.ts, through Alpaca) when `env` holds Alpaca's pair whole
+ * and usable, Finnhub's (news-finnhub.ts) when it holds Finnhub's key (news-keys.ts newsKeys: a key set but not usable is no key), each
+ * over `keyedHttp` behind a guard of its own (keyedHosts, inside each reader; absent: realCnHttp, which follows no redirect, as the keys
+ * ride in headers a redirect would carry along) and Benzinga's stream over `WebSocket` (absent: Node's own); then Nasdaq's per-symbol reader
+ * over `news`'s own headlines (never the read cache's: a kept refusal would answer its one retry), then the five flash readers over one
+ * guard of their own over `flashHttp` (news-flash.ts flashHosts). Each keyed and flash reader waits in its own line (`pace`: absent, the
+ * process's own, hostLane); Benzinga's two fixed lines go to `log` (absent: the console). With no `env`, no key: the six keyless readers
+ * alone, and a keyed source with no reader is `off` on the bus, saying what to set. Built once a core: the bus stops and starts these same
+ * readers, so a host's pause and a refusal of the keys, kept in its guard and in its reader, outlive a stop of the bus */
+export function newsReaders(o: {
+  news: NewsSource;
+  flashHttp: CnHttp;
+  env?: Readonly<Record<string, string | undefined>> | undefined;
+  keyedHttp?: CnHttp | undefined;
+  WebSocket?: WebSocketMaker | undefined;
+  pace?: Pace | undefined;
+  log?: ((line: string) => void) | undefined;
+}): NewsReader[] {
+  const keys = newsKeys(o.env ?? {});
+  const http = o.keyedHttp ?? realCnHttp;
+  const pace = o.pace ? { pace: o.pace } : {};
+  return [
+    ...(keys.alpaca ? [benzingaReader({ keys: keys.alpaca, http, WebSocket: o.WebSocket, ...pace, ...(o.log ? { log: o.log } : {}) })] : []),
+    ...(keys.finnhub !== undefined ? [finnhubReader({ key: keys.finnhub, http, ...pace })] : []),
+    nasdaqReader({ headlines: (s) => o.news.headlines(s) }),
+    ...flashReaders({ http: o.flashHttp, ...pace }),
+  ];
 }
 
 /** THE MAIN'S CORE, over the real network: every keyless source, the venues' streams joined with each source's own background reader
  * (the US stocks line's), Tencent's China, Hong Kong, Korea, Taiwan and the world's indices (one Eastmoney client between Hong Kong's backup
  * and the indices', and one polite guard over the other local hosts, so a pause of a host holds for every source that asks it), the option
- * chains and Ornn's compute indices over that same guard (Deribit, OKX, Nasdaq, Ornn; the US list priced by the US stocks line), the exchanges' prices, Nasdaq's headlines and the news bus over its six keyless readers (newsReaders, built here once), a US share's names (the US stocks line's English, Tencent's Chinese over that same guard), Lunhui's relay and iFinD (its token from this process's environment),
+ * chains and Ornn's compute indices over that same guard (Deribit, OKX, Nasdaq, Ornn; the US list priced by the US stocks line), the exchanges' prices, Nasdaq's headlines and the news bus over its readers (newsReaders, built here once: the six keyless ones, and Benzinga's and Finnhub's when this process's environment holds their keys, from .env.news), a US share's names (the US stocks line's English, Tencent's Chinese over that same guard), Lunhui's relay and iFinD (its token from this process's environment),
  * and the AKShare sidecar (MARKET_AKSHARE_BIN), started on first use. No socket opens and no child starts until something is asked */
 export function realMarketCore(): MarketCore {
   const cache = new ReadCache();
@@ -241,7 +267,7 @@ export function realMarketCore(): MarketCore {
     cryptoOptions: cryptoOptions({ http: local }),
     usOptions: (quote) => usOptions({ http: local, quote }),
     news,
-    newsBus: createNewsBus({ readers: newsReaders({ news, flashHttp: realCnHttp }) }),
+    newsBus: createNewsBus({ readers: newsReaders({ news, flashHttp: realCnHttp, env: process.env }) }),
     newsNames: (english) => newsNames({ english, http: local }),
     ornn: ornnSource({ http: local }),
     price: publicPrices(),

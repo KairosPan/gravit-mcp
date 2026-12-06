@@ -1,6 +1,6 @@
-/** The market: the Market part's keyless public data behind one API on this machine, which the account and gravit's face reach. It
- * holds no wallet, no home and no key, and writes nothing to disk. It serves no page: every request outside /api/ is 404 with
- * MARKET_NO_PAGE.
+/** The market: the Market part's public data behind one API on this machine, which the account and gravit's face reach. It holds no
+ * wallet and no home, and writes nothing to disk; its only keys are iFinD's token and the news keys (../.env.ifind, ../.env.news), held
+ * in memory and never in an answer, a log line or a refusal. It serves no page: every request outside /api/ is 404 with MARKET_NO_PAGE.
  *
  *   npm run market                    → http://127.0.0.1:4821 · `--port <n>` listens elsewhere; MARKET_BIND widens the listener and
  *                                       MARKET_HOSTS (comma-separated `host:port`) names extra Host values answered as local
@@ -22,7 +22,7 @@ import type { Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { akshareCommand } from "./live/akshare.ts";
 import { newsKeys, newsKeysLine } from "./live/news-keys.ts";
-import { realMarketCore } from "./core.ts";
+import { realMarketCore, type MarketCore } from "./core.ts";
 import { mountProtocol } from "./protocol.ts";
 import { mountCn } from "./routes-cn.ts";
 import { marketReads, mountReads } from "./reads.ts";
@@ -55,6 +55,20 @@ export interface MarketServerOptions {
 export interface MarketServerHandle {
   url: string;
   close(): Promise<void>;
+}
+
+/** What the market prints once it listens at `url`: where, then whether iFinD is configured (never the token), 问财's budget, which news
+ * keys `env` holds (live/news-keys.ts newsKeysLine: set, set but not usable and why, or not set; never a value) and the AKShare command. The
+ * first line says "keyless public data" while no keyed news source is read, as it did before the keyed readers */
+export function startLines(url: string, core: Pick<MarketCore, "cn">, env: Readonly<Record<string, string | undefined>>): string[] {
+  const keys = newsKeys(env);
+  return [
+    `market at ${url} · ${keys.alpaca || keys.finnhub !== undefined ? "public data and keyed news" : "keyless public data"} · Ctrl-C to stop`,
+    `Lunhui's reach: /api/cn/relay (Tencent, Eastmoney) · ${core.cn?.ifind.configured() ? "iFinD configured" : "iFinD not configured (IFIND_REFRESH_TOKEN or IFIND_ACCESS_TOKEN in this process's environment)"}`,
+    `问财: ${core.cn?.wencai?.enabled() ? `/api/cn/wencai · ${core.cn.wencai.budget().cap} a day` : "off (MARKET_WENCAI_PER_DAY=0, or iFinD not configured)"}`,
+    newsKeysLine(keys),
+    `AKShare: ${akshareCommand(env)} · started on first use (/api/akshare/tools, /api/akshare/call)`,
+  ];
 }
 
 export async function startMarketServer(o: MarketServerOptions): Promise<MarketServerHandle> {
@@ -162,12 +176,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.error(`port ${port} is already in use: a market is probably running already`);
     process.exit(1);
   });
-  console.log(`market at ${srv.url} · keyless public data · Ctrl-C to stop`);
-  console.log(`Lunhui's reach: /api/cn/relay (Tencent, Eastmoney) · ${core.cn?.ifind.configured() ? "iFinD configured" : "iFinD not configured (IFIND_REFRESH_TOKEN or IFIND_ACCESS_TOKEN in this process's environment)"}`);
-  console.log(`问财: ${core.cn?.wencai?.enabled() ? `/api/cn/wencai · ${core.cn.wencai.budget().cap} a day` : "off (MARKET_WENCAI_PER_DAY=0, or iFinD not configured)"}`);
-  // which news keys this process holds (live/news-keys.ts), never a value
-  console.log(newsKeysLine(newsKeys(process.env)));
-  console.log(`AKShare: ${akshareCommand()} · started on first use (/api/akshare/tools, /api/akshare/call)`);
+  for (const line of startLines(srv.url, core, process.env)) console.log(line);
   const stop = () => srv.close().then(() => process.exit(0));
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);

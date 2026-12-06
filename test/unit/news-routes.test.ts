@@ -68,6 +68,7 @@ afterEach(async () => {
   for (const s of servers.splice(0)) await s.close();
   for (const b of buses.splice(0)) b.stop();
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 /** a market serving the public reads over a core handed `newsBus` (or none), each newsBus read it is asked kept in `asked` */
@@ -173,6 +174,8 @@ describe("the news bus in the core", () => {
   });
 
   it("the real core's bus holds the six keyless readers and has not started", async () => {
+    // no news key, whatever the shell running the tests exports: the keyed two have no reader (news-keyed-core.test.ts has them)
+    for (const name of ["NEWS_ALPACA_KEY_ID", "NEWS_ALPACA_SECRET_KEY", "NEWS_FINNHUB_KEY"]) vi.stubEnv(name, "");
     const core = realMarketCore();
     try {
       expect(core.newsBus).toBeDefined();

@@ -47,8 +47,8 @@ describe("the market holds no wallet", () => {
     // anywhere in market/src: no sentence that says the account refuses for the market, and no route of the account's named as its own
     for (const f of files) expect(text(f), f).not.toMatch(/the account does not look for a way around it|this Account runs no|\/api\/account\/(explore|quotes|candles|book|trades|stream)\b/);
   });
-  it("the README names the port, the scripts and the AKShare command", () => {
+  it("the README names the port, the scripts, the AKShare command and the news keys", () => {
     const r = readFileSync(join(ROOT, "README.md"), "utf8");
-    for (const s of ["127.0.0.1:4821", "npm run market", "npm run market:service", "MARKET_AKSHARE_BIN", "MARKET_BIND", "MARKET_HOSTS", "NOTICE", "npm run market:mcp", "FACE_MARKET_URL"]) expect(r).toContain(s);
+    for (const s of ["127.0.0.1:4821", "npm run market", "npm run market:service", "MARKET_AKSHARE_BIN", "MARKET_BIND", "MARKET_HOSTS", "NOTICE", "npm run market:mcp", "FACE_MARKET_URL", ".env.news", "NEWS_ALPACA_KEY_ID", "NEWS_ALPACA_SECRET_KEY", "NEWS_FINNHUB_KEY"]) expect(r).toContain(s);
   });
 });
