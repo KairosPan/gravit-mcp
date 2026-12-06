@@ -51,17 +51,21 @@
  * every queued market-wide candidate but 财联社's `importance "high"` ones is `unjudged`; spent, no call is made and
  * `NEWS_LINES.budgetSpent` is said once an ET date. A call is `judge({ system, user: judgeInput(…), signal })`, given the
  * stories of 72 hours on the batch's names (a market-wide batch: the ET day's market-wide stories) and the day's price
- * and filing alerts on them; its answer read only when it was answered, and one `news-judge` line goes to
- * `events.jsonl`. A batch without a judgment - no judge, a failed, timed-out or malformed call (one that throws or
- * rejects is a failed call, its message the error, and one line), or the budget spent -
- * pushes each name candidate matched by tag or name whose title holds a hard word, verbatim (a story `judged: false`, of
- * `其他重大` and `媒体报道`), and records the rest `unjudged`; {@link JUDGE_FAILS_LINE} such batches in a row, the budget's
- * aside, say `NEWS_LINES.judgeFailing` once an ET date. A batch or a send that throws anywhere else once its
+ * and filing alerts on them, each candidate by its local id (`c1`, `c2`, … in the batch's order: no source's id reaches
+ * the model, and a verdict goes back to its candidate by position); its answer read only when it was answered, and one
+ * `news-judge` line goes to `events.jsonl`. An answer cut short with whole objects at its start is `judged` and partial:
+ * a candidate it never reached goes back to the head of its queue unrecorded, once (remembered by id), and missed a
+ * second time is `skip`, `judge-missing`. A batch without a judgment - no judge, a failed, timed-out or malformed call
+ * (one that throws or rejects is a failed call, its message the error, and one line), or the budget spent -
+ * pushes each name candidate matched by tag or name whose title holds a hard word, its title cleaned as a judged line is
+ * and cut at {@link NEWS_UNJUDGED_TITLE_MAX} code points (a story `judged: false`, of `其他重大` and `媒体报道`), and
+ * records the rest - a title cleaned to nothing among them - `unjudged`; {@link JUDGE_FAILS_LINE} such batches in a row,
+ * the budget's aside, say `NEWS_LINES.judgeFailing` once an ET date. A batch or a send that throws anywhere else once its
  * candidates have left the queue records each one with no record yet `unjudged`, the error's message on one line its
  * reason, and one `fail` line; the poll goes on.
  *
  * A VERDICT whose `about` does not fit its candidate (a name candidate's must be a key it matched, a market-wide one's
- * `market`; `none` fits both), or that the answer leaves out, is `skip`, `judge-missing`. `skip` and `same` are
+ * `market`; `none` fits both), or that a whole answer leaves out, is `skip`, `judge-missing`. `skip` and `same` are
  * recorded; `push` opens a story and sends; `update` sends on its story, its line the fact when the judge gave no line,
  * unless the story had {@link NEWS_UPDATES_PER_DAY} updates this ET date: then it is `held`, `past 3 updates today`, with
  * no alert. A `same` that names a story a candidate of the batch opens is recorded with that story's push.
@@ -108,7 +112,9 @@ import {
   catchUpDue, countSend, emptyNewsDay, heldForCatchUp, NEWS_PER_HOUR, NEWS_UPDATES_PER_DAY, newsBatchDue, newsGate, noteUpdate, rebuildNewsDay, takeNewsBatch,
   updatesToday, type NewsDay,
 } from "./news-gate.ts";
-import { checkVerdicts, JUDGE_BATCH_MAX, judgeInput, NEWS_JUDGE_SYSTEM, type JudgeCallResult, type JudgeVerdict, type NewsJudgeCall } from "./news-judge.ts";
+import {
+  checkVerdicts, cleanText, JUDGE_BATCH_MAX, judgeInput, localId, NEWS_JUDGE_SYSTEM, type JudgeCallResult, type JudgeVerdict, type NewsJudgeCall,
+} from "./news-judge.ts";
 import {
   catchUpId, isNewsRecord, NEWS_FILE, NEWS_STORY_WINDOW_MS, newsBatchId, newsMemoryOf, readCursor, storiesOf, storyId, writeCursor,
   type NewsCursor, type NewsItemRecord, type NewsRecord, type NewsStory, type NewsStoryRecord,
@@ -147,6 +153,9 @@ export const JUDGE_FAILS_LINE = 3;
 /** How long after the run's first bus answer a cold bus holds seeding open: the answer at or past it is seeded,
  * whatever it carries. */
 export const NEWS_SEED_WAIT_MS = 180_000;
+/** The most code points of a title pushed without a judgment, cleaned as the judge's strings are (src/news-judge.ts
+ * `cleanText`): no link or markup survives. */
+export const NEWS_UNJUDGED_TITLE_MAX = 200;
 
 /** A story's push or update as it was sent or held. Plan 4's brief starts from one. */
 export interface NewsPush {
@@ -379,6 +388,9 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   let marketNames: NamesAnswer = {};
   let namesAsked: { symbols: string; date: string; failedAt?: number } | undefined;
   const queue: { names: Candidate[]; market: Candidate[] } = { names: [], market: [] };
+  /** The ids of the candidates a partial answer never reached, put back in their queue once; forgotten by the first
+   * poll's batches that find one no longer queued (recorded since). */
+  const missedOnce = new Set<string>();
   let macroSeen: MacroSighting[] = [];
   let polling = false;
   let lastPollStart: number | undefined;
@@ -715,6 +727,8 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   /** The poll's batches: the name candidates', and the market-wide ones' when due; the sends they decided. */
   async function judgeBatches(ctx: PollCtx): Promise<Send[]> {
     const { at } = ctx;
+    const waiting = new Set([...queue.names, ...queue.market].map((c) => c.item.id));
+    for (const id of [...missedOnce]) if (!waiting.has(id)) missedOnce.delete(id);
     const marketDue = lastMarketBatch === undefined || at - lastMarketBatch >= NEWS_MARKET_BATCH_MS;
     if (marketDue) lastMarketBatch = at;
     const namesBatch = takeOldest(queue.names);
@@ -772,7 +786,14 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     if (got === undefined) return [];
     if ("verdicts" in got) {
       judgeFails = 0;
-      return fromVerdicts(batch, got.verdicts, given, at);
+      /* a partial answer's candidates it never reached: put back once, unrecorded, once the reached are recorded */
+      const back = batch.filter((c, i) => got.unreached.has(localId(i)) && !missedOnce.has(c.item.id));
+      const sends = fromVerdicts(batch, got.verdicts, given, at, new Set(back));
+      if (back.length > 0) {
+        for (const c of back) missedOnce.add(c.item.id);
+        (back[0]!.market ? queue.market : queue.names).unshift(...back);
+      }
+      return sends;
     }
     judgeFails += 1;
     if (judgeFails >= JUDGE_FAILS_LINE) sayOnce(`news-judge:${date}`, NEWS_LINES.judgeFailing(got.reason), at);
@@ -791,9 +812,11 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     return all.filter((s) => keys.has(s.about));
   }
 
-  /** The judge's call on a batch and its `news-judge` line: the verdicts, or why there are none; `undefined` once
-   * dispose has begun. */
-  async function callJudge(batch: readonly Candidate[], given: readonly NewsStory[], at: number): Promise<{ verdicts: Map<string, JudgeVerdict> } | { reason: string } | undefined> {
+  /** The judge's call on a batch and its `news-judge` line: the verdicts by local id and the local ids a partial answer
+   * never reached (none for a whole answer), or why there are none; `undefined` once dispose has begun. */
+  async function callJudge(
+    batch: readonly Candidate[], given: readonly NewsStory[], at: number,
+  ): Promise<{ verdicts: Map<string, JudgeVerdict>; unreached: ReadonlySet<string> } | { reason: string } | undefined> {
     const judge = deps.judge;
     if (judge === undefined) return { reason: NO_JUDGE };
     const symbols = [...new Set(batch.flatMap((c) => c.matches.flatMap((m) => {
@@ -817,11 +840,12 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
       result = { outcome: "failed", text: "", tokens: 0, model: "unknown", error: thrownReason(err) };
     }
     let outcome: Extract<DeskEvent, { kind: "news-judge" }>["outcome"];
-    let got: { verdicts: Map<string, JudgeVerdict> } | { reason: string };
+    let got: { verdicts: Map<string, JudgeVerdict>; unreached: ReadonlySet<string> } | { reason: string };
     if (result.outcome === "answered") {
-      const checked = checkVerdicts(result.text, { candidates: batch.map((c) => c.item.id), keys: names.map((n) => n.key), stories: given.map((s) => s.id) });
+      /* the judge knows each candidate by its local id alone; a verdict goes back to its candidate by position */
+      const checked = checkVerdicts(result.text, { candidates: batch.map((_, i) => localId(i)), keys: names.map((n) => n.key), stories: given.map((s) => s.id) });
       outcome = checked.ok ? "judged" : "malformed";
-      got = checked.ok ? { verdicts: checked.verdicts } : { reason: checked.reason };
+      got = checked.ok ? { verdicts: checked.verdicts, unreached: new Set("partial" in checked ? checked.unreached : []) } : { reason: checked.reason };
     } else {
       outcome = result.outcome;
       got = { reason: result.outcome === "timed-out" ? "the call timed out" : result.error ?? "the call failed" };
@@ -834,13 +858,16 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
    * candidate's a key it matched. */
   const aboutFits = (c: Candidate, about: string): boolean => about === "none" || (c.market ? about === "market" : c.matches.some((m) => m.key === about));
 
-  /** A judged batch's records and sends (see the module header's A VERDICT). */
-  function fromVerdicts(batch: readonly Candidate[], verdicts: ReadonlyMap<string, JudgeVerdict>, given: readonly NewsStory[], at: number): Send[] {
+  /** A judged batch's records and sends (see the module header's A VERDICT): each candidate's verdict by its local id,
+   * the candidates in `back` (put back for the next call) passed over. */
+  function fromVerdicts(batch: readonly Candidate[], verdicts: ReadonlyMap<string, JudgeVerdict>, given: readonly NewsStory[], at: number, back: ReadonlySet<Candidate>): Send[] {
     const sends: Send[] = [];
+    /* the stories this batch opens, by the local id of the candidate that opened each */
     const opened = new Map<string, OpenSend>();
     const givenAbout = new Map(given.map((s) => [s.id, s.about]));
-    for (const c of batch) {
-      const v = verdicts.get(c.item.id);
+    for (const [i, c] of batch.entries()) {
+      if (back.has(c)) continue;
+      const v = verdicts.get(localId(i));
       if (v === undefined || !aboutFits(c, v.about)) {
         write(itemRecord(c, "skip", { reason: JUDGE_MISSING }, at));
         continue;
@@ -854,7 +881,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
           t: iso(at), kind: "story", id: storyId(), about: v.about, label: labelOf(v.about), category: v.category, certainty: v.certainty, line: v.line, firstItem: c.item.id,
         };
         const send: OpenSend = { kind: "open", c, story, shape: v.about === "market" ? "market" : "push", ...(v.why === undefined ? {} : { why: v.why }), mates: [] };
-        opened.set(c.item.id, send);
+        opened.set(localId(i), send);
         sends.push(send);
         continue;
       }
@@ -874,17 +901,19 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   }
 
   /** A batch without a judgment: each name candidate matched by tag or name whose title holds a hard word, a push of its
-   * title verbatim; the rest `unjudged`, `reason` why. */
+   * title cleaned as a judged line is ({@link NEWS_UNJUDGED_TITLE_MAX}); the rest - a title cleaned to nothing among
+   * them - `unjudged`, `reason` why. */
   function withoutJudgment(batch: readonly Candidate[], reason: string, at: number): Send[] {
     const sends: Send[] = [];
     for (const c of batch) {
       const via = c.market ? undefined : c.matches.find((m) => m.how === "tag" || m.how === "name");
-      if (via === undefined || hardWordOf(c.item.title) === undefined) {
+      const line = cleanText(c.item.title, NEWS_UNJUDGED_TITLE_MAX);
+      if (via === undefined || hardWordOf(c.item.title) === undefined || line === "") {
         write(itemRecord(c, "unjudged", { reason }, at));
         continue;
       }
       const story: NewsStoryRecord = {
-        t: iso(at), kind: "story", id: storyId(), about: via.key, label: labelOf(via.key), category: "其他重大", certainty: "媒体报道", line: c.item.title,
+        t: iso(at), kind: "story", id: storyId(), about: via.key, label: labelOf(via.key), category: "其他重大", certainty: "媒体报道", line,
         firstItem: c.item.id, judged: false,
       };
       sends.push({ kind: "open", c, story, shape: "unjudged", mates: [] });
@@ -1057,7 +1086,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
       const briefWord = briefWordOf({ story: view, decision: "push", judged, ...(held === undefined ? {} : { held }), summaries });
       message = { kind: "push", label: story.label, category: story.category, certainty: story.certainty, line: story.line, ...base, briefWord };
     } else if (shape === "market") message = { kind: "market", certainty: story.certainty, line: story.line, ...(send.why === undefined ? {} : { why: send.why }), ...base };
-    else message = { kind: "unjudged", label: story.label, title: c.item.title, ...base };
+    else message = { kind: "unjudged", label: story.label, title: story.line, ...base };
     const text = newsText(message, ctx.at);
     await finish({ ctx, story, opens: true, view, decision: "push", judged, id, held, text, line: story.line, items, price, itemRecords, summaries });
   }

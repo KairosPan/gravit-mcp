@@ -6,7 +6,7 @@
  * THE MESSAGE ({@link newsText}). Its lines, in order:
  * - the first line, the face's: `<label> · <category> · <certainty>` for a push, `<label> · 更新 · <category>` for an
  *   update, `大盘 · <certainty>` market-wide, `<label> · 未经 gravit 判断` for a headline pushed without a judgment;
- * - the judge's line, or the source's title verbatim when nothing judged it;
+ * - the judge's line, or the source's title (as the step cleaned it) when nothing judged it;
  * - an update's `上一条 <time>：<line>`, the story's last sent line and its time; a market-wide message's
  *   `可能影响：<why>`, when the judge gave one;
  * - the sources line ({@link sourcesLine}): each outlet with its time, at most {@link NEWS_SOURCES_SHOWN}, then

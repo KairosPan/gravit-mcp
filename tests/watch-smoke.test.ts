@@ -38,8 +38,8 @@
  *     one message, a copy and a `same` nothing, the company's answer an update as a reply under the push, a commentary
  *     piece a skip, a 财联社 attack flagged important with no name the market-wide message, a push inside quiet hours
  *     held and sent in the catch-up once they end, and with the judge down a Benzinga title holding a hard word pushed
- *     verbatim, unjudged. Seven calls of the judge, six judged and one failed, each a `news-judge` line; none of their
- *     tokens is the day's budget's.
+ *     as it came (cleaned, and it holds no link), unjudged. Seven calls of the judge, six judged and one failed, each a
+ *     `news-judge` line, each candidate by its local id; none of their tokens is the day's budget's.
  *
  * Case 1 also reads `/data/desk/status`: installDesk's watch carries its news step's status there, with no news rule
  * yet - nothing read.
@@ -68,8 +68,8 @@
  * read a fake that knows NVDA alone, and the Account's identity read a fake whose `quiet` is the test's; installDesk is
  * handed all three, as main.ts hands it the Market's and the Account's. The judge is the desk's own call
  * (src/news-judge.ts `newsJudgeCall`) on the stub route: the stub answers a request whose system prompt is the judge's
- * from the test's verdicts, by the candidate ids the request's user text names, or with an error while the judge is
- * down. From case 3 on, the news step under test is the re-made watch's - case 3 disposes installDesk's own watch, the
+ * from the test's verdicts - each under the local id (`c1`, …) the request's user text heads a candidate by, the verdict
+ * of the bus item of that candidate's outlet and title - or with an error while the judge is down. From case 3 on, the news step under test is the re-made watch's - case 3 disposes installDesk's own watch, the
  * one the desk's status reads, and case 13 comes after it on the one clock - so the re-made watch is handed the same
  * news seams installDesk builds: the reads, the judge on the desk's route, the news budget (on the file's clock) and
  * the quiet window over the identity fake.
@@ -268,7 +268,7 @@ const FACT_UPDATE = "英伟达称将全力配合SEC调查";
 const LINE_MARKET = "据财联社报道，中东一处美军基地遭导弹袭击";
 const WHY_MARKET = "油价与美债收益率或大幅波动";
 const LINE_QUIET = "英伟达宣布收购一家以色列网络芯片公司";
-/** The title pushed verbatim while the judge is down: it holds a hard word (SEC). */
+/** The title pushed while the judge is down: it holds a hard word (SEC) and no link, so cleaning leaves it as it came. */
 const UNJUDGED_TITLE = "Nvidia faces SEC probe over accounting, Reuters says";
 
 /** The long tool: a global stand-in that the desk's `mcp__*__daily_bars` admits. */
@@ -424,19 +424,24 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     const requests = new Map<string, GenerateOptions[]>();
     const answered: string[] = [];
     const TELEGRAM_ANSWER = "NVDA is under its stop; the watch has the alert";
-    /* The news judge's answers (case 13): a verdict by candidate id, the ids each judge request named, and whether the
-     * judge is down. */
+    /* The news judge's answers (case 13): a verdict by bus item id; the item ids each judge request's candidates stood
+     * for, and the local ids it headed them by; and whether the judge is down. */
     const verdicts = new Map<string, Record<string, string>>();
     const judged: string[][] = [];
+    const judgedLocal: string[][] = [];
     let judgeDown = false;
-    /** A judge request's answer: one JSON array, the verdict of each candidate its user text names, in its order. */
+    /** A judge request's answer: one JSON array, under each candidate's local id the verdict of the bus item of its
+     * outlet and title, in its order. */
     const judgeReply = (r: GenerateOptions): StubReply => {
       const user = r.messages.filter((m) => m.role === "user").map(textOf).join("\n");
-      /* the candidates' ids as src/news-judge.ts judgeInput heads them */
-      const ids = [...user.matchAll(/^candidate (\S+) · /gm)].map((m) => m[1]!);
+      /* the candidates as src/news-judge.ts judgeInput heads them: the local id and the outlet on the head, the title on
+       * the line after it */
+      const heads = [...user.matchAll(/^candidate (\S+) · ([^\n]*)\ntitle: ([^\n]*)$/gm)];
+      const ids = heads.map((m) => newsItems.find((i) => i.outlet === m[2]!.split(" · ")[0] && i.title === m[3])?.id ?? m[1]!);
       judged.push(ids);
+      judgedLocal.push(heads.map((m) => m[1]!));
       if (judgeDown) return { kind: "error", message: "503 service unavailable" };
-      return { kind: "text", text: JSON.stringify(ids.flatMap((id) => (verdicts.has(id) ? [{ id, ...verdicts.get(id) }] : []))) };
+      return { kind: "text", text: JSON.stringify(heads.flatMap((m, n) => (verdicts.has(ids[n]!) ? [{ id: m[1]!, ...verdicts.get(ids[n]!) }] : []))) };
     };
     const script = (r: GenerateOptions): StubReply => {
       if (r.system === NEWS_JUDGE_SYSTEM) return judgeReply(r);
@@ -1194,7 +1199,8 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
       "its record: made at 11:21 ET, the window's first check after it ended; the held alert, its story, the outlet's answer");
     await wall.flush();
 
-    /* h. the judge down: a Benzinga title tagged NVDA and holding a hard word goes verbatim, unjudged */
+    /* h. the judge down: a Benzinga title tagged NVDA and holding a hard word goes as it came (cleaned: it holds no
+     * link), unjudged */
     quiet = null;
     judgeDown = true;
     newsItems.push(busItem(9, "benzinga", "Benzinga", "2026-12-01T16:24:00Z", UNJUDGED_TITLE, { symbols: ["NVDA"], lang: "en" }));
@@ -1204,11 +1210,12 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
       "one alert, sent, its story not judged");
     await phoneAt(expected.length + 1);
     heard([{ text: ["NVDA · 未经 gravit 判断", UNJUDGED_TITLE, "来源：Benzinga 11:24 (ET)", "NVDA 175 0.00% · ROBINHOOD 11:00 ET"].join("\n") }],
-      "the title verbatim, said to be unjudged");
+      "the title as it came, said to be unjudged");
 
     /* across the case */
     assert.deepEqual(judged, [["futu:9002"], ["cls:9004"], ["cls:9005"], ["sina:9006"], ["cls:9007"], ["cls:9008"], ["benzinga:9009"]],
       "seven judge calls, one candidate each: the copy never reached the judge");
+    assert.deepEqual(judgedLocal, Array.from({ length: 7 }, () => ["c1"]), "each candidate by its local id, never its item's");
     assert.deepEqual((await judgeLines()).map((e) => [e.outcome, e.items, e.tokens, e.model]),
       [...Array.from({ length: 6 }, () => ["judged", 1, 80, "stub/echo"]), ["failed", 1, 0, "stub/echo"]],
       "a news-judge line a call: six judged, each with the stub's tokens, and the failed one");

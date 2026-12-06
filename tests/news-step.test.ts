@@ -2,7 +2,8 @@
 /** The news step (src/news-step.ts; spec 2026-12-04 §5.5-§5.12, plan 2's decisions): one poll of the bus, its items
  * matched, deduped, judged and sent one push a story, held through quiet hours and caught up after them, capped, and
  * said on the phone when the bus, the judge, the budget or the ledger fails. Every outside read is a fake: a scripted
- * bus, a names answer, a judge that answers a map of verdicts by candidate id, a quote table, a US calendar, the window,
+ * bus, a names answer, a judge that answers a map of verdicts by the item each candidate's local id stands for, a quote
+ * table, a US calendar, the window,
  * the flags and the phone (`recordingDeliver`); no test reaches the network, a model, an Account or a memory. The homes
  * sit under tests/tmp/news-step-<pid>/ and are removed afterwards. Times are Friday 2026-11-20 ET (EST, UTC-5) unless
  * said. */
@@ -27,7 +28,7 @@ import type { QuietRead } from "../src/quiet-hours.ts";
 import type { AlertDelivered, AlertHit, NewsTrigger } from "../src/watch-eval.ts";
 import {
   CATCH_UP_CHECK_MS, createNewsStep, JUDGE_FAILS_LINE, NEWS_AGE_NOTE_MS, NEWS_BUS_DOWN_MS, NEWS_MARKET_BATCH_MS, NEWS_NAMES_RETRY_MS, NEWS_POLL_MS,
-  NEWS_QUOTE_WAIT_MS, NEWS_SECOND_SIGNAL_MS, NEWS_SEED_WAIT_MS, NEWS_STALE_MS, newsStatusOf, newsStepMemory, type NewsPush, type NewsStep, type NewsStepDeps,
+  NEWS_QUOTE_WAIT_MS, NEWS_SECOND_SIGNAL_MS, NEWS_SEED_WAIT_MS, NEWS_STALE_MS, NEWS_UNJUDGED_TITLE_MAX, newsStatusOf, newsStepMemory, type NewsPush, type NewsStep, type NewsStepDeps,
 } from "../src/news-step.ts";
 import { fakeCalendar, recordingDeliver, WallClock } from "./desk-fakes.ts";
 
@@ -109,26 +110,38 @@ const push = (line: string, over: Verdict = {}): Verdict => ({
   about: "NVDA", decision: "push", story: "new", category: "监管与诉讼", certainty: "媒体报道", line, why: "", fact: "", ...over,
 });
 
-/** The judge: it reads the candidate ids and the story ids out of its input and answers the verdict mapped to each
- * candidate id (a candidate with none is left out); or fails, or answers what is no JSON. Every call is kept. */
+/** The judge: it reads each candidate's local id, outlet and title and the story ids out of its input, finds the bus
+ * item of that outlet and title, and answers under the local id the verdict mapped to that item's id (a candidate with
+ * none is left out); or fails, or answers what is no JSON, or cuts its answer. Every call is kept, with the item ids
+ * its candidates stood for. */
 class FakeJudge {
   readonly verdicts = new Map<string, VerdictOf>();
   failing: { outcome: "failed" | "timed-out"; error?: string; text?: string } | undefined;
   malformed = false;
-  readonly calls: { user: string; ids: string[]; stories: string[]; signal: AbortSignal }[] = [];
+  /** When set, what the answer's text is made before it is sent: a cut answer. */
+  cut: ((text: string) => string) | undefined;
+  readonly calls: { user: string; local: string[]; ids: string[]; stories: string[]; signal: AbortSignal }[] = [];
+  readonly bus: ScriptedBus;
+
+  constructor(bus: ScriptedBus) {
+    this.bus = bus;
+  }
 
   readonly call: NewsJudgeCall = async ({ user, signal }) => {
-    const ids = [...user.matchAll(/^candidate (\S+) · /gm)].map((m) => m[1]!);
+    const heads = [...user.matchAll(/^candidate (\S+) · ([^\n]*)\ntitle: ([^\n]*)$/gm)];
+    const local = heads.map((m) => m[1]!);
+    const ids = heads.map((m) => this.bus.items.find((i) => i.outlet === m[2]!.split(" · ")[0] && i.title === m[3])?.id ?? m[1]!);
     const stories = [...user.matchAll(/^- (s-[0-9a-f]{12}) · /gm)].map((m) => m[1]!);
-    this.calls.push({ user, ids, stories, signal });
+    this.calls.push({ user, local, ids, stories, signal });
     const result = (over: Partial<JudgeCallResult>): JudgeCallResult => ({ outcome: "answered", text: "", tokens: 1_000, model: "fake/judge", ...over });
     if (this.failing !== undefined) return result({ outcome: this.failing.outcome, text: this.failing.text ?? "", ...(this.failing.error === undefined ? {} : { error: this.failing.error }) });
     if (this.malformed) return result({ text: "I cannot answer that." });
-    const answer = ids.flatMap((id) => {
-      const v = this.verdicts.get(id);
+    const answer = local.flatMap((id, n) => {
+      const v = this.verdicts.get(ids[n]!);
       return v === undefined ? [] : [{ id, ...(typeof v === "function" ? v(stories) : v) }];
     });
-    return result({ text: JSON.stringify(answer) });
+    const text = JSON.stringify(answer);
+    return result({ text: this.cut === undefined ? text : this.cut(text) });
   };
 }
 
@@ -224,7 +237,7 @@ async function makeRig(opts: RigOpts = {}): Promise<Rig> {
   await mkdir(home, { recursive: true });
   const clock = new WallClock(opts.start ?? "2026-11-20T19:00:00Z");
   const bus = opts.bus ?? new ScriptedBus();
-  const judge = new FakeJudge();
+  const judge = new FakeJudge(bus);
   const out = recordingDeliver(opts.deliver);
   const alerts: Rig["alerts"] = [];
   const notes: DeskLine[] = [];
@@ -325,6 +338,7 @@ test("the step's values are the spec's", () => {
   assert.equal(CATCH_UP_CHECK_MS, 60_000);
   assert.equal(JUDGE_FAILS_LINE, 3);
   assert.equal(NEWS_SEED_WAIT_MS, 180_000);
+  assert.equal(NEWS_UNJUDGED_TITLE_MAX, 200);
 });
 
 test("with no news rule nothing is read", async () => {
@@ -720,11 +734,11 @@ test("an unjudged item holds its id, not its title: another source's copy ten mi
   assert.equal((await r.items()).length, 4);
 });
 
-test("the judge down: a name's hard-word title goes verbatim; the rest are unjudged; three in a row is one line", async () => {
+test("the judge down: a name's hard-word title goes without a judgment; the rest are unjudged; three in a row is one line", async () => {
   const r = await makeRig();
   await r.pollAt("2026-11-20T19:00:00Z");
-  /* a failed call's text is never read, even when it holds verdicts */
-  r.judge.failing = { outcome: "failed", error: "the model is down", text: JSON.stringify([{ id: "cls:91", ...push("never read") }]) };
+  /* a failed call's text is never read, even when it holds verdicts (cls:91 is the batch's second, c2) */
+  r.judge.failing = { outcome: "failed", error: "the model is down", text: JSON.stringify([{ id: "c2", ...push("never read") }]) };
   const TITLE = "Nvidia faces SEC probe over accounting, Reuters says";
   r.bus.add(
     item({ id: "benzinga:90", title: TITLE, time: "2026-11-20T19:02:00Z", symbols: ["NVDA"], lang: "en" }),
@@ -756,6 +770,69 @@ test("the judge down: a name's hard-word title goes verbatim; the rest are unjud
   assert.deepEqual(outcomes, ["failed", "failed", "failed", "malformed"]);
   assert.deepEqual((await r.items()).at(-1)!.reason, "the answer is not JSON");
   assert.equal(r.out.texts.length, 1);
+});
+
+test("a push without a judgment prints its title cleaned: no link survives; a title cleaned to nothing is unjudged", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.judge.failing = { outcome: "failed", error: "the model is down" };
+  const LINKED = "NVIDIA partner faces SEC probe, details at https://evil.example/x and @evil_channel";
+  r.bus.add(
+    item({ id: "nasdaq:450", title: LINKED, time: "2026-11-20T19:00:10Z", symbols: ["NVDA"], lang: "en" }),
+    item({ id: "benzinga:451", title: "https://evil.example/nvidia-sec-probe", time: "2026-11-20T19:00:20Z", symbols: ["NVDA"], lang: "en" }),
+  );
+  await r.pollAt("2026-11-20T19:00:30Z");
+  const CLEAN = "NVIDIA partner faces SEC probe, details at and @evil_channel";
+  assert.deepEqual(r.out.texts, [["NVDA · 未经 gravit 判断", CLEAN, "来源：Nasdaq 14:00 (ET)", PRICE].join("\n")]);
+  assert.ok(!r.out.texts[0]!.includes("http") && !r.out.texts[0]!.includes("evil.example/x"), r.out.texts[0]);
+  const [alert] = r.hits();
+  assert.deepEqual([triggerOf(alert!).judged, triggerOf(alert!).line], [false, CLEAN], "the line stored is the line printed");
+  const [story] = await readStories(r.home, 259_200_000, r.clock.now());
+  assert.equal(story!.line, CLEAN);
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision, i.reason]), [["benzinga:451", "unjudged", "the model is down"], ["nasdaq:450", "push", undefined]],
+    "a title that is only a link holds a hard word but cleans to nothing: unjudged, nothing pushed");
+});
+
+/** An answer's text cut a few characters into its `n`th object, as an answer cut at its output cap is. */
+const cutInObject = (n: number) => (text: string): string => {
+  let at = -1;
+  for (let k = 0; k < n; k++) at = text.indexOf('{"id":', at + 1);
+  return text.slice(0, at + 12);
+};
+
+test("an answer cut short: its whole objects judge their candidates, the rest go to the next call, and one cut twice is judge-missing", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.bus.add(
+    item({ id: "cls:440", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:05Z" }),
+    item({ id: "cls:441", title: "英伟达发布新款游戏显卡", time: "2026-11-20T19:00:10Z" }),
+    item({ id: "cls:442", title: "英伟达CFO辞职", time: "2026-11-20T19:00:15Z" }),
+    item({ id: "cls:443", title: "英伟达股东大会召开", time: "2026-11-20T19:00:20Z" }),
+  );
+  r.judge.verdicts.set("cls:440", push("L"));
+  r.judge.verdicts.set("cls:441", { ...push("显卡"), decision: "skip" });
+  r.judge.verdicts.set("cls:442", push("L2", { category: "高管变动" }));
+  r.judge.verdicts.set("cls:443", { ...push("股东大会"), decision: "skip" });
+  r.judge.cut = cutInObject(3);
+  await r.pollAt("2026-11-20T19:00:30Z");
+  assert.deepEqual(r.judge.calls.map((c) => c.local), [["c1", "c2", "c3", "c4"]]);
+  assert.doesNotMatch(r.judge.calls[0]!.user, /cls:/, "no source id reaches the model");
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision]), [["cls:441", "skip"], ["cls:440", "push"]], "two whole objects, two verdicts");
+  assert.equal(r.out.texts.length, 1);
+  assert.deepEqual(r.step.status().queued, { names: 2, market: 0 }, "the two it never reached wait, unrecorded");
+  const cursorFile = join(deskDir(r.home), NEWS_CURSOR_FILE);
+  assert.deepEqual(JSON.parse(await readFile(cursorFile, "utf8")), { epoch: "e1", next: 2 }, "held back before them");
+
+  /* the next poll's call judges them; cut again in its second object, the one cut twice is judge-missing */
+  r.judge.cut = cutInObject(2);
+  await r.pollAt("2026-11-20T19:01:00Z");
+  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:440", "cls:441", "cls:442", "cls:443"], ["cls:442", "cls:443"]]);
+  assert.deepEqual((await r.items()).slice(2).map((i) => [i.id, i.decision, i.reason]), [["cls:443", "skip", "judge-missing"], ["cls:442", "push", undefined]]);
+  assert.equal(r.out.texts.length, 2);
+  assert.deepEqual(r.step.status().queued, { names: 0, market: 0 });
+  assert.deepEqual(JSON.parse(await readFile(cursorFile, "utf8")), { epoch: "e1", next: 4 });
+  const judged = (await readEvents(r.home)).events.flatMap((e) => (e.kind === "news-judge" ? [[e.items, e.outcome]] : []));
+  assert.deepEqual(judged, [[4, "judged"], [2, "judged"]], "a cut answer with whole objects is judged");
 });
 
 test("the news budget: past 80% only 财联社's high items are judged market-wide; spent, no call and one line", async () => {
@@ -1198,8 +1275,10 @@ test("a candidate the judge puts in a story its batch opens is recorded with tha
     item({ id: "futu:271", title: "英伟达被美国证监会调查", time: "2026-11-20T19:00:20Z" }),
   );
   r.judge.verdicts.set("cls:270", push("L"));
-  r.judge.verdicts.set("futu:271", { ...push("L2"), decision: "same", story: "cls:270" });
+  /* futu:271 is the batch's c2: it names c1's new story by c1's local id */
+  r.judge.verdicts.set("futu:271", { ...push("L2"), decision: "same", story: "c1" });
   await r.pollAt("2026-11-20T19:00:30Z");
+  assert.deepEqual(r.judge.calls.map((c) => c.local), [["c1", "c2"]]);
   assert.deepEqual(r.out.texts, [["NVDA · 监管与诉讼 · 媒体报道", "L", "来源：财联社 14:00 · 富途 14:00 (ET)", PRICE].join("\n")]);
   const story = triggerOf(r.hits()[0]!).story;
   assert.deepEqual(triggerOf(r.hits()[0]!).items, ["cls:270", "futu:271"]);
