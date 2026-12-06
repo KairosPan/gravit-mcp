@@ -312,6 +312,8 @@ test("a name, a matched name or a note holding a control or format character is 
   const odd: readonly [string, number][] = [
     ["a tab", 0x9], ["a zero-width space", 0x200b], ["a right-to-left override", 0x202e], ["a line separator", 0x2028],
     ["a Hangul filler", 0x3164], ["a halfwidth Hangul filler", 0xffa0], ["a combining grapheme joiner", 0x34f], ["a variation selector", 0xfe0f],
+    /* and three that draw blank though Unicode does not call them ignorable (the re-review's follow-up) */
+    ["a braille pattern blank", 0x2800], ["a musical null notehead", 0x1d159], ["an object replacement character", 0xfffc],
   ];
   for (const [what, cp] of odd) {
     const text = `Open${String.fromCodePoint(cp)}AI`;
@@ -322,9 +324,16 @@ test("a name, a matched name or a note holding a control or format character is 
   for (const cp of [0xa, 0x202e, 0x3164]) {
     await refuses(ops.propose(input({ note: `the maker of${String.fromCodePoint(cp)}ChatGPT` })), "invalid", NOTE_PLAIN);
   }
-  /* a name of fillers alone, which drew as an empty slot */
-  const fillers = String.fromCodePoint(0x3164).repeat(2);
-  await refuses(ops.propose(input({ names: ["OpenAI", fillers] })), "invalid", NAMES_REFUSAL);
+  /* a name of fillers or blanks alone, which drew as an empty slot; and a blank beside a middle dot, which forged a part
+   * of the phone's first line */
+  const dot = String.fromCodePoint(0xb7);
+  for (const cp of [0x3164, 0x2800, 0x1d159, 0xfffc]) {
+    const blank = String.fromCodePoint(cp);
+    await refuses(ops.propose(input({ names: ["OpenAI", blank.repeat(2)] })), "invalid", NAMES_REFUSAL);
+    await refuses(ops.propose(input({ name: blank.repeat(2) })), "invalid", NAME_PLAIN);
+    await refuses(ops.propose(input({ name: `OpenAI${blank}${dot}${blank}Inc` })), "invalid", NAME_PLAIN);
+    await refuses(ops.propose(input({ names: ["OpenAI", `OpenAI${blank}${dot}${blank}Inc`] })), "invalid", NAMES_REFUSAL);
+  }
   assert.deepEqual(await lines(home), [], "nothing was proposed");
 
   /* ordinary names in other scripts still pass, a decomposed accent kept in its composed form, and a note may hold a
@@ -833,14 +842,30 @@ test("each unreadable store says why in its own words; a store edited by hand lo
   await says({ ...good, version: 2 }, "follows.json is not a version 1 store.");
   await says([], "follows.json is not a version 1 store.");
   await says({ ...good, follows: {} }, "follows.json is not a version 1 store.");
-  await says({ ...good, follows: [{ ...good.follows[0], kind: "theme" }] }, "follows.json: follow 1 fails its check.");
-  await says({ ...good, follows: [{ ...good.follows[0], id: "f_openai" }] }, "follows.json: follow 1 fails its check.");
-  await says({ ...good, follows: [{ ...good.follows[0], confirmedAt: "soon" }] }, "follows.json: follow 1 fails its check.");
-  await says({ ...good, proposals: [{ ...good.proposals[0], state: "maybe" }] }, "follows.json: proposal 1 fails its check.");
-  await says({ ...good, proposals: [good.proposals[0], { ...good.proposals[1], settledAt: iso(T0) }] }, "follows.json: proposal 2 fails its check.");
-  await says({ ...good, proposals: [{ ...good.proposals[0], settledAt: undefined }] }, "follows.json: proposal 1 fails its check.");
-  await says({ ...good, proposals: [{ ...good.proposals[0], remove: true }] }, "follows.json: proposal 1 fails its check.");
-  await says({ ...good, proposals: [{ ...good.proposals[0], names: [] }] }, "follows.json: proposal 1 fails its check.");
+  /* the sentence names the record and the check it failed, the version check's own words among them (the re-review's
+   * follow-up: a hand edit that fails for a character no one can see can be found) */
+  await says({ ...good, follows: [{ ...good.follows[0], kind: "theme" }] }, "follows.json: follow 1 fails its check: kind must be company, share, index or person.");
+  await says({ ...good, follows: [{ ...good.follows[0], id: "f_openai" }] }, "follows.json: follow 1 fails its check: its id is not f_ and eight lowercase hex digits.");
+  await says({ ...good, follows: [{ ...good.follows[0], confirmedAt: "soon" }] }, "follows.json: follow 1 fails its check: its confirmedAt is not a time.");
+  await says({ ...good, follows: [{ ...good.follows[0], proposal: "p1" }] }, "follows.json: follow 1 fails its check: its proposal is not fp_ and eight lowercase hex digits.");
+  await says({ ...good, follows: [{ ...good.follows[0], origin: { kind: "fax" } }] }, "follows.json: follow 1 fails its check: its origin is not web or a phone network.");
+  await says({ ...good, follows: ["OpenAI"] }, "follows.json: follow 1 fails its check: it is not an object.");
+  await says({ ...good, follows: [{ ...good.follows[0], name: `Open${String.fromCodePoint(0x2800)}AI` }] },
+    "follows.json: follow 1 fails its check: A follow's name holds no control, format or invisible character and no line break.");
+  await says({ ...good, proposals: [{ ...good.proposals[0], state: "maybe" }] }, "follows.json: proposal 1 fails its check: its state is not pending, confirmed, dismissed, superseded or expired.");
+  await says({ ...good, proposals: [good.proposals[0], { ...good.proposals[1], settledAt: iso(T0) }] }, "follows.json: proposal 2 fails its check: a pending proposal has no settledAt, a settled one has one.");
+  await says({ ...good, proposals: [{ ...good.proposals[0], settledAt: undefined }] }, "follows.json: proposal 1 fails its check: a pending proposal has no settledAt, a settled one has one.");
+  await says({ ...good, proposals: [{ ...good.proposals[0], remove: true }] }, "follows.json: proposal 1 fails its check: a stop names the follow it stops in replaces.");
+  await says({ ...good, proposals: [{ ...good.proposals[0], names: [] }] }, `follows.json: proposal 1 fails its check: ${NAMES_REFUSAL}`);
+  await says({ ...good, proposals: [{ ...good.proposals[0], id: "x" }] }, "follows.json: proposal 1 fails its check: its id is not fp_ and eight lowercase hex digits.");
+  await says({ ...good, proposals: [{ ...good.proposals[0], proposedAt: "soon" }] }, "follows.json: proposal 1 fails its check: its proposedAt is not a time.");
+  await says({ ...good, proposals: [{ ...good.proposals[0], replaces: "f_openai" }] }, "follows.json: proposal 1 fails its check: its replaces is not a follow's id.");
+  await says({ ...good, proposals: [{ ...good.proposals[0], remove: "yes" }] }, "follows.json: proposal 1 fails its check: its remove is not true or false.");
+  await says({ ...good, proposals: [{ ...good.proposals[0], follow: "f_openai" }] }, "follows.json: proposal 1 fails its check: its follow is not a follow's id.");
+  /* a symbol of the record's own text in the sentence is folded to one line and cut, never a second line or a hidden mark */
+  await says({ ...good, follows: [{ ...good.follows[0], listing: "HK", symbol: `ab\n${String.fromCodePoint(0x200b)}cdefghijklmnopq` }] },
+    "follows.json: follow 1 fails its check: ab cdefghijk is not a HK symbol.");
+  assert.deepEqual(checkFollowVersion({ ...OPENAI, listing: "HK", symbol: String.fromCodePoint(0x200b, 0x2800) }), { ok: false, error: "That is not a HK symbol." }, "nothing to show: no empty slot");
   await says({ ...good, follows: [good.follows[0], { ...good.follows[0], name: "Other", names: ["Other"] }] }, "follows.json holds one id twice.");
 
   await rm(storePath(home));

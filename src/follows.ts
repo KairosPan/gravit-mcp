@@ -84,39 +84,52 @@ const versionOf = (v: FollowVersion): FollowVersion => ({
   names: [...v.names], ...(v.note === undefined ? {} : { note: v.note }),
 });
 
-/** `v`'s stored version, checked as a proposal's is and in its one form - a text edited by hand loads trimmed, a short
- * Hong Kong code padded -, or undefined when it fails. */
-function storedVersion(v: Record<string, unknown>): FollowVersion | undefined {
+/** A record read back, or the check it failed in the face's own words (the version check's sentence, whose only part of
+ * the record's text - a symbol - comes folded to one line and cut). */
+type Checked<T> = { ok: true; value: T } | { ok: false; why: string };
+const failed = (why: string): { ok: false; why: string } => ({ ok: false, why });
+
+/** `v` as a follow, its version checked as a proposal's is and in its one form - a text edited by hand loads trimmed and
+ * in its NFKC form, a short Hong Kong code padded - and its `sha256` recomputed from it; or the check it failed. */
+function followOf(v: unknown): Checked<Follow> {
+  if (!isRecord(v)) return failed("it is not an object.");
+  if (!isFollowId(v.id)) return failed("its id is not f_ and eight lowercase hex digits.");
   const checked = checkFollowVersion(v);
-  return checked.ok ? checked.version : undefined;
+  if (!checked.ok) return failed(checked.error);
+  const { version } = checked;
+  if (!isFollowProposalId(v.proposal)) return failed("its proposal is not fp_ and eight lowercase hex digits.");
+  if (!isOrigin(v.origin)) return failed("its origin is not web or a phone network.");
+  if (!isIso(v.confirmedAt)) return failed("its confirmedAt is not a time.");
+  return { ok: true, value: { id: v.id, ...version, sha256: followSha(version), proposal: v.proposal, origin: originOf(v.origin), confirmedAt: v.confirmedAt } };
 }
 
-/** `v` as a follow, its `sha256` recomputed from its version, or undefined. */
-function followOf(v: unknown): Follow | undefined {
-  if (!isRecord(v) || !isFollowId(v.id)) return undefined;
-  const version = storedVersion(v);
-  if (version === undefined || !isFollowProposalId(v.proposal) || !isOrigin(v.origin) || !isIso(v.confirmedAt)) return undefined;
-  return { id: v.id, ...version, sha256: followSha(version), proposal: v.proposal, origin: originOf(v.origin), confirmedAt: v.confirmedAt };
-}
-
-/** `v` as a proposal, its `sha256` recomputed from its version, or undefined. */
-function proposalOf(v: unknown): FollowProposal | undefined {
-  if (!isRecord(v) || !isFollowProposalId(v.id)) return undefined;
-  const version = storedVersion(v);
-  if (version === undefined || !isOrigin(v.origin) || !isIso(v.proposedAt) || !(STATES as readonly unknown[]).includes(v.state)) return undefined;
-  if (v.replaces !== undefined && !isFollowId(v.replaces)) return undefined;
-  if (v.remove !== undefined && typeof v.remove !== "boolean") return undefined;
-  if (v.remove === true && v.replaces === undefined) return undefined;
-  if (v.settledAt !== undefined && !isIso(v.settledAt)) return undefined;
-  if (v.follow !== undefined && !isFollowId(v.follow)) return undefined;
-  if ((v.state === "pending") !== (v.settledAt === undefined)) return undefined;
+/** `v` as a proposal, its version checked as {@link followOf} checks a follow's and its `sha256` recomputed from it; or
+ * the check it failed. */
+function proposalOf(v: unknown): Checked<FollowProposal> {
+  if (!isRecord(v)) return failed("it is not an object.");
+  if (!isFollowProposalId(v.id)) return failed("its id is not fp_ and eight lowercase hex digits.");
+  const checked = checkFollowVersion(v);
+  if (!checked.ok) return failed(checked.error);
+  const { version } = checked;
+  if (!isOrigin(v.origin)) return failed("its origin is not web or a phone network.");
+  if (!isIso(v.proposedAt)) return failed("its proposedAt is not a time.");
+  if (!(STATES as readonly unknown[]).includes(v.state)) return failed("its state is not pending, confirmed, dismissed, superseded or expired.");
+  if (v.replaces !== undefined && !isFollowId(v.replaces)) return failed("its replaces is not a follow's id.");
+  if (v.remove !== undefined && typeof v.remove !== "boolean") return failed("its remove is not true or false.");
+  if (v.remove === true && v.replaces === undefined) return failed("a stop names the follow it stops in replaces.");
+  if (v.settledAt !== undefined && !isIso(v.settledAt)) return failed("its settledAt is not a time.");
+  if (v.follow !== undefined && !isFollowId(v.follow)) return failed("its follow is not a follow's id.");
+  if ((v.state === "pending") !== (v.settledAt === undefined)) return failed("a pending proposal has no settledAt, a settled one has one.");
   return {
-    id: v.id, ...version, sha256: followSha(version),
-    ...(v.replaces === undefined ? {} : { replaces: v.replaces as string }),
-    ...(v.remove === true ? { remove: true } : {}),
-    origin: originOf(v.origin), proposedAt: v.proposedAt, state: v.state as FollowProposal["state"],
-    ...(v.settledAt === undefined ? {} : { settledAt: v.settledAt as string }),
-    ...(v.follow === undefined ? {} : { follow: v.follow as string }),
+    ok: true,
+    value: {
+      id: v.id, ...version, sha256: followSha(version),
+      ...(v.replaces === undefined ? {} : { replaces: v.replaces as string }),
+      ...(v.remove === true ? { remove: true } : {}),
+      origin: originOf(v.origin), proposedAt: v.proposedAt, state: v.state as FollowProposal["state"],
+      ...(v.settledAt === undefined ? {} : { settledAt: v.settledAt as string }),
+      ...(v.follow === undefined ? {} : { follow: v.follow as string }),
+    },
   };
 }
 
@@ -131,17 +144,18 @@ function parseStore(text: string): FollowsLoad {
   if (!isRecord(raw) || raw.version !== 1 || !Array.isArray(raw.follows) || !Array.isArray(raw.proposals)) {
     return { ok: false, error: `${FOLLOWS_FILE} is not a version 1 store.` };
   }
+  /* which record failed, and which check: a hand edit that fails for a character no one can see can be found */
   const follows: Follow[] = [];
   for (const [i, f] of raw.follows.entries()) {
     const follow = followOf(f);
-    if (follow === undefined) return { ok: false, error: `${FOLLOWS_FILE}: follow ${i + 1} fails its check.` };
-    follows.push(follow);
+    if (!follow.ok) return { ok: false, error: `${FOLLOWS_FILE}: follow ${i + 1} fails its check: ${follow.why}` };
+    follows.push(follow.value);
   }
   const proposals: FollowProposal[] = [];
   for (const [i, p] of raw.proposals.entries()) {
     const proposal = proposalOf(p);
-    if (proposal === undefined) return { ok: false, error: `${FOLLOWS_FILE}: proposal ${i + 1} fails its check.` };
-    proposals.push(proposal);
+    if (!proposal.ok) return { ok: false, error: `${FOLLOWS_FILE}: proposal ${i + 1} fails its check: ${proposal.why}` };
+    proposals.push(proposal.value);
   }
   if (new Set(follows.map((f) => f.id)).size !== follows.length || new Set(proposals.map((p) => p.id)).size !== proposals.length) {
     return { ok: false, error: `${FOLLOWS_FILE} holds one id twice.` };
@@ -154,7 +168,8 @@ const storePath = (home: string): string => join(deskDir(home), FOLLOWS_FILE);
 
 /**
  * The store, checked. An absent file is an empty store, not an error; a file that cannot be read or does not parse, or
- * whose shape or any follow's or proposal's check fails, is `{ ok: false }` with the sentence saying why.
+ * whose shape or any follow's or proposal's check fails, is `{ ok: false }` with the sentence saying why - for a record,
+ * which one and the check it failed (`follows.json: follow 2 fails its check: <the check's words>`).
  * @param home - the harness home.
  */
 export async function loadFollows(home: string): Promise<FollowsLoad> {

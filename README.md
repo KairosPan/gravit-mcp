@@ -4772,8 +4772,11 @@ and each once (compared without case), are what it is matched by; a `note` of at
 characters names the companies a person's follow bears on (a person's needs one). The name and the
 names are kept in their NFKC form, the form the matcher reads (a full-width `ＯｐｅｎＡＩ` is stored
 `OpenAI`, a circled `ⓐⓘ` is `ai`), so the card shows what is matched; the note, which nothing
-matches, keeps its own (a full-width comma stays one). No name or note holds a control, format or
-invisible character (a Hangul filler, a variation selector) or a line break, and no name holds a
+matches, keeps its own (a full-width comma stays one). No name or note holds a control or format
+character, a line break, a character Unicode marks ignorable (a Hangul filler, a variation selector,
+a combining grapheme joiner), or one of three that draw blank (the braille pattern blank, the musical
+null notehead, the object replacement character) — other characters that draw little or nothing in
+some fonts are not refused —, and no name holds a
 middle dot — or any dot the judge reads as one: the Greek ano teleia, a bullet, the katakana middle
 dot — with a space beside it or at an end (the phone's ` · ` separator); a dot joining two parts, as
 Chinese writes a foreign name, stays. No follow is named `大盘` or `market` (compared without case):
@@ -4796,7 +4799,10 @@ the other reads `Replaced`, and an added name it carried is not in the follow un
 a change. A card waiting to change another follow into that name is not superseded: its confirm is
 refused in the store's words. A file that cannot be read, is no
 JSON or fails its check is unreadable, never an empty store: every act refuses and nothing writes
-over it.
+over it. Its sentence says which record failed which check, in the face's own words
+(`follows.json: follow 2 fails its check: A follow's name holds no control, format or invisible
+character and no line break.`), so a hand edit that fails for a character no one can see can be
+found; a symbol of the record's that the sentence quotes comes on one line, cut to 12 characters.
 
 **gravit only proposes** (src/follow-tools.ts). Two tools, on gravit's conversation alone
 (src/tasks.ts, beside the routine tools; no desk agent and no worker has them), and no prompt file

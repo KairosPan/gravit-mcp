@@ -163,11 +163,21 @@ export function followKey(f: Pick<FollowName, "id" | "listing" | "symbol">): str
 
 /* ---------- the version check ---------- */
 
-/** What a name, a matched name and a note may not hold: a control character (CR, LF, VT, FF, NEL, a tab, NUL, ESC, DEL
- * and the rest), a format character (a direction override or isolate, a zero-width character), the Unicode line or
- * paragraph separator, or a character Unicode leaves invisible (Default_Ignorable_Code_Point: a Hangul filler, a
- * combining grapheme joiner, a variation selector) - so each is one line of what it shows, and shows all it holds. */
-const TEXT_UNSAFE_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+/** Three characters that draw blank though Unicode does not call them ignorable: the braille pattern blank, the musical
+ * symbol null notehead and the object replacement character, each built from its code point. */
+const DRAWN_BLANK = [0x2800, 0x1d159, 0xfffc].map((cp) => String.fromCodePoint(cp)).join("");
+/** One character a name, a matched name and a note may not hold: a control character (CR, LF, VT, FF, NEL, a tab, NUL,
+ * ESC, DEL and the rest), a format character (a direction override or isolate, a zero-width character), the Unicode
+ * line or paragraph separator, a character Unicode leaves invisible (Default_Ignorable_Code_Point: a Hangul filler, a
+ * combining grapheme joiner, a variation selector), or one of {@link DRAWN_BLANK} - so each is one line of what it
+ * shows, and shows all it holds. */
+const TEXT_UNSAFE = `[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}${DRAWN_BLANK}]`;
+const TEXT_UNSAFE_RE = new RegExp(TEXT_UNSAFE, "u");
+/** Each run of {@link TEXT_UNSAFE} characters, for folding a text into one line of what it shows. */
+const TEXT_UNSAFE_RUNS_RE = new RegExp(`${TEXT_UNSAFE}+`, "gu");
+/** `s` on one line, every run of characters a text may not hold one space, trimmed: a part of a record's own text in a
+ * refusal, which reaches the phone, the page and the model. */
+const shownText = (s: string): string => s.replace(TEXT_UNSAFE_RUNS_RE, " ").trim();
 /** The dot-like characters the news judge's `field()` makes spaces (src/news-judge.ts `SEPARATOR_DOTS_RE`, heavy: the
  * same list, pinned by tests/follows.test.ts): the middle dot, the Greek ano teleia, the bullet, the hyphenation point,
  * the bullet operator, the dot operator, the katakana middle dot and the halfwidth katakana middle dot. */
@@ -256,8 +266,9 @@ export function checkFollowVersion(input: FollowInput): { ok: true; version: Fol
     if (isBlank(input.symbol)) return refuse("A listed follow names its symbol.");
     const shaped = typeof input.symbol === "string" ? listingSymbol(listing, input.symbol) : null;
     if (shaped === null) {
-      const typed = typeof input.symbol === "string" ? input.symbol.trim() : String(input.symbol);
-      return refuse(`${cutTo(typed, 12)} is not a ${listing} symbol.`);
+      /* the symbol as typed, folded to one line of what it shows and cut: it may be a hand-edited file's */
+      const typed = cutTo(shownText(typeof input.symbol === "string" ? input.symbol : String(input.symbol)), 12);
+      return refuse(`${typed === "" ? "That" : typed} is not a ${listing} symbol.`);
     }
     symbol = shaped;
   }
