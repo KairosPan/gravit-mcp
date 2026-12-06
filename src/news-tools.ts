@@ -498,9 +498,10 @@ function rendered(answer: NewsStoriesAnswer, args: Record<string, unknown>): str
   ].join("\n");
 }
 
-/* The output schema: every object declares each key it may hold and requires those it always holds, in the subset
- * dsh-tools' `assertSupportedJsonSchema` takes - `ToolRuntime.register` runs it, and a schema it throws on keeps the
- * tool off the conversation (src/task-tools.ts `equipConversation` logs it). tests/news-tools.test.ts runs the check. */
+/* The output schema: every object declares each key it may hold and requires those it always holds - closed to any
+ * other but the one story ({@link STORY_SCHEMA}) - in the subset dsh-tools' `assertSupportedJsonSchema` takes -
+ * `ToolRuntime.register` runs it, and a schema it throws on keeps the tool off the conversation (src/task-tools.ts
+ * `equipConversation` logs it, naming the tool). tests/news-tools.test.ts runs the check. */
 const TEXT = { type: "string" };
 const INTEGER = { type: "integer" };
 const STATE = { type: "string", enum: [...BRIEF_STATES] };
@@ -528,7 +529,9 @@ const BRIEF_SCHEMA = {
   required: ["state"],
   additionalProperties: false,
 };
-/** One story whole ({@link NewsStoryWhole}): the ledger's story, how it went and the brief. */
+/** One story whole ({@link NewsStoryWhole}): the ledger's story, how it went and the brief. Open to fields it does not
+ * name, as `desk_state`'s is: the story is src/news-ledger.ts `NewsStory` spread whole, and dsh validates a tool's
+ * output, so a field the ledger's story gains later must not fail every one-story read. */
 const STORY_SCHEMA = {
   type: "object",
   properties: {
@@ -537,7 +540,6 @@ const STORY_SCHEMA = {
     judged: { type: "boolean", const: false }, reach: REACH, held: TEXT, brief: BRIEF_SCHEMA,
   },
   required: ["id", "t", "about", "label", "category", "certainty", "line", "firstItem", "sources", "updates", "reach", "brief"],
-  additionalProperties: false,
 };
 
 /** The tool `news_stories` over `deps.home`, alone in its list. */

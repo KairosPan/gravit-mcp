@@ -603,7 +603,7 @@ test("an update folds into its story's card with its own delivery word; price an
 /** The hold the news step records on an update past its story's three of the day (src/news-step.ts `PAST_UPDATES`). */
 const PAST_UPDATES = "past 3 updates today";
 
-test("an update past the day's three, recorded without an alert, is a held row of the card, in time order with the others", () => {
+test("an update past the day's three, recorded without an alert, is a held row of the card at its record's time - the judging poll's, as an alert's is - in time order with the others", () => {
   /* the step's words, pinned: the Feed reads the same reason */
   assert.ok(readFileSync(new URL("../src/news-step.ts", import.meta.url), "utf8").includes(`const PAST_UPDATES = ${JSON.stringify(PAST_UPDATES)};`));
   const update = (id: string, t: string, line: string): Record<string, unknown> =>
@@ -627,10 +627,10 @@ test("an update past the day's three, recorded without an alert, is a held row o
     { id: "nd-1", t: "2026-11-13T19:10:00.000Z", line: "U1", delivery: "sent" },
     { id: "nd-2", t: "2026-11-13T19:20:00.000Z", line: "U2", delivery: "sent" },
     { id: "nd-3", t: "2026-11-13T19:30:00.000Z", line: "U3", delivery: "sent" },
-    { id: "cls:nd-4", t: "2026-11-13T19:40:10.000Z", line: "F4", delivery: "held", held: "updates" },
+    { id: "cls:nd-4", t: "2026-11-13T19:41:00.000Z", line: "F4", delivery: "held", held: "updates" },
   ]);
   assert.deepEqual(card.alerts.map((r) => r.id), ["nd-0"]);
-  assert.equal(card.updatedAt, "2026-11-13T19:40:10.000Z", "the held row is the card's latest part");
+  assert.equal(card.updatedAt, "2026-11-13T19:41:00.000Z", "the held row is the card's latest part, at the poll that judged it, not its item's first sight");
 
   /* the next New York day's update comes after it: alert-backed and held rows in one time order */
   const nextDay = byId(buildFeed({ records: [...records, update("nd-5", "2026-11-14T15:00:00.000Z", "U5")], fetches: [], news, now: FRIDAY }), "news:s-d");

@@ -628,7 +628,6 @@ test("the description and the answer's analysis carry the four parts, and say ho
               },
             },
             required: ["id", "t", "about", "label", "category", "certainty", "line", "firstItem", "sources", "updates", "reach", "brief"],
-            additionalProperties: false,
           },
           analysis: { type: "string" },
         },
@@ -691,6 +690,10 @@ test("dsh-tools takes both schemas, as ToolRuntime.register checks a tool's, and
   const desk = (await ask(listHome, { story: cappedStory })).answer;
   assert.ok("story" in desk && desk.story.reach === "desk" && desk.story.held === "cap", JSON.stringify(desk));
   fits(desk);
+  /* the story object is open: a field the ledger's story gains later still fits, where the envelope stays closed */
+  assert.ok("story" in whole);
+  fits({ ...whole, story: { ...whole.story, aNewField: "x" } });
+  assert.notDeepEqual(validateJsonSchemaValue(def.output.schema as never, { ...whole, extra: 1 }), [], "the envelope refuses a field of its own");
 
   /* a refusal and an error */
   fits((await ask(storyHome, { story: "s-none" })).answer);

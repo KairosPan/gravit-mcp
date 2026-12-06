@@ -433,7 +433,8 @@ function itemHeldOf(reason: string | undefined): FeedHeld | undefined {
  * first alert), its `t` the card's and its row the card's one. Its `updates`, in one time order: the other alerts, each
  * line its trigger's (what the phone showed), and each update the step held with no alert - a `held` item of the story
  * with a fact that no alert of the story was made of and that did not open it (past the day's three, spec §5.5) -, its
- * `t` the item's `seenAt`, its line the fact, held `updates`. The story's sources are `news.jsonl`'s, none when it holds
+ * `t` the item record's own (the poll that judged it, as an alert's is), its line the fact, held `updates`. The story's
+ * sources are `news.jsonl`'s, none when it holds
  * no such story; its `late`, the age at first sight of the item the story was opened by, when that item was pushed. The
  * news brief is the `annotated` line of the pass the last `annotation` naming the push names - else of the push's own
  * pass -, both marked `post: "news-brief"`, read as a reason under the card's label; until it is there the card is
@@ -708,7 +709,7 @@ function build(input: FeedInput): { items: FeedItem[]; turnsAt: number } {
         if (r.fact === undefined || r.id === story?.firstItem || named.has(r.id)) continue;
         named.add(r.id);
         const held = itemHeldOf(r.reason);
-        rows.push({ ms: Date.parse(r.seenAt), row: { id: r.id, t: r.seenAt, line: r.fact, delivery: "held", ...(held === undefined ? {} : { held }) } });
+        rows.push({ ms: Date.parse(r.t), row: { id: r.id, t: r.t, line: r.fact, delivery: "held", ...(held === undefined ? {} : { held }) } });
       }
       return rows.map((x, i) => ({ ...x, i })).sort((x, y) => x.ms - y.ms || x.i - y.i).map((x) => x.row);
     };

@@ -267,6 +267,26 @@ test("a news alert's text is the message it sent, and a late replay keeps it und
   assert.equal(lateAlertText(news, NOW + 4 * 60_000), `late: the face restarted before this alert was sent (raised 10:21 ET)\n${text}`);
 });
 
+test("a late replay of a news push promises no brief: 简报随后 is dropped, its own last line or after 未上市 or 人物; 今日简报已满 stays", () => {
+  const LATE = "late: the face restarted before this alert was sent (raised 10:21 ET)";
+  const head = ["NVDA · 监管与诉讼 · 媒体报道", "据路透报道，美国 SEC 对英伟达的调查聚焦其会计处理", "来源：Benzinga 10:02 (ET)"];
+  const newsOf = (text: string): AlertHit => hit({
+    symbol: "NVDA", label: "news", key: "news:s-000000000001", source: { file: "desk/rules.yml", index: 3 },
+    trigger: {
+      type: "news", story: "s-000000000001", items: ["benzinga:1"], category: "监管与诉讼", certainty: "媒体报道", about: "NVDA",
+      decision: "push", judged: true, label: "NVDA", line: "据路透报道，美国 SEC 对英伟达的调查聚焦其会计处理", text,
+    },
+  });
+  const late = (lines: string[]): string => lateAlertText(newsOf(lines.join("\n")), NOW + 4 * 60_000);
+  const price = "NVDA 132.61 · NASDAQ 10:13 ET";
+  assert.equal(late([...head, price, "简报随后"]), [LATE, ...head, price].join("\n"), "a listed name's last line");
+  assert.equal(late([...head, "未上市 · 简报随后"]), [LATE, ...head, "未上市"].join("\n"), "an unlisted company's");
+  assert.equal(late([...head, "人物 · 简报随后"]), [LATE, ...head, "人物"].join("\n"), "a person's");
+  assert.equal(late([...head, price, "今日简报已满"]), [LATE, ...head, price, "今日简报已满"].join("\n"), "no promise to drop");
+  /* the message as recorded keeps its word: only the replay's text loses it */
+  assert.equal(alertText(newsOf([...head, price, "简报随后"].join("\n")), NOW, "none").split("\n").at(-1), "简报随后");
+});
+
 test("lostAlertsLine names five and counts the rest", () => {
   const seven = Array.from({ length: 7 }, (_, i) => held(`S${i}`, "stop", "15:41"));
   assert.equal(lostAlertsLine(seven, NOW),

@@ -58,6 +58,33 @@ test("the five tools are on the conversation's own layer and on no other agent's
   off();
 });
 
+test("a tool the agent's layer refuses is one line naming it, and the tools after it are registered all the same", () => {
+  const defs = taskToolDefinitions(fakeOps().ops, () => true);
+  const registered: string[] = [];
+  const conv: DeskAgentLike = {
+    id: "conv",
+    ctx: {
+      tools: {
+        register: (d) => {
+          if (d.name === "task_steer") throw new Error("schema refused: minItems");
+          registered.push(d.name);
+        },
+      },
+      inject: () => undefined,
+    },
+  };
+  const ctx: DeskToolsCtxLike = { on: () => () => undefined, agents: { list: () => [conv] }, agentPresets: { composedPreset: () => undefined } };
+  const lines: string[] = [];
+  const off = equipConversation(ctx, () => true, defs, { log: (line) => { lines.push(line); } });
+  assert.deepEqual(registered, ["task_start", "task_stop", "task_read", "task_list"], "every tool but the refused one");
+  assert.deepEqual(lines, ["gravit-face: the conversation's tool task_steer was not registered for agent conv: schema refused: minItems"]);
+  /* an isConversation that throws: one line for the agent, nothing registered */
+  const none: string[] = [];
+  equipConversation(ctx, () => { throw new Error("torn"); }, defs, { log: (line) => { none.push(line); } });
+  assert.deepEqual(none, ["gravit-face: the conversation's tools were not registered for agent conv: torn"]);
+  off();
+});
+
 test("task_start in an operator turn calls ops.start and returns the task's id, title and strategy", async () => {
   const { ops, calls } = fakeOps();
   const start = byName(taskToolDefinitions(ops, () => true), "task_start");

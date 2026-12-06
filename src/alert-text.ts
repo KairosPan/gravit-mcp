@@ -52,6 +52,7 @@ import type { Filing } from "./edgar.ts";
 import { etClock } from "./et.ts";
 import { FILINGS_SYMBOLS_MAX } from "./filings.ts";
 import type { Headline, NewsAnswer } from "./market-news.ts";
+import { NEWS_BRIEF_FOLLOWS } from "./news-brief.ts";
 import type { NewsStory } from "./news-ledger.ts";
 import type { Market } from "./symbols.ts";
 import type { AlertHit, QuoteSnap } from "./watch-eval.ts";
@@ -203,16 +204,25 @@ export function batchText(hits: readonly AlertHit[], now: number): string {
 /** The most orphans the lost line names (spec §16 H2); the rest are counted. */
 const LOST_ITEMS_MAX = 5;
 
+/** A news message without its promise of a brief (src/news-brief.ts `NEWS_BRIEF_FOLLOWS`): its last line `简报随后`
+ * dropped, or ` · 简报随后` off a last line `未上市 · 简报随后` or `人物 · 简报随后`; any other text as it is. */
+function withoutPromise(text: string): string {
+  for (const tail of [`\n${NEWS_BRIEF_FOLLOWS}`, ` · ${NEWS_BRIEF_FOLLOWS}`]) if (text.endsWith(tail)) return text.slice(0, -tail.length);
+  return text;
+}
+
 /**
  * An orphan sent late at the ledger's first read (spec §16 H2): `late: the face restarted before this alert was sent
  * (raised <time>)`, then its alert text with no note - a replay is never annotated, since a check would read a market
- * that has moved.
+ * that has moved. A news push's message loses its `简报随后` ({@link withoutPromise}): the promise was the run's memory,
+ * and no brief follows a replay.
  * @param hit - the orphan's record.
  * @param now - the time it is sent at.
  */
 export function lateAlertText(hit: AlertHit, now: number): string {
   const raised = deskTime(new Date(hit.t), new Date(now));
-  return `late: the face restarted before this alert was sent (raised ${raised})\n${alertText(hit, now, "none")}`;
+  const text = alertText(hit, now, "none");
+  return `late: the face restarted before this alert was sent (raised ${raised})\n${hit.trigger.type === "news" ? withoutPromise(text) : text}`;
 }
 
 /**

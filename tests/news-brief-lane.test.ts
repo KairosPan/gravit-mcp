@@ -19,7 +19,7 @@ import type { DeliverOpts, DeliverResult, PostResult } from "../src/desk-convers
 import type { DeskSessionCtxLike } from "../src/desk-session.ts";
 import { etDate } from "../src/et.ts";
 import { followOps, FOLLOWS_FILE } from "../src/follows.ts";
-import { createNewsBriefs, NEWS_BRIEFS_DISPOSE_MS, type NewsBriefs, type NewsBriefsDeps } from "../src/news-brief-lane.ts";
+import { createNewsBriefs, NEWS_BRIEF_HOLDINGS_MS, NEWS_BRIEFS_DISPOSE_MS, type NewsBriefs, type NewsBriefsDeps } from "../src/news-brief-lane.ts";
 import { NEWS_BRIEF_INVITE, NEWS_BRIEF_OUTSIDE_LINE, newsNoteLines, type NewsBriefHoldings } from "../src/news-brief.ts";
 import type { Holding } from "../src/news-holdings.ts";
 import type { NewsStory } from "../src/news-ledger.ts";
@@ -510,6 +510,32 @@ test("holdings that reject are unknown in the post; names that throw are none, w
   assert.ok(blockOf(text).includes("Followed and watched names: none"));
   assert.ok(blockOf(text).includes("Name: OpenAI (f_openai) · matched by its name"));
   assert.deepEqual(r.lines, ["gravit-face: desk: news brief: the news step's names could not be read (no status); the brief goes without them"]);
+});
+
+test("a holdings read that has not answered in 10 s on the runner's clock: the brief goes with the holdings unknown; one that answers clears its bound", async () => {
+  /* the runner's timers, fired by hand */
+  const timers: { fn: () => void; ms: number; live: boolean }[] = [];
+  const clock = {
+    setTimeout: (fn: () => void, ms: number) => { const t = { fn, ms, live: true }; timers.push(t); return t; },
+    clearTimeout: (h: unknown) => { (h as { live: boolean }).live = false; },
+  };
+  const r = await rig({ over: { clock } });
+  assert.equal(NEWS_BRIEF_HOLDINGS_MS, 10_000);
+  /* the Account's first read hangs */
+  r.set.holdings = () => new Promise<NewsBriefHoldings>(() => {});
+  pushed(r, pushOf());
+  await waitFor("the holdings' bound", () => timers.length === 1);
+  assert.deepEqual([timers[0]!.ms, r.posts.length], [NEWS_BRIEF_HOLDINGS_MS, 0], "the brief waits for the read, at most its bound");
+  timers[0]!.fn();
+  await r.briefs.settled();
+  assert.deepEqual(partOf(r.posts[0]!.text, "Holdings (symbol · venue · side · size):", "Followed and watched names: "), ["- unknown: the Account's holdings did not answer in 10 s"]);
+  /* a read that answers in time: its holdings, and the bound cleared */
+  r.set.holdings = async () => HELD;
+  pushed(r, nthPush(2));
+  await r.briefs.settled();
+  assert.deepEqual(partOf(r.posts[1]!.text, "Holdings (symbol · venue · side · size):", "Followed and watched names: "), ["- NVDA · alpaca · long · 120"]);
+  assert.deepEqual(timers.map((t) => t.ms), [NEWS_BRIEF_HOLDINGS_MS, NEWS_BRIEF_HOLDINGS_MS]);
+  assert.equal(timers[1]!.live, false, "the second read's bound cleared, never fired");
 });
 
 test("the day's alerts handed to the post: none the watch found lost to a restart; alerts.jsonl unreadable is none, with one line", async () => {

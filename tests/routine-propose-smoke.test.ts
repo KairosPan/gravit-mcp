@@ -321,11 +321,11 @@ test("a browser message has gravit propose a routine; the card's confirm adds it
   const [result] = resultsAfter(f, at);
   assert.notEqual(result!.isError, true, result!.text);
   /* the conversation's ten tools of its own, each registered through real dsh (its ToolRuntime checks every schema, and
-   * one refusal leaves every later tool unregistered, with one log line) */
+   * a refusal leaves that tool unregistered, with one log line naming it) */
   const own = ["task_start", "task_steer", "task_stop", "task_read", "task_list", "routine_propose", "routine_list", "follow_propose", "follow_list", "news_stories"];
   assert.ok(f.offered.length > 0, "the conversation's turn reached the model");
   assert.deepEqual(own.filter((name) => !f.offered[0]!.includes(name)), [], `the conversation offers its ten tools; saw ${JSON.stringify(f.offered[0])}`);
-  assert.deepEqual(f.lines.filter((l) => l.includes("were not registered")), [], "and no registration was refused");
+  assert.deepEqual(f.lines.filter((l) => l.includes("not registered")), [], "and no registration was refused");
   const answer = JSON.parse(result!.text) as { ok: boolean; proposal: string; when: string; runsPerDay: number };
   const when = whenText(SCHEDULE);
   assert.deepEqual([answer.ok, answer.when, answer.runsPerDay], [true, when, runsPerDay(SCHEDULE)], "the tool answers ok, the face's when line, one run a day");

@@ -257,8 +257,10 @@ export function taskToolDefinitions(ops: TaskOps, operatorTurn: () => boolean, t
 
 /**
  * Register `definitions` on each conversation agent's own tool layer, once: those `isConversation` accepts, found by the
- * `agent/created` listener or the sweep of the agents already live. The agent is marked seen first; a failure is
- * one `gravit-face:` line through `log` and never retried; the listener never throws.
+ * `agent/created` listener or the sweep of the agents already live. The agent is marked seen first; each tool is
+ * registered on its own, so a tool its layer refuses (dsh's ToolRuntime checks each schema) is one `gravit-face:` line
+ * through `log` naming it, never retried, and every other tool is registered all the same; an `isConversation` that
+ * throws is one line for the agent. The listener never throws.
  * @returns the disposer that removes the listener. Tools already registered unwind with their agents.
  */
 export function equipConversation(
@@ -268,14 +270,22 @@ export function equipConversation(
   options: { log?: (line: string) => void } = {},
 ): () => void {
   const log = options.log ?? ((line: string) => console.error(line));
+  const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
   const equipped = new WeakSet<DeskAgentLike>();
   const equip = (agent: DeskAgentLike): void => {
     try {
       if (equipped.has(agent) || !isConversation(agent)) return;
       equipped.add(agent);
-      for (const definition of definitions) agent.ctx.tools.register(definition);
     } catch (error) {
-      log(`${BIN}: the task tools were not registered for agent ${agent.id}: ${error instanceof Error ? error.message : String(error)}`);
+      log(`${BIN}: the conversation's tools were not registered for agent ${agent.id}: ${reason(error)}`);
+      return;
+    }
+    for (const definition of definitions) {
+      try {
+        agent.ctx.tools.register(definition);
+      } catch (error) {
+        log(`${BIN}: the conversation's tool ${definition.name} was not registered for agent ${agent.id}: ${reason(error)}`);
+      }
     }
   };
   const off = ctx.on("agent/created", ({ agent }) => {

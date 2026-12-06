@@ -317,7 +317,7 @@ test("news alerts stay out of the price cap", async () => {
   await r.watch.dispose();
 });
 
-test("a phone reply to a news push gets the push's text as its context", async () => {
+test("a phone reply to a news push gets the push's text and its story's id as its context", async () => {
   const news = new FakeNews();
   const r = await rig({ files: { "desk/rules.yml": NEWS_RULE }, news: news.read, more: { judge: pushJudge } });
   await r.wall.advance(0);
@@ -327,7 +327,6 @@ test("a phone reply to a news push gets the push's text as its context", async (
   await until("the push", () => r.sent.length === 1);
   const text = r.sent[0]!.text;
   assert.deepEqual(r.sent[0]!.opts, { kind: "alert" });
-  assert.equal(r.watch.contextFor("telegram:101"), text);
 
   /* the step's records went through the watch: the alert and its delivery in alerts.jsonl, the note in the conversation */
   await until("the delivery record", async () => (await r.alertRecords()).some((x) => x.kind === "delivered"));
@@ -336,8 +335,10 @@ test("a phone reply to a news push gets the push's text as its context", async (
   assert.match(String(alert.key), /^news:s-[0-9a-f]{12}$/);
   assert.deepEqual([alert.label, alert.symbol, alert.decision, (alert.trigger as { text: string }).text], ["news", "NVDA", "send", text]);
   assert.deepEqual(lines.find((x) => x.kind === "delivered")?.delivery, { sent: ["telegram:101"] });
-  /* the note: the message, a blank line, the story's id and its links (none here) */
+  /* the reply's context: the message, then the story's id, the note's own first line, which no restart takes away */
   const story = String(alert.key).slice("news:".length);
+  assert.equal(r.watch.contextFor("telegram:101"), `${text}\n\nnews story: ${story}`);
+  /* the note: the message, a blank line, the story's id and its links (none here) */
   assert.deepEqual(r.notes, [{ kind: "alert", alert: alert.id, symbol: "NVDA", label: "news", text: `${text}\n\nnews story: ${story}\nsources: none with a link` }]);
   assert.deepEqual(r.watch.status().recent.map((x) => [x.id, x.label, x.outcome]), [[alert.id, "news", "sent"]]);
   await r.watch.dispose();
@@ -893,8 +894,9 @@ const briefAnnotated = (t: string): AnnotatedRecord =>
   ({ t, kind: "annotated", pass: "p-1", sessionId: "s-1", outcome: "ended", sent: ["telegram:102"], text: "B", post: "news-brief" });
 
 /** A rig whose watch pushed one NVDA story through the fake bus and judge, sent as telegram:101: the rig, the push's text
- * and its alert's id, once its delivered record is in alerts.jsonl. */
-async function pushedOnce(news: FakeNews): Promise<{ r: Rig; text: string; alert: string }> {
+ * and its alert's id, once its delivered record is in alerts.jsonl, and `head`, the push's text and its story's id line
+ * as a reply's context opens. */
+async function pushedOnce(news: FakeNews): Promise<{ r: Rig; text: string; alert: string; head: string }> {
   const r = await rig({ files: { "desk/rules.yml": NEWS_RULE }, news: news.read, more: { judge: pushJudge } });
   await r.wall.advance(0);
   await until("the seeding poll's cursor", r.cursor);
@@ -902,9 +904,10 @@ async function pushedOnce(news: FakeNews): Promise<{ r: Rig; text: string; alert
   await r.wall.advance(35_000);
   await until("the push", () => r.sent.length === 1);
   await until("its delivery record", async () => (await r.alertRecords()).some((x) => x.kind === "delivered"));
-  const alert = (await r.alertRecords()).find((x) => x.kind === "alert")?.id;
-  assert.equal(typeof alert, "string");
-  return { r, text: r.sent[0]!.text, alert: alert as string };
+  const record = (await r.alertRecords()).find((x) => x.kind === "alert");
+  assert.equal(typeof record?.id, "string");
+  const text = r.sent[0]!.text;
+  return { r, text, alert: record!.id as string, head: `${text}\n\nnews story: ${String(record!.key).slice("news:".length)}` };
 }
 
 test("a news brief's annotation and annotated records reach alerts.jsonl marked post news-brief", async () => {
@@ -930,26 +933,27 @@ test("a news brief's annotation and annotated records reach alerts.jsonl marked 
   await r.watch.dispose();
 });
 
-test("a phone reply under a news push, or under its brief, gets the headline and the brief", async () => {
-  const { r, text, alert } = await pushedOnce(new FakeNews());
-  assert.equal(r.watch.contextFor("telegram:101"), text, "the headline alone before its brief");
+test("a phone reply under a news push, or under its brief, gets the headline, its story's id and the brief", async () => {
+  const { r, text, alert, head } = await pushedOnce(new FakeNews());
+  assert.ok(head.startsWith(`${text}\n\n`) && /\n\nnews story: s-[0-9a-f]{12}$/.test(head), head);
+  assert.equal(r.watch.contextFor("telegram:101"), head, "the headline and its story's id before its brief");
   const t = new Date(r.wall.now()).toISOString();
   r.watch.noteAnnotation(briefAnnotation(alert, t));
   r.watch.noteAnnotated(briefAnnotated(t));
-  assert.equal(r.watch.contextFor("telegram:101"), `${text}\n\nannotation:\nB`, "under the headline");
-  assert.equal(r.watch.contextFor("telegram:102"), `${text}\n\nannotation:\nB`, "under the brief");
+  assert.equal(r.watch.contextFor("telegram:101"), `${head}\n\nannotation:\nB`, "under the headline");
+  assert.equal(r.watch.contextFor("telegram:102"), `${head}\n\nannotation:\nB`, "under the brief");
   await r.watch.dispose();
 });
 
 test("after a restart a news brief's records read back from alerts.jsonl give a reply under the headline or under the brief the same context", async () => {
   const news = new FakeNews();
-  const { r, text, alert } = await pushedOnce(news);
+  const { r, alert, head } = await pushedOnce(news);
   const t = new Date(r.wall.now()).toISOString();
   r.watch.noteAnnotation(briefAnnotation(alert, t));
   r.watch.noteAnnotated(briefAnnotated(t));
   const replies = ["telegram:101", "telegram:102"];
   const before = replies.map((id) => r.watch.contextFor(id));
-  assert.deepEqual(before, [`${text}\n\nannotation:\nB`, `${text}\n\nannotation:\nB`]);
+  assert.deepEqual(before, [`${head}\n\nannotation:\nB`, `${head}\n\nannotation:\nB`]);
   await until("the brief's records", async () => (await r.alertRecords()).some((x) => x.kind === "annotated"));
   await r.watch.dispose();
 
@@ -1008,12 +1012,13 @@ test("noteAnnotation keeps only a news brief's annotation naming news alerts the
     `${BRIEF} a record that is no news brief's annotation; not written`,
   ], "one line each, the same one once");
   assert.equal(r.watch.contextFor("telegram:103"), priceContext, "the price alert's reply as before");
-  assert.equal(r.watch.contextFor("telegram:101"), NEWS_TEXT, "nothing kept for the news alert");
+  assert.ok(!priceContext!.includes("news story: "), "a price alert's names no story");
+  assert.equal(r.watch.contextFor("telegram:101"), `${NEWS_TEXT}\n\nnews story: s-000000000001`, "nothing kept for the news alert");
 
   /* the brief's own record, with a field it does not take: kept and written as an annotation record alone */
   r.watch.noteAnnotation({ ...brief, extra: true } as AlertAnnotation);
   r.watch.noteAnnotated(briefAnnotated(t));
-  assert.equal(r.watch.contextFor("telegram:101"), `${NEWS_TEXT}\n\nannotation:\nB`);
+  assert.equal(r.watch.contextFor("telegram:101"), `${NEWS_TEXT}\n\nnews story: s-000000000001\n\nannotation:\nB`);
   await until("the brief's records", async () => (await r.alertRecords()).some((x) => x.kind === "annotated"));
   assert.deepEqual((await r.alertRecords()).filter((x) => x.kind === "annotation"), [brief], "only the brief's, as it is");
   assert.equal(r.logs.length, 5);
@@ -1178,6 +1183,7 @@ test("a why post calls a story pushed only for a push the phone got, or one a qu
     stale: ["s-0000000000c6", ago(17 * H), "QCOM", "高通遭调查"],
     caught: ["s-0000000000c7", ago(18 * H), "OpenAI", "OpenAI 发布新一代模型"],
     account: ["s-0000000000c8", ago(19 * H), "DELL", "戴尔下调指引"],
+    accountDropped: ["s-0000000000c9", ago(5 * H), "AVGO", "博通遭调查"],
   };
   const QUIET = { decision: "suppressed", suppressed: "quiet" };
   const alert = (key: string, id: string, gate: Record<string, unknown> = { decision: "send" }, at?: string): Record<string, unknown> => {
@@ -1208,12 +1214,15 @@ test("a why post calls a story pushed only for a push the phone got, or one a qu
     alert("caught", "a-caught", QUIET),
     /* sent 19 hours ago and held by the Account for quiet hours, a catch-up that went names it */
     alert("account", "a-account"), undeliveredLine("a-account", ago(19 * H), "quiet hours"),
+    /* sent 5 hours ago and held by the Account for quiet hours, its catch-up dropped under OFF: young, and still out */
+    alert("accountDropped", "a-account-dropped"), undeliveredLine("a-account-dropped", ago(5 * H), "quiet hours"),
   ];
   const newsLedger = [
     ...Object.values(stories).flatMap(([id, t, label, line]) => storyOf(id, t, label, line)),
     catchUp("c-000000000001", ago(150 * 60_000), ["a-tried"], { delivery: { undelivered: "send failed: timeout" } }),
     catchUp("c-000000000002", ago(3 * H), ["a-dropped"], { dropped: "muted" }),
     catchUp("c-000000000003", ago(5 * H), ["a-caught", "a-account"], { delivery: { sent: ["telegram:80"] } }),
+    catchUp("c-000000000004", ago(2 * H), ["a-account-dropped"], { dropped: "off" }),
   ];
   const r = await whyRig({ ledger, newsLedger });
   await r.wall.advance(0);
@@ -1228,6 +1237,7 @@ test("a why post calls a story pushed only for a push the phone got, or one a qu
     "- 2026-11-29 15:20 ET · DELL · 戴尔下调指引",
   ], text);
   assert.ok(!text.includes("· AMD · "), "an update sent after a capped push makes no push");
+  assert.ok(!text.includes("· AVGO · "), "an Account-held push whose catch-up was dropped never reached the phone");
   assert.deepEqual(r.logs, []);
   await r.watch.dispose();
 });

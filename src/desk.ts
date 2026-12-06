@@ -2481,7 +2481,8 @@ export function installDesk(
   /* The news briefs' runner (src/news-brief-lane.ts, heavy: loaded here, on the watch's chain) over the briefs' lane -
    * made only when the news reads are wired, so with no news step none is made and nothing is read - and bound late to
    * the watch it is made before: the rule's `brief` and the names from the watch's news status, its records through the
-   * watch; its holdings the one Account reader `newsSeams` made (none without it); the watch's clock. Its hooks for the
+   * watch; its holdings the one Account reader `newsSeams` made (none without it), each read bounded on the watch's
+   * clock's timers; the watch's clock. Its hooks for the
    * step: the word, the push, and the day's count from the watch's first read as the step keeps it (`rebuilt`: the lost
    * orphans left out, never the raw `alerts.jsonl`), counted before the step's first poll and never awaited. A module
    * that cannot load is one line, and the pushes go without a word or a brief. */
@@ -2503,6 +2504,7 @@ export function installDesk(
         names: () => watch?.newsStatus()?.names ?? [],
         holdings: async () => (reader === undefined ? { ok: false, reason: "the face has no Account read" } : reader.read()),
         now: () => watchTime.now(),
+        clock: watchTime,
         log,
       });
       newsBriefs = briefs;

@@ -1531,6 +1531,7 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     await tickAt("2026-12-01T17:33:20Z");
     await waitFor("no follow held", () => newsWatch.newsStatus()?.rule === false);
     const asksIdle = busAsks.length;
+    const readsIdle = storeReads.length;
     await tickAt("2026-12-01T17:34:00Z");
     const idle = newsWatch.newsStatus();
     assert.deepEqual([idle?.rule, idle?.names, idle?.lastPollAt, busAsks.length], [false, [], "2026-12-01T17:33:00.000Z", asksIdle],
@@ -1575,7 +1576,9 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     const briefsBefore = (await readNewsBriefBudget(HOME, wall.now())).used;
     assert.ok(briefsBefore > 0, `cases 13 and 14's briefs are on the briefs' own cap already; saw ${briefsBefore}`);
     /* T0's tick reads the store, and the follow is held only once that read answers - which nothing waits for. The answer
-     * is held here until the tick has run, so the step, idle since case 14, cannot poll at it */
+     * is held here until the tick has run, so the step, idle since case 14, cannot poll at it; the 17:34:00 tick's own
+     * read has answered first, so the hold catches T0's and no other */
+    await waitFor("the 17:34:00 tick's store read", () => storeReads.length > readsIdle);
     let releaseStore: () => void = () => {};
     storeHold = new Promise<void>((done) => { releaseStore = done; });
     const itemsBefore = (await itemDecisions()).length;
@@ -1643,7 +1646,7 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
       "one more desk-turn, the brief's, its source news-brief");
     assert.equal((await readBudget(HOME, wall.now())).used.total, dayBefore, "the day's budget is what it was at T0");
     const briefsAfter = (await readNewsBriefBudget(HOME, wall.now())).used;
-    assert.ok(briefsAfter > briefsBefore, `the briefs' own cap took the turn: ${briefsAfter} after ${briefsBefore}`);
+    assert.equal(briefsAfter - briefsBefore, 80, `the briefs' own cap took the turn, the stub's 80 tokens: ${briefsAfter} after ${briefsBefore}`);
 
     /* c. T0 + 5 min: CRWV 8% under its close, past its 5% rule: the alert, then gravit's reason as a reply under it, its
      * why post listing the story pushed at b */

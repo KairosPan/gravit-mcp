@@ -31,7 +31,9 @@
  * or refused by the outlet gets none - the quiet hours' catch-up carries the invitation in its place) and the runner is
  * not disposed. Then one job on the runner's own chain, in push order: the day's alerts from `alerts.jsonl` (each alert
  * the watch found lost to a restart left out; a file that cannot be read gives none, with one line) - never the push's own
- * pass or urgency, which the push carries; the holdings (a rejection is unknown); the news step's names, each follow's
+ * pass or urgency, which the push carries; the holdings (a rejection is unknown, and so is a read that has not answered
+ * in {@link NEWS_BRIEF_HOLDINGS_MS} on the runner's clock: the Account's first read can hang, and every brief after
+ * stands behind it); the news step's names, each follow's
  * kind, listing and note joined from the store by the row's follow id (src/follows.ts `followNames`; a store that cannot
  * be read joins none, with one line); `newsBriefPost`; the pass remembered with the story and the names the brief was
  * given; the post into the lane as a reply to the headline, `urgent` when the push was; then the brief's `annotation`
@@ -64,6 +66,7 @@ import { ANNOTATED_TEXT_MAX, notAnnotatedLine, type Annotator } from "./annotato
 import type { DeskLine } from "./conversation.ts";
 import { ALERTS_FILE, readRecords } from "./desk.ts";
 import type { DeliverResult, DeskConversation, PostResult } from "./desk-conversation.ts";
+import type { DeskClock } from "./desk-session.ts";
 import { etDate } from "./et.ts";
 import { followNames } from "./follows.ts";
 import {
@@ -85,6 +88,15 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 
 /** The longest {@link NewsBriefs.dispose} waits for the job under way. */
 export const NEWS_BRIEFS_DISPOSE_MS = 2_000;
+/** The longest a brief waits for the holdings: past it they are unknown. */
+export const NEWS_BRIEF_HOLDINGS_MS = 10_000;
+/** What the brief says of holdings that did not answer in {@link NEWS_BRIEF_HOLDINGS_MS}. */
+const HOLDINGS_LATE = `the Account's holdings did not answer in ${NEWS_BRIEF_HOLDINGS_MS / 1_000} s`;
+/** Real timers, `unref`'d: what bounds the holdings read when the deps give no clock. */
+const REAL_TIMERS: Pick<DeskClock, "setTimeout" | "clearTimeout"> = {
+  setTimeout: (fn, ms) => setTimeout(fn, ms).unref(),
+  clearTimeout: (h) => { clearTimeout(h as NodeJS.Timeout); },
+};
 /** How long a brief is remembered for its note, and a promise for its push. */
 const REMEMBER_MS = 86_400_000;
 /** What src/watch.ts records as the delivery of an alert its first read found lost: never sent. */
@@ -96,7 +108,8 @@ export type NewsStatusName = NewsStatus["names"][number];
 /** What {@link createNewsBriefs} needs. `lane` is the briefs' own annotator; `deliver` and `note` the conversation's,
  * for a refusal's reply; `record` the watch's (`noteAnnotation`, `noteAnnotated`); `briefOn` whether the rule in force
  * says `brief` (`NewsStatus.brief`); `names` the news step's names (`NewsStatus.names`, a follow's row by its id);
- * `holdings` the operator's, as the Account's one reader serves them; `now` the clock; `log` where a line goes (stderr). */
+ * `holdings` the operator's, as the Account's one reader serves them; `now` the clock; `clock` its timers, the holdings
+ * read's bound (src/desk.ts hands the watch's; real, `unref`'d ones when absent); `log` where a line goes (stderr). */
 export interface NewsBriefsDeps {
   home: string;
   lane: Pick<Annotator, "post">;
@@ -107,6 +120,7 @@ export interface NewsBriefsDeps {
   names: () => readonly NewsStatusName[];
   holdings: () => Promise<NewsBriefHoldings>;
   now: () => number;
+  clock?: Pick<DeskClock, "setTimeout" | "clearTimeout">;
   log?: (line: string) => void;
 }
 
@@ -178,12 +192,20 @@ export function createNewsBriefs(deps: NewsBriefsDeps): NewsBriefs {
     }
   }
 
-  /** The holdings; a rejection is unknown, its message the reason. */
+  /** The holdings; a rejection is unknown, its message the reason, and so is a read that has not answered in
+   * {@link NEWS_BRIEF_HOLDINGS_MS} on the runner's clock (left to settle alone). */
   async function holdingsNow(): Promise<NewsBriefHoldings> {
+    const timers = deps.clock ?? REAL_TIMERS;
+    let timer: unknown;
+    const late = new Promise<NewsBriefHoldings>((done) => {
+      timer = timers.setTimeout(() => { done({ ok: false, reason: HOLDINGS_LATE }); }, NEWS_BRIEF_HOLDINGS_MS);
+    });
     try {
-      return await deps.holdings();
+      return await Promise.race([deps.holdings(), late]);
     } catch (err) {
       return { ok: false, reason: errText(err) };
+    } finally {
+      timers.clearTimeout(timer);
     }
   }
 

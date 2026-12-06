@@ -74,7 +74,7 @@
  * drains: it waits for the lane to be idle, then posts the whole buffer as one to the annotation lane (src/annotator.ts,
  * spec §16 H1), so passes that come while a turn runs are folded into one post and one `annotation` record; a batch
  * the hour's cap held gets no post. The lane's run comes back as one `annotated` record ({@link WatchHandle.noteAnnotated});
- * a news brief, posted on a lane of its own by its runner (src/news-brief.ts), comes back as its `annotation` record,
+ * a news brief, posted on a lane of its own by its runner (src/news-brief-lane.ts), comes back as its `annotation` record,
  * naming the push ({@link WatchHandle.noteAnnotation}), and its `annotated` one, both marked `post: "news-brief"`; a send
  * that dispose cuts off is recorded `{ undelivered: "the face shut down" }`, never delivered. A price alert the
  * phone got is asked after for the owner's lessons ({@link WatchDeps.lessons}), beside the send chain, its block a reply
@@ -357,7 +357,7 @@ export interface WatchStatus {
  * the reply, at most 2,000 characters, and `directions`, the ids of the read-through blocks appended to it - absent when
  * none. `sources` are the refs of gravit's own 来源 blocks, parsed whole before the cut - absent when none - and `cut` is
  * `true` when the reply was longer than 2,000 characters, absent otherwise. `post` marks a news brief's run
- * (src/news-brief.ts), its pass its `annotation` record's; absent on a why post's or a plan check's. */
+ * (src/news-brief-lane.ts), its pass its `annotation` record's; absent on a why post's or a plan check's. */
 export type AnnotatedRecord = {
   t: string;
   kind: "annotated";
@@ -419,14 +419,15 @@ const isWatchRecord = (x: unknown): x is WatchRecord => isAlertRecord(x) || isAn
 
 /** The running watch. `tick` runs one tick now (after any under way); `stateText` the desk state, `undefined`
  * unless watching; `noteAnnotated` appends an annotation run's record to `alerts.jsonl` and keeps it in memory with
- * the rest; `noteAnnotation` does so for a news brief's `annotation` record from its runner (src/news-brief.ts) when it
- * is one - marked `post: "news-brief"`, its time a time - naming only news alerts (key `news:<story>`) the watch holds
+ * the rest; `noteAnnotation` does so for a news brief's `annotation` record from its runner (src/news-brief-lane.ts) when
+ * it is one - marked `post: "news-brief"`, its time a time - naming only news alerts (key `news:<story>`) the watch holds
  * and did not find lost to a restart: anything else is one line (`watch news brief`) and not written, and nothing it is
  * handed throws; `contextFor` what a phone reply to the message `messageId` answers (spec §16 H1b): from the records of
- * the last {@link MEMORY_MS}, an alert's message gives that alert's text, as sent with no note, and the annotation of
- * its pass when there is one (a news push's: its brief), then its lessons note (`lessons:` and the note) when one was
- * made for it; a lessons block's message gives its alert's text, as sent, and the note; an annotation's message gives
- * its pass's alerts and the annotation; a message no alert record sent that the news step's catch-up went out as gives
+ * the last {@link MEMORY_MS}, an alert's message gives that alert's text, as sent with no note - a news alert's followed
+ * by its story's id line, `news story: <id>` -, and the annotation of its pass when there is one (a news push's: its
+ * brief), then its lessons note (`lessons:` and the note) when one was made for it; a lessons block's message gives its
+ * alert's text, as sent, and the note; an annotation's message gives its pass's alerts (each news alert's with its
+ * story's id line) and the annotation; a message no alert record sent that the news step's catch-up went out as gives
  * the catch-up's text and its stories' id lines - at most {@link CONTEXT_MAX} characters, and `undefined` for a message
  * the watch did not send. The lessons and the catch-ups are kept in memory alone, not in `alerts.jsonl`, and a restart
  * forgets them. `newsStatus`
@@ -1458,14 +1459,15 @@ export function installWatch(deps: WatchDeps): WatchHandle {
   async function pushedStories(now: number): Promise<NewsStory[]> {
     const r = await bounded("news story", async () => {
       const { records: news } = await readRecords(home, NEWS_FILE, isNewsRecord);
-      const catchUps = { went: new Set<string>(), dropped: new Set<string>() };
+      /* the alert ids the ledger's catch-ups name - not the run's `catchUps`, a reply's context by message id */
+      const caughtUp = { went: new Set<string>(), dropped: new Set<string>() };
       for (const c of news) {
         if (c.kind !== "catch-up") continue;
-        if (c.dropped !== undefined) for (const id of c.alerts) catchUps.dropped.add(id);
-        if (c.delivery !== undefined && !("undelivered" in c.delivery)) for (const id of c.alerts) catchUps.went.add(id);
+        if (c.dropped !== undefined) for (const id of c.alerts) caughtUp.dropped.add(id);
+        if (c.delivery !== undefined && !("undelivered" in c.delivery)) for (const id of c.alerts) caughtUp.went.add(id);
       }
       const reached = new Set<string>();
-      for (const rec of records) if (rec.kind === "alert" && pushReached(rec, now, catchUps)) reached.add(rec.key.slice("news:".length));
+      for (const rec of records) if (rec.kind === "alert" && pushReached(rec, now, caughtUp)) reached.add(rec.key.slice("news:".length));
       return storiesOf(news, WHY_PUSHED_MS, now).filter((s) => reached.has(s.id));
     });
     if (r.ok) return r.value;
@@ -1481,16 +1483,16 @@ export function installWatch(deps: WatchDeps): WatchHandle {
    * waiting (a catch-up answered undelivered clears nothing), mirrored here: the gate is the news step's, loaded with it,
    * and importing it would load it with every watch. Never a push muted, switched off or held by the cap, a send not yet
    * delivered (in flight, or left by a crash) or one lost to a restart.
-   * @param catchUps - the alert ids `news.jsonl`'s `catch-up` records name: of one that went, of one dropped. */
-  function pushReached(alert: AlertHit, now: number, catchUps: { went: ReadonlySet<string>; dropped: ReadonlySet<string> }): boolean {
+   * @param caughtUp - the alert ids `news.jsonl`'s `catch-up` records name: of one that went, of one dropped. */
+  function pushReached(alert: AlertHit, now: number, caughtUp: { went: ReadonlySet<string>; dropped: ReadonlySet<string> }): boolean {
     const trigger = alert.trigger as Partial<NewsTrigger> | undefined;
     if (!alert.key.startsWith("news:") || trigger?.type !== "news" || trigger.decision !== "push") return false;
     const delivery = alert.decision === "send" ? deliveries.get(alert.id)?.delivery : undefined;
     if (delivery !== undefined && !("undelivered" in delivery)) return true;
     const quiet = alert.suppressed === "quiet" || (delivery !== undefined && "undelivered" in delivery && delivery.undelivered === QUIET_HOURS);
     if (!quiet) return false;
-    if (catchUps.went.has(alert.id)) return true;
-    return !catchUps.dropped.has(alert.id) && now - Date.parse(alert.t) <= CATCH_UP_MAX_AGE_MS;
+    if (caughtUp.went.has(alert.id)) return true;
+    return !caughtUp.dropped.has(alert.id) && now - Date.parse(alert.t) <= CATCH_UP_MAX_AGE_MS;
   }
 
   /** The symbols' headlines since `since`, or each one's reason none could be read. */
@@ -2283,6 +2285,9 @@ export function installWatch(deps: WatchDeps): WatchHandle {
       const note = lessonsNotes.get(id);
       return note === undefined || at - note.at > MEMORY_MS ? [] : [`lessons:\n${note.text}`];
     };
+    /** A news alert's story id, the note's first line (src/news-brief.ts `newsNoteLines`), so a reply carries it after a
+     * restart has taken the note: none for any other alert. */
+    const storyOf = (hit: AlertHit): string[] => (hit.key.startsWith("news:") ? [`news story: ${hit.key.slice("news:".length)}`] : []);
     let parts: string[] | undefined;
     const block = lessonsSent.get(messageId);
     if (block !== undefined && at - block.at <= MEMORY_MS) {
@@ -2297,13 +2302,13 @@ export function installWatch(deps: WatchDeps): WatchHandle {
         const text = hit === undefined ? undefined : textOf(hit);
         if (hit === undefined || text === undefined) continue;
         const post = live.find((p): p is AlertAnnotation => p.kind === "annotation" && Array.isArray(p.alerts) && p.alerts.includes(hit.id));
-        parts = [text, ...noteOf(post === undefined ? undefined : annotatedOf(post.pass)), ...lessonsOf(hit.id)];
+        parts = [text, ...storyOf(hit), ...noteOf(post === undefined ? undefined : annotatedOf(post.pass)), ...lessonsOf(hit.id)];
         break;
       }
       if (r.kind === "annotated" && sentIt(r.sent)) {
         const post = live.find((p): p is AlertAnnotation => p.kind === "annotation" && p.pass === r.pass);
         const ids = Array.isArray(post?.alerts) ? post.alerts : [];
-        const texts = ids.flatMap((id) => { const hit = hitOf(id); const text = hit === undefined ? undefined : textOf(hit); return text === undefined ? [] : [text]; });
+        const texts = ids.flatMap((id) => { const hit = hitOf(id); const text = hit === undefined ? undefined : textOf(hit); return hit === undefined || text === undefined ? [] : [text, ...storyOf(hit)]; });
         parts = [...texts, ...noteOf(r)];
         break;
       }
@@ -2316,7 +2321,7 @@ export function installWatch(deps: WatchDeps): WatchHandle {
     return cutAt(parts.join("\n\n"), CONTEXT_MAX);
   }
 
-  /* ---------- a news brief's records (src/news-brief.ts) ---------- */
+  /* ---------- a news brief's records (its runner, src/news-brief-lane.ts) ---------- */
 
   /** `r` as {@link WatchHandle.noteAnnotation} keeps it - its own fields alone - or why it is not kept: not a news brief's
    * `annotation` record ({@link isAlertRecord}, its time one that parses, marked `post: "news-brief"`, its `reason` and
