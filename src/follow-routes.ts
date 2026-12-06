@@ -4,8 +4,12 @@
  * ({@link followsStatus}); the card's two answers on a proposal, `POST /data/desk/follows/confirm { proposal }` →
  * `{ follow, proposal }` - a second confirm of a confirmed proposal answers the same, changing nothing - and `POST
  * /data/desk/follows/dismiss { proposal }` → `{ proposal }`; and the list's Stop, `POST /data/desk/follows/remove { id }`
- * → `{ follow }`. The three acts are src/follows.ts', and only the operator's click reaches them: no tool confirms,
- * dismisses or removes a follow, and every route sits behind the browser fence of src/http.ts as the routines' do.
+ * → `{ follow }`. The three acts are src/follows.ts'. No tool calls them, and the page's click is the only caller the
+ * face ships; every route sits behind the browser fence of src/http.ts as the routines' do. That fence stops a page in
+ * another site, not a program on this machine: anything that can make a request here - a shell turn of gravit's
+ * included, with no Origin or any it likes - can call these acts, as it can the routines' cards. What bounds a follow
+ * confirmed that way is the news cap, the quiet hours, MUTE and OFF, its row on the Following list with Stop, and its
+ * `confirmed` line in `follows.jsonl`.
  *
  * Refusals, worded as src/routine-routes.ts words its own: a body whose `proposal` is not a follow proposal's id, or
  * whose `id` is not a follow's id, is `400` with a fixed message that does not echo it; an act's {@link FollowError}
@@ -25,7 +29,7 @@ import {
   type Follow, type FollowOps, type FollowProposal,
 } from "./follows.ts";
 import { fencedGet, fencedPost, HttpError, isTrustedDataRequest } from "./http.ts";
-import { isNewsRecord, NEWS_FILE, storiesOf } from "./news-ledger.ts";
+import { isNewsRecord, lastSentByAbout, NEWS_FILE } from "./news-ledger.ts";
 import { PROPOSAL_TTL_MS } from "./routines.ts";
 import type { RouteRegistrar } from "./static.ts";
 
@@ -79,32 +83,16 @@ function idOf(body: Record<string, unknown>): string {
 }
 
 /**
- * Each key's last story sent, from `news.jsonl` (the plan's decision 8, as the controller's ruling A25 reads it): the
- * same meaning as the news status rows' `last` (src/news-step.ts `lastByName` over src/news-ledger.ts `newsMemoryOf`'s
- * `lastSent`), over {@link FOLLOW_LAST_WINDOW_MS} in place of three days. Of the stories opened within the window, each
- * one's last `push` or `update` item record in the ledger's order - its `t`, and the story's `line` for a push, the
- * update's `fact` for an update -; then, by the story's `about`, the latest of those by time. A story held and never
- * sent (`held`, `stale`, `unjudged`, a `dup`) shows nothing. Rejects when the file cannot be read.
+ * Each key's last line sent, from `news.jsonl` (the plan's decision 8, as the controller's rulings A25 and fix round 1
+ * read it): src/news-ledger.ts {@link lastSentByAbout} over {@link FOLLOW_LAST_WINDOW_MS} - the one reading the news
+ * status rows' `last` shares - a push, an update, or a story held by the quiet hours and delivered in a catch-up that
+ * went; a story held and never sent shows nothing. Rejects when the file cannot be read.
  * @param home - the harness home.
  * @param now - the time of the read, ms since the epoch.
  */
 async function lastSentByKey(home: string, now: number): Promise<Map<string, Sent>> {
   const { records } = await readRecords(home, NEWS_FILE, isNewsRecord);
-  const stories = new Map(storiesOf(records, FOLLOW_LAST_WINDOW_MS, now).map((s) => [s.id, s]));
-  /* each story's last push or update, by the story's id; a push or an update names its story by its `story` */
-  const sent = new Map<string, { about: string } & Sent>();
-  for (const r of records) {
-    if (r.kind !== "item" || (r.decision !== "push" && r.decision !== "update")) continue;
-    const story = r.story === undefined ? undefined : stories.get(r.story);
-    if (story === undefined) continue;
-    sent.set(story.id, { about: story.about, t: r.t, line: r.decision === "update" && r.fact !== undefined ? r.fact : story.line });
-  }
-  const last = new Map<string, Sent>();
-  for (const { about, t, line } of sent.values()) {
-    const had = last.get(about);
-    if (had === undefined || Date.parse(t) >= Date.parse(had.t)) last.set(about, { t, line });
-  }
-  return last;
+  return lastSentByAbout(records, FOLLOW_LAST_WINDOW_MS, now);
 }
 
 /**

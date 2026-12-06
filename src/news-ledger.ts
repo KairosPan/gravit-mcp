@@ -21,7 +21,9 @@
  * title key first seen within {@link NEWS_DUP_WINDOW_MS} (a later sighting does not extend it: the same headline a day
  * later may be a new event, and is judged again; a `dup` or an `unjudged` item is no key's first sight), the stories
  * opened within {@link NEWS_STORY_WINDOW_MS}, and each
- * such story's last push or update. A record is within a window when `now` less its `t` is at most the window's length,
+ * such story's last line sent - a push, an update, or one held by the quiet hours and delivered in a catch-up that went
+ * ({@link lastSentByAbout} gives the same by name, over any window). A record is within a window when `now` less its
+ * `t` is at most the window's length,
  * so one stamped after `now` - a clock set back since - is within every window. No function here reads the clock: every
  * `now` is the caller's.
  *
@@ -184,18 +186,23 @@ export function isNewsRecord(x: unknown): x is NewsRecord {
 /* ---------- the stories ---------- */
 
 /** The records as the stories and the memory read them: the item records in the ledger's order, each story's record
- * (the first of its id) in the ledger's order, and the story an item names. */
+ * (the first of its id) in the ledger's order, the story an item names, and when a catch-up that went last named each
+ * story. */
 interface Index {
   items: NewsItemRecord[];
   stories: NewsStoryRecord[];
   /** The story an item names: by its `story`, or a `dup` without one through the first item it copies. */
   storyOf(item: NewsItemRecord): string | undefined;
+  /** By story id, the latest `t` (ms since the epoch) of a `catch-up` record that went - its `delivery` not
+   * `undelivered`, and not dropped - naming that story. */
+  caughtUp: Map<string, number>;
 }
 
 function indexOf(records: readonly NewsRecord[]): Index {
   const items: NewsItemRecord[] = [];
   const stories: NewsStoryRecord[] = [];
   const opened = new Set<string>();
+  const caughtUp = new Map<string, number>();
   /* each item's story, the first one named: by a story record's first item, or by an item record's own `story` */
   const itemStory = new Map<string, string>();
   for (const r of records) {
@@ -206,9 +213,12 @@ function indexOf(records: readonly NewsRecord[]): Index {
       opened.add(r.id);
       stories.push(r);
       if (!itemStory.has(r.firstItem)) itemStory.set(r.firstItem, r.id);
+    } else if (r.kind === "catch-up" && r.dropped === undefined && r.delivery !== undefined && !("undelivered" in r.delivery)) {
+      const at = Date.parse(r.t);
+      for (const id of r.stories) caughtUp.set(id, Math.max(at, caughtUp.get(id) ?? at));
     }
   }
-  return { items, stories, storyOf: (item) => item.story ?? (item.of === undefined ? undefined : itemStory.get(item.of)) };
+  return { items, stories, caughtUp, storyOf: (item) => item.story ?? (item.of === undefined ? undefined : itemStory.get(item.of)) };
 }
 
 /** Whether a record stamped `t` is within `windowMs` of `now`: `now` less `t` at most the window, one stamped after `now`
@@ -281,8 +291,9 @@ export interface NewsMemory {
   titleKeys: Map<string, { item: string; story?: string; t: number }>;
   /** The stories opened within {@link NEWS_STORY_WINDOW_MS}, oldest first. */
   stories: Map<string, NewsStory>;
-  /** Each of those stories' last push or update: its record's `t` and the line it sent - the story's `line` for a push,
-   * the `fact` for an update. A `held` update was never sent. */
+  /** Each of those stories' last line sent ({@link sentByStory}): a push or an update, or one held by the quiet hours
+   * and delivered in a catch-up that went - its item record's `t` and the line, the story's `line` for the opening
+   * item, the `fact` for an update. An item held for any other reason, or not yet caught up, was never sent. */
   lastSent: Map<string, { t: string; line: string }>;
 }
 
@@ -313,15 +324,57 @@ export function newsMemoryOf(records: readonly NewsRecord[], now: number): NewsM
   }
   const titleKeys = new Map([...firsts].filter(([, first]) => now - first.t <= NEWS_DUP_WINDOW_MS));
   const stories = new Map(storiesIn(index, NEWS_STORY_WINDOW_MS, now).map((s) => [s.id, s]));
-  const lastSent = new Map<string, { t: string; line: string }>();
+  return { ids, titleKeys, stories, lastSent: sentByStory(index, stories) };
+}
+
+/** The hold the quiet hours put on a send, as the step records it in an item's `reason` (src/news-step.ts `holdOf`):
+ * the one hold a catch-up later delivers. */
+const QUIET_HOLD = "quiet";
+
+/**
+ * The one reading of "the last line sent" ({@link NewsMemory.lastSent}, {@link lastSentByAbout}): each of `stories`'
+ * last item, in the ledger's order, whose line reached the phone - a `push` or an `update`, or one `held` by the quiet
+ * hours that a catch-up which went named at or after the item's own `t` -, with that item's `t` and its line: the
+ * story's `line` for the opening item, the `fact` for an update. A `held` item of any other reason (the cap, MUTE, OFF,
+ * past the day's updates), or with no catch-up that went after it, was never sent.
+ * @param index - the records, indexed.
+ * @param stories - the stories looked at, by id: the window's.
+ */
+function sentByStory(index: Index, stories: ReadonlyMap<string, NewsStory>): Map<string, { t: string; line: string }> {
+  const sent = new Map<string, { t: string; line: string }>();
   for (const r of index.items) {
-    if (r.decision !== "push" && r.decision !== "update") continue;
     const id = index.storyOf(r);
     const story = id === undefined ? undefined : stories.get(id);
     if (story === undefined) continue;
-    lastSent.set(story.id, { t: r.t, line: r.decision === "update" && r.fact !== undefined ? r.fact : story.line });
+    const caughtUp = r.decision === "held" && r.reason === QUIET_HOLD && (index.caughtUp.get(story.id) ?? -Infinity) >= Date.parse(r.t);
+    if (r.decision !== "push" && r.decision !== "update" && !caughtUp) continue;
+    sent.set(story.id, { t: r.t, line: r.decision === "push" || r.fact === undefined ? story.line : r.fact });
   }
-  return { ids, titleKeys, stories, lastSent };
+  return sent;
+}
+
+/**
+ * The last line sent about each name, over the stories `records` hold that were opened within `sinceMs` of `now`: of
+ * each story's last line sent (the reading {@link newsMemoryOf} keeps as `lastSent`: a push, an update, or one held by
+ * the quiet hours and delivered in a catch-up that went), the latest by its `t` among the stories of one `about` - of
+ * two at one time, the story whose first line sent comes later in the ledger. What the news status rows and the
+ * follows' read show as a name's `last`, each over its own window.
+ * @param records - `news.jsonl`'s records, in the ledger's order.
+ * @param sinceMs - the window's length, counted back from `now`.
+ * @param now - the time of the read, ms since the epoch.
+ * @returns by a story's `about` (a name's key, or "market"): its time and the line sent.
+ */
+export function lastSentByAbout(records: readonly NewsRecord[], sinceMs: number, now: number): Map<string, { t: string; line: string }> {
+  const index = indexOf(records);
+  const stories = new Map(storiesIn(index, sinceMs, now).map((s) => [s.id, s]));
+  const last = new Map<string, { t: string; line: string }>();
+  for (const [id, sent] of sentByStory(index, stories)) {
+    const about = stories.get(id)?.about;
+    if (about === undefined) continue;
+    const had = last.get(about);
+    if (had === undefined || Date.parse(sent.t) >= Date.parse(had.t)) last.set(about, sent);
+  }
+  return last;
 }
 
 /* ---------- the cursor ---------- */

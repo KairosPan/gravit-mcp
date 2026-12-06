@@ -1,7 +1,8 @@
 // face/tests/follow-routes.test.ts
 /** The follows' routes (src/follow-routes.ts): the read - each follow with its key and its last story sent within 30
- * days of news.jsonl, the proposals newest first, a pending one past seven days shown expired, a waiting change's or
- * removal's follow named -, the card's two answers and the list's Stop with their ledger lines, one card confirmed in
+ * days of news.jsonl (one held for the night counted once a catch-up that went delivered it), the proposals newest
+ * first, a pending one past seven days shown expired, a waiting change's or removal's follow named -, the card's two
+ * answers (a stop's included) and the list's Stop with their ledger lines, one card confirmed in
  * two windows while a proposal races them, every refusal by its status without echoing what was sent, the fence on
  * every route, and a store cut short that the read reports and every act answers 503, the file left as it was. Ids are
  * the store's own answers, never typed. Each case's harness home sits INSIDE the repository, under
@@ -15,7 +16,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { withFileLock } from "@deepseek-ai/dsh-atomic-write";
 import { deskDir, readRecords } from "../src/desk.ts";
-import { followsStatus, registerFollowRoutes } from "../src/follow-routes.ts";
+import { followsStatus, registerFollowRoutes, type FollowProposalView, type FollowView } from "../src/follow-routes.ts";
 import {
   FollowError, followOps, FOLLOWS_FILE, FOLLOWS_LEDGER, FOLLOWS_MAX, isFollowId, isFollowProposalId, loadFollows,
   type Follow, type FollowOps, type FollowProposal, type FollowVersion,
@@ -126,6 +127,9 @@ const storyRecord = (id: string, t: string, about: string, line: string): NewsRe
 const itemRecord = (id: string, t: string, decision: NewsDecision, more: { story?: string; of?: string; fact?: string; reason?: string } = {}): NewsRecord => ({
   t, kind: "item", id, source: "cls", outlet: "财联社", time: t, seenAt: t, title: `headline ${id}`, url: null, titleKey: `key ${id}`,
   matches: [], decision, ...more,
+});
+const catchUpRecord = (id: string, t: string, stories: string[], more: { delivery?: { sent: string[] } | { undelivered: string }; dropped?: "off" | "muted" }): NewsRecord => ({
+  t, kind: "catch-up", id, alerts: [`a-${id}`], stories, ...more,
 });
 /** `records` written as `news.jsonl` in `home`. */
 async function writeNews(home: string, records: readonly NewsRecord[]): Promise<void> {
@@ -241,6 +245,30 @@ test("the read: each follow with its key and its last pushed story; proposals ne
   assert.deepEqual(((await call(routes(still, same), READ)).body.proposals as { id: string }[]).map((p) => p.id), [second.id, first.id]);
 });
 
+test("a follow whose only story was held for the night and caught up shows it as last; one whose catch-up did not go shows none", async () => {
+  const home = freshHome();
+  const ops = opsAt(home, ticking(T0 - 2 * DAY));
+  const tencent = await follow(ops, TENCENT);
+  const openai = await follow(ops, OPENAI);
+  /* 22:05 ET, Hong Kong's morning: held by the quiet hours, then delivered in the 07:30 ET catch-up */
+  const NIGHT = "2026-12-05T03:05:00.000Z";
+  const MORNING = "2026-12-05T12:30:00.000Z";
+  await writeNews(home, [
+    storyRecord("s-hk", NIGHT, tencent.follow.id, "腾讯发布季度财报"),
+    itemRecord("s-hk-1", NIGHT, "held", { story: "s-hk", reason: "quiet" }),
+    storyRecord("s-us", NIGHT, openai.follow.id, "夜里的 OpenAI 消息"),
+    itemRecord("s-us-1", NIGHT, "held", { story: "s-us", reason: "quiet" }),
+    catchUpRecord("c-went", MORNING, ["s-hk"], { delivery: { sent: ["telegram:7"] } }),
+    catchUpRecord("c-failed", MORNING, ["s-us"], { delivery: { undelivered: "send failed: timeout" } }),
+  ]);
+  const follows = (await call(routes(ops, home), READ)).body.follows as FollowView[];
+  assert.deepEqual(follows.map((f) => [f.id, f.last]), [
+    [tencent.follow.id, { t: NIGHT, line: "腾讯发布季度财报" }],
+    [openai.follow.id, undefined],
+  ]);
+  assert.equal(Object.hasOwn(follows[1]!, "last"), false);
+});
+
 test("an unreadable news.jsonl leaves every last out, and the read still answers; an empty home reads empty", async () => {
   const home = freshHome();
   const ops = opsAt(home, ticking(T0 - DAY));
@@ -331,6 +359,30 @@ test("confirm adds the follow and answers it with its proposal; a second confirm
   assert.equal((await ledger(home)).filter((l) => l.kind === "confirmed").length, 1, "one confirmed line");
   assert.deepEqual(await call(one, CONFIRM, { proposal: p.id }), a, "and a third, later, answers the same");
   assert.deepEqual((await call(two, READ)).body.follows, [{ ...f, key: f.id }]);
+});
+
+test("a stop confirmed on its card answers the follow it stopped; a second confirm answers the same; the read holds neither", async () => {
+  const home = freshHome();
+  const ops = opsAt(home, ticking(T0 - DAY));
+  const { follow: f } = await follow(ops, OPENAI);
+  const stop = await ops.propose({ replaces: f.id, remove: true, origin: WEB });
+  const rec = routes(ops, home);
+
+  const confirmed = await call(rec, CONFIRM, { proposal: stop.id });
+  assert.equal(confirmed.status, 200);
+  const { follow: stopped, proposal } = confirmed.body as { follow: Follow; proposal: FollowProposal };
+  assert.equal(typeof proposal.settledAt, "string");
+  assert.deepEqual(proposal, { ...stop, state: "confirmed", settledAt: proposal.settledAt, follow: f.id });
+  assert.equal(proposal.remove, true);
+  assert.deepEqual(stopped, { ...f, proposal: stop.id, origin: stop.origin, confirmedAt: proposal.settledAt }, "its own id, the stop's proposal and time");
+  assert.deepEqual(await call(rec, CONFIRM, { proposal: stop.id }), confirmed, "a second confirm, which finds it gone, answers the same");
+  assert.deepEqual((await ledger(home)).filter((l) => l.kind === "confirmed").at(-1), { kind: "confirmed", proposal: stop.id, follow: f.id, sha256: f.sha256, remove: true });
+
+  const read = (await call(rec, READ)).body;
+  assert.deepEqual(read.follows, []);
+  const shown = (read.proposals as FollowProposalView[]).find((p) => p.id === stop.id);
+  assert.deepEqual(shown, proposal);
+  assert.equal(Object.hasOwn(shown!, "replacesName"), false, "the follow it stopped is no longer held");
 });
 
 test("dismiss, then remove: each answers and writes its line", async () => {

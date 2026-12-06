@@ -5,7 +5,8 @@
  * judgment `judged: false`; the memory the step keeps - the ids of 48 h, each title key's first item held 24 h from its
  * first sight (a copy never moves it, and neither a copy nor an unjudged item is ever a first), the stories of 72 h, each story's last sent line - the same
  * from the records in memory and from the file after a restart, under a wall clock set years back, and the same title
- * keys from the last 72 h as from the whole ledger;
+ * keys from the last 72 h as from the whole ledger; the last line sent - a push, an update, or one held for the night
+ * that a catch-up which went delivered after it - by story and by about, over the caller's window;
  * `news.cursor` round-tripped at 0600, none `undefined`, a torn one said so; an unreadable `news.jsonl` rejecting. Offline;
  * the homes sit under tests/tmp/news-ledger-<pid>/ and are removed afterwards. */
 import test, { after, mock } from "node:test";
@@ -16,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { appendChain, deskDir, readRecords } from "../src/desk.ts";
 import {
   NEWS_CATEGORIES, NEWS_CERTAINTIES, NEWS_CURSOR_FILE, NEWS_DECISIONS, NEWS_DUP_WINDOW_MS, NEWS_FILE, NEWS_ID_WINDOW_MS, NEWS_STORY_WINDOW_MS,
-  catchUpId, isNewsRecord, newsBatchId, newsMemoryOf, readCursor, readStories, storiesOf, storyId, writeCursor,
+  catchUpId, isNewsRecord, lastSentByAbout, newsBatchId, newsMemoryOf, readCursor, readStories, storiesOf, storyId, writeCursor,
   type NewsBatchRecord, type NewsCatchUpRecord, type NewsItemRecord, type NewsRecord, type NewsStory, type NewsStoryRecord,
 } from "../src/news-ledger.ts";
 import { titleKey } from "../src/news-match.ts";
@@ -260,6 +261,73 @@ test("the memory: ids of 48 h, each title key's first item of 24 h, each story's
     mock.timers.reset();
   }
   assert.deepEqual(newsMemoryOf([], NOW), { ids: new Set(), titleKeys: new Map(), stories: new Map(), lastSent: new Map() });
+});
+
+test("the last line sent: a push, an update, or one held for the night that a catch-up which went delivered after it", () => {
+  type Sent = { t: string; line: string };
+  /* a story opened at night and held by the window, as the step records it */
+  const night: NewsRecord[] = [
+    story({ id: "s-n", t: ago(10 * HOUR), firstItem: "cls:n", line: "夜里的消息" }),
+    item({ id: "cls:n", t: ago(10 * HOUR), decision: "held", story: "s-n", reason: "quiet", title: "夜里" }),
+  ];
+  const catchUp = (t: string, stories: string[], more: Partial<NewsCatchUpRecord> = { delivery: { sent: ["telegram:9"] } }): NewsCatchUpRecord =>
+    ({ t, kind: "catch-up", id: catchUpId(), alerts: ["a-1"], stories, ...more });
+  const caughtUp = { t: ago(10 * HOUR), line: "夜里的消息" };
+  /* each case: its records, then each story's last line sent (newsMemoryOf, 72 h) and each about's (lastSentByAbout) */
+  const cases: [string, NewsRecord[], [string, Sent][], [string, Sent][]][] = [
+    ["caught up by a catch-up that went: the held item's own time and the story's line",
+      [...night, catchUp(ago(2 * HOUR), ["s-n"])], [["s-n", caughtUp]], [["NVDA", caughtUp]]],
+    ["a queued delivery went too", [...night, catchUp(ago(2 * HOUR), ["s-n"], { delivery: { queued: true } })], [["s-n", caughtUp]], [["NVDA", caughtUp]]],
+    ["a catch-up at the item's own time counts", [...night, catchUp(ago(10 * HOUR), ["s-n"])], [["s-n", caughtUp]], [["NVDA", caughtUp]]],
+    ["the catch-up answered undelivered", [...night, catchUp(ago(2 * HOUR), ["s-n"], { delivery: { undelivered: "send failed: timeout" } })], [], []],
+    ["the catch-up dropped under MUTE", [...night, catchUp(ago(2 * HOUR), ["s-n"], { dropped: "muted" })], [], []],
+    ["the catch-up dropped under OFF", [...night, catchUp(ago(2 * HOUR), ["s-n"], { dropped: "off" })], [], []],
+    ["a catch-up before the item", [...night, catchUp(ago(11 * HOUR), ["s-n"])], [], []],
+    ["a catch-up of another story", [...night, catchUp(ago(2 * HOUR), ["s-x"])], [], []],
+    ["no catch-up yet", night, [], []],
+    ...(["cap", "muted", "off", "past 3 updates today"] as const).map((reason): [string, NewsRecord[], [string, Sent][], [string, Sent][]] => [
+      `held for ${reason}, even with a catch-up that went naming its story`,
+      [story({ id: "s-n", t: ago(10 * HOUR), firstItem: "cls:n", line: "夜里的消息" }),
+        item({ id: "cls:n", t: ago(10 * HOUR), decision: "held", story: "s-n", reason, title: "夜里" }), catchUp(ago(2 * HOUR), ["s-n"])],
+      [], []]),
+    ["an update held for the night and caught up: its fact, at its own time",
+      [story({ id: "s-a", t: ago(20 * HOUR), firstItem: "cls:1", line: "白天的消息" }),
+        item({ id: "cls:1", t: ago(20 * HOUR), decision: "push", story: "s-a" }),
+        item({ id: "futu:2", t: ago(9 * HOUR), decision: "held", story: "s-a", fact: "夜里的更新", reason: "quiet", title: "夜里的更新" }),
+        catchUp(ago(2 * HOUR), ["s-a"])],
+      [["s-a", { t: ago(9 * HOUR), line: "夜里的更新" }]], [["NVDA", { t: ago(9 * HOUR), line: "夜里的更新" }]]],
+    ["a later ordinary push of another story still wins by time",
+      [...night, catchUp(ago(2 * HOUR), ["s-n"]),
+        story({ id: "s-m", t: ago(HOUR), firstItem: "futu:m", line: "早上的消息" }),
+        item({ id: "futu:m", t: ago(HOUR), decision: "push", story: "s-m", title: "早上" })],
+      [["s-n", caughtUp], ["s-m", { t: ago(HOUR), line: "早上的消息" }]], [["NVDA", { t: ago(HOUR), line: "早上的消息" }]]],
+    ["an earlier push of another story loses to the caught-up one",
+      [story({ id: "s-e", t: ago(20 * HOUR), firstItem: "futu:e", line: "昨天的消息" }),
+        item({ id: "futu:e", t: ago(20 * HOUR), decision: "push", story: "s-e", title: "昨天" }),
+        ...night, catchUp(ago(2 * HOUR), ["s-n"])],
+      [["s-e", { t: ago(20 * HOUR), line: "昨天的消息" }], ["s-n", caughtUp]], [["NVDA", caughtUp]]],
+    ["each about keeps its own",
+      [...night, catchUp(ago(2 * HOUR), ["s-n"]),
+        story({ id: "s-o", t: ago(HOUR), firstItem: "futu:o", about: "f_openai", label: "OpenAI", line: "营收低于内部目标" }),
+        item({ id: "futu:o", t: ago(HOUR), decision: "push", story: "s-o", title: "OpenAI" })],
+      [["s-n", caughtUp], ["s-o", { t: ago(HOUR), line: "营收低于内部目标" }]],
+      [["NVDA", caughtUp], ["f_openai", { t: ago(HOUR), line: "营收低于内部目标" }]]],
+  ];
+  for (const [label, records, byStory, byAbout] of cases) {
+    assert.deepEqual(newsMemoryOf(records, NOW).lastSent, new Map(byStory), `${label}: newsMemoryOf's lastSent`);
+    assert.deepEqual(lastSentByAbout(records, NEWS_STORY_WINDOW_MS, NOW), new Map(byAbout), `${label}: lastSentByAbout`);
+  }
+
+  /* the window is the caller's: a story opened 31 days ago counts over 31 days, not over 30 or the memory's 72 h */
+  const DAY = 24 * HOUR;
+  const old: NewsRecord[] = [
+    story({ id: "s-old", t: ago(31 * DAY), firstItem: "cls:old", line: "旧闻" }),
+    item({ id: "cls:old", t: ago(31 * DAY), decision: "push", story: "s-old", title: "旧闻" }),
+  ];
+  assert.deepEqual(lastSentByAbout(old, 31 * DAY, NOW), new Map([["NVDA", { t: ago(31 * DAY), line: "旧闻" }]]));
+  assert.deepEqual(lastSentByAbout(old, 30 * DAY, NOW), new Map());
+  assert.deepEqual(newsMemoryOf(old, NOW).lastSent, new Map());
+  assert.deepEqual(lastSentByAbout([], NEWS_STORY_WINDOW_MS, NOW), new Map());
 });
 
 test("a title key is held 24 h from its first sight; seen after that, its item is the first again", async () => {
