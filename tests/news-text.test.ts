@@ -63,6 +63,12 @@ test("an update, word for word", () => {
     "来源：富途 15:31 (ET)",
     "NVDA 130.24 −10.78% · NASDAQ 15:31 ET",
   ].join("\n"));
+  /* a market-wide update: its label is its category, said once */
+  const market = newsText({
+    kind: "update", label: "大盘", category: "大盘", line: "降息后十年期美债收益率跌破 4%", previous: { t: "2026-11-20T19:02:00Z", line: "美联储紧急降息 50 个基点" },
+    sources: [stamp("财联社", "2026-11-20T20:31:00Z")], price: "SPY / QQQ 休市",
+  }, now);
+  assert.equal(market.split("\n")[0], "大盘 · 更新");
 });
 
 test("market-wide on a Saturday, word for word", () => {

@@ -8,8 +8,10 @@
  * ({@link countSend}), at most {@link NEWS_MARKET_PER_HOUR} of them market-wide. What the cap holds waits in `pending`
  * for one line in a later ET hour ({@link newsBatchDue}: the price batch's rule, src/watch-eval.ts `batchDue`).
  *
- * THE UPDATES. A story has at most {@link NEWS_UPDATES_PER_DAY} updates an ET date: every update alert recorded counts,
- * whatever its gate decided - sent, or held by the cap, quiet hours, MUTE or OFF - so a run and a restart agree.
+ * THE UPDATES. A story has at most {@link NEWS_UPDATES_PER_DAY} updates an ET date. An update alert counts when it
+ * reaches the phone, now or in the catch-up ({@link updateCounts}): sent, or held by quiet hours; one held by the cap,
+ * MUTE or OFF does not. The step notes a run's by that rule and {@link rebuildNewsDay} reads a restart's by it, from the
+ * alerts' `decision` and `suppressed`, so a run and a restart agree.
  *
  * THE CATCH-UP ({@link heldForCatchUp}, {@link catchUpDue}). A news alert held by the window (`suppressed: "quiet"`) or
  * sent and answered `{ undelivered: "quiet hours" }` by the Account waits for one catch-up after the window, tried every
@@ -97,17 +99,23 @@ export function takeNewsBatch(day: NewsDay): string[] {
   return ids;
 }
 
-/** The updates `story` has had on the ET date `date`: every update alert recorded for it that date, whatever its gate
- * decided - sent, or held by the cap, quiet hours, MUTE or OFF. */
+/** The updates `story` has had on the ET date `date`: its update alerts of that date that count ({@link updateCounts}). */
 export function updatesToday(day: NewsDay, story: string, date: string): number {
   const u = day.updates.get(story);
   return u !== undefined && u.date === date ? u.n : 0;
 }
 
-/** One more update of `story` on the ET date `date` - noted for every update alert recorded, whatever its gate
- * decided, as {@link rebuildNewsDay} counts them; a new date starts the count again. */
+/** One more update of `story` on the ET date `date` - noted for each update alert that counts ({@link updateCounts}),
+ * as {@link rebuildNewsDay} counts them; a new date starts the count again. */
 export function noteUpdate(day: NewsDay, story: string, date: string): void {
   day.updates.set(story, { date, n: updatesToday(day, story, date) + 1 });
+}
+
+/** Whether an update alert counts toward its story's {@link NEWS_UPDATES_PER_DAY}: when it reaches the phone, now or in
+ * the catch-up - sent, or held by quiet hours. One held by the cap, MUTE or OFF does not.
+ * @param alert - the alert's `decision` and `suppressed`, as `alerts.jsonl` records them. */
+export function updateCounts(alert: Pick<AlertHit, "decision" | "suppressed">): boolean {
+  return alert.decision === "send" || alert.suppressed === "quiet";
 }
 
 /* ---------- the ledgers ---------- */
@@ -144,8 +152,8 @@ const went = (d: DeliverResult | undefined): boolean => d !== undefined && !("un
  * The day as the ledgers leave it: `sends` the `send` decisions of the hour before `now` among the news alerts
  * (`market` when the trigger is `about` the market), and the `catch-up` records of that hour whose delivery went;
  * `pending` the news alerts the cap held within the hour that no `news-batch` record names (an older one would have had
- * its line by now, and is not restored); `updates` every news alert of `decision "update"`, by story and its ET date,
- * whatever its gate decided.
+ * its line by now, and is not restored); `updates` the news alerts of `decision "update"` that count
+ * ({@link updateCounts}: sent, or `suppressed: "quiet"`), by story and its ET date.
  * @param alerts - `alerts.jsonl`'s lines, parsed; anything not a news alert is skipped.
  * @param news - `news.jsonl`'s records.
  * @param now - the time of the rebuild.
@@ -158,7 +166,7 @@ export function rebuildNewsDay(alerts: readonly unknown[], news: readonly NewsRe
   for (const { at, r } of newsAlertsOf(alerts)) {
     if (r.decision === "send" && inHour(at)) day.sends.push({ t: at, market: r.trigger.about === "market" });
     if (r.suppressed === "cap" && !batched.has(r.id) && inHour(at)) day.pending.push({ id: r.id, t: at });
-    if (r.trigger.decision === "update") noteUpdate(day, r.trigger.story, etDate(new Date(at)));
+    if (r.trigger.decision === "update" && updateCounts(r)) noteUpdate(day, r.trigger.story, etDate(new Date(at)));
   }
   for (const r of news) {
     if (r.kind !== "catch-up" || !went(r.delivery)) continue;

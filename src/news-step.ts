@@ -67,13 +67,15 @@
  * A VERDICT whose `about` does not fit its candidate (a name candidate's must be a key it matched, a market-wide one's
  * `market`; `none` fits both), or that a whole answer leaves out, is `skip`, `judge-missing`. `skip` and `same` are
  * recorded; `push` opens a story and sends; `update` sends on its story, its line the fact when the judge gave no line,
- * unless the story had {@link NEWS_UPDATES_PER_DAY} updates this ET date: then it is `held`, `past 3 updates today`, with
- * no alert. A `same` that names a story a candidate of the batch opens is recorded with that story's push.
+ * unless the story had {@link NEWS_UPDATES_PER_DAY} updates this ET date that count (sent, or held by the window: an
+ * update held by the cap, MUTE or OFF counts for nothing): then it is `held`, `past 3 updates today`, with no alert. A
+ * `same` that names a story a candidate of the batch opens is recorded with that story's push.
  *
  * A SEND is prepared off the send chain - the price (the name's quote, or SPY and QQQ, or `休市` on a closed US day, each
  * read cut at {@link NEWS_QUOTE_WAIT_MS}), the quiet window (read once a poll that sends), the sources (the candidate, the
  * batch's candidates in its story, and their copies recorded `dup`) - then one job on the chain: the flags (OFF, then
- * MUTE), the window (not for an urgent rule), the cap (`newsGate`), an update's `noteUpdate` whatever its hold;
+ * MUTE), the window (not for an urgent rule), the cap (`newsGate`), an update's `noteUpdate` when its hold lets it count
+ * (src/news-gate.ts `updateCounts`, the rule a restart's rebuild reads);
  * `briefWord` for a company's push or update (told its hold); `newsText` (an update's `上一条` the line the operator last
  * received of the story: its latest alert sent, or held by the window and since caught up); then, once the text is
  * built, the story record of a story it opens, the alert through `record` (`key "news:<story>"`, `label "news"`,
@@ -110,7 +112,7 @@ import type { MarketCalendar } from "./market-clock.ts";
 import { NO_QUOTES, type MarketQuotePayload, type MarketQuoteSource } from "./market-quotes.ts";
 import {
   catchUpDue, countSend, emptyNewsDay, heldForCatchUp, NEWS_PER_HOUR, NEWS_UPDATES_PER_DAY, newsBatchDue, newsGate, noteUpdate, rebuildNewsDay, takeNewsBatch,
-  updatesToday, type NewsDay,
+  updateCounts, updatesToday, type NewsDay,
 } from "./news-gate.ts";
 import {
   checkVerdicts, cleanText, JUDGE_BATCH_MAX, judgeInput, localId, NEWS_JUDGE_SYSTEM, type JudgeCallResult, type JudgeVerdict, type NewsJudgeCall,
@@ -1109,9 +1111,10 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     }
     const flags = await flagsOf(ctx.at);
     if (stopped) return;
-    noteUpdate(day, story.id, date);
     const id = alertId();
     const held = holdOf(flags, ctx, id, story.about === "market");
+    /* it counts toward the story's three when it reaches the phone, now or in the catch-up, as a restart reads it */
+    if (updateCounts(held === undefined ? { decision: "send" } : { decision: "suppressed", suppressed: held })) noteUpdate(day, story.id, date);
     const previous = lastSentOf(story);
     const itemRecords = [itemRecord(c, held === undefined ? "update" : "held", { story: story.id, ...(held === undefined ? {} : { reason: held }), fact }, ctx.at)];
     const view = storyNow(story.id, itemRecords, ctx.at)!;

@@ -1026,23 +1026,45 @@ test("an urgent rule's push goes urgent through the window", async () => {
   assert.equal(r.hits()[0]!.urgent, true);
 });
 
-test("a story's fourth update of an ET day is held, never sent; a muted update counts", async () => {
+/** The quiet window over 14:02 ET alone (2026-11-20, EST). */
+const QUIET_1402: QuietRead = { ok: true, quiet: { from: "14:02", to: "14:03" } };
+
+test("a story's fourth update of an ET day is held, never sent; one held for the catch-up counts", async () => {
   const r = await makeRig();
   await r.pollAt("2026-11-20T19:00:00Z");
   r.bus.add(item({ id: "cls:200", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }));
   r.judge.verdicts.set("cls:200", push("L"));
   await r.pollAt("2026-11-20T19:00:30Z");
   for (let n = 1; n <= 4; n++) {
-    r.set.flags = { off: false, muted: n === 2 };
+    r.set.quiet = n === 2 ? QUIET_1402 : { ok: true, quiet: null };
     r.bus.add(item({ id: `futu:${200 + n}`, title: `英伟达第${n}次回应调查`, time: `2026-11-20T19:0${n}:00Z` }));
     r.judge.verdicts.set(`futu:${200 + n}`, (stories) => ({ ...push(`U${n}`), decision: "update", story: stories[0]!, fact: `F${n}` }));
     await r.pollAt(`2026-11-20T19:0${n}:30Z`);
   }
-  assert.equal(r.out.texts.length, 3, "the push, the first update and the third");
-  assert.deepEqual(r.hits().map((h) => [triggerOf(h).decision, h.suppressed]), [["push", undefined], ["update", undefined], ["update", "muted"], ["update", undefined]]);
+  assert.deepEqual(r.hits().map((h) => [triggerOf(h).decision, h.suppressed]), [["push", undefined], ["update", undefined], ["update", "quiet"], ["update", undefined]]);
   const fourth = (await r.items()).at(-1)!;
   assert.deepEqual([fourth.id, fourth.decision, fourth.reason, fourth.fact], ["futu:204", "held", "past 3 updates today", "F4"]);
   assert.equal(r.pushes.length, 4, "the held fourth has no alert and reaches no hook");
+});
+
+test("updates held by MUTE use up nothing: three muted, then a fourth with MUTE lifted is sent", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.bus.add(item({ id: "cls:205", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }));
+  r.judge.verdicts.set("cls:205", push("L"));
+  await r.pollAt("2026-11-20T19:00:30Z");
+  for (let n = 1; n <= 4; n++) {
+    r.set.flags = { off: false, muted: n <= 3 };
+    r.bus.add(item({ id: `futu:${205 + n}`, title: `英伟达第${n}次回应调查`, time: `2026-11-20T19:0${n}:00Z` }));
+    r.judge.verdicts.set(`futu:${205 + n}`, (stories) => ({ ...push(`U${n}`), decision: "update", story: stories[0]!, fact: `F${n}` }));
+    await r.pollAt(`2026-11-20T19:0${n}:30Z`);
+  }
+  assert.deepEqual(r.hits().map((h) => [triggerOf(h).decision, h.suppressed]), [
+    ["push", undefined], ["update", "muted"], ["update", "muted"], ["update", "muted"], ["update", undefined],
+  ]);
+  assert.equal(r.out.texts.length, 2, "the push and the fourth update");
+  assert.deepEqual(r.out.texts[1]!.split("\n").slice(0, 2), ["NVDA · 更新 · 监管与诉讼", "U4"]);
+  assert.deepEqual(newsStepMemory(r.step)!.updates.map((u) => u.n), [1], "the fourth is the day's first that counts");
 });
 
 test("the hooks: briefWord's word is the last line; onPushed sees each push once, after its records", async () => {
@@ -1315,7 +1337,7 @@ test("the cursor stays behind a candidate still queued: a restart reads it again
   assert.deepEqual(JSON.parse(await readFile(cursorFile, "utf8")), { epoch: "e1", next: 3 });
 });
 
-test("a restart counts the day's updates as the run did, held ones among them", async () => {
+test("a restart counts the day's updates as the run did: a sent and a quiet-held one, never an OFF one", async () => {
   const first = await makeRig();
   await first.pollAt("2026-11-20T19:00:00Z");
   first.bus.add(item({ id: "cls:290", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:10Z" }));
@@ -1323,11 +1345,14 @@ test("a restart counts the day's updates as the run did, held ones among them", 
   await first.pollAt("2026-11-20T19:00:30Z");
   const update = (n: number): VerdictOf => (stories) => ({ ...push(`U${n}`), decision: "update", story: stories[0]!, fact: `F${n}` });
   for (let n = 1; n <= 3; n++) {
-    first.set.flags = { off: n === 3, muted: false };
+    first.set.flags = { off: n === 2, muted: false };
+    first.set.quiet = n === 3 ? { ok: true, quiet: { from: "14:03", to: "14:04" } } : { ok: true, quiet: null };
     first.bus.add(item({ id: `futu:${290 + n}`, title: `英伟达第${n}次回应调查`, time: `2026-11-20T19:0${n}:00Z` }));
     first.judge.verdicts.set(`futu:${290 + n}`, update(n));
     await first.pollAt(`2026-11-20T19:0${n}:30Z`);
   }
+  assert.deepEqual(first.hits().map((h) => h.suppressed), [undefined, undefined, "off", "quiet"]);
+  assert.deepEqual(newsStepMemory(first.step)!.updates.map((u) => u.n), [2], "the run counts the sent and the quiet-held");
   first.step.dispose();
   await first.step.settled();
 
@@ -1335,10 +1360,15 @@ test("a restart counts the day's updates as the run did, held ones among them", 
   first.bus.add(item({ id: "futu:294", title: "英伟达第4次回应调查", time: "2026-11-20T19:05:10Z" }));
   second.judge.verdicts.set("futu:294", update(4));
   await second.pollAt("2026-11-20T19:05:30Z");
-  assert.equal(second.judge.calls.length, 1);
-  assert.deepEqual(second.out.texts, []);
-  const fourth = (await second.items()).at(-1)!;
-  assert.deepEqual([fourth.id, fourth.decision, fourth.reason], ["futu:294", "held", "past 3 updates today"]);
+  assert.deepEqual(newsStepMemory(second.step)!.updates.map((u) => u.n), [3], "the restart counted two, as the run did; the fourth is the third");
+  assert.deepEqual(second.hits().map((h) => [triggerOf(h).decision, h.decision]), [["update", "send"]]);
+  first.bus.add(item({ id: "futu:295", title: "英伟达第5次回应调查", time: "2026-11-20T19:06:10Z" }));
+  second.judge.verdicts.set("futu:295", update(5));
+  await second.pollAt("2026-11-20T19:06:30Z");
+  assert.equal(second.judge.calls.length, 2);
+  assert.equal(second.hits().length, 1, "the fifth has no alert");
+  const fifth = (await second.items()).at(-1)!;
+  assert.deepEqual([fifth.id, fifth.decision, fifth.reason], ["futu:295", "held", "past 3 updates today"]);
 });
 
 test("dispose aborts the judge's call: no job runs after it, settled waits for all, and the candidate is read again", async () => {
@@ -1573,7 +1603,7 @@ test("a market-wide update prints the update's shape and counts toward the marke
   await r.pollAt("2026-11-20T19:04:00Z");
   assert.equal(r.out.texts.length, 3);
   assert.equal(r.out.texts[1], [
-    "大盘 · 更新 · 大盘", "降息后十年期美债收益率跌破 4%", "上一条 14:02：美联储紧急降息 50 个基点", "来源：财联社 14:03 (ET)",
+    "大盘 · 更新", "降息后十年期美债收益率跌破 4%", "上一条 14:02：美联储紧急降息 50 个基点", "来源：财联社 14:03 (ET)",
     `SPY 600.12 ${MINUS}1.20% · QQQ 510.3 ${MINUS}1.80% · NASDAQ 14:04 ET`,
   ].join("\n"));
   assert.deepEqual(r.out.opts[1], { kind: "alert", replyTo: "telegram:1" });

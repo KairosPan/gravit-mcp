@@ -5,7 +5,8 @@
  *
  * THE MESSAGE ({@link newsText}). Its lines, in order:
  * - the first line, the face's: `<label> · <category> · <certainty>` for a push, `<label> · 更新 · <category>` for an
- *   update, `大盘 · <certainty>` market-wide, `<label> · 未经 gravit 判断` for a headline pushed without a judgment;
+ *   update (`大盘 · 更新` for a market-wide one, whose category is 大盘), `大盘 · <certainty>` market-wide,
+ *   `<label> · 未经 gravit 判断` for a headline pushed without a judgment;
  * - the judge's line, or the source's title (as the step cleaned it) when nothing judged it;
  * - an update's `上一条 <time>：<line>`, the story's last sent line and its time; a market-wide message's
  *   `可能影响：<why>`, when the judge gave one;
@@ -171,7 +172,12 @@ export function newsText(m: NewsMessage, now: number): string {
       lines.push(`${oneLine(m.label)} · ${m.category} · ${m.certainty}`, oneLine(m.line));
       break;
     case "update":
-      lines.push(`${oneLine(m.label)} · 更新 · ${m.category}`, oneLine(m.line), `上一条 ${newsTime(m.previous.t, now)}：${oneLine(m.previous.line)}`);
+      /* a market-wide update's label is its category: said once */
+      lines.push(
+        m.category === NEWS_MARKET_LABEL ? `${oneLine(m.label)} · 更新` : `${oneLine(m.label)} · 更新 · ${m.category}`,
+        oneLine(m.line),
+        `上一条 ${newsTime(m.previous.t, now)}：${oneLine(m.previous.line)}`,
+      );
       break;
     case "market":
       lines.push(`${NEWS_MARKET_LABEL} · ${m.certainty}`, oneLine(m.line));

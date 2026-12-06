@@ -111,7 +111,7 @@ test("updatesToday and noteUpdate: a story's updates on one ET date; another dat
   assert.equal(updatesToday(day, "s-1", "2026-11-21"), 1, "the next ET date counts afresh");
 });
 
-test("rebuildNewsDay: the hour's news sends and sent catch-ups, the cap's holds no news-batch names, every update by story and ET date", () => {
+test("rebuildNewsDay: the hour's news sends and sent catch-ups, the cap's holds no news-batch names, the updates that reach the phone by story and ET date", () => {
   const now = T("2026-11-20T16:30:00Z"); // 11:30 ET
   const alerts = written([
     newsAlert("a-name", "2026-11-20T15:40:00.000Z", { story: "s-1" }),
@@ -119,12 +119,15 @@ test("rebuildNewsDay: the hour's news sends and sent catch-ups, the cap's holds 
     newsAlert("a-old", "2026-11-20T15:30:00.000Z", { story: "s-2" }),
     newsAlert("a-future", "2026-11-20T16:31:00.000Z", { story: "s-2" }),
     priceAlert("a-price", "2026-11-20T16:00:00.000Z"),
-    /* one story's three updates today: sent, held by the cap, held by quiet hours */
+    /* one story's four updates today: sent, held by the cap, held by quiet hours, held by MUTE */
     newsAlert("a-upd-sent", "2026-11-20T16:00:00.000Z", { story: "s-upd", decision: "update" }),
     newsAlert("a-upd-cap", "2026-11-20T16:05:00.000Z", { story: "s-upd", decision: "update", suppressed: "cap" }),
     newsAlert("a-upd-quiet", "2026-11-20T16:10:00.000Z", { story: "s-upd", decision: "update", suppressed: "quiet" }),
+    newsAlert("a-upd-muted", "2026-11-20T16:11:00.000Z", { story: "s-upd", decision: "update", suppressed: "muted" }),
     newsAlert("a-upd-yday", "2026-11-19T20:00:00.000Z", { story: "s-upd", decision: "update" }),
     newsAlert("a-other-yday", "2026-11-19T21:00:00.000Z", { story: "s-other", decision: "update", suppressed: "muted" }),
+    newsAlert("a-other-off", "2026-11-19T21:30:00.000Z", { story: "s-other", decision: "update", suppressed: "off" }),
+    newsAlert("a-other-quiet", "2026-11-19T22:00:00.000Z", { story: "s-other", decision: "update", suppressed: "quiet" }),
     newsAlert("a-cap-batched", "2026-11-20T15:50:00.000Z", { story: "s-3", suppressed: "cap" }),
     newsAlert("a-cap-old", "2026-11-20T15:20:00.000Z", { story: "s-4", suppressed: "cap" }),
     newsAlert("a-muted", "2026-11-20T16:12:00.000Z", { story: "s-5", suppressed: "muted" }),
@@ -148,9 +151,9 @@ test("rebuildNewsDay: the hour's news sends and sent catch-ups, the cap's holds 
     { t: T("2026-11-20T16:22:00Z"), market: false },
   ], "the hour's news sends, market-wide by about, and the catch-ups that went; none an hour old, none ahead of now, no price alert");
   assert.deepEqual(day.pending, [{ id: "a-upd-cap", t: T("2026-11-20T16:05:00Z") }], "the price watch's batch names nothing of the news cap's");
-  assert.equal(updatesToday(day, "s-upd", "2026-11-20"), 3, "a sent, a cap-held and a quiet-held update of one story on one ET date are three");
+  assert.equal(updatesToday(day, "s-upd", "2026-11-20"), 2, "a sent, a quiet-held, a muted and a cap-held update of one story on one ET date are two");
   assert.equal(updatesToday(day, "s-other", "2026-11-20"), 0);
-  assert.equal(updatesToday(day, "s-other", "2026-11-19"), 1, "a muted update counts too, on its own ET date");
+  assert.equal(updatesToday(day, "s-other", "2026-11-19"), 1, "a muted and an off update count for nothing, a quiet-held one does, on its own ET date");
 
   /* the rebuilt day gates as the run's would: five sends, one place left */
   assert.deepEqual(newsGate(day, now, "a-next", false), { send: true });
