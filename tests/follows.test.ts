@@ -226,6 +226,7 @@ const BAD: readonly [string, FollowInput, string][] = [
   ["unlisted with a symbol", { ...OPENAI, symbol: "OPAI" }, "An unlisted follow names no symbol."],
   ["a person with a symbol", { ...SAM, symbol: "SAMA" }, "An unlisted follow names no symbol."],
   ["US with none", { name: "NVIDIA", kind: "company", listing: "US", names: ["英伟达"] }, "A listed follow names its symbol."],
+  ["US with a blank one", { name: "NVIDIA", kind: "company", listing: "US", symbol: "  ", names: ["英伟达"] }, "A listed follow names its symbol."],
   ["HK ABC", { name: "Tencent", kind: "company", listing: "HK", symbol: "ABC", names: ["腾讯"] }, "ABC is not a HK symbol."],
   ["a long symbol, cut to 12", { name: "Tencent", kind: "company", listing: "HK", symbol: "ABCDEFGHIJKLMNOP", names: ["腾讯"] }, "ABCDEFGHIJKL is not a HK symbol."],
   ["an index's symbol off the list's shape", { name: "Mars", kind: "index", listing: "index", symbol: "mars:x1", names: ["Mars index"] }, "mars:x1 is not a index symbol."],
@@ -268,6 +269,7 @@ test("the version check, word for word", async () => {
     ok: true, version: { name: "Nikkei 225", kind: "index", listing: "index", symbol: "jp:n225", names: ["日经225", "Nikkei"] },
   });
   assert.deepEqual(checkFollowVersion({ ...OPENAI, symbol: null, note: null }), { ok: true, version: OPENAI }, "null is absent");
+  assert.deepEqual(checkFollowVersion({ ...OPENAI, symbol: " " }), { ok: true, version: OPENAI }, "a blank symbol is absent");
 
   /* the store keeps the normalized form */
   const p = await ops.propose({ name: "腾讯控股", kind: "company", listing: "HK", symbol: "700", names: ["腾讯", "Tencent", "tencent"], origin: WEB });

@@ -177,6 +177,8 @@ const cutTo = (s: string, max: number): string => Array.from(s).slice(0, max).jo
 
 /** Whether `v` is absent: left out, or null as JSON writes an absent value. */
 const isAbsent = (v: unknown): v is undefined | null => v === undefined || v === null;
+/** Whether a symbol is absent: left out, null, or nothing but spaces. */
+const isBlank = (v: unknown): boolean => isAbsent(v) || (typeof v === "string" && v.trim() === "");
 
 const NAME_REFUSAL = `A follow's name is 1 to ${FOLLOW_NAME_MAX} characters.`;
 const NAMES_REFUSAL = `A follow is matched by 1 to ${FOLLOW_NAMES_MAX} names, each ${FOLLOW_MATCH_MIN} to ${FOLLOW_MATCH_MAX} characters on one line.`;
@@ -188,7 +190,8 @@ const NOTE_REFUSAL = `A follow's note is at most ${FOLLOW_NOTE_MAX} characters.`
  * index `index`, a person none: `null`); the symbol, absent when there is no listing and of the listing's shape
  * ({@link listingSymbol}) when there is; the names it is matched by (1 to 10, each trimmed, 2 to 40 characters on one
  * line, each once - compared without case, the first kept - in order); the note (trimmed, at most 200 characters, a
- * blank one absent), which a person's follow needs. A character is a code point; null is absent.
+ * blank one absent), which a person's follow needs. A character is a code point; null is absent, and so is a blank
+ * symbol.
  * @param input - the fields as handed in.
  */
 export function checkFollowVersion(input: FollowInput): { ok: true; version: FollowVersion } | { ok: false; error: string } {
@@ -215,9 +218,9 @@ export function checkFollowVersion(input: FollowInput): { ok: true; version: Fol
 
   let symbol: string | undefined;
   if (listing === null || listing === "unlisted") {
-    if (!isAbsent(input.symbol)) return refuse("An unlisted follow names no symbol.");
+    if (!isBlank(input.symbol)) return refuse("An unlisted follow names no symbol.");
   } else {
-    if (isAbsent(input.symbol)) return refuse("A listed follow names its symbol.");
+    if (isBlank(input.symbol)) return refuse("A listed follow names its symbol.");
     const shaped = typeof input.symbol === "string" ? listingSymbol(listing, input.symbol) : null;
     if (shaped === null) {
       const typed = typeof input.symbol === "string" ? input.symbol.trim() : String(input.symbol);

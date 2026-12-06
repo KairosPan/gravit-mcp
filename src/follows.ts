@@ -14,7 +14,8 @@
  * proposes.
  *
  * Light by rule (tests/desk-weight.test.ts): it imports `desk.ts`, `routines.ts`, the leaf `follow-shape.ts` - whose
- * shapes it re-exports, so a news module takes them from the leaf with no cycle - and node built-ins alone.
+ * shapes it re-exports, so a news module takes them from the leaf with no cycle -, the atomic-write package and node
+ * built-ins, and `news-match.ts` for a type alone.
  * @module
  */
 import { randomBytes } from "node:crypto";
