@@ -18,7 +18,7 @@ import type { NewsRule } from "../src/desk-book.ts";
 import type { DeliverResult } from "../src/desk-conversation.ts";
 import type { MarketQuote, MarketQuotePayload } from "../src/market-quotes.ts";
 import { judgeInput, type JudgeCallResult, type NewsJudgeCall } from "../src/news-judge.ts";
-import { isNewsRecord, NEWS_CURSOR_FILE, NEWS_FILE, readStories, type NewsItemRecord, type NewsRecord } from "../src/news-ledger.ts";
+import { isNewsRecord, NEWS_CURSOR_FILE, NEWS_FILE, readStories, type NewsItemRecord, type NewsRecord, type NewsStoryRecord } from "../src/news-ledger.ts";
 import type { FollowName, NewsName } from "../src/news-match.ts";
 import { buildNewsNames, nameOfSymbol, US_TICKER } from "../src/news-names.ts";
 import type { NewsBusRead, NewsNamesRead } from "../src/news-read.ts";
@@ -1381,6 +1381,103 @@ test("delivered: a late send that went joins its alert, and an update replies to
   r.judge.verdicts.set("futu:301", (stories) => ({ ...push("U"), decision: "update", story: stories[0]!, fact: "F" }));
   await r.pollAt("2026-11-20T19:05:00Z");
   assert.deepEqual(r.out.opts, [{ kind: "alert", replyTo: "telegram:9" }]);
+});
+
+/** A first run's send on NVDA, stopped: its first poll reads an empty bus (the cursor `{ e1, 0 }`), its second, at
+ * 14:01:30 ET, judges `items` as `verdicts` say and sends the first one's push. Returned: the bus, the home, the push's
+ * alert, and `news.jsonl` as the run left it cut where the send job's records begin - `before`, what the poll wrote as
+ * it read the bus, and `story`, the job's story record - so a test writes the files as a kill inside the job leaves
+ * them. */
+async function sentThenKilled(items: BusItem[], verdicts: [string, VerdictOf][]): Promise<{ bus: ScriptedBus; home: string; alert: AlertHit; before: NewsRecord[]; story: NewsStoryRecord }> {
+  const bus = new ScriptedBus();
+  const first = await makeRig({ bus });
+  await first.pollAt("2026-11-20T19:00:00Z");
+  bus.add(...items);
+  for (const [id, v] of verdicts) first.judge.verdicts.set(id, v);
+  await first.pollAt("2026-11-20T19:01:30Z");
+  first.step.dispose();
+  await first.step.settled();
+  assert.equal(first.out.texts.length, 1);
+  const records = await first.news();
+  const opened = records.findIndex((x) => x.kind === "story");
+  const story = records[opened];
+  assert.ok(story !== undefined && story.kind === "story");
+  return { bus, home: first.home, alert: first.hits()[0]!, before: records.slice(0, opened), story };
+}
+
+/** `news.jsonl` holding `records` alone, and the cursor the poll before the kill wrote: the job's poll never reached
+ * its own. */
+async function writeKilled(home: string, records: readonly NewsRecord[]): Promise<void> {
+  await writeFile(join(deskDir(home), NEWS_FILE), records.map((x) => `${JSON.stringify(x)}\n`).join(""));
+  await writeFile(join(deskDir(home), NEWS_CURSOR_FILE), `${JSON.stringify({ epoch: "e1", next: 0 })}\n`);
+}
+
+test("a kill after the alert's append, before the story's and the items': the restart holds its items and gives the judge its story, written from the alert", async () => {
+  const { bus, home, alert, before, story } = await sentThenKilled(
+    [item({ id: "cls:400", title: "英伟达遭SEC调查", time: "2026-11-20T19:01:00Z" }), item({ id: "em:401", title: "【英伟达遭SEC调查】", time: "2026-11-20T19:01:10Z" })],
+    [["cls:400", push("L")]],
+  );
+  assert.deepEqual(triggerOf(alert).items, ["cls:400", "em:401"]);
+  assert.deepEqual(before.map((x) => [x.kind, x.id]), [["item", "em:401"]], "the copy was recorded as the poll read it");
+  await writeKilled(home, before);
+
+  const r = await makeRig({ home, bus, start: "2026-11-20T19:05:00Z", ledger: [alert] });
+  r.judge.verdicts.set("cls:400", push("a second push"));
+  bus.add(item({ id: "futu:402", title: "英伟达回应SEC调查", time: "2026-11-20T19:04:00Z" }));
+  r.judge.verdicts.set("futu:402", (stories) => ({ ...push("U"), decision: "same", story: stories[0]! }));
+  await r.pollAt("2026-11-20T19:05:00Z");
+  assert.equal(bus.asks.at(-1)!.after, 0, "the bus read again from the cursor the poll before wrote");
+  assert.deepEqual(r.judge.calls.map((c) => [c.ids, c.stories]), [[["futu:402"], [story.id]]], "the alert's items passed over; the story given");
+  assert.deepEqual(r.out.texts, [], "no second push");
+  assert.deepEqual((await r.news()).filter((x) => x.kind === "story"), [story], "the story record the kill lost, written from the alert");
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision, i.story]), [["em:401", "dup", undefined], ["futu:402", "same", story.id]], "no record for the held items");
+});
+
+test("a kill after the story's append, before the alert's and the items': a story no item and no alert names is not given to the judge, and its headline is judged as new", async () => {
+  const { bus, home, before, story } = await sentThenKilled([item({ id: "cls:410", title: "英伟达遭SEC调查", time: "2026-11-20T19:01:00Z" })], [["cls:410", push("L")]]);
+  assert.deepEqual(before, []);
+  await writeKilled(home, [story]);
+
+  const r = await makeRig({ home, bus, start: "2026-11-20T19:05:00Z" });
+  /* given a story, the judge would put the headline in it, and nothing would ever be sent */
+  r.judge.verdicts.set("cls:410", (stories) => (stories.length > 0 ? { ...push("L"), decision: "same", story: stories[0]! } : push("L")));
+  await r.pollAt("2026-11-20T19:05:00Z");
+  assert.deepEqual(r.judge.calls.map((c) => [c.ids, c.stories]), [[["cls:410"], []]], "judged as new, given no story");
+  assert.equal(r.out.texts.length, 1, "the headline the kill lost is sent");
+  const opened = triggerOf(r.hits()[0]!).story;
+  assert.notEqual(opened, story.id);
+  const news = await r.news();
+  assert.deepEqual(news[0], story, "the file is not rewritten");
+  assert.deepEqual(news.flatMap((x) => (x.kind === "item" ? [[x.id, x.decision, x.story]] : [])), [["cls:410", "push", opened]]);
+});
+
+test("a kill after the story's and the alert's appends, before the items': their ids are held while the alert is kept, 72 hours", async () => {
+  const sec = (): BusItem[] => [
+    item({ id: "cls:420", title: "英伟达遭SEC调查", time: "2026-11-20T19:01:00Z" }), item({ id: "futu:421", title: "英伟达被美国证监会调查", time: "2026-11-20T19:01:10Z" }),
+  ];
+  /* futu:421 is the batch's c2, put in the story c1 opens: its record is the job's too */
+  const { bus, home, alert, before, story } = await sentThenKilled(sec(), [["cls:420", push("L")], ["futu:421", { ...push("L2"), decision: "same", story: "c1" }]]);
+  assert.deepEqual(triggerOf(alert).items, ["cls:420", "futu:421"]);
+  await writeKilled(home, [...before, story]);
+
+  const r = await makeRig({ home, bus, start: "2026-11-20T19:05:00Z", ledger: [alert] });
+  r.judge.verdicts.set("cls:420", push("a second push"));
+  r.judge.verdicts.set("futu:421", push("a second push"));
+  await r.pollAt("2026-11-20T19:05:00Z");
+  assert.equal(r.judge.calls.length, 0, "both items are held");
+  assert.deepEqual(r.out.texts, []);
+  assert.deepEqual(await r.news(), [...before, story], "nothing written: the story is there, the items get no record");
+
+  /* the hold is the alert's: a Market restart hands both again the minute before the alert's 72 hours end, then after */
+  bus.restart("e2");
+  bus.add(...sec());
+  await r.pollAt("2026-11-23T19:01:00Z");
+  assert.equal(r.judge.calls.length, 0);
+  assert.deepEqual(await r.items(), [], "still held");
+  bus.restart("e3");
+  bus.add(...sec());
+  await r.pollAt("2026-11-23T19:02:00Z");
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision]), [["cls:420", "stale"], ["futu:421", "stale"]], "the alert gone, its items are read as new: three days old");
 });
 
 test("an empty title key is never held: each such item is a candidate", async () => {

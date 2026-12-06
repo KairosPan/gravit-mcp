@@ -14,7 +14,12 @@
  * THE FIRST POLL OF A RUN reads `news.jsonl` and `news.cursor`, keeps the records of the last 72 hours (and every one it
  * writes since, old ones dropped), and makes its `NewsDay` with `rebuildNewsDay` over the `news:` alerts `rebuild`
  * handed it - kept, with each alert and delivered record the step makes since, and each delivered record of a kept alert
- * the watch hands it after (`delivered`, its orphan replay's), for `heldForCatchUp` and an update's reply. The catch-up's last
+ * the watch hands it after (`delivered`, its orphan replay's), for `heldForCatchUp` and an update's reply. The read
+ * squares `news.jsonl` with those alerts, which a kill between the send job's appends to the two files leaves out of
+ * step: each item a kept news alert names is held as seen while the alert is kept, with no record written for it, and
+ * the story a push alert names is written from its trigger when the file holds none. A story record that no item record
+ * and no kept alert names (its job cut before both) is left out of what the step keeps, the judge's stories included,
+ * and the file is not rewritten. The catch-up's last
  * try is the time of the newest `catch-up` record that was one (it has a `delivery`; a dropped one tried nothing), so a
  * restart adds no try and waits for none the run would not have. The first poll of each ET date drops what the step
  * keeps of earlier dates: the keys of the lines said, and the stories' update counts. An unreadable `news.jsonl` is
@@ -39,8 +44,8 @@
  * that cannot be read leaves it its reason; after
  * {@link NEWS_BUS_DOWN_MS} of failures the phone hears `NEWS_LINES.busDown` once an ET date. Each item, in `seq` order,
  * against the memory `newsMemoryOf` rebuilds from the records at each poll and this poll's own sightings: (1) an id the
- * memory or the queue holds is passed over, unrecorded; (2) an item that matches no name passes only the market-wide
- * prefilter - the rule's `market`, a market-wide source, a macro word in its title, and a second signal: `importance
+ * memory, a kept news alert or the queue holds is passed over, unrecorded; (2) an item that matches no name passes only
+ * the market-wide prefilter - the rule's `market`, a market-wide source, a macro word in its title, and a second signal: `importance
  * "high"`, a Finnhub or Benzinga source, or another source's item of the same title key first seen within
  * {@link NEWS_SECOND_SIGNAL_MS} (every market-wide item with a macro word that is not stale is remembered for it - a
  * restart's backlog, re-read with a fresh first sight, is no one's signal - and the copies that failed it alone are
@@ -377,6 +382,15 @@ const outletOf = (source: NewsSourceId, outlet: string): string => (outlet === "
 /** A thrown error's message as a record's reason: each run of control and separator characters one space, cut at
  * {@link THROWN_REASON_MAX} code points. */
 const thrownReason = (err: unknown): string => Array.from(errText(err).replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ")).slice(0, THROWN_REASON_MAX).join("");
+/** A kept record's news trigger: an alert's whose trigger is a news one naming its story and its items (alerts.jsonl's
+ * triggers are not checked on read), else `undefined`. */
+function newsTriggerOf(r: AlertHit | AlertDelivered): NewsTrigger | undefined {
+  if (r.kind !== "alert") return undefined;
+  const t: unknown = r.trigger;
+  if (typeof t !== "object" || t === null) return undefined;
+  const { type, story, items } = t as Record<string, unknown>;
+  return type === "news" && typeof story === "string" && Array.isArray(items) && items.every((i) => typeof i === "string") ? (t as NewsTrigger) : undefined;
+}
 
 /* ---------- the step ---------- */
 
@@ -582,6 +596,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
       cursorWritten = `${cursor.epoch}:${cursor.next}`;
     }
     records = [...read, ...records];
+    if (!stopped) reconcile();
     prune(at);
     day = rebuildNewsDay(alertRecords, records, at);
     /* a try is a catch-up that was delivered or refused; a dropped one tried nothing, as in the run */
@@ -590,6 +605,34 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     }
     ledgerRead = true;
     return true;
+  }
+
+  /** At the first read, `news.jsonl` squared with the kept news alerts, which a kill between the send job's appends to
+   * the two files can leave out of step: the story record a push alert names written from its trigger when the file
+   * holds none (`t` the alert's, `firstItem` its first item; a trigger that cannot make one, none), and each story
+   * record that no item record and no kept alert names left out of the records kept. Run over the whole file as read,
+   * before the cut to 72 hours, so it answers as the whole ledger does. The alerts' items are held by
+   * {@link sightItems}. */
+  function reconcile(): void {
+    const triggers = alertRecords.flatMap((r) => {
+      const trigger = newsTriggerOf(r);
+      return trigger === undefined ? [] : [{ t: r.t, trigger }];
+    });
+    const opened = new Set(records.flatMap((r) => (r.kind === "story" ? [r.id] : [])));
+    for (const { t, trigger } of triggers) {
+      const firstItem = trigger.items[0];
+      if (trigger.decision !== "push" || opened.has(trigger.story) || firstItem === undefined) continue;
+      const story: NewsStoryRecord = {
+        t, kind: "story", id: trigger.story, about: trigger.about, label: trigger.label, category: trigger.category, certainty: trigger.certainty,
+        line: trigger.line, firstItem, ...(trigger.judged === false ? { judged: false as const } : {}),
+      };
+      if (!isNewsRecord(story)) continue;
+      opened.add(story.id);
+      write(story);
+    }
+    const named = new Set(triggers.map(({ trigger }) => trigger.story));
+    for (const r of records) if (r.kind === "item" && r.story !== undefined) named.add(r.story);
+    records = records.filter((r) => r.kind !== "story" || named.has(r.id));
   }
 
   /** The records and the alerts kept cut to the last 72 hours. */
@@ -676,15 +719,17 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   /** Each item of `answer`, in `seq` order, through its checks (see the module header). */
   function sightItems(answer: BusAnswer, rule: NewsRule, at: number): void {
     const memory = newsMemoryOf(records, at);
-    /* what is held beside the memory: the ids and the title keys of the candidates still queued, and of this poll's
-     * sightings as they are recorded or queued - the empty key never */
+    /* what is held beside the memory: the ids a kept news alert names, while it is kept (a kill inside the send job
+     * can leave an alert whose items have no record); the ids and the title keys of the candidates still queued, and
+     * of this poll's sightings as they are recorded or queued - the empty key never */
+    const alerted = new Set(alertRecords.flatMap((r) => newsTriggerOf(r)?.items ?? []));
     const idsNow = new Set<string>();
     const keysNow = new Map<string, string>();
     for (const c of [...queue.names, ...queue.market]) {
       idsNow.add(c.item.id);
       if (c.key !== "" && !keysNow.has(c.key)) keysNow.set(c.key, c.item.id);
     }
-    const idHeld = (id: string): boolean => memory.ids.has(id) || idsNow.has(id);
+    const idHeld = (id: string): boolean => memory.ids.has(id) || alerted.has(id) || idsNow.has(id);
     /** The first item of a held key, and its story when it has one. */
     const keyHolder = (key: string): { item: string; story?: string } | undefined => {
       if (key === "") return undefined;
