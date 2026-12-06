@@ -87,8 +87,9 @@ import { linksOf } from "./desk-sources.ts";
 import type { DeskClock, DeskSessionCtxLike, DeskSessionDeps, DeskSessionPersistenceLike, SessionEventsOn } from "./desk-session.ts";
 import { deskToolDefinitions, installDeskGuard, installDeskTools, type DeskFetch, type DeskGuardCtxLike } from "./desk-tools.ts";
 import { etDate, etDayStart, etTime } from "./et.ts";
+import type { ListingReads } from "./follow-listing.ts";
 import { registerFollowRoutes } from "./follow-routes.ts";
-import { followOps } from "./follows.ts";
+import { followNames, followOps } from "./follows.ts";
 import { fencedGet, fencedPost, HttpError, isTrustedDataRequest } from "./http.ts";
 import type { MarketQuoteSource } from "./market-quotes.ts";
 import type { AlertLessonsAnswer } from "./memory-alert.ts";
@@ -108,6 +109,7 @@ import type { DeskCalendars } from "./market-clock.ts";
 import type { EdgarFetch } from "./edgar.ts";
 import type { NewsAnswer } from "./market-news.ts";
 import { createBusHeadlines } from "./news-headlines.ts";
+import type { AccountHoldings, AccountRead } from "./news-holdings.ts";
 import type { NewsJudgeCall } from "./news-judge.ts";
 import type { NewsBusRead, NewsNamesRead } from "./news-read.ts";
 import type { NewsStatus } from "./news-step.ts";
@@ -2001,8 +2003,15 @@ async function readAlertsCached(home: string): Promise<{ records: (RailAlert | R
  *   src/news-judge.ts `newsJudgeCall` on the desk's `route` over `sessionCtx`'s `llm` when it streams, else none - the
  *   step's news budget is {@link readNewsBudget} on the standing orders' `budget.newsTokens`, its quiet window
  *   `identity`'s (src/quiet-hours.ts `quietOfIdentity`), none without it; the watch's posts wait on the annotation
- *   lane's `idle`, so passes that come while a turn runs fold into one post; `identity`, the Account's identity read
- *   in process (src/account-proxy.ts `identity`), the news step's quiet window; `lessons`, the owner's lessons on a
+ *   lane's `idle`, so passes that come while a turn runs fold into one post - and, with the news reads, the step's
+ *   plan 3 hooks (src/watch.ts THE FOLLOWS): the follow store's read (src/follows.ts `followNames`), which the watch
+ *   asks each tick; over `account`, one holdings reader (src/news-holdings.ts `createAccountHoldings`, loaded there) on
+ *   the watch's clock, whose US holdings join the news rule's `holdings`; over `listing`, a follow's price abroad
+ *   (src/follow-listing.ts `listingPrice`, loaded there); `identity`, the Account's identity read
+ *   in process (src/account-proxy.ts `identity`), the news step's quiet window; `account`, the Account's holdings and
+ *   seat reads in process and the composed seat's name (src/news-holdings.ts `AccountRead`) - none, the news rule's
+ *   `holdings` is the file's alone; `listing`, the Market's explore and quotes reads in process (src/follow-listing.ts
+ *   `ListingReads`) - none, a follow listed abroad is pushed with no price read; `lessons`, the owner's lessons on a
  *   price alert the phone got (src/memory-alert.ts `createAlertLessons`), handed to the watch as it is - none, the
  *   watch asks nothing; `pictures`, the links' picture store (src/desk-pictures.ts) - made over `home` when absent,
  *   the desk on or off, and fed the links of every `annotated` and routine `report` record (a test passes a stand-in);
@@ -2045,6 +2054,8 @@ export function installDesk(
       judge?: NewsJudgeCall | null;
     };
     identity?: () => Promise<UpstreamAnswer>;
+    account?: AccountRead;
+    listing?: ListingReads;
     lessons?: (hit: AlertHit) => Promise<AlertLessonsAnswer | undefined>;
     pictures?: PictureStore;
     log?: (line: string) => void;
@@ -2263,11 +2274,18 @@ export function installDesk(
   const watchRow = deps.watchRow;
   const quotes = deps.quotes;
   /* The news step's seams for the watch (src/news-step.ts; see `watchRow` above): the reads - `watchRow`'s, else the
-   * Market's pair the headline read uses (`marketNewsReads`) - and the judge, their modules loaded here, on the watch's
-   * chain; none when `bus` or `newsNames` is null. The reads' module that cannot load is one line, and the watch runs
-   * without the step; a judge that cannot be wired is one line, and the step runs without a judge. */
+   * Market's pair the headline read uses (`marketNewsReads`) - the judge, and plan 3's hooks (src/watch.ts THE FOLLOWS:
+   * the follow store, the one Account holdings reader on the watch's clock `watchTime`, a follow's price abroad), their
+   * modules loaded here, on the watch's chain; none when `bus` or `newsNames` is null. The reads' module that cannot
+   * load is one line, and the watch runs without the step; a judge that cannot be wired is one line, and the step runs
+   * without a judge; a holdings reader that cannot be made is one line, and the news rule's `holdings` is the file's. */
   const identity = deps.identity;
-  const newsSeams = async (row: NonNullable<typeof watchRow>): Promise<Pick<WatchDeps, "newsRead" | "judge" | "newsBudget" | "quiet">> => {
+  const account = deps.account;
+  const listing = deps.listing;
+  const newsSeams = async (
+    row: NonNullable<typeof watchRow>,
+    watchTime: DeskClock,
+  ): Promise<Pick<WatchDeps, "newsRead" | "judge" | "newsBudget" | "quiet" | "newsHooks">> => {
     if (row.bus === null || row.newsNames === null) return {};
     try {
       const reads = row.bus === undefined || row.newsNames === undefined ? await marketNewsReads() : undefined;
@@ -2286,11 +2304,34 @@ export function installDesk(
           }
         }
       }
+      /* the Account's holdings: one reader, on the watch's clock and the composed seat's name; a reader that cannot be
+       * made costs the Account's names alone */
+      let holdings: AccountHoldings | undefined;
+      if (account !== undefined) {
+        try {
+          holdings = (await import("./news-holdings.ts")).createAccountHoldings(account, { now: () => watchTime.now() });
+        } catch (err) {
+          log(`${BIN}: desk: the Account's holdings could not be wired: ${reasonOf(err)}; the news rule's holdings are the file's`);
+        }
+      }
+      const prices = listing === undefined ? undefined : { reads: listing, module: await import("./follow-listing.ts") };
       return {
         newsRead,
         ...(judge === undefined ? {} : { judge }),
         newsBudget: () => readNewsBudget(home, now(), schedule?.newsTokens()),
         ...(identity === undefined ? {} : { quiet: async () => quietOfIdentity(await identity()) }),
+        newsHooks: {
+          follows: () => followNames(home),
+          ...(holdings === undefined ? {} : { holdings }),
+          ...(prices === undefined ? {} : {
+            /* the step asks only for a follow listed abroad; any other has no price here */
+            followPrice: async ({ listing: on, symbol }) => {
+              if (on === null || on === "US" || on === "unlisted") return { unavailable: `no price read for ${on ?? "a person"}` };
+              if (symbol === undefined) return { unavailable: `no symbol on ${on}` };
+              return prices.module.listingPrice(prices.reads, on, symbol);
+            },
+          }),
+        },
       };
     } catch (err) {
       log(`${BIN}: desk: the news step could not be wired: ${reasonOf(err)}; the watch runs without it`);
@@ -2306,14 +2347,15 @@ export function installDesk(
       const edgar = watchRow.edgar === null ? undefined
         : watchRow.edgar ?? (userAgent ? { fetch: globalThis.fetch as EdgarFetch, userAgent } : undefined);
       const news = watchRow.news === null ? undefined : watchRow.news ?? await marketNewsRead();
-      const newsDeps = await newsSeams(watchRow);
+      const watchTime = watchRow.clock ?? watchClock(now);
+      const newsDeps = await newsSeams(watchRow, watchTime);
       if (disposing !== undefined) return undefined;
       const handle = watchModule.installWatch({
         home,
         root: wiring?.root ?? "",
         quotes,
         calendars,
-        clock: watchRow.clock ?? watchClock(now),
+        clock: watchTime,
         deliver: (text, opts) => conversation.deliver(text, opts),
         note,
         post: (input) => annotator.post(input),

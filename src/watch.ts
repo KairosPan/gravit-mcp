@@ -18,7 +18,8 @@
  * distinct failure - and the next tick always armed: the lease; the ET date's line memories; the files (ruling 8:
  * `desk/levels.yml`, every `strategies/<name>/levels.yml`, `desk/holdings.yml`, `desk/rules.yml`, re-read on an
  * mtime or size change and on each new ET date, a broken file keeping its last good load, one line per distinct
- * change); an expired mute lifted; nothing to watch is `idle`, and the tick stops there - no calendar, no poll, no
+ * change); the follow store asked, nothing waiting for its answer (see THE FOLLOWS); an expired mute lifted; nothing
+ * to watch is `idle`, and the tick stops there - no calendar, no poll, no
  * line; the ledgers, read once before any pass is judged (`alerts.jsonl` into src/watch-eval.ts `rebuildDay`,
  * `filings.jsonl` into src/filings.ts `baselineFrom`; an unreadable `alerts.jsonl` judges nothing until it reads,
  * with one line; its orphans handled at that first read, see below); each
@@ -29,19 +30,33 @@
  * filings (ruling 9), one single-flight poll when due, aborted at 120 s; and the news step's tick.
  *
  * THE NEWS STEP (src/news-step.ts, spec 2026-12-04 §5.5-§5.12) runs the book's news rule when the watch is given the
- * Market's news reads ({@link WatchDeps.newsRead}): a news rule is something to watch then, and only then. Its module
+ * Market's news reads ({@link WatchDeps.newsRead}): a news rule, or a follow the watch holds, is something to watch
+ * then, and only then. Its module
  * loads with the watch's first tick that watches, and the step is made before the alert ledger's first read, which is
  * its one `rebuild` - the ledger's records of the stories' 72 hours (src/news-ledger.ts `NEWS_STORY_WINDOW_MS`), not
  * the watch's 48, but the orphans found lost, which never went; each delivered record the orphans' replay writes is
- * handed to it after (`delivered`). It is ticked after the filings, only while the book has a news rule, and polls at
- * its own cadence.
+ * handed to it after (`delivered`). It is ticked after the filings, only while the book has a news rule or the watch
+ * holds a follow, and polls at its own cadence.
  * It lends the step the watch's seams: the send chain, `deliver`, the note, OFF and MUTE, the phone lines (once a key,
  * as the watch's own), the failure lines (`watch news <step>: <reason>`), the quotes, the US calendar and the alert
  * records - its alerts and their delivered records kept with the rest and appended to `alerts.jsonl`. A news alert (key
  * `news:<story>`) is the step's alone: no price gate, cap, batch or cooldown key of the watch's counts or holds it, and
  * a market's `today` leaves it out; a reply's context, the status's `recent` and the orphans read it as any alert. The
- * window, the news budget and plan 3's reads are cut at {@link NEWS_SEAM_MS} on the watch's clock, each then answering
- * what the step takes for unknown. `dispose` stops the step first and waits for it with the chains.
+ * window, the news budget and the Account's holdings are cut at {@link NEWS_SEAM_MS} on the watch's clock, each then
+ * answering what the step takes for unknown. `dispose` stops the step first and waits for it with the chains.
+ *
+ * THE FOLLOWS (plan 3; spec §5.3, §5.15). In a watch given the news reads and the follow store's read
+ * ({@link WatchDeps.newsHooks} `follows`), each tick asks the store once, after the files, and nothing waits for the
+ * answer - not the tick, the price watch or the step's poll, which takes the follows the watch holds; a store still
+ * answering is not asked again, so a hung one is asked once. An answer is the follows held; a read past the cut
+ * ({@link NEWS_SEAM_MS}) keeps the follows last held, with one failure line, the cut in the status and nothing on the
+ * phone; a store that cannot be loaded keeps them too, its sentence in the status and, once an ET date, one phone line
+ * (src/follow-shape.ts `followsUnreadableLine`) - no failure line. A follow held is something to watch: the step runs
+ * the book's news rule with the follows joining it, and with no news rule the rule follows imply (`IMPLIED_NEWS_RULE`:
+ * no symbols, no market-wide news, a brief); with the last follow gone and no news rule the watch is idle again. The
+ * Account's holdings reader (`holdings`, src/news-holdings.ts `createAccountHoldings`) is asked only while the news
+ * rule's symbols say `holdings`: its US symbols are the step's `accountSymbols`, and the status's `holdings` says `ok`,
+ * or why the names are none or the ones it kept. With no follow, the store's read is all a tick adds.
  *
  * A PASS is one market's poll - one snapshot over that market's ids alone - or one filings poll. Its hits are judged
  * synchronously and go on the send chain in order: the flags read once (OFF and MUTE, then the budget when an alert
@@ -72,7 +87,8 @@
  * MODULE WEIGHT. src/desk.ts imports this file on first use, after src/schedule.ts, and only for its types
  * otherwise (tests/desk-weight.test.ts). This file names src/news-step.ts, src/news-judge.ts and src/news-read.ts for
  * their types alone and loads the step with a dynamic import, in a watch given the news reads; of the news modules it
- * takes a value only from src/news-ledger.ts, which is light.
+ * takes a value only from src/news-ledger.ts, which is light, and of the follows' only from the leaf
+ * src/follow-shape.ts; src/news-holdings.ts, heavy, it names for a type.
  * @module
  */
 import { lstat, mkdir, readFile, unlink } from "node:fs/promises";
@@ -87,7 +103,8 @@ import {
   type BudgetState, type MuteState, type NewsBudgetState,
 } from "./desk.ts";
 import {
-  levelDistancePct, loadHoldings, loadLevels, loadRules, newsRuleOf, resolveSymbols, type Holding, type Level, type LevelKind, type LoadRefusal, type LoadResult, type Rule,
+  levelDistancePct, loadHoldings, loadLevels, loadRules, newsRuleOf, resolveSymbols, type Holding, type Level, type LevelKind, type LoadRefusal, type LoadResult, type NewsRule,
+  type Rule,
 } from "./desk-book.ts";
 import type { DeliverOpts, DeliverResult, DeskConversation, PostResult } from "./desk-conversation.ts";
 import type { Annotator } from "./annotator.ts";
@@ -96,6 +113,7 @@ import type { DeskLine } from "./conversation.ts";
 import type { SourceRef } from "./desk-sources.ts";
 import { createEdgar, type Edgar, type EdgarFetch, type EdgarResult, type Filing } from "./edgar.ts";
 import { bjDate, etDate } from "./et.ts";
+import { FOLLOWS_FILE, followsUnreadableLine, IMPLIED_NEWS_RULE } from "./follow-shape.ts";
 import {
   allRefused, baselineFrom, diffFilings, FILINGS_ABORT_MS, FILINGS_LOOKBACK_DAYS, FILINGS_STOP_AFTER_MS, filingSymbols, inFilingWindow, isFilingRecord, pollDue,
   seenKey, type Baseline, type FilingRecord,
@@ -105,8 +123,10 @@ import { nyInstant, sessionBefore, sessionFor, xnysPrevious, xnysWindow, type Da
 import type { NewsAnswer } from "./market-news.ts";
 import type { MarketQuoteSource } from "./market-quotes.ts";
 import type { AlertLessonsAnswer } from "./memory-alert.ts";
+import type { AccountHoldings } from "./news-holdings.ts";
 import type { NewsJudgeCall } from "./news-judge.ts";
 import { NEWS_STORY_WINDOW_MS } from "./news-ledger.ts";
+import type { FollowName } from "./news-match.ts";
 import type { NewsBusRead, NewsNamesRead } from "./news-read.ts";
 import type { NewsStatus, NewsStep, NewsStepDeps } from "./news-step.ts";
 import type { QuietRead } from "./quiet-hours.ts";
@@ -213,9 +233,12 @@ export interface WatchDeps {
   /** The quiet window (src/quiet-hours.ts `quietOfIdentity` over the Account's identity read), cut at
    * {@link NEWS_SEAM_MS}: then unknown, and a push goes; none, unknown. */
   quiet?: () => Promise<QuietRead>;
-  /** Plans 3 and 4's hooks, handed to the step as they are, `follows` and `accountSymbols` cut at {@link NEWS_SEAM_MS}
-   * (a rejection: the step takes none, with one line). */
-  newsHooks?: Pick<NewsStepDeps, "follows" | "accountSymbols" | "briefWord" | "onPushed">;
+  /** Plans 3 and 4's hooks (see THE FOLLOWS in the module header): `follows`, the follow store's read, the watch's own -
+   * asked once a tick, one read at a time, the step handed the follows it holds; `holdings`, the Account's holdings
+   * reader, asked only while the news rule's symbols say `holdings`, its `usSymbols` the step's `accountSymbols` cut at
+   * {@link NEWS_SEAM_MS} (a rejection: the step takes none, with one line) and its `read` the status's reason; and
+   * `followPrice`, `briefWord` and `onPushed`, handed to the step as they are. */
+  newsHooks?: Pick<NewsStepDeps, "follows" | "followPrice" | "briefWord" | "onPushed"> & { holdings?: Pick<AccountHoldings, "read" | "usSymbols"> };
   pid?: number;
   alive?: (pid: number) => boolean;
   tickMs?: number;
@@ -383,7 +406,9 @@ const isWatchRecord = (x: unknown): x is WatchRecord => isAlertRecord(x) || isAn
  * message gives its alert's text, as sent, and the note; an annotation's message gives its pass's alerts and the
  * annotation - at most {@link CONTEXT_MAX} characters, and `undefined` for a message the watch did not send. The
  * lessons are kept in memory alone, not in `alerts.jsonl`, and a restart forgets them. `newsStatus` is the news step's
- * status (src/news-step.ts `NewsStatus`), `undefined` until the step is made and in a watch with no news step.
+ * status (src/news-step.ts `NewsStatus`) with the follow store's state (`follows`) once the store was read and the
+ * Account's (`holdings`) once it was asked (see THE FOLLOWS), `undefined` until the step is made and in a watch with no
+ * news step.
  * `dispose` stops it and releases the lease. */
 export interface WatchHandle {
   tick(): Promise<void>;
@@ -576,6 +601,17 @@ export function installWatch(deps: WatchDeps): WatchHandle {
   /** The news step once made, and its module's load (see THE NEWS STEP). */
   let newsStep: NewsStep | undefined;
   let newsLoad: Promise<void> | undefined;
+  /** The follows the watch holds (see THE FOLLOWS): the store's last answer, kept through a cut and a load error. */
+  let followsHeld: readonly FollowName[] = [];
+  /** The store's state for the status: `ok` once it answered, else why its last read failed; none before the first. */
+  let followsState: string | undefined;
+  /** The follows step's ask, until the store answers or the cut; and the store's read itself, until it settles - one at a
+   * time, which the ask and {@link bookHasWatch} share. */
+  let followsAsk: Promise<void> | undefined;
+  let followsRead: Promise<readonly FollowName[]> | undefined;
+  /** The Account's holdings as last asked, for the status: `ok`, or why the names are none or kept ones; none until the
+   * Account is asked, and none again once the news rule no longer says `holdings`. */
+  let holdingsState: string | undefined;
 
   /* ---- the book ---- */
   const bookFile = <T>(file: string, kind: WatchFileStatus["kind"], load: BookFile<T>["load"]): BookFile<T> => ({
@@ -686,9 +722,13 @@ export function installWatch(deps: WatchDeps): WatchHandle {
   /** The last {@link bookHasWatch} answer: the stamps it was read under, its ET date and the strategies it listed. */
   let bookCheck: { stamp: string; date: string; names: string[]; answer: boolean } | undefined;
 
-  /** The book files' stamps (mtime, size, inode - or missing) and the strategies directory's, as one string. */
+  /** The book files' stamps (mtime, size, inode - or missing), the follow store's in a watch that reads it, and the
+   * strategies directory's, as one string. */
   async function bookStamp(names: readonly string[]): Promise<string> {
-    const paths = [holdingsFile.path, levelsFile.path, rulesFile.path, join(root, "strategies"), ...names.map((name) => join(root, "strategies", name, "levels.yml"))];
+    const paths = [
+      holdingsFile.path, levelsFile.path, rulesFile.path, ...(followsHook() === undefined ? [] : [join(dir, FOLLOWS_FILE)]),
+      join(root, "strategies"), ...names.map((name) => join(root, "strategies", name, "levels.yml")),
+    ];
     const stamps = await Promise.all(paths.map(async (path) => {
       try {
         const s = await lstat(path);
@@ -701,7 +741,7 @@ export function installWatch(deps: WatchDeps): WatchHandle {
   }
 
   /** Whether the book on disk names anything to watch - a price key, a US filing symbol or, in a watch given the news
-   * reads, a news rule - saying nothing: a face
+   * reads, a news rule or a follow in the store (read only when nothing else is to be watched) - saying nothing: a face
    * that does not watch never phones the book's lines, and with nothing to watch sends none. It is read afresh only
    * when a file's stamp or the strategies directory's changed, or on a new ET date; else the last answer stands. */
   async function bookHasWatch(today: string): Promise<boolean> {
@@ -719,7 +759,8 @@ export function installWatch(deps: WatchDeps): WatchHandle {
       ...await loads(loadLevels(levelsFile.path, levelsFile.file, today)),
       ...(await Promise.all(strategies.map((name) => loads(loadLevels(join(root, "strategies", name, "levels.yml"), `strategies/${name}/levels.yml`, today))))).flat(),
     ];
-    const answer = priceKeys({ holdings, levels, rules }).length > 0 || filingSymbols(rules, { holdings, levels }).polled.length > 0 || watchesNews(rules);
+    const watched = priceKeys({ holdings, levels, rules }).length > 0 || filingSymbols(rules, { holdings, levels }).polled.length > 0;
+    const answer = watched || watchesNews(rules, newsRuleOf(rules) === null && (await storeHoldsFollow()));
     bookCheck = { stamp: await bookStamp(strategies), date: today, names: strategies, answer };
     return answer;
   }
@@ -1557,10 +1598,87 @@ export function installWatch(deps: WatchDeps): WatchHandle {
 
   /* ---------- the news step ---------- */
 
-  /** Whether `rules` give the news step something to watch: a news rule, in a watch given the news reads. */
-  function watchesNews(rules: readonly Rule[]): boolean {
-    return deps.newsRead !== undefined && newsRuleOf(rules) !== null;
+  /** Whether the news step has something to watch, in a watch given the news reads: a news rule in `rules`, or a follow
+   * (`followed`) - every follow is judged, with a news rule or without one (spec §5.3). */
+  function watchesNews(rules: readonly Rule[], followed: boolean): boolean {
+    return deps.newsRead !== undefined && (newsRuleOf(rules) !== null || followed);
   }
+
+  /** The news rule the step runs: the book's, the follows joining it; with none, the rule follows imply while the watch
+   * holds a follow; else none. */
+  const newsRule = (): NewsRule | null => newsRuleOf(book.rules) ?? (followsHeld.length > 0 ? IMPLIED_NEWS_RULE : null);
+
+  /** The follow store's read, in a watch given the news reads and the hook; none otherwise. */
+  function followsHook(): (() => Promise<readonly FollowName[]>) | undefined {
+    return deps.newsRead === undefined ? undefined : deps.newsHooks?.follows;
+  }
+
+  /** The store's read, one at a time: a read still in flight - a hung one too - is joined, never asked again. */
+  function readStore(hook: () => Promise<readonly FollowName[]>): Promise<readonly FollowName[]> {
+    if (followsRead === undefined) {
+      const read = Promise.resolve().then(hook);
+      followsRead = read;
+      const done = (): void => { if (followsRead === read) followsRead = undefined; };
+      read.then(done, done);
+    }
+    return followsRead;
+  }
+
+  /** Whether the store holds a follow, for {@link bookHasWatch}: its read through the cut, a rejection or the cut none -
+   * saying nothing. */
+  async function storeHoldsFollow(): Promise<boolean> {
+    const hook = followsHook();
+    if (hook === undefined) return false;
+    const none: readonly FollowName[] = [];
+    return (await seamCut(() => readStore(hook).catch(() => none), () => none)).length > 0;
+  }
+
+  /** The follows step (see THE FOLLOWS): the store asked when no ask is under way, its answer the follows held; nothing
+   * waits for it. A cut keeps the follows held and is one failure line; a load error keeps them too and is one phone
+   * line an ET date. */
+  function followsStep(at: number): void {
+    const hook = followsHook();
+    if (hook === undefined || followsAsk !== undefined) return;
+    const late = `${NEWS_SEAM_MS / 1000} s`;
+    followsAsk = seamCut<{ follows: readonly FollowName[] } | { error: string } | { cut: true }>(
+      () => readStore(hook).then((follows) => ({ follows }), (err: unknown) => ({ error: errText(err) })),
+      () => ({ cut: true }),
+    ).then((got) => {
+      if (stopped) return;
+      if ("follows" in got) {
+        followsHeld = got.follows;
+        followsState = "ok";
+      } else if ("error" in got) {
+        followsState = got.error;
+        sayOnce(`followsUnreadable:${etDate(new Date(at))}`, followsUnreadableLine(got.error), { at });
+      } else {
+        followsState = `${FOLLOWS_FILE} did not answer in ${late}`;
+        fail("follows", new Error(`it did not answer in ${late}`));
+      }
+    }).catch((err: unknown) => { fail("follows", err); }).finally(() => { followsAsk = undefined; });
+  }
+
+  /** The step's `accountSymbols` over the Account's holdings reader: none unless the news rule's symbols say `holdings`;
+   * else the reader's US symbols, cut at {@link NEWS_SEAM_MS}, and the status's `holdings` its state - `ok`, the reason
+   * beside the names it kept through a failed refresh, or why there are none (the rejection rethrown). */
+  const accountSymbolsOf = (reader: Pick<AccountHoldings, "read" | "usSymbols">) => async (): Promise<readonly string[]> => {
+    if (newsRule()?.symbols.holdings !== true) {
+      holdingsState = undefined;
+      return [];
+    }
+    try {
+      const { symbols, why } = await seamCut(async () => {
+        const symbols = await reader.usSymbols();
+        const served = await reader.read();
+        return { symbols, why: served.ok ? served.stale?.reason ?? "ok" : served.reason };
+      }, () => { throw new Error(`the Account did not answer in ${NEWS_SEAM_MS / 1000} s`); });
+      holdingsState = why;
+      return symbols;
+    } catch (err) {
+      holdingsState = errText(err);
+      throw err;
+    }
+  };
 
   /** `work()`'s answer, or `late()`'s - a throw of it a rejection - once {@link NEWS_SEAM_MS} pass on the watch's
    * clock. */
@@ -1583,17 +1701,15 @@ export function installWatch(deps: WatchDeps): WatchHandle {
   /** The news budget's cap as last answered: the cap a late read's state carries. */
   let newsCap: number | undefined;
 
-  /** The step's seams: the book's news rule and names, the reads, and the watch's own (see THE NEWS STEP). */
+  /** The step's seams: the news rule and the book's names, the reads, the follows held, the Account's holdings, and the
+   * watch's own (see THE NEWS STEP and THE FOLLOWS). */
   function newsStepDeps(read: NonNullable<WatchDeps["newsRead"]>): NewsStepDeps {
     const { judge, newsBudget, quiet, newsHooks: hooks } = deps;
     const late = `${NEWS_SEAM_MS / 1000} s`;
-    /* a plan 3 read cut: the step takes none, with one line */
-    const hookCut = <T>(hook: () => Promise<readonly T[]>) => (): Promise<readonly T[]> =>
-      seamCut(hook, () => { throw new Error(`it did not answer in ${late}`); });
     return {
       home,
       clock,
-      rule: () => newsRuleOf(book.rules),
+      rule: newsRule,
       book: () => ({ holdings: book.holdings.map((h) => h.symbol), levels: book.levels.map((l) => l.symbol) }),
       bus: read.bus,
       names: read.names,
@@ -1625,8 +1741,10 @@ export function installWatch(deps: WatchDeps): WatchHandle {
       },
       say: (key, text, at) => { sayOnce(key, text, { at }); },
       fail,
-      ...(hooks?.follows === undefined ? {} : { follows: hookCut(hooks.follows) }),
-      ...(hooks?.accountSymbols === undefined ? {} : { accountSymbols: hookCut(hooks.accountSymbols) }),
+      /* the follows the watch holds: the store is the watch's to read, so the step never waits on it */
+      ...(hooks?.follows === undefined ? {} : { follows: async () => followsHeld }),
+      ...(hooks?.holdings === undefined ? {} : { accountSymbols: accountSymbolsOf(hooks.holdings) }),
+      ...(hooks?.followPrice === undefined ? {} : { followPrice: hooks.followPrice }),
       ...(hooks?.briefWord === undefined ? {} : { briefWord: hooks.briefWord }),
       ...(hooks?.onPushed === undefined ? {} : { onPushed: hooks.onPushed }),
     };
@@ -1830,9 +1948,14 @@ export function installWatch(deps: WatchDeps): WatchHandle {
     } catch (err) {
       fail("files", err);
     }
+    try {
+      followsStep(at);
+    } catch (err) {
+      fail("follows", err);
+    }
     await muteStep(at);
     const filingsAny = filingSymbols(book.rules, { holdings: book.holdings, levels: book.levels }).polled.length > 0;
-    const newsAny = watchesNews(book.rules);
+    const newsAny = watchesNews(book.rules, followsHeld.length > 0);
     if (keys.length === 0 && !filingsAny && !newsAny) {
       state = "idle";
       marketsOff();
@@ -2106,7 +2229,12 @@ export function installWatch(deps: WatchDeps): WatchHandle {
       alerts.append(r);
     },
     contextFor,
-    newsStatus: () => newsStep?.status(),
+    /* the step's, with the store's state once it was read and the Account's once it was asked */
+    newsStatus: () => {
+      const s = newsStep?.status();
+      if (s === undefined) return undefined;
+      return { ...s, ...(holdingsState === undefined ? {} : { holdings: holdingsState }), ...(followsState === undefined ? {} : { follows: followsState }) };
+    },
     dispose() {
       disposing ??= (async () => {
         /* the news step first: its reads and its judge's call aborted, and no job of its runs after this */

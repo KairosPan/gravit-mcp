@@ -594,6 +594,11 @@ desk = installDesk(booted.ctx.webServer, {
   watchRow: {},
   /* the news step's quiet window: the Account's identity, read in process through its route's cache */
   identity: () => proxy.identity(""),
+  /* the news rule's holdings: the Account's holdings and seat reads, in process through their routes' caches, and the
+   * seat's name as the tree composed its row - reads only (src/news-holdings.ts) */
+  account: { holdings: proxy.holdings, account: proxy.reader, ...(seatRow === undefined || seatRow.disabled ? {} : { seatName: seatRow.seatName }) },
+  /* a follow listed abroad, its price: the Market's quotes read, in process (src/follow-listing.ts) */
+  listing: { explore: marketProxy.explore, quotes: marketProxy.quotes },
   lessons,
 });
 console.log(`${BIN}: desk: ${desk.enabled ? `ledger at ${deskDir(dshHome)}` : "rows disabled (FACE_DESK=0)"}`);

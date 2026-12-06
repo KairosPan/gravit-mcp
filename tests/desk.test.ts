@@ -14,6 +14,7 @@ import {
   registerDeskRoutes, runsOf, standingLines, watchLines, writeMute, writeOff,
   type BudgetState, type DeskEvent, type DeskStatus, type PhoneStatus, type TurnUsage,
 } from "../src/desk.ts";
+import { followOps } from "../src/follows.ts";
 import type { PhoneClient } from "../src/phone.ts";
 import type { DeskConversationCtxLike } from "../src/desk-conversation.ts";
 import type { DeskLine } from "../src/conversation.ts";
@@ -2163,6 +2164,88 @@ test("installDesk hands the watch the news step: watchRow's reads, a judge on th
   const offRouted = JSON.parse(await offRec.call("/data/desk/status")) as { body: DeskStatus };
   assert.equal(Object.hasOwn(offRouted.body, "news"), false);
   await off.dispose(0);
+});
+
+test("the desk hands the watch the follows, the Account's symbols and a follow's price: a confirmed follow in the store is judged and its push priced abroad, the Account's US holdings join the rule's, and the status says both are ok", async () => {
+  const root = join(TMP, "repo-follows");
+  await mkdir(join(root, "desk", "journal"), { recursive: true });
+  await writeFile(join(root, "desk", "rules.yml"), "- id: news\n  kind: news\n  symbols: [holdings]\n");
+  const h = join(TMP, "follows-home");
+  /* a follow confirmed through the store's own acts, as the card's click does: its ids are the store's */
+  const ops = followOps({ home: h, now: () => Date.parse("2026-11-30T15:00:00Z"), log: () => {} });
+  const proposal = await ops.propose({ name: "腾讯控股", kind: "company", listing: "HK", symbol: "00700", names: ["腾讯", "Tencent"], origin: { kind: "web" } });
+  const { follow } = await ops.confirm(proposal.id);
+  const timer = fakeTimer();
+  const quotes: MarketQuoteSource = { snapshot: async () => ({ ok: true, generated_at: "2026-11-30T15:20:45Z", quotes: [], providers: [] }) };
+  const items: BusItem[] = [];
+  const asks: { after: number; symbols: string[] }[] = [];
+  const bus: NewsBusRead = async (after, symbols) => {
+    asks.push({ after, symbols: [...symbols] });
+    return { epoch: "e1", next: items.at(-1)?.seq ?? 0, items: items.filter((i) => i.seq > after), sources: [] };
+  };
+  const names: NewsNamesRead = async () => ({});
+  /* the root context's llm: each judgment pushes every candidate it reads, about the key it matched */
+  const fake = conversationRoot(() => "");
+  (fake.ctx as { llm?: unknown }).llm = {
+    async *stream(options: { messages: { content: { text: string }[] }[] }) {
+      const text = options.messages[0]!.content[0]!.text;
+      const verdicts = [...text.matchAll(/^candidate (\S+) · .*? · (\S+) by (?:name|tag|ticker) /gm)].map((m) => ({
+        id: m[1]!, about: m[2]!, decision: "push", story: "new", category: "监管与诉讼", certainty: "媒体报道", line: "L", why: "", fact: "",
+      }));
+      yield { type: "text-delta", text: JSON.stringify(verdicts) };
+      yield { type: "finish", reason: { kind: "stop" } };
+    },
+  };
+  /* the Account: MSFT held on a real venue, nothing on paper, and a seat read with no seat */
+  const holdingsAsked: string[] = [];
+  const account = {
+    holdings: async (query: string) => {
+      holdingsAsked.push(query);
+      const rows = query === "" ? [{ class: "equity", key: "equity:MSFT", venues: [{ venue: "robinhood", venueName: "Robinhood", amount: 3 }] }] : [];
+      return { status: 200, body: JSON.stringify({ rows }) };
+    },
+    account: { read: async () => ({ status: 200, body: "{}" }) },
+  };
+  /* the Market: Tencent's quote in Hong Kong */
+  const quoteAsks: string[] = [];
+  const listing = {
+    explore: async () => ({ unreachable: "ECONNREFUSED" }),
+    quotes: async (query: string) => {
+      quoteAsks.push(query);
+      const market = { price: 400, quoteAt: "2026-11-30T08:08:00Z", change24h: 4, changePct24h: 1.01, quoteFrom: "hk" };
+      return { status: 200, body: JSON.stringify({ ok: true, quotes: [{ venue: "hk", symbol: "00700", market }] }) };
+    },
+  };
+  const watchClock = new WallClock("2026-11-30T15:20:45Z");
+  const rec = recorder();
+  const desk = installDesk(rec, {
+    enabled: true, watch: { setInterval: timer.setInterval, clearInterval: timer.clearInterval },
+    root, route: { provider: "stub", model: "echo" }, installModelSelection: () => () => {}, log: () => {},
+    home: h, sessionCtx: fake.ctx, quotes, account, listing,
+    schedule: { clock: new WallClock("2026-11-30T15:20:45Z"), calendar: fakeCalendar({ "2026-11-30": "closed" }), tickMs: 86_400_000 },
+    watchRow: { clock: watchClock, tickMs: 5_000, edgar: null, alive: () => false, bus, newsNames: names },
+  });
+  const handle = await desk.watchRow;
+  assert.ok(handle !== undefined);
+  await watchClock.advance(0);
+  await until("the seeding poll", () => asks.length === 1);
+  await until("the conversation's start", () => fake.listeners.size === 1);
+  const phone: string[] = [];
+  desk.conversation?.setOutlet({ send: async (text) => { phone.push(text); return { sent: [`telegram:${phone.length}`] }; } });
+  await until("the seeding poll's cursor", () => existsSync(join(deskDir(h), "news.cursor")));
+  assert.deepEqual(asks[0]?.symbols, ["MSFT"], "the Account's US holding joins the rule's holdings");
+  assert.deepEqual(holdingsAsked.sort(), ["", "paper=1"], "the real and the paper holdings, read once");
+
+  const time = "2026-11-30T15:21:00Z";
+  items.push({ seq: 1, id: "cls:1", source: "cls", outlet: "财联社", time, seenAt: time, title: "腾讯发布三季度业绩", summary: "", url: null, symbols: [], lang: "zh", importance: null });
+  await watchClock.advance(35_000);
+  await until("the push on the phone", () => phone.length === 1);
+  assert.match(phone[0]!, /^腾讯控股 · 监管与诉讼 · 媒体报道\nL\n来源：财联社 10:21 \(ET\)\n00700\.HK 400 /, "the follow judged, priced in Hong Kong");
+  assert.deepEqual(quoteAsks, ["pairs=hk%7C00700"]);
+  const routed = JSON.parse(await rec.call("/data/desk/status")) as { body: DeskStatus };
+  assert.deepEqual([routed.body.news?.follows, routed.body.news?.holdings], ["ok", "ok"]);
+  assert.ok(routed.body.news?.names.some((n) => n.key === follow.id && n.follow === follow.id), JSON.stringify(routed.body.news?.names));
+  await desk.dispose(0);
 });
 
 test("a news judge that cannot be wired costs the judge alone: the reads stand, the step runs, and one line says so", async () => {
