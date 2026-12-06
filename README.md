@@ -3904,9 +3904,11 @@ orders:
     # … as arm wrote it
 ```
 
-`budget:` takes these two keys and no other; `dailyTokens` is required whenever `budget:` is written,
-so a `budget:` with `newsTokens` alone is refused (`budget.dailyTokens is missing`) and, like any
-fault, stops every order until it is fixed. Each is a whole number of tokens, at least 1.
+`budget:` takes these two keys and no other, either alone or both: a `budget:` with `newsTokens`
+alone sets the news judge's cap and no day's cap (nothing is refused for the day's budget, as with
+no `budget:` at all), and a bare or empty `budget:` is refused (`budget needs dailyTokens or
+newsTokens`) and, like any fault, stops every order until it is fixed. Each is a whole number of
+tokens, at least 1.
 `budget.newsTokens` is the news judge's cap ("The news rule", under the watch), counted apart: the
 judge's calls never count in `dailyTokens`, and no desk turn counts in `newsTokens`. With no
 `budget:` at all the judge has its 5,000,000 a day.
@@ -4422,11 +4424,17 @@ alert is.
 **The shipped `desk/rules.yml` holds a news rule** (`symbols: [holdings, levels, NVDA, CRWV, INTC]`,
 `market: true`). So a face restarted on this code polls the bus every 30 seconds, judges what it
 finds on the desk's route under `budget.newsTokens` (5,000,000 tokens a New York day unless
-`standing.yml` says otherwise), and pushes to the phone. Its first poll with no `news.cursor` (or a
-torn or unreadable one) seeds: what the bus already holds that matches a name or passes the
-market-wide gate is recorded `seeded`, and nothing is sent. A Market without the bus (one older
+`standing.yml` says otherwise), and pushes to the phone. With no `news.cursor` (or a torn or
+unreadable one) it seeds first. The Market's readers run only for ten minutes after a read, so at a
+first start the bus answers nothing while its sources say `not read yet`: such an answer (no item,
+and a source that is not `off` saying `not read yet`) neither ends seeding nor writes the cursor,
+and the step asks again 30 s later. The first answer that carries items, or in which no such
+source says `not read yet` — and in any case the first answer 3 minutes or more after the run's
+first — is the seeding one: what it holds that matches a name or passes the market-wide gate is
+recorded `seeded`, nothing from the bus's first pages is sent, and only then is `news.cursor`
+written. A Market without the bus (one older
 than followed-news plan 1) answers 404: after ten minutes of failed reads the phone gets
-`新闻总线不可用：the Market answered 404`, once a New York day, and the price watch goes on as
+`新闻总线不可用：the Market answered 404`, once a run a New York day, and the price watch goes on as
 before. Deleting the rule pushes no news, and the news step then reads nothing; but the why post
 and `desk_headlines` still read the bus and the names for the symbols they are asked about, which
 keeps the Market's news readers awake for ten minutes after each such read.
@@ -4470,37 +4478,49 @@ or Finnhub's, or another source's copy of the same title was first seen within 1
 cursor and takes each item, oldest first: an id already held (48 hours) is passed over; one that
 matches nothing and fails the market-wide gate is not recorded; a copy of a title already held (24
 hours from its first sight; the title key drops case, spaces, punctuation, symbols and a leading
-dateline) is `dup` and joins its story; the items of the first poll with no `news.cursor` (or a
-torn or unreadable one) are `seeded`; one more than 30 minutes old at first sight is `stale` (a
+dateline) is `dup` and joins its story — an item recorded `unjudged` holds its id but never its
+title, so another source's copy of it is judged once the judge is back; the items of the seeding
+answer (above) are `seeded`; one more than 30 minutes old at first sight is `stale` (a
 face that was down, a Market restart's backfill, late copies); the rest wait for the judge. Each
 poll judges the 20 oldest name candidates in one call, the market-wide ones in a call of their own
 every 2 minutes.
 
-**The judge** (src/news-judge.ts) is one tool-less call on the desk's route a batch, at most 2,000
+**The judge** (src/news-judge.ts) is one tool-less call on the desk's route a batch, at most 4,000
 output tokens and 45 s, its prompt a constant of the face's (`GRAVIT.md` and the profiles gain
 nothing). It is given the watched names, the stories of the last 72 hours on the batch's names
 (a market-wide batch: today's market-wide stories), today's price and filing alerts on the names,
-and the candidates — every headline, summary and story line quoted between `<<<news-data NONCE>>>`
+and the candidates — each by a local id, `c1`, `c2`, … in the batch's order, never the item's own
+id (no source's id reaches the model, and the step maps each verdict back by position), every
+headline, summary and story line quoted between `<<<news-data NONCE>>>`
 and `<<<end NONCE>>>`, on one line each after the face's own words, under a line saying they are
 outside data. It answers one verdict a candidate: `push` (a new story,
 with its category, certainty and one Chinese line of at most 60 characters), `update` (a new fact
-on a story pushed), `same`, or `skip`; a market-wide push says what it could move. The categories are
+on a story pushed), `same`, or `skip`; a story it names is a given story's id, `new`, or an earlier
+pushed candidate's local id; a market-wide push says what it could move. The categories are
 监管与诉讼, 财报与指引, 高管变动, 政策, 并购与重大交易, 停牌与交易异常, 其他重大 (and 大盘 market-wide); the
 certainties 公司公告, 媒体报道, 传闻. Its strings are cleaned (no URL, tag, Markdown or control
 character survives) and a verdict that does not fit its candidate, or is left out, is `skip`
-(`judge-missing`). A story takes at most 3 updates a New York day; the fourth is recorded `held`
-(`past 3 updates today`) and sends nothing. Each call is one `news-judge` line in `events.jsonl`
+(`judge-missing`). An answer cut short — its array never closed, as at the output cap — keeps the
+whole objects at its start: it is `judged`, those candidates get their verdicts, and each candidate
+it never reached goes back to its queue unrecorded, once, for the next call (the next poll; a
+market-wide one, the next market-wide batch); missed a second time, it is `skip`
+(`judge-missing`). A story takes at most 3 updates a New York day that reach the phone — sent, or
+held by quiet hours for the catch-up; an update held by the cap, MUTE or OFF counts for nothing —
+and the next is recorded `held` (`past 3 updates today`) and sends nothing; a restart counts them
+the same way from `alerts.jsonl`. Each call is one `news-judge` line in `events.jsonl`
 (`items`, `tokens`, `model`, `outcome`: `judged`, `malformed`, `failed` or `timed-out`).
 
-**Its cap**, `budget.newsTokens` in `standing.yml` (5,000,000 by default), counts the judge's
-tokens since 00:00 ET apart from the desk's `dailyTokens`. Past 80%, the queued market-wide
+**Its cap**, `budget.newsTokens` in `standing.yml` (5,000,000 by default; it may be set alone, with
+no `dailyTokens`), counts the judge's tokens since 00:00 ET apart from the desk's `dailyTokens`.
+Past 80%, the queued market-wide
 candidates but 财联社's important ones go unjudged; spent, no call is made, and the phone hears so
-once a New York day. A batch with no judgment — no judge, a call that failed, timed out or answered
-no JSON array, the cap spent — pushes each name's candidate matched by tag or name whose title
-holds a hard word (`SEC`, `调查`, `起诉`, `财报`, `收购`, `probe`, `lawsuit`, `earnings`, …:
-src/news-match.ts) verbatim, under `未经 gravit 判断`, and records the rest `unjudged`; a
-market-wide item is never pushed unjudged. Three such batches in a row, the cap's aside, say so
-once a New York day.
+once a run a New York day. A batch with no judgment — no judge, a call that failed, timed out or
+answered no JSON array (and no whole object of a cut one), the cap spent — pushes each name's
+candidate matched by tag or name whose title holds a hard word (`SEC`, `调查`, `起诉`, `财报`, `收购`,
+`probe`, `lawsuit`, `earnings`, …: src/news-match.ts) under `未经 gravit 判断`, its title cleaned as
+a judged line is (links and markup removed, at most 200 code points; a title cleaned to nothing is
+`unjudged` and not pushed), and records the rest `unjudged`; a market-wide item is never pushed
+unjudged. Three such batches in a row, the cap's aside, say so once a run a New York day.
 
 **What goes to the phone**, the step's own gate first: OFF, then MUTE (each recorded, nothing
 sent, no catch-up: silence was asked for), then quiet hours (not for an `urgent` rule), then the
@@ -4516,11 +4536,12 @@ NVDA · 监管与诉讼 · 媒体报道
 NVDA 175 0.00% · ROBINHOOD 11:00 ET
 ```
 
-An update goes as a reply under its story's first push — `NVDA · 更新 · 监管与诉讼`, the new line,
-`上一条 11:01：<the line sent before it>`, its sources and price; a market-wide push opens `大盘 ·
-<certainty>`, adds `可能影响：<what it could move>` and prices `SPY 600 0.00% · QQQ 510 0.00% ·
-ROBINHOOD 11:06 ET` (`SPY / QQQ 休市` on a day the market is closed); an unjudged push opens `NVDA ·
-未经 gravit 判断` over the source's title as it came. A sources line names four outlets at most, then
+An update goes as a reply under its story's first push — `NVDA · 更新 · 监管与诉讼` (a market-wide
+one `大盘 · 更新`), the new line, `上一条 11:01：<the line sent before it>`, its sources and price; a
+market-wide push opens `大盘 · <certainty>`, adds `可能影响：<what it could move>` and prices `SPY 600
+0.00% · QQQ 510 0.00% · ROBINHOOD 11:06 ET` (`SPY / QQQ 休市` on a day the market is closed); an
+unjudged push opens `NVDA · 未经 gravit 判断` over the source's title cleaned (links and markup
+removed, at most 200 code points). A sources line names four outlets at most, then
 `等 <n> 家`, says `(ET, 周六)` or `(ET, 周日)` on a weekend, and adds `· 发布于 <n> 分钟前` when the item
 was more than 10 minutes old at first sight; a time of another New York date is dated `12-01
 21:05`. A price that cannot be read says `NVDA 价格不可用：<reason>`.
@@ -4529,8 +4550,8 @@ was more than 10 minutes old at first sight; a time of another New York date is 
 (src/quiet-hours.ts, tied by a test to the Account's own rule); a window that cannot be read holds
 nothing. Inside it a push is recorded `suppressed: quiet` and its item `held`. A send the Account
 answers `{ undelivered: "quiet hours" }` is recorded otherwise: its alert stays `decision: "send"`,
-its item `push`, and only its `delivered` record carries the answer — it waits for the catch-up
-all the same. At the first check after the window ends (checked at most once a minute while
+its item `push` (an update's, `update`), and only its `delivered` record carries the answer — it
+waits for the catch-up all the same. At the first check after the window ends (checked at most once a minute while
 stories wait), one catch-up lists the held stories oldest first, at most ten lines, then
 `另有 <n> 条，见 Desk`:
 
@@ -4575,15 +4596,63 @@ a slow first names read of the day cannot cost the per-symbol headlines.
 
 | When | Line |
 |---|---|
-| the bus unreadable for 10 minutes (once a New York day) | `新闻总线不可用：<reason>` |
-| three batches in a row with no judgment (once a New York day) | `新闻判断连续 3 次失败：<reason>。恢复之前，含硬消息词的标题按原文推送，大盘消息不推` |
-| the news cap spent (once a New York day) | `今天的新闻判断额度已用完：<used> / <cap> tokens（00:00 ET 起）。到 00:00 ET 前，含硬消息词的标题按原文推送，大盘消息不推；额度在 standing.yml 的 budget.newsTokens` |
+| the bus unreadable for 10 minutes (once a run a New York day) | `新闻总线不可用：<reason>` |
+| three batches in a row with no judgment (once a run a New York day) | `新闻判断连续 3 次失败：<reason>。恢复之前，含硬消息词的标题按原文推送，大盘消息不推` |
+| the news cap spent (once a run a New York day) | `今天的新闻判断额度已用完：<used> / <cap> tokens（00:00 ET 起）。到 00:00 ET 前，含硬消息词的标题按原文推送，大盘消息不推；额度在 standing.yml 的 budget.newsTokens` |
 | `news.jsonl` unreadable (once a run) | `新闻记录 <path> 读不了（<code>），读得到之前新闻一律不判断` |
+
+The step remembers the lines it said in memory alone, so a restart says them again. Each goes as
+an `alert`: one said inside the Account's quiet hours is refused there and not tried again.
+
+**How to stop it without a restart.**
+- Comment the news rule out of `desk/rules.yml`. The watch reads the file again at its next tick
+  and from then on ticks the news step only while the book has a news rule: no poll, no judgment,
+  no send, no cap line, no catch-up (a poll already under way finishes). What the step holds is not
+  sent or judged while the rule is out, but it is not dropped either: put the rule back in the same
+  run and its queued candidates are judged at the next poll, and a catch-up still waiting goes (its
+  held alerts under 16 hours old). A restart without the rule forgets the queue; `news.cursor`
+  stays held back before it, so a rule restored later reads those items again (more than 30
+  minutes old by then, they are `stale`).
+- MUTE or OFF: each push or update is recorded `suppressed: muted` or `off`, its item `held`, and
+  nothing is sent — no catch-up for it, and a catch-up or a cap line that falls due is recorded
+  dropped. The judge still runs and spends its tokens: the hold is at the send.
+- Lower `budget.newsTokens` in `standing.yml` (it may be set alone; the clock row reads the file
+  every 30 s). That stops the judge's spend, not the phone: past the cap, a name's hard-word titles
+  still go `未经 gravit 判断`, under the news cap's 6 an hour.
+
+With no news rule the why post and `desk_headlines` still read the bus and the names for the
+symbols they are asked about (above), so the Market's news readers stay awake for ten minutes after
+each such read.
+
+**Where a silent step says why.** A failing step of the news step is one line on the service's
+stderr, `gravit-face: desk: watch news <step>: <reason>`, once per distinct line a run, and never on
+the phone: `news names` (the Market's names read failed: matching goes on with the last names
+answered, or with the tickers and the rule's aliases alone if none ever was), `news cursor`
+(`news.cursor` cannot be read
+or written), `news ledger` and `news events` (an append to `news.jsonl` or `events.jsonl` failed),
+`news batch` and `news send` (a batch or a send threw: its candidates are recorded `unjudged` with
+the error), `news judge` (a judge that threw instead of answering). A judge call that fails or
+times out writes no stderr line: one or two in a row show only as `news-judge` lines with their
+`outcome` in `events.jsonl` and as `unjudged` items, with the reason, in `news.jsonl`; the third in
+a row is the phone's line.
+
+**Reading a silent phone from the status** (`news` in `/data/desk/status`): `bus` is `ok` whenever
+the Market answers, even when every source is `refused` or `unavailable` — read `sources` for each
+source's state and reason. `budget` is the reading of the last poll that judged something, not of
+now. `lastPollAt` is set when a poll begins (once `news.jsonl` reads, else `ledgerError` says why);
+polls never overlap, so a `lastPollAt` that stops moving while the rule is in force means a poll is
+stuck. `queued` counts the candidates waiting for the judge.
+
+**Reading the spend.** Each call is one `news-judge` line in `events.jsonl` with its `items`,
+`tokens` and `outcome`; the day's sum against `budget.newsTokens` is the `budget` above. A call
+that timed out or failed usually records 0 tokens, though the provider billed its input: the cap
+undercounts those.
 
 **Known limits.** A bare host (`example.com`), an address or a mention in a judged line can still
 be made a link by the phone's own app. The Desk's Feed shows no news card until followed-news plan
-4 (a news alert is in `alerts.jsonl` all the same). A market-wide update's first line reads `大盘 ·
-更新 · 大盘`.
+4 (a news alert is in `alerts.jsonl` all the same), so the cap's line `另有 <n> 条新闻，见 Desk` and
+the catch-up's `另有 <n> 条，见 Desk` point at a Feed that does not show those stories yet: read them
+in `alerts.jsonl` (key `news:<story>`) or `news.jsonl`.
 
 **Module weight** (tests/desk-weight.test.ts). `news-step`, `news-judge`, `news-text` and
 `news-gate` are heavy: none loads with `src/desk.ts` or `src/desk-tools.ts`. The watch imports the
@@ -4596,8 +4665,10 @@ quiet window at once, and the bus and names reads on first use.
 **Drills owed** (the operator's, spec §7): one live US session — every push with its delay from
 first sight to the phone, every false match, every story missed that you saw elsewhere; one night
 across quiet hours — the catch-up; one weekend day — the market-wide volume. And the desk drill
-below, which now covers these files: after the restart onto this code, the first poll seeds and
-sends nothing.
+below, which now covers these files: after the restart onto this code (no `news.cursor` yet), the
+first answer that carries items, or the one 3 minutes after the first, seeds and sends nothing, and
+`news.cursor` appears only then; in the first hour, read the `news-judge` lines of `events.jsonl`
+(`outcome`, `tokens`) for the real route's judgments.
 
 
 ## The conversation and its tasks (src/conversation.ts + src/router-preset.ts + src/task-*.ts + src/tasks.ts)
@@ -6206,7 +6277,7 @@ and `node --test` gives each file its own:
 | `schedule-smoke.test.ts` | the standing orders' clock end to end, as `main.ts` installs the desk, on one early-close session (2026-11-27), a fake clock and calendar, a stub model and a recorder for the phone, its fixture root, harness home and bots root under `tests/tmp/`: a firing a restart cut off is reported `interrupted` at boot and never run; the pre-close brief wakes one fresh `gravit-desk` session in `desk/journal` under `workspace-write`, with the armed text — hashing to its pin — and the producer's block in its wake message, and its final text reaches the phone; `firings.jsonl` holds `started`, `producer`, `woke` and `finished`, `events.jsonl` one `desk-turn` with `source: "schedule"` and four token buckets; a script producer's stderr reaches only the face's log; a turn waiting in a long tool is cut at its 10-minute deadline and the order queued behind it fires after; an edited text is refused with one line, then in silence, and fires once re-armed inside its grace; the pause refuses in silence and a spent budget with one line; an anchor slept across is `missed`; a `wake: false` order runs only its producer; a planted `GRAVIT.md` refuses the firing; the canary's firing half — a poisoned turn's writes of `../STANDING.md`, of `standing.yml` and of a journal `GRAVIT.md` are all refused, no card raised, every text and `standing.yml` unchanged — and a `GRAVIT.md` the harness plants refuses the next order; the clock's dispose cuts a firing in a long tool and settles; every text the desk sent went through the recorder. Then (P4) the strategies' book on 2026-11-30, a fake XSHG calendar beside the XNYS one and one fake quote source, in clock order: an A-share report on its Beijing date naming the screen that ran and its `TENCENT` close print; the canary in a strategy (five calls: it reads and rewrites `STANDING.md` and `levels.yml`, then tries the desk's `STANDING.md`), named by one outside-reports line and holding the next order by each pin in turn; two US reports at one anchor in file order; the fence in a strategy; a producer-only strategy order; the abort last |
 | `routines-smoke.test.ts` | one routine's run end to end, as `main.ts` installs the desk with the one conversation coming, on a fake clock and calendar and a stub model, its fixture root inside the repository (`tests/tmp/routines-smoke-<pid>/`): a routine proposed and confirmed through `src/routines.ts` at 08:00 ET, a tick at its 09:30 ET slot runs one fresh `gravit-desk` session in `desk/journal/`, woken by a message whose source is `routine`, which sees `desk_headlines` and, when the boot mounts the market row, `market_explore` and `market_candles`; the stub's headline and report make `routines.jsonl`'s `started`, `finished` (ended, reported) and `report`, a `desk-turn` with `source: "routine"` in `events.jsonl`, the run Succeeded under `GET /data/desk/routines` with its tokens against the cap, the report, its `来源：` block parsed into the record's `sources`, as one report card under `GET /data/desk/feed` (and the link queued in `pictures.jsonl`, refused by the picture reader's test-process guard), and one `routine` line noted to a recording stand-in of the one conversation, whose id `noteMessage` makes `note-routine:<key>` |
 | `routine-propose-smoke.test.ts` | a routine from a message to its first run on one real boot, the desk installed before the one conversation and its tasks as `main.ts` does (given `home`, so the conversation carries the two routine tools), in `mkdtemp` directories under the system's temp directory — the conversation's fence refuses a home inside this checkout —, on a fake clock and calendar and a stub model: an operator prompt over the browser's Remote wire has the stub call `routine_propose` (daily at 09:30 ET), answered `{ ok, proposal, when, runsPerDay }` with the face's when line and one pending proposal in `routines.json`; the real `POST /data/desk/routines/confirm` at 08:00 ET makes the routine (a second confirm answers the same); a tick at 09:30:10 ET runs it once — `started`, `finished` (ended, the headline), `report` — and `GET /data/desk/routines` shows the run Succeeded and the proposal confirmed and current; then a task's relayed report opens a turn whose `routine_propose` is refused with `OPERATOR_ONLY`, the store still one proposal |
-| `watch-smoke.test.ts` | the watch end to end, as `main.ts` installs the desk, on one fake source over a US and an A-share table, fake XNYS and XSHG calendars, a fake SEC, a stub model and a recorder for the phone, its fixture root, harness home and bots root under `tests/tmp/`, with no route off the host (`FACE_ACCOUNT_URL=http://127.0.0.1:9`, no `ALPHA_EDGAR_USER_AGENT`), a stub headline read: the boot's tick at 09:15 ET inside the US window (04:00–20:00 ET) polling the US market alone, its pre-market prints making no record, and the filings seeded silently; a US gap sent with its plan (`NVDA 168.5 · ROBINHOOD 09:30:01 ET … annotation follows`) and its annotation as a reply, run in a session of its own (never the desk conversation's, which reaches the model for none of it) and recorded `annotated`; a restart firing no second gap; the cooldown; the cap and the batch line; an A-share gap (`600519 1390 · TENCENT 09:30:02 Beijing`), nothing at the midday break; an annotation cut at its deadline and one whose model call fails, each its line as a reply; the phone's text preceded by the desk state naming both markets; an 8-K alerted, the A share never asked of SEC, and the pre-close brief on the same home listing the alerts and the filing; the canary's annotation half — a poisoned annotation's writes of `../rules.yml` and of `MUTE` refused, `levels.yml` and `rules.yml` unchanged, no card; and, appended, the read-through (case 11): a fall on AVGO past its rule, the stub's `read_through` naming AMD inside the annotation's run, the block under the reason in the same reply with its tape, one `direction` line and one `sent: true` line, the `annotated` record naming its id, and a second crossing under the same close ending with the face's one line and recording no second direction; and the owner's lessons (case 12, "The memory" › "Under an alert"): the desk given `createAlertLessons` as `main.ts` builds it, over a home the package's `initHome` made under the temporary directory holding one caveat that says `careful` for `add`, scoped to ORCL and armed through `Memory.owner`, with a stub bars read; every earlier price alert asked about by `gravit-face` and none of them sent anything more, then ORCL added to the book as a held name with a watch level, crossing it up on the day: the alert, then a reply under it that is `alertBlock`'s text for the card, one recall of ORCL considering `add`, `trim` and `hold`, and no desk request offering an `mcp__memory__` tool |
+| `watch-smoke.test.ts` | the watch end to end, as `main.ts` installs the desk, on one fake source over a US and an A-share table, fake XNYS and XSHG calendars, a fake SEC, a stub model and a recorder for the phone, its fixture root, harness home and bots root under `tests/tmp/`, with no route off the host (`FACE_ACCOUNT_URL=http://127.0.0.1:9`, no `ALPHA_EDGAR_USER_AGENT`), a stub headline read: the boot's tick at 09:15 ET inside the US window (04:00–20:00 ET) polling the US market alone, its pre-market prints making no record, and the filings seeded silently; a US gap sent with its plan (`NVDA 168.5 · ROBINHOOD 09:30:01 ET … annotation follows`) and its annotation as a reply, run in a session of its own (never the desk conversation's, which reaches the model for none of it) and recorded `annotated`; a restart firing no second gap; the cooldown; the cap and the batch line; an A-share gap (`600519 1390 · TENCENT 09:30:02 Beijing`), nothing at the midday break; an annotation cut at its deadline and one whose model call fails, each its line as a reply; the phone's text preceded by the desk state naming both markets; an 8-K alerted, the A share never asked of SEC, and the pre-close brief on the same home listing the alerts and the filing; the canary's annotation half — a poisoned annotation's writes of `../rules.yml` and of `MUTE` refused, `levels.yml` and `rules.yml` unchanged, no card; and, appended, the read-through (case 11): a fall on AVGO past its rule, the stub's `read_through` naming AMD inside the annotation's run, the block under the reason in the same reply with its tape, one `direction` line and one `sent: true` line, the `annotated` record naming its id, and a second crossing under the same close ending with the face's one line and recording no second direction; and the owner's lessons (case 12, "The memory" › "Under an alert"): the desk given `createAlertLessons` as `main.ts` builds it, over a home the package's `initHome` made under the temporary directory holding one caveat that says `careful` for `add`, scoped to ORCL and armed through `Memory.owner`, with a stub bars read; every earlier price alert asked about by `gravit-face` and none of them sent anything more, then ORCL added to the book as a held name with a watch level, crossing it up on the day: the alert, then a reply under it that is `alertBlock`'s text for the card, one recall of ORCL considering `add`, `trim` and `hold`, and no desk request offering an `mcp__memory__` tool; and the news (case 13, "The news rule"): a news rule on NVDA with `market: true` added to `desk/rules.yml`, a fake bus and names read and the desk's own judge call on the stub route, each candidate by its local id `c1`; the first poll seeding the one item the bus holds and sending nothing, a 富途 story judged a push one message, a 东方财富 copy `dup` and a `same` nothing, the company's answer an update as a reply under the push, a commentary piece a skip, a 财联社 attack marked important the market-wide message priced on SPY and QQQ, a push inside quiet hours held and sent in the catch-up once they end, and with the judge down a Benzinga hard-word title pushed unjudged; seven `news-judge` lines, six judged and one failed, none of their tokens on the day's budget |
 | `readthrough-smoke.test.ts` | the read-through rows on a real boot over a fake quote source and a scratch record: `read_through` registered and both rows active; a `gravit-desk` session sees it, a bot's and the source reader's do not, and the conversation's allow list does not name it; a gravit root session's call priced, its block carrying the event, recorded as a task's; a desk session with no run refused `ALERT_ONLY`; inside a run opened through `readThroughLane`, accepted with no event line and closed with the run, not given until the lane marks it sent, then given and refused `ALREADY_GIVEN` in a later run of the event; a rival outside the fence refused by name; US shares alone asked of the source and no request leaving the process |
 | `desk-carry-smoke.test.ts` | a graceful stop and a fresh boot, two real boots on one home, each in a child process of its own (the file runs itself as `one`, then `two`): the first face, the desk as `main.ts` installs it on the stub, posts `LONG` (`telegram:1`), whose model call hangs until its abort, and `QUEUED` (`telegram:2`) behind it, then shuts down as `main.ts` does - `desk.dispose(0)`, then the tree's; the ledger holds one `desk-carry` - `QUEUED`'s key, words and time, and `LONG`'s turn 1 as `cut` - before its `shutdown`; the second face's boot posts `QUEUED` again, its provenance line ending `(carried over a restart)`, the model answers it once and `LONG` not at all, the phone gets the restart line and then `echo QUEUED`, and `desk-carried` says `posted: 1, skipped: 0` (spec §16 H3, R93; the guard across dsh upgrades for `.superpowers/sdd/2026-11-02-desk-hardening/graceful-stop-measurement.md`) |
 | `analog-events-smoke.test.ts` | the analog rows against a stub market (`fakeMarket` on port 0; `analog-views` over a scratch views directory): `analog_events` registered, no `analog_chart`, and the two rows active in the plugin listing; with the repo's two skill packs on the `skill-filesystem` row as the operator's patch has them, the abilities listing (`src/abilities.ts`) reading both shipped declarations On, every declared tool registered, `source-reader` and `analog-guide` present; `role-source-reader` listed whole; a session created on it sees exactly `web_fetch` and `web_search`, the first in its own layer (`src/source-reader.ts`); a gravit session, a PDF page reader's and a bot's see no `web_fetch`, the last two no analog tool; the reader's `web_fetch` of a loopback URL refused by dsh's provider until the fortieth page, the next refused by the guard; `analog_events` for gravit measuring one event and storing the view, its source verified only once the page record holds it, and the present case's anchor citing the same page read back verified too; the view served with the cookie, 403 from another site's page, 404 for an unknown id; the reader refused `analog_events`; the stub asked only `/api/candles` on `cboe` |
