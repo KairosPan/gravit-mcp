@@ -28,7 +28,9 @@
  * that failed, or a quote with no price, is said: `<SYMBOL> 价格不可用：<reason>`.
  *
  * Free text (a label, a line, a title, an outlet, a reason) is made one line, so a message keeps its lines; the step's
- * own phone lines ({@link NEWS_LINES}) are cut to 500 characters (code points) with a `…`, as the watch's are.
+ * own phone lines ({@link NEWS_LINES}) are cut to 500 characters (code points) with a `…`, as the watch's are. The line
+ * for a keyed source's refused key carries no text of the source's: its name and keys are the face's
+ * ({@link KEYED_NEWS_SOURCES}), its status a number.
  * @module
  */
 import { etDate, etTime } from "./et.ts";
@@ -238,12 +240,21 @@ export function newsBatchLine(n: number): string {
 /** `n` grouped as en-US writes it: `5,012,000`. */
 const grouped = (n: number): string => n.toLocaleString("en-US");
 
+/** The keyed news sources (spec §5.2, "Keys"): the name the phone gives each, and the names its key is set under in
+ * `.env.news` (market/src/live/news-keys.ts `NEWS_ENV_FILE` and `NEWS_KEY_NAMES`, tied by tests/news-step.test.ts). */
+export const KEYED_NEWS_SOURCES: Readonly<Record<"benzinga" | "finnhub", { name: string; keys: string }>> = {
+  benzinga: { name: "Benzinga（Alpaca）", keys: "NEWS_ALPACA_KEY_ID 和 NEWS_ALPACA_SECRET_KEY" },
+  finnhub: { name: "Finnhub", keys: "NEWS_FINNHUB_KEY" },
+};
+export type KeyedNewsSource = keyof typeof KEYED_NEWS_SOURCES;
+
 /** The news step's own phone lines (plan 2's decision 12), each one line cut at 500 characters. */
 export const NEWS_LINES: {
   busDown(reason: string): string;
   judgeFailing(reason: string): string;
   budgetSpent(used: number, cap: number): string;
   ledgerUnreadable(path: string, code: string): string;
+  keyRefused(source: KeyedNewsSource, status?: number): string;
 } = {
   /** The Market's news bus has not answered. */
   busDown: (reason) => cut(`新闻总线不可用：${reason}`),
@@ -254,4 +265,13 @@ export const NEWS_LINES: {
     cut(`今天的新闻判断额度已用完：${grouped(used)} / ${grouped(cap)} tokens（00:00 ET 起）。到 00:00 ET 前，含硬消息词的标题不经判断直接推送，大盘消息不推；额度在 standing.yml 的 budget.newsTokens`),
   /** `news.jsonl` cannot be read. */
   ledgerUnreadable: (path, code) => cut(`新闻记录 ${path} 读不了（${code}），读得到之前新闻一律不判断`),
+  /** A keyed source's key refused (spec §5.15): the Market holds it until 00:00 ET or its restart. Only the face's words
+   * and a status the step read as a number: never the source's own text. */
+  keyRefused: (source, status) => {
+    const s = KEYED_NEWS_SOURCES[source];
+    /* a space after a Latin name, none after a full-width bracket */
+    const gap = /[A-Za-z0-9]$/.test(s.name) ? " " : "";
+    const code = status === undefined ? "" : `（HTTP ${status}）`;
+    return cut(`新闻源 ${s.name}${gap}的密钥被拒${code}，它到 00:00 ET 前不读：改好 .env.news 里的 ${s.keys}，再重启 Market`);
+  },
 };

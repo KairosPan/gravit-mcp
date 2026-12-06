@@ -68,7 +68,10 @@
  * THE POLL asks the bus after the last answer's `next` (the cursor's at a run's first poll), and again after 0 when the
  * answer is of another epoch (a Market restart); a seed read asks once, after 0. The status's `bus` is `not read yet`
  * until a read answers or fails; one that cannot be read leaves it its reason; after {@link NEWS_BUS_DOWN_MS} of
- * failures the phone hears `NEWS_LINES.busDown` once an ET date. Each item, in `seq` order, against the memory
+ * failures the phone hears `NEWS_LINES.busDown` once an ET date. An answer in which a keyed source (Benzinga, Finnhub)
+ * says `refused` puts `NEWS_LINES.keyRefused` on the phone once an ET date a source (one that answers again and is
+ * refused again that date says nothing more): of the source's reason, outside text, only an HTTP status is read, as a
+ * number; `off` (no key set), `unavailable` and a keyless source say nothing. Each item, in `seq` order, against the memory
  * `newsMemoryOf` rebuilds from the records at each poll and this poll's own sightings: (1) an id the memory, a kept
  * news alert of the last 48 hours or the queue holds is passed over, unrecorded, and so is a seed answer's item at or
  * below the read position that matches no new follow key; (2) an item that matches no name passes only the
@@ -182,8 +185,8 @@ import { hardWordOf, isMarketWideSource, macroWordOf, matchItem, titleKey, type 
 import { buildNewsNames, busSymbols, NEWS_SYMBOLS_MAX } from "./news-names.ts";
 import type { NewsBusRead, NewsNamesRead } from "./news-read.ts";
 import {
-  catchUpText, marketPriceLine, NEWS_LINES, NEWS_MARKET_LABEL, NEWS_PERSON, NEWS_UNLISTED, newsBatchLine, newsText, priceLine, type NewsMessage, type NewsStamp,
-  type PriceRead,
+  catchUpText, KEYED_NEWS_SOURCES, marketPriceLine, NEWS_LINES, NEWS_MARKET_LABEL, NEWS_PERSON, NEWS_UNLISTED, newsBatchLine, newsText, priceLine, type KeyedNewsSource,
+  type NewsMessage, type NewsStamp, type PriceRead,
 } from "./news-text.ts";
 import type { BusAnswer, BusItem, NamesAnswer, NewsSourceId, SourceState } from "./news-wire.ts";
 import { quietHolds, type QuietRead } from "./quiet-hours.ts";
@@ -445,6 +448,13 @@ const LOST_TO_A_RESTART = "lost to a restart";
 const unread = (answer: BusAnswer): NewsSourceId[] => answer.sources.flatMap((s) => (s.state !== "off" && s.reason === SOURCE_NOT_READ_YET ? [s.id] : []));
 /** Whether some source of `answer` that is not `off` has not ended its first read ({@link unread}). */
 const stillReading = (answer: BusAnswer): boolean => unread(answer).length > 0;
+/** The status a refused keyed source's reason names, as the Market writes it (market/src/live/news-keys.ts
+ * `KEYED_WORDS.refused`: `(HTTP <n>)`, none for the stream's refusal) - the first such, an HTTP status (100 to 599) -
+ * or `undefined`. A number alone leaves the reason, which is outside text: none of its text reaches the phone. */
+function refusedStatus(reason: string | undefined): number | undefined {
+  const m = reason === undefined ? null : /\(HTTP ([1-5]\d\d)\)/.exec(reason);
+  return m === null ? undefined : Number(m[1]);
+}
 
 const JUDGE_MISSING = "judge-missing";
 /** Why a candidate whose names all left the poll's names is never judged. */
@@ -821,7 +831,17 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     bus = "ok";
     busDownSince = undefined;
     sources = got.sources;
+    sayRefused(got.sources, at);
     return got;
+  }
+
+  /** Each keyed source `states` says `refused`: `NEWS_LINES.keyRefused` once an ET date of `at` a source, its status the
+   * one {@link refusedStatus} reads out of its reason. */
+  function sayRefused(states: readonly SourceState[], at: number): void {
+    for (const s of states) {
+      if (s.state !== "refused" || !Object.hasOwn(KEYED_NEWS_SOURCES, s.id)) continue;
+      sayOnce(`news-refused:${s.id}:${etDate(new Date(at))}`, NEWS_LINES.keyRefused(s.id as KeyedNewsSource, refusedStatus(s.reason)), at);
+    }
   }
 
   /* ---------- an item's checks ---------- */

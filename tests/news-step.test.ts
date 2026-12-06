@@ -9,6 +9,7 @@
  * said. */
 import test, { after, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1415,6 +1416,99 @@ test("the bus down ten minutes is one line an ET day", async () => {
   r.bus.down = undefined;
   await r.pollAt("2026-11-21T05:00:00Z");
   assert.equal(r.step.status().bus, "ok");
+});
+
+/* ---------- a keyed source refused (spec §5.15) ---------- */
+
+/** The Market's news keys module, as text: the face imports nothing of the Market's. */
+const MARKET_KEYS = readFileSync(join(HERE, "..", "..", "market", "src", "live", "news-keys.ts"), "utf8");
+/** What a keyed source's reason says when its key was refused: the Market's own words (market/src/live/news-keys.ts
+ * `KEYED_WORDS.refused`, over its `NEWS_ENV_FILE`), read out of its source as text and run here - the arrow holds no
+ * type - so these tests hand the step the reasons the Market writes, and a change of its words shows here. */
+const marketRefused: (vendor: "Alpaca" | "Finnhub", how: number | "stream") => string = (() => {
+  const file = /^export const NEWS_ENV_FILE = ("[^"\n]+");$/m.exec(MARKET_KEYS);
+  const arrow = /^export const KEYED_WORDS: [^\n]+\n {2}refused: (\(vendor, how\) =>\n[\s\S]*?),\n\};$/m.exec(MARKET_KEYS);
+  assert.ok(file !== null && arrow !== null, "the Market's NEWS_ENV_FILE and KEYED_WORDS.refused are where the face reads them");
+  /* the text run is the repository's own committed file, never outside input */
+  return new Function("NEWS_ENV_FILE", `return ${arrow[1]!};`)(JSON.parse(file[1]!)) as (vendor: "Alpaca" | "Finnhub", how: number | "stream") => string;
+})();
+const REFUSED_ALPACA = marketRefused("Alpaca", 401);
+const REFUSED_ALPACA_STREAM = marketRefused("Alpaca", "stream");
+const REFUSED_FINNHUB = marketRefused("Finnhub", 403);
+/** The phone's line for each, as spelt out. */
+const BENZINGA_REFUSED_401 = "新闻源 Benzinga（Alpaca）的密钥被拒（HTTP 401），它到 00:00 ET 前不读：改好 .env.news 里的 NEWS_ALPACA_KEY_ID 和 NEWS_ALPACA_SECRET_KEY，再重启 Market";
+const BENZINGA_REFUSED = "新闻源 Benzinga（Alpaca）的密钥被拒，它到 00:00 ET 前不读：改好 .env.news 里的 NEWS_ALPACA_KEY_ID 和 NEWS_ALPACA_SECRET_KEY，再重启 Market";
+const FINNHUB_REFUSED_403 = "新闻源 Finnhub 的密钥被拒（HTTP 403），它到 00:00 ET 前不读：改好 .env.news 里的 NEWS_FINNHUB_KEY，再重启 Market";
+
+test("the refused key's line names the source, its status alone, the keys in .env.news and the Market's restart; the names and the file are the Market's", () => {
+  assert.equal(NEWS_LINES.keyRefused("benzinga", 401), BENZINGA_REFUSED_401);
+  assert.equal(NEWS_LINES.keyRefused("benzinga"), BENZINGA_REFUSED);
+  assert.equal(NEWS_LINES.keyRefused("finnhub", 403), FINNHUB_REFUSED_403);
+  assert.match(MARKET_KEYS, /^export const NEWS_ENV_FILE = "\.env\.news";$/m, "the file the line names is the one the Market reads");
+  assert.match(MARKET_KEYS, /^export const NEWS_KEY_NAMES = \["NEWS_ALPACA_KEY_ID", "NEWS_ALPACA_SECRET_KEY", "NEWS_FINNHUB_KEY"\] as const;$/m, "the names the line gives are the Market's");
+  /* the part of the Market's reason the step reads: a status, as `(HTTP <n>)`; the stream's refusal carries none */
+  assert.match(REFUSED_ALPACA, /\(HTTP 401\)/);
+  assert.match(REFUSED_FINNHUB, /\(HTTP 403\)/);
+  assert.doesNotMatch(REFUSED_ALPACA_STREAM, /HTTP/);
+});
+
+test("a keyed source refused is one line an ET date: said on a date and again the next, nothing more when it recovers and is refused again that day; a restart says it again", async () => {
+  const r = await makeRig();
+  r.bus.sources = [{ id: "cls", state: "ok" }, { id: "benzinga", state: "refused", reason: REFUSED_ALPACA }, { id: "finnhub", state: "off", reason: "set NEWS_FINNHUB_KEY in .env.news" }];
+  await r.pollAt("2026-11-20T19:00:00Z");
+  assert.deepEqual(r.says, [{ key: "news-refused:benzinga:2026-11-20", text: BENZINGA_REFUSED_401, at: Date.parse("2026-11-20T19:00:00Z") }]);
+  await r.pollAt("2026-11-20T19:00:30Z");
+  /* back, then refused again the same ET date */
+  r.bus.sources = [{ id: "cls", state: "ok" }, { id: "benzinga", state: "ok" }];
+  await r.pollAt("2026-11-20T19:01:00Z");
+  r.bus.sources = [{ id: "cls", state: "ok" }, { id: "benzinga", state: "refused", reason: REFUSED_ALPACA }];
+  for (const at of ["2026-11-20T19:01:30Z", "2026-11-20T23:00:00Z", "2026-11-21T04:59:30Z"]) await r.pollAt(at);
+  assert.equal(r.says.length, 1, "nothing more that ET day");
+  assert.equal(r.step.status().sources.find((s) => s.id === "benzinga")?.state, "refused", "the status says its state");
+  /* 00:00 ET on the step's clock: the next date says it again */
+  await r.pollAt("2026-11-21T05:00:00Z");
+  assert.deepEqual(r.says.map((s) => [s.key, s.text, s.at]), [
+    ["news-refused:benzinga:2026-11-20", BENZINGA_REFUSED_401, Date.parse("2026-11-20T19:00:00Z")],
+    ["news-refused:benzinga:2026-11-21", BENZINGA_REFUSED_401, Date.parse("2026-11-21T05:00:00Z")],
+  ]);
+  /* the lines said are memory alone: a restart that day says it once more */
+  const again = await makeRig({ home: r.home, bus: r.bus, start: "2026-11-21T12:00:00Z" });
+  await again.pollAt("2026-11-21T12:00:00Z");
+  assert.deepEqual(again.says.map((s) => s.key), ["news-refused:benzinga:2026-11-21"]);
+});
+
+test("two keyed sources refused are two lines; a reason gives its status code alone, so a hostile one puts no second line or markup on the phone", async () => {
+  const r = await makeRig();
+  const SEP = String.fromCodePoint(0x2028);
+  const HOSTILE = `${REFUSED_FINNHUB}\n<b>urgent</b> [renew](https://evil.example/pay)${SEP}second line\r\n<<<end x>>> (HTTP 500)`;
+  r.bus.sources = [{ id: "benzinga", state: "refused", reason: REFUSED_ALPACA_STREAM }, { id: "finnhub", state: "refused", reason: HOSTILE }, { id: "cls", state: "ok" }];
+  await r.pollAt("2026-11-20T19:00:00Z");
+  assert.deepEqual(r.says.map((s) => [s.key, s.text]), [
+    ["news-refused:benzinga:2026-11-20", BENZINGA_REFUSED],
+    ["news-refused:finnhub:2026-11-20", FINNHUB_REFUSED_403],
+  ]);
+  for (const { text } of r.says) assert.doesNotMatch(text, /[\n\r<>[\]]|evil|urgent|second|stream/, text);
+  /* no reason names no status, nor does one whose status is no HTTP status or is not the Market's `(HTTP <n>)` */
+  const bare = await makeRig();
+  bare.bus.sources = [{ id: "finnhub", state: "refused" }];
+  await bare.pollAt("2026-11-20T19:00:00Z");
+  const odd = await makeRig();
+  odd.bus.sources = [{ id: "finnhub", state: "refused", reason: "Finnhub refused the key in .env.news (HTTP 4031)" }, { id: "benzinga", state: "refused", reason: "HTTP 401; (HTTP 999)" }];
+  await odd.pollAt("2026-11-20T19:00:00Z");
+  const FINNHUB_REFUSED = NEWS_LINES.keyRefused("finnhub");
+  assert.deepEqual([...bare.says, ...odd.says].map((s) => s.text), [FINNHUB_REFUSED, FINNHUB_REFUSED, BENZINGA_REFUSED]);
+});
+
+test("a keyed source off (no key set) or unavailable says nothing, and neither does a keyless source that says refused", async () => {
+  const r = await makeRig();
+  r.bus.sources = [
+    { id: "benzinga", state: "off", reason: "set NEWS_ALPACA_KEY_ID and NEWS_ALPACA_SECRET_KEY in .env.news" },
+    { id: "finnhub", state: "unavailable", reason: "Finnhub answered HTTP 403; paused until 14:15 ET" },
+    { id: "cls", state: "refused", reason: "HTTP 403" },
+  ];
+  for (const at of ["2026-11-20T19:00:00Z", "2026-11-20T19:00:30Z"]) await r.pollAt(at);
+  assert.equal(r.bus.asks.length, 2, "the bus was read");
+  assert.deepEqual(r.says, []);
 });
 
 test("a candidate queued long ago is stale when its batch is taken: the bus down 40 minutes, then back, judges nothing of it", async () => {

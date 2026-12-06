@@ -4659,6 +4659,7 @@ a slow first names read of the day cannot cost the per-symbol headlines.
 | three batches in a row with no judgment (once a run a New York day) | `新闻判断连续 3 次失败：<reason>。恢复之前，含硬消息词的标题不经判断直接推送，大盘消息不推` |
 | the news cap spent (once a run a New York day) | `今天的新闻判断额度已用完：<used> / <cap> tokens（00:00 ET 起）。到 00:00 ET 前，含硬消息词的标题不经判断直接推送，大盘消息不推；额度在 standing.yml 的 budget.newsTokens` |
 | `news.jsonl` unreadable (once a run) | `新闻记录 <path> 读不了（<code>），读得到之前新闻一律不判断` |
+| a keyed source's key refused: the bus says Benzinga or Finnhub `refused` (once a run a New York day per source; its status read out of the Market's reason as a number, none of the reason's text) | `新闻源 Benzinga（Alpaca）的密钥被拒（HTTP <status>），它到 00:00 ET 前不读：改好 .env.news 里的 NEWS_ALPACA_KEY_ID 和 NEWS_ALPACA_SECRET_KEY，再重启 Market`, or Finnhub's with `NEWS_FINNHUB_KEY` |
 
 The step remembers the lines it said in memory alone, so a restart says them again. Each goes as
 an `alert`: one said inside the Account's quiet hours is refused there and not tried again.
