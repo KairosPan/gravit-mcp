@@ -328,6 +328,21 @@ test("GET /data/tasks lists the conversation's workers — waiting for you first
   assert.deepEqual((listed as { tasks: { task: string }[] }).tasks.map((x) => x.task), ["w-waiting", "w-running", "w-done-b", "w-done-a"], "task_list is the same window");
 });
 
+test("given home, the conversation carries the task tools, the routine tools, then the follow tools", async (t) => {
+  const TASK_TOOLS = ["task_start", "task_steer", "task_stop", "task_read", "task_list"];
+  const bare = await harness();
+  const without = await install(bare);
+  t.after(() => without.dispose());
+  assert.deepEqual(bare.conv.tools.map((x) => x.name), TASK_TOOLS, "no home: the five task tools alone");
+
+  const h = await harness();
+  const tasks = installTasks(recorder(), { ...h.deps(), home: join(TMP, "tools-home") });
+  t.after(() => tasks.dispose());
+  await tasks.ready;
+  await h.tree.clock.flush();
+  assert.deepEqual(h.conv.tools.map((x) => x.name), [...TASK_TOOLS, "routine_propose", "routine_list", "follow_propose", "follow_list"]);
+});
+
 test("GET /data/tasks/one reads a task the rail has let go", async (t) => {
   const h = await harness();
   const V = "an-20261110-0a1b2c3d";

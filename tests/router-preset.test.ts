@@ -71,12 +71,14 @@ test("the router's row carries the memory's section and no Lunhui protocol", () 
     "no protocols given, no protocols key");
 });
 
-test("router.md fits 2,500 bytes and names its seven tools and <REPO>", () => {
+test("router.md fits 2,500 bytes, names its seven tools and <REPO>, and leaves the follow tools to their own descriptions", () => {
   assert.equal(ROUTER_MAX_BYTES, 2_500);
   const text = readRouter();
   assert.ok(Buffer.byteLength(text) <= 2_500, `${Buffer.byteLength(text)} bytes`);
   for (const needle of ["task_start", "task_steer", "task_stop", "task_read", "task_list", "routine_propose", "routine_list", "<REPO>", "[task · ...]", "<<<task-data", "<<<end", "task_read's steps, result and text are the worker's words between the same fences"])
     assert.ok(text.includes(needle), `names ${needle}`);
+  /* when to follow is follow_propose's own description (src/follow-tools.ts), never this prompt's */
+  for (const tool of ["follow_propose", "follow_list"]) assert.equal(text.includes(tool), false, `does not name ${tool}`);
 });
 
 test("router.md names the follow-up tag", () => {

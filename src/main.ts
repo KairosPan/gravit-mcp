@@ -606,7 +606,8 @@ if (memoryClockEnabled()) {
  * `FACE_ROUTER=0`: gravit's one router session on `gravit-router` in `$DSH_HOME/face/conversation/`, found again
  * through the desk's ledger and supervised (src/conversation.ts), ensured here before any route can use it - a
  * conversation the face cannot open or trust is one line and the face starts without it (installRouter) - then the tasks over its
- * workers (src/tasks.ts): the five task tools and the two routine tools, `task_report`, `GET /data/tasks`, the relays, the boot's recovery notes,
+ * workers (src/tasks.ts): the five task tools, the two routine tools and the two follow tools (`follow_propose`,
+ * `follow_list`), `task_report`, `GET /data/tasks`, the relays, the boot's recovery notes,
  * the stalls. Its route is `FACE_ROUTER_MODEL`, read as `FACE_DESK_MODEL` is; the workers run on the same route. The
  * root is this process's cwd, as the desk's is. */
 if (routerEnabled(process.env)) {
@@ -634,8 +635,10 @@ if (routerEnabled(process.env)) {
       /* a bot task's bot: on the one roster, listed and unbroken (src/task-worker.ts `rosterBots`) */
       bots: rosterBots(dshHome, allBots),
       ...(desk?.enabled ? { deskLines: () => desk!.lines() } : {}),
-      /* the routine tools' store, the desk's home, the desk on or off */
+      /* the routine and follow tools' stores, the desk's home, the desk on or off */
       home: dshHome,
+      /* a listed follow is checked against the Market's own reads, in process */
+      listing: { explore: marketProxy.explore, quotes: marketProxy.quotes },
       isTrusted: isTrustedDataRequest,
     }),
     fence: () => conversationFence(conversationDir(dshHome)),
