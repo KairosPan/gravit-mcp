@@ -72,7 +72,9 @@
  * drains: it waits for the lane to be idle, then posts the whole buffer as one to the annotation lane (src/annotator.ts,
  * spec §16 H1), so passes that come while a turn runs are folded into one post and one `annotation` record; a batch
  * the hour's cap held gets no post. The lane's run comes back as one `annotated` record ({@link WatchHandle.noteAnnotated});
- * a send that dispose cuts off is recorded `{ undelivered: "the face shut down" }`, never delivered. A price alert the
+ * a news brief, posted on a lane of its own by its runner (src/news-brief.ts), comes back as its `annotation` record,
+ * naming the push ({@link WatchHandle.noteAnnotation}), and its `annotated` one, both marked `post: "news-brief"`; a send
+ * that dispose cuts off is recorded `{ undelivered: "the face shut down" }`, never delivered. A price alert the
  * phone got is asked after for the owner's lessons ({@link WatchDeps.lessons}), beside the send chain, its block a reply
  * on it - no send and no post waits for that ask. A failed poll - rejected, or every quote
  * `unavailable` - judges nothing and says so once per session date per market; a watched symbol unpriced on its
@@ -343,7 +345,8 @@ export interface WatchStatus {
  * (`<network>:<id>`; an older record's numbers read as `telegram:<n>`) - none when the reply was held back or queued -
  * the reply, at most 2,000 characters, and `directions`, the ids of the read-through blocks appended to it - absent when
  * none. `sources` are the refs of gravit's own 来源 blocks, parsed whole before the cut - absent when none - and `cut` is
- * `true` when the reply was longer than 2,000 characters, absent otherwise. */
+ * `true` when the reply was longer than 2,000 characters, absent otherwise. `post` marks a news brief's run
+ * (src/news-brief.ts), its pass its `annotation` record's; absent on a why post's or a plan check's. */
 export type AnnotatedRecord = {
   t: string;
   kind: "annotated";
@@ -355,6 +358,7 @@ export type AnnotatedRecord = {
   directions?: string[];
   sources?: SourceRef[];
   cut?: true;
+  post?: "news-brief";
 };
 
 /** A message id as the watch keeps it, `<network>:<the network's own id>`. */
@@ -404,21 +408,25 @@ const isWatchRecord = (x: unknown): x is WatchRecord => isAlertRecord(x) || isAn
 
 /** The running watch. `tick` runs one tick now (after any under way); `stateText` the desk state, `undefined`
  * unless watching; `noteAnnotated` appends an annotation run's record to `alerts.jsonl` and keeps it in memory with
- * the rest; `contextFor` what a phone reply to the message `messageId` answers (spec §16 H1b): from the records of the
- * last {@link MEMORY_MS}, an alert's message gives that alert's text, as sent with no note, and the annotation of its
- * pass when there is one, then its lessons note (`lessons:` and the note) when one was made for it; a lessons block's
- * message gives its alert's text, as sent, and the note; an annotation's message gives its pass's alerts and the
- * annotation - at most {@link CONTEXT_MAX} characters, and `undefined` for a message the watch did not send. The
- * lessons are kept in memory alone, not in `alerts.jsonl`, and a restart forgets them. `newsStatus` is the news step's
- * status (src/news-step.ts `NewsStatus`) with the follow store's state (`follows`) once the store was read and the
- * Account's (`holdings`) once it was asked (see THE FOLLOWS), `undefined` until the step is made and in a watch with no
- * news step.
+ * the rest; `noteAnnotation` does so for a news brief's `annotation` record from its runner (src/news-brief.ts) when it
+ * is one - marked `post: "news-brief"`, its time a time - naming only news alerts (key `news:<story>`) the watch holds
+ * and did not find lost to a restart: anything else is one line (`watch news brief`) and not written, and nothing it is
+ * handed throws; `contextFor` what a phone reply to the message `messageId` answers (spec §16 H1b): from the records of
+ * the last {@link MEMORY_MS}, an alert's message gives that alert's text, as sent with no note, and the annotation of
+ * its pass when there is one (a news push's: its brief), then its lessons note (`lessons:` and the note) when one was
+ * made for it; a lessons block's message gives its alert's text, as sent, and the note; an annotation's message gives
+ * its pass's alerts and the annotation - at most {@link CONTEXT_MAX} characters, and `undefined` for a message the watch
+ * did not send. The lessons are kept in memory alone, not in `alerts.jsonl`, and a restart forgets them. `newsStatus`
+ * is the news step's status (src/news-step.ts `NewsStatus`) with the follow store's state (`follows`) once the store was
+ * read and the Account's (`holdings`) once it was asked (see THE FOLLOWS), `undefined` until the step is made and in a
+ * watch with no news step.
  * `dispose` stops it and releases the lease. */
 export interface WatchHandle {
   tick(): Promise<void>;
   status(): WatchStatus;
   stateText(): Promise<string | undefined>;
   noteAnnotated(r: AnnotatedRecord): void;
+  noteAnnotation(r: AlertAnnotation): void;
   contextFor(messageId: string): string | undefined;
   newsStatus(): NewsStatus | undefined;
   dispose(): Promise<void>;
@@ -2232,6 +2240,32 @@ export function installWatch(deps: WatchDeps): WatchHandle {
     return cutAt(parts.join("\n\n"), CONTEXT_MAX);
   }
 
+  /* ---------- a news brief's records (src/news-brief.ts) ---------- */
+
+  /** `r` as {@link WatchHandle.noteAnnotation} keeps it - its own fields alone - or why it is not kept: not a news brief's
+   * `annotation` record ({@link isAlertRecord}, its time one that parses, marked `post: "news-brief"`, its `reason` and
+   * `sessionId` text when given), or one naming no alert, or an alert that is no news alert the watch holds or that its
+   * delivered record says was lost to a restart - so a price or filing alert's reply never reads a brief. */
+  function briefAnnotationOf(r: unknown): AlertAnnotation | string {
+    if (!isAlertRecord(r) || r.kind !== "annotation" || r.post !== "news-brief" || !Number.isFinite(Date.parse(r.t))
+      || !(r.reason === undefined || typeof r.reason === "string") || !(r.sessionId === undefined || typeof r.sessionId === "string")) {
+      return "a record that is no news brief's annotation";
+    }
+    const of = `the news brief's annotation of pass ${JSON.stringify(r.pass)}`;
+    if (r.alerts.length === 0) return `${of} names no alert`;
+    const lost = (id: string): boolean => {
+      const delivery: unknown = deliveries.get(id)?.delivery;
+      return typeof delivery === "object" && delivery !== null && (delivery as { undelivered?: unknown }).undelivered === "lost to a restart";
+    };
+    const held = (id: string): boolean => records.some((x) => x.kind === "alert" && x.id === id && x.key.startsWith("news:")) && !lost(id);
+    const unknown = r.alerts.filter((id) => !held(id));
+    if (unknown.length > 0) return `${of} names ${unknown.map((id) => JSON.stringify(id)).join(", ")}: no news alert the watch holds, or one lost to a restart`;
+    return {
+      t: r.t, kind: "annotation", pass: r.pass, alerts: [...r.alerts], result: r.result,
+      ...(r.reason === undefined ? {} : { reason: r.reason }), ...(r.sessionId === undefined ? {} : { sessionId: r.sessionId }), post: "news-brief",
+    };
+  }
+
   /* ---------- the handle ---------- */
 
   return {
@@ -2241,6 +2275,20 @@ export function installWatch(deps: WatchDeps): WatchHandle {
     noteAnnotated(r) {
       records.push(r);
       alerts.append(r);
+    },
+    /* outside input to the ledger: kept and written through the watch's own append only as a news brief's, never thrown */
+    noteAnnotation(r) {
+      try {
+        const rec = briefAnnotationOf(r);
+        if (typeof rec === "string") {
+          fail("news brief", `${rec}; not written`);
+          return;
+        }
+        records.push(rec);
+        alerts.append(rec);
+      } catch (err) {
+        fail("news brief", err);
+      }
     },
     contextFor,
     /* the step's, with the store's state once it was read and the Account's once it was asked */

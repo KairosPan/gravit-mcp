@@ -4,8 +4,9 @@
  * ask kept - a judge that pushes every candidate, a WallClock, a fake XNYS calendar (2026-11-30 14:30Z-21:00Z) and a
  * deliver that records each text and answers `telegram:<100 + n>`; fixtures under face/tests/tmp/watch-news-<pid>/.
  * The follow store and the Account's holdings reader are the watch's hooks over test values (plan 3: the watch reads the
- * store each tick and joins the Account's holdings). Offline: no Market, no Account, no model. Times are Monday
- * 2026-11-30, 10:20:45 ET at the start. */
+ * store each tick and joins the Account's holdings). A news brief's records are handed to the watch as its runner
+ * (src/news-brief.ts, plan 4) hands them, and a restart is a second rig over the first one's home and root. Offline: no
+ * Market, no Account, no model. Times are Monday 2026-11-30, 10:20:45 ET at the start. */
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -13,7 +14,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DeskLine } from "../src/conversation.ts";
-import { ALERTS_FILE, deskDir, WATCH_LEASE_FILE } from "../src/desk.ts";
+import { ALERTS_FILE, deskDir, readRecords, WATCH_LEASE_FILE } from "../src/desk.ts";
 import type { DeliverOpts } from "../src/desk-conversation.ts";
 import type { DeskClock } from "../src/desk-session.ts";
 import { etDate } from "../src/et.ts";
@@ -24,8 +25,8 @@ import { NEWS_CURSOR_FILE, NEWS_FILE, writeCursor } from "../src/news-ledger.ts"
 import { titleKey, type FollowName } from "../src/news-match.ts";
 import type { NewsBusRead, NewsNamesRead } from "../src/news-read.ts";
 import type { BusItem, NewsSourceId } from "../src/news-wire.ts";
-import { rebuildDay } from "../src/watch-eval.ts";
-import { installWatch, NEWS_SEAM_MS, type WatchDeps, type WatchHandle } from "../src/watch.ts";
+import { isAlertRecord, rebuildDay, type AlertAnnotation } from "../src/watch-eval.ts";
+import { installWatch, isAnnotatedRecord, NEWS_SEAM_MS, type AnnotatedRecord, type WatchDeps, type WatchHandle } from "../src/watch.ts";
 import { fakeCalendar, WallClock } from "./desk-fakes.ts";
 
 const TMP = join(dirname(fileURLToPath(import.meta.url)), "tmp", `watch-news-${process.pid}`);
@@ -177,12 +178,16 @@ interface RigOpts {
   news: NonNullable<WatchDeps["newsRead"]> | false;
   quotes?: MarketQuoteSource;
   more?: Partial<WatchDeps>;
+  /** A restart: an earlier rig's home and root, as it left them, and the clock's start (none: {@link START}). */
+  home?: string;
+  root?: string;
+  start?: string;
 }
 
 async function rig(o: RigOpts): Promise<Rig> {
   const base = join(TMP, `case-${++cases}`);
-  const root = join(base, "repo");
-  const home = join(base, "home");
+  const root = o.root ?? join(base, "repo");
+  const home = o.home ?? join(base, "home");
   await mkdir(root, { recursive: true });
   for (const [file, text] of Object.entries(o.files ?? {})) {
     await mkdir(dirname(join(root, file)), { recursive: true });
@@ -192,7 +197,7 @@ async function rig(o: RigOpts): Promise<Rig> {
   if (o.ledger !== undefined) await writeFile(join(deskDir(home), ALERTS_FILE), o.ledger.map((l) => `${JSON.stringify(l)}\n`).join(""));
   if (o.newsLedger !== undefined) await writeFile(join(deskDir(home), NEWS_FILE), o.newsLedger.map((l) => `${JSON.stringify(l)}\n`).join(""));
   if (o.cursor === true) await writeCursor(home, { epoch: "e1", next: 0 });
-  const wall = new WallClock(START);
+  const wall = new WallClock(o.start ?? START);
   const sent: Rig["sent"] = [];
   const notes: DeskLine[] = [];
   const logs: string[] = [];
@@ -743,4 +748,141 @@ test("the news step waits for the store's first answer or its cut: a late store 
   assert.equal(c.watch.newsStatus()?.follows, "follows.json did not answer in 10 s");
   await r.watch.dispose();
   await c.watch.dispose();
+});
+
+/* ---------- a news brief's records (plan 4) ---------- */
+
+/** A news brief's two records as its runner (src/news-brief.ts) hands them to the watch, at `t`, for the push alert
+ * `alert`: the annotation, opened on s-1, and the lane's annotated record, the brief `B` sent as telegram:102. */
+const briefAnnotation = (alert: string, t: string): AlertAnnotation =>
+  ({ t, kind: "annotation", pass: "p-1", alerts: [alert], result: "opened", sessionId: "s-1", post: "news-brief" });
+const briefAnnotated = (t: string): AnnotatedRecord =>
+  ({ t, kind: "annotated", pass: "p-1", sessionId: "s-1", outcome: "ended", sent: ["telegram:102"], text: "B", post: "news-brief" });
+
+/** A rig whose watch pushed one NVDA story through the fake bus and judge, sent as telegram:101: the rig, the push's text
+ * and its alert's id, once its delivered record is in alerts.jsonl. */
+async function pushedOnce(news: FakeNews): Promise<{ r: Rig; text: string; alert: string }> {
+  const r = await rig({ files: { "desk/rules.yml": NEWS_RULE }, news: news.read, more: { judge: pushJudge } });
+  await r.wall.advance(0);
+  await until("the seeding poll's cursor", r.cursor);
+  news.add("cls:1", "英伟达遭SEC调查", "2026-11-30T15:21:00Z");
+  await r.wall.advance(35_000);
+  await until("the push", () => r.sent.length === 1);
+  await until("its delivery record", async () => (await r.alertRecords()).some((x) => x.kind === "delivered"));
+  const alert = (await r.alertRecords()).find((x) => x.kind === "alert")?.id;
+  assert.equal(typeof alert, "string");
+  return { r, text: r.sent[0]!.text, alert: alert as string };
+}
+
+test("a news brief's annotation and annotated records reach alerts.jsonl marked post news-brief", async () => {
+  const raised = "2026-11-30T15:15:45.000Z";
+  const news = new FakeNews();
+  const r = await rig({
+    files: { "desk/rules.yml": NEWS_RULE }, ledger: [newsAlert("a-1", raised, "s-000000000001"), deliveredLine("a-1", raised, "telegram:101")],
+    newsLedger: storyLines("s-000000000001", raised), cursor: true, news: news.read,
+  });
+  await r.wall.advance(0);
+  await until("the ledger's first read", () => r.watch.contextFor("telegram:101") !== undefined);
+  const t = new Date(r.wall.now()).toISOString();
+  const annotation = briefAnnotation("a-1", t);
+  const annotated = briefAnnotated(t);
+  r.watch.noteAnnotation(annotation);
+  r.watch.noteAnnotated(annotated);
+  await until("both records", async () => (await r.alertRecords()).some((x) => x.kind === "annotated"));
+  assert.deepEqual((await readRecords(r.home, ALERTS_FILE, isAlertRecord)).records.filter((x) => x.kind === "annotation"), [annotation]);
+  assert.deepEqual((await readRecords(r.home, ALERTS_FILE, isAnnotatedRecord)).records, [annotated]);
+  assert.equal((await r.alertRecords()).filter((x) => x.kind !== "annotation" && x.kind !== "annotated").some((x) => Object.hasOwn(x, "post")), false,
+    "no other record is marked");
+  assert.deepEqual(r.logs, []);
+  await r.watch.dispose();
+});
+
+test("a phone reply under a news push, or under its brief, gets the headline and the brief", async () => {
+  const { r, text, alert } = await pushedOnce(new FakeNews());
+  assert.equal(r.watch.contextFor("telegram:101"), text, "the headline alone before its brief");
+  const t = new Date(r.wall.now()).toISOString();
+  r.watch.noteAnnotation(briefAnnotation(alert, t));
+  r.watch.noteAnnotated(briefAnnotated(t));
+  assert.equal(r.watch.contextFor("telegram:101"), `${text}\n\nannotation:\nB`, "under the headline");
+  assert.equal(r.watch.contextFor("telegram:102"), `${text}\n\nannotation:\nB`, "under the brief");
+  await r.watch.dispose();
+});
+
+test("after a restart a news brief's records read back from alerts.jsonl give a reply under the headline or under the brief the same context", async () => {
+  const news = new FakeNews();
+  const { r, text, alert } = await pushedOnce(news);
+  const t = new Date(r.wall.now()).toISOString();
+  r.watch.noteAnnotation(briefAnnotation(alert, t));
+  r.watch.noteAnnotated(briefAnnotated(t));
+  const replies = ["telegram:101", "telegram:102"];
+  const before = replies.map((id) => r.watch.contextFor(id));
+  assert.deepEqual(before, [`${text}\n\nannotation:\nB`, `${text}\n\nannotation:\nB`]);
+  await until("the brief's records", async () => (await r.alertRecords()).some((x) => x.kind === "annotated"));
+  await r.watch.dispose();
+
+  /* the next face, ten minutes on, over the same home: its first ledger read holds what the run held */
+  const again = await rig({ home: r.home, root: r.root, start: "2026-11-30T15:31:20Z", news: news.read, more: { judge: pushJudge } });
+  await again.wall.advance(0);
+  await until("the ledger's first read", () => again.watch.contextFor("telegram:101") !== undefined);
+  assert.deepEqual(replies.map((id) => again.watch.contextFor(id)), before);
+  assert.deepEqual([again.sent, again.logs], [[], []], "nothing replayed, nothing said: the push was delivered");
+  await again.watch.dispose();
+});
+
+test("noteAnnotation keeps only a news brief's annotation naming news alerts the watch holds: anything else is one line, never written and never thrown", async () => {
+  const raised = "2026-11-30T15:15:45.000Z";
+  const price = {
+    ...newsAlert("a-price", raised, "s-000000000002"), key: "level:desk/levels.yml:NVDA:stop:170:cross_down", label: "stop",
+    trigger: { type: "level", kind: "stop", price: 170, when: "cross_down" },
+  };
+  const news = new FakeNews();
+  const r = await rig({
+    files: { "desk/rules.yml": NEWS_RULE }, cursor: true, news: news.read,
+    ledger: [
+      newsAlert("a-1", raised, "s-000000000001"), deliveredLine("a-1", raised, "telegram:101"),
+      price, deliveredLine("a-price", raised, "telegram:103"),
+      /* raised 30 minutes before the start, never delivered: lost to a restart */
+      newsAlert("a-lost", "2026-11-30T14:50:45.000Z", "s-000000000003"),
+    ],
+    newsLedger: storyLines("s-000000000001", raised),
+  });
+  await r.wall.advance(0);
+  await until("the lost alert's record", async () => (await r.alertRecords()).some((x) => x.kind === "delivered" && x.id === "a-lost"));
+  const priceContext = r.watch.contextFor("telegram:103");
+  assert.equal(typeof priceContext, "string");
+  const t = new Date(r.wall.now()).toISOString();
+  const brief = briefAnnotation("a-1", t);
+  const { post: _post, ...unmarked } = brief;
+  const refused: unknown[] = [
+    { ...brief, alerts: ["a-9"] },
+    { ...brief, alerts: ["a-1", "a-price"] },
+    { ...brief, alerts: ["a-lost"] },
+    { ...brief, alerts: [] },
+    unmarked,
+    { ...brief, post: "why" },
+    { ...brief, kind: "annotated" },
+    { ...brief, t: "now" },
+    { ...brief, sessionId: 1 },
+    null,
+  ];
+  for (const x of refused) assert.doesNotThrow(() => { r.watch.noteAnnotation(x as AlertAnnotation); });
+  const BRIEF = "gravit-face: desk: watch news brief:";
+  assert.deepEqual(r.logs, [
+    `${BRIEF} the news brief's annotation of pass "p-1" names "a-9": no news alert the watch holds, or one lost to a restart; not written`,
+    `${BRIEF} the news brief's annotation of pass "p-1" names "a-price": no news alert the watch holds, or one lost to a restart; not written`,
+    `${BRIEF} the news brief's annotation of pass "p-1" names "a-lost": no news alert the watch holds, or one lost to a restart; not written`,
+    `${BRIEF} the news brief's annotation of pass "p-1" names no alert; not written`,
+    `${BRIEF} a record that is no news brief's annotation; not written`,
+  ], "one line each, the same one once");
+  assert.equal(r.watch.contextFor("telegram:103"), priceContext, "the price alert's reply as before");
+  assert.equal(r.watch.contextFor("telegram:101"), NEWS_TEXT, "nothing kept for the news alert");
+
+  /* the brief's own record, with a field it does not take: kept and written as an annotation record alone */
+  r.watch.noteAnnotation({ ...brief, extra: true } as AlertAnnotation);
+  r.watch.noteAnnotated(briefAnnotated(t));
+  assert.equal(r.watch.contextFor("telegram:101"), `${NEWS_TEXT}\n\nannotation:\nB`);
+  await until("the brief's records", async () => (await r.alertRecords()).some((x) => x.kind === "annotated"));
+  assert.deepEqual((await r.alertRecords()).filter((x) => x.kind === "annotation"), [brief], "only the brief's, as it is");
+  assert.equal(r.logs.length, 5);
+  await r.watch.dispose();
 });

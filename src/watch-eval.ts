@@ -518,7 +518,9 @@ export type AlertDelivered = {
 /** One batch of capped alerts: sent, or dropped when it fell due under OFF or MUTE. */
 export type AlertBatch = { t: string; kind: "batch"; id: string; date: string; alerts: string[]; delivery?: DeliverResult; dropped?: "off" | "muted" };
 
-/** One pass's annotation turn: opened on a session, or refused. */
+/** One pass's annotation turn: opened on a session, or refused. `post` marks a news brief's (src/news-brief.ts, kept
+ * through src/watch.ts `noteAnnotation`), its `alerts` the push it is written under; absent on a why post's or a plan
+ * check's. */
 export type AlertAnnotation = {
   t: string;
   kind: "annotation";
@@ -527,6 +529,7 @@ export type AlertAnnotation = {
   result: "opened" | "refused";
   reason?: string;
   sessionId?: string;
+  post?: "news-brief";
 };
 
 /** A line of `alerts.jsonl`. */
