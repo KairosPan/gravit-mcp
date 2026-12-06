@@ -29,7 +29,8 @@
  * (`[alert · <label> · news]`, plan 4's decision on the provenance line). {@link NEWS_BRIEF_OUTSIDE_LINE}; then one block
  * quoted between `<<<news-data NONCE>>>` and `<<<end NONCE>>>` (src/data-fence.ts `fenceData`, a line starting `[` quoted
  * too): the story, the headline as sent, its sources with their summaries, the name and its follow, the operator's
- * holdings, the other followed and watched names and the day's alerts on any of them; then
+ * holdings, the other followed and watched names and the day's alerts on any of them that reached the phone (sent, or
+ * held for the quiet hours' catch-up; a torn record passed over); then
  * {@link NEWS_BRIEF_INSTRUCTIONS}, the face's own words. Inside the block every line opens with the face's own words:
  * each outside field (an outlet, a title, a link, a label, a key, a name, a follow's kind, listing and note, a holding's
  * symbol, venue and reason, an alert's symbol, label and line) is on one line after them, read as the judge reads one
@@ -227,7 +228,9 @@ export type NewsBriefPush = Pick<NewsPush, "story" | "alertId" | "text"> & {
   sourceIds: readonly string[];
 };
 /** What the post is made of: the push, the pass its records name, the news step's names, the holdings, the alerts to
- * choose the day's from (the caller's read of `alerts.jsonl`), the time of the post and, for a test, the fence's nonce. */
+ * choose the day's from - the caller's read of `alerts.jsonl`, every alert the watch found lost to a restart (its
+ * delivered record says `lost to a restart`: never sent) left out by the caller, since only the ledger's delivered
+ * records say so (src/news-brief-lane.ts) - the time of the post and, for a test, the fence's nonce. */
 export interface NewsBriefInput {
   push: NewsBriefPush;
   pass: string;
@@ -345,16 +348,27 @@ function moveOf(quote: AlertHit["quote"]): string {
   return abs === "0.00" ? ` ${abs}%` : ` ${pct < 0 ? MINUS : "+"}${abs}%`;
 }
 
-/** The day's alerts on these names: each of `alerts` on `now`'s ET date whose symbol is the story's label, a name's
- * label or key, or a holding's symbol, but the push's own, newest first, at most {@link NEWS_BRIEF_ALERTS_MAX}: `- <HH:MM>
- * ET <symbol> <label>` and its change, a news alert's `- <HH:MM> ET <symbol> news · <line>`; `- none` for none. */
+/** Whether an alert reached the phone, now or in the quiet hours' catch-up: sent, or held by the window - the rule
+ * src/news-gate.ts `updateCounts` reads. One held by the cap, the cooldown, MUTE or OFF never did. */
+const reached = (a: AlertHit): boolean => a.decision === "send" || a.suppressed === "quiet";
+/** Whether an alert has what its line prints: a string label and a trigger record - a news trigger's with a string line.
+ * A torn record a ledger can hold has not, and is passed over. */
+const printable = (a: AlertHit): boolean => {
+  const trigger: unknown = a.trigger;
+  return typeof a.label === "string" && isRecord(trigger) && (trigger.type !== "news" || typeof trigger.line === "string");
+};
+
+/** The day's alerts on these names: each of `alerts` that reached the phone ({@link reached}) and can be printed
+ * ({@link printable}), on `now`'s ET date, whose symbol is the story's label, a name's label or key, or a holding's
+ * symbol, but the push's own, newest first, at most {@link NEWS_BRIEF_ALERTS_MAX}: `- <HH:MM> ET <symbol> <label>` and its
+ * change, a news alert's `- <HH:MM> ET <symbol> news · <line>`; `- none` for none. */
 function alertLines(input: NewsBriefInput): string[] {
   const { push, names, holdings, alerts, now } = input;
   const symbols = new Set([push.story.label, ...names.flatMap((n) => [n.label, n.key]), ...(holdings.ok ? holdings.holdings.map((h) => h.symbol) : [])]);
   const today = etDate(new Date(now));
   const at = (a: AlertHit): number => Date.parse(a.t);
   const chosen = alerts
-    .filter((a) => a.id !== push.alertId && symbols.has(a.symbol) && Number.isFinite(at(a)) && etDate(new Date(at(a))) === today)
+    .filter((a) => a.id !== push.alertId && reached(a) && printable(a) && symbols.has(a.symbol) && Number.isFinite(at(a)) && etDate(new Date(at(a))) === today)
     .sort((a, b) => at(b) - at(a))
     .slice(0, NEWS_BRIEF_ALERTS_MAX);
   if (chosen.length === 0) return ["- none"];

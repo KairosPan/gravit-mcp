@@ -1118,6 +1118,8 @@ test("an urgent rule's push goes urgent through the window", async () => {
   assert.equal(r.out.texts.length, 1);
   assert.deepEqual(r.out.opts, [{ kind: "urgent" }]);
   assert.equal(r.hits()[0]!.urgent, true);
+  /* the push the brief starts from says so, and names its alert's pass */
+  assert.deepEqual([r.pushes[0]!.urgent, r.pushes[0]!.pass], [true, r.hits()[0]!.pass]);
 });
 
 /** The quiet window over 14:02 ET alone (2026-11-20, EST). */
@@ -1162,7 +1164,7 @@ test("updates held by MUTE use up nothing: three muted, then a fourth with MUTE 
 });
 
 test("the hooks: briefWord's word is the last line; onPushed sees each push once, after its records", async () => {
-  const given: Omit<NewsPush, "text" | "delivered" | "alertId">[] = [];
+  const given: Parameters<NonNullable<NewsStepDeps["briefWord"]>>[0][] = [];
   const seen: { push: NewsPush; alert: boolean; delivered: boolean }[] = [];
   const alerts: (AlertHit | AlertDelivered)[] = [];
   const r = await makeRig({
@@ -1189,13 +1191,17 @@ test("the hooks: briefWord's word is the last line; onPushed sees each push once
   const [{ push: first, alert, delivered }] = seen as [(typeof seen)[number]];
   assert.ok(alert && delivered, "after the alert and its delivered record");
   assert.deepEqual(first.delivered, { id: "telegram:1", network: "telegram" });
-  assert.deepEqual(first.summaries, [{ outlet: "财联社", summary: SUMMARY }]);
+  assert.deepEqual(first.summaries, [{ id: "cls:210", outlet: "财联社", summary: SUMMARY }], "each summary by its item's id");
   assert.equal(first.judged, true);
   assert.equal(first.decision, "push");
   assert.equal("held" in first, false);
   assert.equal(first.text, r.out.texts[0]);
   assert.equal(first.story.id, triggerOf(alerts[0] as AlertHit).story);
   assert.deepEqual(first.story.sources.map((s) => s.outlet), ["财联社"]);
+  /* the pass its alert record names, no urgent mark from a rule without one, and each source's item id */
+  assert.equal(first.pass, (alerts[0] as AlertHit).pass);
+  assert.equal("urgent" in first, false);
+  assert.deepEqual(first.sourceIds, ["cls:210"]);
 
   r.bus.add(item({ id: "cls:211", title: "英伟达CFO辞职", time: "2026-11-21T04:00:00Z" }));
   r.judge.verdicts.set("cls:211", push("L2", { category: "高管变动" }));
@@ -1203,6 +1209,35 @@ test("the hooks: briefWord's word is the last line; onPushed sees each push once
   assert.equal(seen.length, 2);
   assert.deepEqual([seen[1]!.push.delivered, seen[1]!.push.held, given[1]!.held], [null, "quiet", "quiet"]);
   assert.ok(seen[1]!.alert && !seen[1]!.delivered);
+});
+
+test("a push's sourceIds are its story's sources' item ids at their index: a copy of one time recorded first stays first", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  /* the copy is recorded dup in the poll, before the push's own item record: of one time, the ledger keeps it first */
+  r.bus.add(
+    item({ id: "cls:230", title: "英伟达遭SEC调查", time: "2026-11-20T19:02:00Z", summary: "S1" }),
+    item({ id: "em:231", title: "【英伟达遭SEC调查】", time: "2026-11-20T19:02:00Z" }),
+  );
+  r.judge.verdicts.set("cls:230", push("L"));
+  await r.pollAt("2026-11-20T19:02:30Z");
+  const [first] = r.pushes as [NewsPush];
+  assert.deepEqual(first.story.sources.map((s) => s.outlet), ["东方财富", "财联社"]);
+  assert.deepEqual(first.sourceIds, ["em:231", "cls:230"], "the story's order, not the trigger's");
+  assert.deepEqual(triggerOf(r.hits()[0]!).items, ["cls:230", "em:231"]);
+  assert.deepEqual(first.summaries, [{ id: "cls:230", outlet: "财联社", summary: "S1" }]);
+
+  /* an update's push carries the whole story: every source so far, each at its index */
+  r.bus.add(item({ id: "futu:232", title: "英伟达回应SEC调查", time: "2026-11-20T20:31:00Z", summary: "S2" }));
+  r.judge.verdicts.set("futu:232", (stories) => ({ ...push("U"), decision: "update", story: stories[0]!, fact: "F" }));
+  await r.pollAt("2026-11-20T20:31:30Z");
+  const update = r.pushes[1]!;
+  assert.equal(update.decision, "update");
+  assert.deepEqual(update.story.sources.map((s) => s.outlet), ["东方财富", "财联社", "富途"]);
+  assert.deepEqual(update.sourceIds, ["em:231", "cls:230", "futu:232"]);
+  assert.deepEqual(update.summaries, [{ id: "futu:232", outlet: "富途", summary: "S2" }]);
+  assert.equal(update.pass, r.hits()[1]!.pass);
+  assert.notEqual(update.pass, first.pass, "each push its own alert's pass");
 });
 
 test("a quote read that hangs is cut at 3 s; the push says the price is unavailable", async () => {

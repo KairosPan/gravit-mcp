@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { appendChain, deskDir, readRecords } from "../src/desk.ts";
 import {
   NEWS_CATEGORIES, NEWS_CERTAINTIES, NEWS_CURSOR_FILE, NEWS_DECISIONS, NEWS_DUP_WINDOW_MS, NEWS_FILE, NEWS_ID_WINDOW_MS, NEWS_STORY_WINDOW_MS,
-  catchUpId, isNewsRecord, lastSentByAbout, newsBatchId, newsMemoryOf, readCursor, readStories, storiesOf, storyId, writeCursor,
+  catchUpId, isNewsRecord, lastSentByAbout, newsBatchId, newsMemoryOf, readCursor, readStories, storiesOf, storiesWithSourceIdsOf, storyId, writeCursor,
   type NewsBatchRecord, type NewsCatchUpRecord, type NewsItemRecord, type NewsRecord, type NewsStory, type NewsStoryRecord,
 } from "../src/news-ledger.ts";
 import { titleKey } from "../src/news-match.ts";
@@ -161,6 +161,23 @@ test("a story is its record, its sources oldest first and its updates", async ()
     updates: [{ t: at("15:31"), fact: "F" }],
   };
   assert.deepEqual(await readStories(home, NEWS_STORY_WINDOW_MS, NOW), [expected]);
+});
+
+test("each story with its sources' item ids, from the one sort: by time, two of one time in the ledger's order", () => {
+  const records: NewsRecord[] = [
+    /* a copy recorded before its first item, of the same time: the ledger's order keeps it first */
+    item({ id: "em:2", t: at("14:02"), time: at("14:01"), decision: "dup", of: "cls:1", outlet: "东方财富" }),
+    story({ id: "s-a", t: at("14:02"), firstItem: "cls:1" }),
+    item({ id: "cls:1", t: at("14:02"), time: at("14:01"), decision: "push", story: "s-a" }),
+    item({ id: "futu:3", t: at("14:04"), time: at("14:00"), decision: "same", story: "s-a", outlet: "富途" }),
+    story({ id: "s-b", t: at("14:10"), firstItem: "ths:5" }),
+    item({ id: "ths:5", t: at("14:10"), decision: "push", story: "s-b", outlet: "同花顺" }),
+  ];
+  const withIds = storiesWithSourceIdsOf(records, NEWS_STORY_WINDOW_MS, NOW);
+  assert.deepEqual(withIds.map((s) => s.story), storiesOf(records, NEWS_STORY_WINDOW_MS, NOW), "the stories storiesOf reads");
+  assert.deepEqual(withIds.map((s) => s.sourceIds), [["futu:3", "em:2", "cls:1"], ["ths:5"]]);
+  assert.deepEqual(withIds[0]!.story.sources.map((s) => s.outlet), ["富途", "东方财富", "财联社"], "each id at its source's index");
+  assert.deepEqual(storiesWithSourceIdsOf([], NEWS_STORY_WINDOW_MS, NOW), []);
 });
 
 test("only the window's stories, oldest first", async () => {

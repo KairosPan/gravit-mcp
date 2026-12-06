@@ -14,6 +14,7 @@
  * THE STORIES ({@link storiesOf}). A story is its record, every item that names it as a source, oldest first by the
  * item's own `time` (the ledger's order between two of one time), and the facts its items added, in the ledger's order.
  * An item names a story by its `story`, or - a `dup` recorded without one - through its `of`, the first item it copies.
+ * {@link storiesWithSourceIdsOf} gives each story with its sources' item ids, from that same one sort.
  *
  * THE MEMORY ({@link newsMemoryOf}). The bus can hand an item again under a new `seq` - after a Market restart, or after
  * its cap dropped an item its source still lists - so what the face has seen is this ledger's to say, from the file alone
@@ -227,8 +228,12 @@ function indexOf(records: readonly NewsRecord[]): Index {
  * included. */
 const within = (t: string, windowMs: number, now: number): boolean => now - Date.parse(t) <= windowMs;
 
-/** The stories of `index` opened within `sinceMs` of `now`, oldest first. */
-function storiesIn(index: Index, sinceMs: number, now: number): NewsStory[] {
+/** A story with `sourceIds`, the item id of each of its sources at that source's index: both from the one sort of its
+ * items, so the two can never disagree. */
+export interface NewsStoryWithIds { story: NewsStory; sourceIds: string[] }
+
+/** The stories of `index` opened within `sinceMs` of `now`, oldest first, each with its sources' item ids. */
+function storiesIn(index: Index, sinceMs: number, now: number): NewsStoryWithIds[] {
   const open = index.stories.filter((r) => within(r.t, sinceMs, now)).sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
   const named = new Map<string, NewsItemRecord[]>(open.map((r) => [r.id, []]));
   for (const item of index.items) {
@@ -237,7 +242,9 @@ function storiesIn(index: Index, sinceMs: number, now: number): NewsStory[] {
   }
   return open.map((r) => {
     const items = named.get(r.id) ?? [];
-    return {
+    /* a stable sort: two of one time keep the ledger's order */
+    const sorted = [...items].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+    const story: NewsStory = {
       id: r.id,
       t: r.t,
       about: r.about,
@@ -246,11 +253,11 @@ function storiesIn(index: Index, sinceMs: number, now: number): NewsStory[] {
       certainty: r.certainty,
       line: r.line,
       firstItem: r.firstItem,
-      /* a stable sort: two of one time keep the ledger's order */
-      sources: [...items].sort((a, b) => Date.parse(a.time) - Date.parse(b.time)).map((i) => ({ outlet: i.outlet, time: i.time, title: i.title, url: i.url })),
+      sources: sorted.map((i) => ({ outlet: i.outlet, time: i.time, title: i.title, url: i.url })),
       updates: items.flatMap((i) => (i.fact === undefined ? [] : [{ t: i.t, fact: i.fact }])),
       ...(r.judged === false ? { judged: false as const } : {}),
     };
+    return { story, sourceIds: sorted.map((i) => i.id) };
   });
 }
 
@@ -264,6 +271,18 @@ function storiesIn(index: Index, sinceMs: number, now: number): NewsStory[] {
  * record says so, left out otherwise.
  */
 export function storiesOf(records: readonly NewsRecord[], sinceMs: number, now: number): NewsStory[] {
+  return storiesIn(indexOf(records), sinceMs, now).map((s) => s.story);
+}
+
+/**
+ * {@link storiesOf}, each story with `sourceIds`: the item id of each of its sources, in `sources`' order - from the one
+ * sort that orders the sources, so a source's item is found by its index (the news brief pairs a summary with its source
+ * so, src/news-brief.ts).
+ * @param records - `news.jsonl`'s records, in the ledger's order.
+ * @param sinceMs - the window's length, counted back from `now`.
+ * @param now - the time of the read, ms since the epoch.
+ */
+export function storiesWithSourceIdsOf(records: readonly NewsRecord[], sinceMs: number, now: number): NewsStoryWithIds[] {
   return storiesIn(indexOf(records), sinceMs, now);
 }
 
@@ -325,7 +344,7 @@ export function newsMemoryOf(records: readonly NewsRecord[], now: number): NewsM
     firsts.set(r.titleKey, { item: r.id, ...(story === undefined ? {} : { story }), t: at });
   }
   const titleKeys = new Map([...firsts].filter(([, first]) => now - first.t <= NEWS_DUP_WINDOW_MS));
-  const stories = new Map(storiesIn(index, NEWS_STORY_WINDOW_MS, now).map((s) => [s.id, s]));
+  const stories = new Map(storiesIn(index, NEWS_STORY_WINDOW_MS, now).map(({ story }) => [story.id, story]));
   return { ids, titleKeys, stories, lastSent: sentByStory(index, stories) };
 }
 
@@ -368,7 +387,7 @@ function sentByStory(index: Index, stories: ReadonlyMap<string, NewsStory>): Map
  */
 export function lastSentByAbout(records: readonly NewsRecord[], sinceMs: number, now: number): Map<string, { t: string; line: string }> {
   const index = indexOf(records);
-  const stories = new Map(storiesIn(index, sinceMs, now).map((s) => [s.id, s]));
+  const stories = new Map(storiesIn(index, sinceMs, now).map(({ story }) => [story.id, story]));
   const last = new Map<string, { t: string; line: string }>();
   for (const [id, sent] of sentByStory(index, stories)) {
     const about = stories.get(id)?.about;

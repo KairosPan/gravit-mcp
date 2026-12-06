@@ -329,14 +329,15 @@ test("the post, line for line", () => {
   assert.match(newsBriefPost({ ...INPUT, nonce: undefined }).text, /^<<<news-data [0-9a-f]{16}>>>$/m);
 });
 
-test("a push as the step builds it, with the fields its next task adds, is the push the post reads", () => {
-  /* the shape built against: NewsPush, its summaries keyed by item `id`, `pass`, `urgent` and `sourceIds` (the story's
-   * sources' item ids, in `story.sources`' order) */
-  const whole = {
-    story: OPENAI, decision: "push" as const, judged: true, alertId: "a-push", text: SENT, delivered: { id: "telegram:9", network: "telegram" },
-    summaries: [{ id: BENZINGA, outlet: "Benzinga", summary: S }], pass: "p-step", urgent: true as const, sourceIds: [BENZINGA, CLS],
-  } satisfies Omit<NewsPush, "summaries"> & { summaries: { id: string; outlet: string; summary: string }[]; pass: string; urgent?: true; sourceIds: string[] };
-  assert.equal(newsBriefPost({ ...INPUT, push: whole }).text, newsBriefPost(INPUT).text);
+test("a push as the step builds it is the push the post reads", () => {
+  /* a whole NewsPush: its summaries keyed by item `id`, `pass`, `urgent` and `sourceIds` (the story's sources' item ids,
+   * in `story.sources`' order) - assignable to NewsBriefPush as it stands */
+  const whole: NewsPush = {
+    story: OPENAI, decision: "push", judged: true, alertId: "a-push", text: SENT, delivered: { id: "telegram:9", network: "telegram" },
+    summaries: [{ id: BENZINGA, outlet: "Benzinga", summary: S }], pass: "p-step", urgent: true, sourceIds: [BENZINGA, CLS],
+  };
+  const asRead: NewsBriefPush = whole;
+  assert.equal(newsBriefPost({ ...INPUT, push: asRead }).text, newsBriefPost(INPUT).text);
 });
 
 test("a summary is one line cut at 600; outside text cannot close the fence, start a line, forge a head or add a field", () => {
@@ -475,6 +476,31 @@ test("the day's alerts: these names', today's, newest first, twenty at most, not
   /* none: no alert, or the push's own alone */
   assert.deepEqual(alertLines([]), ["- none"]);
   assert.deepEqual(alertLines([ALERTS[4]!]), ["- none"]);
+});
+
+test("the day's alerts: only one sent or held for quiet hours; a record with no string label, no trigger record or a news trigger with no line is passed over, never thrown", () => {
+  const alertLines = (alerts: readonly unknown[]): string[] =>
+    partOf(newsBriefPost({ ...INPUT, alerts: alerts as AlertHit[] }).text, "Today's alerts on these names:");
+  const held = (a: AlertHit, suppressed: NonNullable<AlertHit["suppressed"]>): AlertHit => ({ ...a, decision: "suppressed", suppressed });
+  const sent = priceAlert("a-sent", "2026-12-04T00:42:00.000Z", "CRWV", "watch-crwv", -8);
+  const quiet = held(storyAlert("a-quiet", "2026-12-04T01:05:00.000Z", "NVDA", "英伟达据报获得新订单"), "quiet");
+  assert.deepEqual(alertLines([
+    sent,
+    quiet,
+    /* held by the cap, the cooldown, MUTE or OFF: the phone never had them */
+    held(priceAlert("a-cap", "2026-12-04T00:50:00.000Z", "CRWV", "watch-crwv", -9), "cap"),
+    held(priceAlert("a-cool", "2026-12-04T00:51:00.000Z", "CRWV", "watch-crwv", -9), "cooldown"),
+    held(storyAlert("a-muted", "2026-12-04T00:52:00.000Z", "NVDA", "muted"), "muted"),
+    held(storyAlert("a-off", "2026-12-04T00:53:00.000Z", "NVDA", "off"), "off"),
+    /* torn records a ledger can hold */
+    { ...priceAlert("a-label", "2026-12-04T00:54:00.000Z", "CRWV", "x", -1), label: 7 },
+    { ...priceAlert("a-notrigger", "2026-12-04T00:55:00.000Z", "CRWV", "x", -1), trigger: null },
+    { ...priceAlert("a-texttrigger", "2026-12-04T00:56:00.000Z", "CRWV", "x", -1), trigger: "move" },
+    { ...storyAlert("a-noline", "2026-12-04T00:57:00.000Z", "NVDA", "x"), trigger: { type: "news" } },
+  ]), [
+    "- 20:05 ET NVDA news · 英伟达据报获得新订单",
+    "- 19:42 ET CRWV watch-crwv −8.00%",
+  ]);
 });
 
 test("the instructions: 900 from NEWS_BRIEF_MAX, the four parts in order each at a line's start, 持仓未知, watched, no read_through, no order", () => {

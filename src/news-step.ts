@@ -164,8 +164,9 @@ import {
   checkVerdicts, cleanText, JUDGE_BATCH_MAX, judgeInput, localId, NEWS_JUDGE_SYSTEM, type JudgeCallResult, type JudgeVerdict, type NewsJudgeCall,
 } from "./news-judge.ts";
 import {
-  catchUpId, isNewsRecord, lastSentByAbout, NEWS_FILE, NEWS_ID_WINDOW_MS, NEWS_STORY_WINDOW_MS, newsBatchId, newsMemoryOf, readCursor, storiesOf, storyId,
-  writeCursor, type NewsCursor, type NewsItemRecord, type NewsRecord, type NewsStory, type NewsStoryRecord,
+  catchUpId, isNewsRecord, lastSentByAbout, NEWS_FILE, NEWS_ID_WINDOW_MS, NEWS_STORY_WINDOW_MS, newsBatchId, newsMemoryOf, readCursor,
+  storiesWithSourceIdsOf, storyId, writeCursor, type NewsCursor, type NewsItemRecord, type NewsRecord, type NewsStory, type NewsStoryRecord,
+  type NewsStoryWithIds,
 } from "./news-ledger.ts";
 import { hardWordOf, isMarketWideSource, macroWordOf, matchItem, titleKey, type FollowName, type NewsMatch, type NewsName } from "./news-match.ts";
 import { buildNewsNames, busSymbols, NEWS_SYMBOLS_MAX } from "./news-names.ts";
@@ -214,11 +215,17 @@ export interface NewsPush {
   decision: "push" | "update";
   judged: boolean; // false for the fallback push made without a judgment
   alertId: string; // the alert record's id in alerts.jsonl; its key is "news:<story id>"
+  pass: string; // that alert record's pass: the brief's records name it
+  urgent?: true; // the rule said urgent: the alert went urgent, and so does its brief; absent otherwise
   text: string; // the message as sent
   delivered: { id: string; network: string } | null; // null when held, muted, off or capped
   held?: "quiet" | "cap" | "muted" | "off";
-  summaries: { outlet: string; summary: string }[];
+  summaries: { id: string; outlet: string; summary: string }[]; // each by its item's id
+  sourceIds: string[]; // the item id of each of story.sources, in its order (src/news-ledger.ts storiesWithSourceIdsOf)
 }
+
+/** What `briefWord` is told of a push: asked before its alert record, its text and its delivery exist. */
+type NewsBriefAsk = Omit<NewsPush, "text" | "delivered" | "alertId" | "pass" | "urgent" | "sourceIds">;
 
 /** What the step needs; the watch hands it its own seams (see the module header). */
 export interface NewsStepDeps {
@@ -255,7 +262,7 @@ export interface NewsStepDeps {
   /** Plan 3: a follow listed outside the US, its price at `at` (src/follow-listing.ts `listingPrice` through the Market);
    * absent, the price line says there is no price read for its listing. */
   followPrice?: (follow: FollowName, at: number) => Promise<PriceRead>;
-  briefWord?: (push: Omit<NewsPush, "text" | "delivered" | "alertId">) => "简报随后" | "今日简报已满" | null; // plan 4; absent means null
+  briefWord?: (push: NewsBriefAsk) => "简报随后" | "今日简报已满" | null; // plan 4; absent means null
   onPushed?: (push: NewsPush) => void; // plan 4; called after the alert and its delivered record are written
 }
 
@@ -625,9 +632,9 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   }
   const labelOf = (about: string): string => (about === "market" ? NEWS_MARKET_LABEL : names.find((n) => n.key === about)?.label ?? about);
   const storyRecordOf = (id: string): NewsStoryRecord | undefined => records.find((r): r is NewsStoryRecord => r.kind === "story" && r.id === id);
-  /** Story `id` as the records leave it with `extra` written too. */
-  const storyNow = (id: string, extra: readonly NewsRecord[], at: number): NewsStory | undefined =>
-    storiesOf([...records, ...extra], NEWS_STORY_WINDOW_MS, at).find((s) => s.id === id);
+  /** Story `id` as the records leave it with `extra` written too, with its sources' item ids. */
+  const storyNow = (id: string, extra: readonly NewsRecord[], at: number): NewsStoryWithIds | undefined =>
+    storiesWithSourceIdsOf([...records, ...extra], NEWS_STORY_WINDOW_MS, at).find((s) => s.story.id === id);
 
   /* ---------- the ledger ---------- */
 
@@ -1257,7 +1264,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   }
 
   const summariesOf = (cands: readonly Candidate[]): NewsPush["summaries"] =>
-    cands.flatMap((c) => (c.item.summary === "" ? [] : [{ outlet: outletOf(c.item.source, c.item.outlet), summary: c.item.summary }]));
+    cands.flatMap((c) => (c.item.summary === "" ? [] : [{ id: c.item.id, outlet: outletOf(c.item.source, c.item.outlet), summary: c.item.summary }]));
   /** The item's age at the poll's first sight, in whole minutes; 0 for one dated ahead. */
   const ageOf = (c: Candidate): number => Math.max(0, Math.floor((c.seen - Date.parse(c.item.time)) / 60_000));
 
@@ -1295,7 +1302,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     return { t: story.t, line: story.line };
   }
 
-  const briefWordOf = (push: Omit<NewsPush, "text" | "delivered" | "alertId">): string | null => {
+  const briefWordOf = (push: NewsBriefAsk): string | null => {
     if (deps.briefWord === undefined) return null;
     try {
       return deps.briefWord(push);
@@ -1308,18 +1315,19 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   /** The end of a send's job, once its text is built: the story record when it opens one, the alert, the items'
    * records, the delivery and its record and note, then `onPushed`. */
   async function finish(p: {
-    ctx: PollCtx; story: NewsStoryRecord; opens?: true; view: NewsStory; decision: "push" | "update"; judged: boolean; id: string; held: Hold | undefined;
+    ctx: PollCtx; story: NewsStoryRecord; opens?: true; view: NewsStoryWithIds; decision: "push" | "update"; judged: boolean; id: string; held: Hold | undefined;
     text: string; line: string; items: string[]; price: Price; itemRecords: NewsItemRecord[]; summaries: NewsPush["summaries"]; replyTo?: string;
   }): Promise<void> {
     const { ctx, story, held, text } = p;
     if (p.opens === true) write(story);
     const urgent = ctx.rule.urgent;
+    const pass = passId();
     const trigger: NewsTrigger = {
       type: "news", story: story.id, items: p.items, category: story.category, certainty: story.certainty, about: story.about, decision: p.decision, judged: p.judged,
       label: story.label, line: p.line, text,
     };
     recordAlert({
-      t: iso(ctx.at), kind: "alert", id: p.id, pass: passId(), date: etDate(new Date(ctx.at)), key: `news:${story.id}`, market: "us", symbol: story.label, label: "news",
+      t: iso(ctx.at), kind: "alert", id: p.id, pass, date: etDate(new Date(ctx.at)), key: `news:${story.id}`, market: "us", symbol: story.label, label: "news",
       trigger, gap: false, quote: p.price.snap, holding: null, plan: null, source: { file: ctx.rule.file, index: ctx.rule.index },
       decision: held === undefined ? "send" : "suppressed", ...(held === undefined ? {} : { suppressed: held }), annotate: false, ...(urgent ? { urgent: true as const } : {}),
     });
@@ -1337,7 +1345,10 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
       const first = "sent" in delivery ? delivery.sent[0] : undefined;
       if (typeof first === "string") delivered = { id: first, network: first.includes(":") ? first.slice(0, first.indexOf(":")) : first };
     }
-    const pushed: NewsPush = { story: p.view, decision: p.decision, judged: p.judged, alertId: p.id, text, delivered, ...(held === undefined ? {} : { held }), summaries: p.summaries };
+    const pushed: NewsPush = {
+      story: p.view.story, decision: p.decision, judged: p.judged, alertId: p.id, pass, ...(urgent ? { urgent: true as const } : {}), text, delivered,
+      ...(held === undefined ? {} : { held }), summaries: p.summaries, sourceIds: p.view.sourceIds,
+    };
     try {
       deps.onPushed?.(pushed);
     } catch (err) {
@@ -1365,7 +1376,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     const base = { sources: stamps, age: ageOf(c), price: price.line };
     let message: NewsMessage;
     if (shape === "push") {
-      const briefWord = briefWordOf({ story: view, decision: "push", judged, ...(held === undefined ? {} : { held }), summaries });
+      const briefWord = briefWordOf({ story: view.story, decision: "push", judged, ...(held === undefined ? {} : { held }), summaries });
       /* a follow with no price: the brief's word joins its mark, the last line */
       const last = price.mark === true ? { price: markLine(price.line, briefWord), briefWord: null } : { briefWord };
       message = { kind: "push", label: story.label, category: story.category, certainty: story.certainty, line: story.line, ...base, ...last };
@@ -1402,7 +1413,7 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     const view = storyNow(story.id, itemRecords, ctx.at)!;
     const { stamps, items } = sourcesOf([c]);
     const summaries = summariesOf([c]);
-    const briefWord = story.about === "market" ? null : briefWordOf({ story: view, decision: "update", judged: true, ...(held === undefined ? {} : { held }), summaries });
+    const briefWord = story.about === "market" ? null : briefWordOf({ story: view.story, decision: "update", judged: true, ...(held === undefined ? {} : { held }), summaries });
     const last = price.mark === true ? { price: markLine(price.line, briefWord), briefWord: null } : { price: price.line, briefWord };
     const text = newsText({ kind: "update", label: story.label, category: story.category, line: send.line, previous, sources: stamps, age: ageOf(c), ...last }, ctx.at);
     const replyTo = firstMessageOf(story.id);
