@@ -17,6 +17,7 @@ export function startDesk({ store, getJson, schedule, cancelTimer, now = Date.no
   let shown = false;
   let timer = null;
   let flight = null;
+  let owed = null;     // a read to start once the one in flight settles: every ask after an act meanwhile waits on it
   let readAt = null;   // when the last read was asked: a Markets shown again within the poll reads at the poll's turn, not at once
 
   function read() {
@@ -33,6 +34,13 @@ export function startDesk({ store, getJson, schedule, cancelTimer, now = Date.no
       .finally(() => { if (flight === current) flight = null; });
     flight = current;
     return current;
+  }
+  // a read asked now: at once, or - the one in flight was asked before - one more once it settles, shared by every ask meanwhile
+  function reread() {
+    if (closed) return Promise.resolve();
+    if (!flight) return read();
+    owed ??= flight.then(() => { owed = null; return read(); });
+    return owed;
   }
   function arm(ms = DESK_POLL_MS) {
     timer = schedule(() => { timer = null; if (closed || !shown) return; arm(); void read(); }, ms);
@@ -56,10 +64,11 @@ export function startDesk({ store, getJson, schedule, cancelTimer, now = Date.no
       arm();
       void read();
     },
-    /** The status read now, one read in flight at a time: after an act on the page that changes what it says (the Following
-     *  list's Stop, host/desk-follows.js). */
+    /** The status read after an act on the page that changes what it says (the Following list's Stop, host/desk-follows.js):
+     *  a read asked after the act - at once, or, a read asked before it being in flight, one more once that one settles, every
+     *  ask meanwhile sharing it - so what it answers was read after the act. */
     read() {
-      return read();
+      return reread();
     },
     dispose() {
       closed = true;

@@ -841,8 +841,13 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .dk-following { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 .fw-head { align-self: flex-start; max-width: 100%; }
 .fw-k { color: var(--dim); }
-.fw-head.pressed .fw-k, .fw-head.warn .fw-k { color: inherit; opacity: .8; }
+/* the word takes the head's colour: the full warn colour with the bus down (board H), at .8 on the pressed pill (board A) */
+.fw-head.pressed .fw-k, .fw-head.warn .fw-k { color: inherit; }
+.fw-head.pressed .fw-k { opacity: .8; }
 .fw-head.warn { background: var(--warn-fill); color: var(--warn-text); white-space: normal; text-align: left; overflow-wrap: anywhere; }
+/* opened with the bus down it stays pressed */
+.fw-head.warn.pressed { background: var(--primary); color: var(--on-primary); }
+.fw-none { margin: 0; }
 .fw-head[aria-expanded="true"] svg { transform: rotate(180deg); }
 .fw-sources { display: grid; grid-template-columns: 120px 64px minmax(0, 1fr); gap: 8px 12px; align-items: center; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; font-size: calc(13px * var(--fs)); }
 .fw-sources .chip { justify-self: start; }

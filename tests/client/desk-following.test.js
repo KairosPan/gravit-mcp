@@ -28,6 +28,9 @@ const draw = s => renderFollowing(s, DESK_NOW);
 const view = s => followingViewOf(s.deskPage.follows.data, s.desk.data?.news, s.deskPage, new Date(DESK_NOW).toISOString());
 const rowsOf = html => [...html.matchAll(/<article class="dk-rt">([\s\S]*?)<\/article>/g)].map(m => m[1]);
 const labelOf = row => row.match(/<strong class="fw-name">(.*?)<\/strong>/)?.[1];
+// the stylesheet's rules for a selector, each rule's body (a selector list split at its commas)
+const CSS = readFileSync(new URL('../../client/css/app.css', import.meta.url), 'utf8');
+const rulesOf = sel => [...CSS.matchAll(/^([^{}\n]+)\{([^}]*)\}/gm)].filter(m => m[1].split(',').map(s => s.trim()).includes(sel)).map(m => m[2]);
 
 test('every name the news step judges is a row: follows first with Stop, then the rule\'s, holdings\' and levels\' with where they come from, then market-wide', () => {
   const html = draw(at());
@@ -128,6 +131,27 @@ test('the head before the first bus read and with the bus down', () => {
   assert.match(draw(at({ news: followingNews({ bus: 'down', sources: [] }) })), /<span class="pill fw-head warn">/, 'down with no sources to show: nothing to open');
 });
 
+test("the head's look: with the bus down its word sources in the full warn colour (board H); opened with the bus down, pressed", () => {
+  // the bus down: the word takes the head's warn colour, and no rule dims it
+  assert.ok(rulesOf('.fw-head.warn .fw-k').some(r => /color: inherit;/.test(r)));
+  assert.ok(rulesOf('.fw-head.warn .fw-k').every(r => !/opacity/.test(r)), 'no opacity on the warn head\'s word');
+  // opened, the pill is pressed whatever the bus says - the word at .8, as board A draws it - and .fw-head.warn does not undo it
+  assert.ok(rulesOf('.fw-head.pressed .fw-k').some(r => /opacity: \.8;/.test(r)));
+  assert.ok(rulesOf('.fw-head.warn.pressed').some(r => /background: var\(--primary\);/.test(r) && /color: var\(--on-primary\);/.test(r)));
+  assert.match(draw(R.deskFollowSources(at({ news: followingNews({ bus: 'down' }) }))), /class="pill fw-head warn pressed" data-action="dkSources" aria-expanded="true"/);
+});
+
+test('a hostile follow name and id stay text: the Stop key\'s aria-label and data-id, the ask and its Stop', () => {
+  const evil = { id: 'f_"><img src=x>', name: '<img src=x onerror=alert(1)>"\'', kind: 'company', listing: 'unlisted', names: [] };
+  const s = at({ news: null, follows: deskFollows({ follows: [deskFollow(evil)] }) });
+  const html = draw(R.deskFollowAsk(s, { id: evil.id }));
+  assert.ok(html.includes('data-action="dkFollowStop" data-id="f_&quot;&gt;&lt;img src=x&gt;" aria-label="Stop following &lt;img src=x onerror=alert(1)&gt;&quot;&#39;">Stop</button>'));
+  assert.ok(html.includes('<strong>Stop following &lt;img src=x onerror=alert(1)&gt;&quot;&#39;?</strong>'));
+  assert.ok(html.includes('data-action="dkFollowStopYes" data-id="f_&quot;&gt;&lt;img src=x&gt;">Stop</button>'));
+  assert.ok(html.includes('<strong class="fw-name">&lt;img src=x onerror=alert(1)&gt;&quot;&#39;</strong>'));
+  assert.doesNotMatch(html, /<img/);
+});
+
 test('Stop asks once more; Keep closes it; a refusal is a line under the row', () => {
   const asked = draw(R.deskFollowAsk(at(), { id: OPENAI.id }));
   const row = rowsOf(asked)[0];
@@ -187,9 +211,10 @@ test('the desk off: the follows alone, with Stop, no head', () => {
   assert.equal(draw(R.nav(emptyState(), { screen: 'desk', id: 'following' })), `<div class="dk-following"><p class="dk-dim">Names are followed from <a href="#/messages">Messages</a>: tell gravit what to follow, and it replies with a card. Confirm the card and the name appears here.</p></div>`);
 });
 
-test('Nothing is followed yet. once a read says so; no add box', () => {
+test('Nothing is followed yet. once a read says so, with no margin of its own as board I draws it; no add box', () => {
   const html = draw(at({ follows: deskFollows(), news: followingNews({ names: followingNews().names.slice(4) }) }));
-  assert.match(html, /<p>Nothing is followed yet\.<\/p><div class="dk-groups">/);
+  assert.match(html, /<p class="fw-none">Nothing is followed yet\.<\/p><div class="dk-groups">/);
+  assert.ok(rulesOf('.fw-none').some(r => /margin: 0;/.test(r)), '.fw-none { margin: 0 }');
   assert.doesNotMatch(draw(at()), /Nothing is followed yet/);
   assert.doesNotMatch(draw(at({ follows: null })), /Nothing is followed yet/, 'not before the read answers');
   for (const s of [at(), at({ follows: deskFollows() }), at({ news: null })]) assert.doesNotMatch(draw(s), /<input|<textarea|<form|data-action="dkFollowAdd/);

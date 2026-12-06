@@ -24,6 +24,27 @@ const attempt = fn => { try { return Promise.resolve(fn()); } catch (err) { retu
 // a follow card's proposal id, or null for any other message
 const cardOf = m => (m?.kind === 'follow' && typeof m.data?.proposal === 'string' && m.data.proposal !== '' ? m.data.proposal : null);
 
+/** The follow cards of `conversations` (the store's) not `known` yet, in order, each added to `known`. `walked` maps a
+ *  conversation's id to its messages as last walked: one whose messages did not move is not walked again, and one the store no
+ *  longer holds is forgotten, so the map holds no conversation's messages past its life in the store. */
+export function cardsArrived(conversations, walked, known) {
+  const fresh = [];
+  const held = new Set();
+  for (const conv of Array.isArray(conversations) ? conversations : []) {
+    if (conv === null || typeof conv !== 'object') continue;
+    held.add(conv.id);
+    const messages = conv.messages;
+    if (!Array.isArray(messages) || walked.get(conv.id) === messages) continue;
+    walked.set(conv.id, messages);
+    for (const m of messages) {
+      const proposal = cardOf(m);
+      if (proposal !== null && !known.has(proposal)) { known.add(proposal); fresh.push(proposal); }
+    }
+  }
+  for (const id of [...walked.keys()]) if (!held.has(id)) walked.delete(id);
+  return fresh;
+}
+
 export function startDeskFollows({ store, getJson, postJson, schedule, cancelTimer, now = Date.now, readStatus = () => Promise.resolve() }) {
   let closed = false;
   let shown = false;
@@ -67,21 +88,13 @@ export function startDeskFollows({ store, getJson, postJson, schedule, cancelTim
   }
 
   // the follow cards the conversations hold: one this host has not seen arrived - it waits for a read asked after it, and the
-  // cards of one change are one read. A conversation whose messages did not move is not walked again
+  // cards of one change are one read (cardsArrived: a conversation whose messages did not move is not walked again, one the
+  // store dropped is forgotten)
   const known = new Set();
-  const walked = new Map();   // a conversation's id -> its messages as last walked
+  const walked = new Map();   // a conversation's id -> its messages as last walked, while the store holds it
   function watch() {
     if (closed) return;
-    const fresh = [];
-    for (const conv of store.get().conversations ?? []) {
-      const messages = conv?.messages;
-      if (!Array.isArray(messages) || walked.get(conv.id) === messages) continue;
-      walked.set(conv.id, messages);
-      for (const m of messages) {
-        const proposal = cardOf(m);
-        if (proposal !== null && !known.has(proposal)) { known.add(proposal); fresh.push(proposal); }
-      }
-    }
+    const fresh = cardsArrived(store.get().conversations, walked, known);
     if (!fresh.length) return;
     for (const proposal of fresh) arrived.set(proposal, reads);
     store.dispatch('deskFollowCardsArrived', { proposals: fresh });

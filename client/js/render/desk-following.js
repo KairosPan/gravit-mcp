@@ -67,5 +67,5 @@ export function renderFollowing(state, now) {
     (view.names ? warnLine(t('desk.following.names', { reason: view.names })) : '') + (view.ledger ? warnLine(t('desk.following.ledger', { error: view.ledger })) : '');
   const rows = [...view.rows.map(row), ...(view.market ? [marketRow(view.market)] : [])];
   return `<div class="dk-following">${h ? head(h) : ''}${h?.open ? sourcesBox(h.rows) : ''}${failed}${lines}` +
-    `${view.none ? `<p>${th('desk.following.none')}</p>` : ''}${rows.length ? `<div class="dk-groups">${rows.join('')}</div>` : ''}${foot}</div>`;
+    `${view.none ? `<p class="fw-none">${th('desk.following.none')}</p>` : ''}${rows.length ? `<div class="dk-groups">${rows.join('')}</div>` : ''}${foot}</div>`;
 }

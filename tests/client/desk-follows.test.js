@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { createStore } from '../../client/js/store.js';
 import { reducers } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
-import { startDeskFollows, DESK_FOLLOWS_POLL_MS } from '../../client/js/host/desk-follows.js';
+import { startDeskFollows, cardsArrived, DESK_FOLLOWS_POLL_MS } from '../../client/js/host/desk-follows.js';
 import { sayOf } from '../../client/js/i18n/words.js';
 import { deskFollows, followProposal, deskFollow, FOLLOWING } from './helpers/desk-page.js';
 
@@ -17,7 +17,7 @@ const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
 const refusal = (status, error) => Object.assign(new Error(error), { status, code: error });
 
 // a conversation holding `messages`, put in the store as the live layer would land it
-const PUT = { put: (s, messages) => ({ ...s, conversations: [{ id: 's1', messages }] }) };
+const PUT = { put: (s, messages) => ({ ...s, conversations: [{ id: 's1', messages }] }), drop: s => ({ ...s, conversations: [] }) };
 const followCard = (proposal, seq = 41) => ({ id: `f${proposal}`, seq, at: 1000, from: 'gravit', kind: 'follow', text: 'OpenAI', data: { callId: 'c1', proposal, sha256: 'c'.repeat(64) } });
 const words = seq => ({ id: `w${seq}`, seq, at: 1000, from: 'gravit', kind: 'text', text: 'Proposing it as a follow.', data: {} });
 
@@ -208,6 +208,36 @@ test('a follow card that arrives reads the follows again at once, one read for t
   r.df.dispose();
   r.put([followCard('fp_99999999')]);
   assert.equal(r.reads.length, 4, 'disposed: nothing read');
+});
+
+// the walk keeps a conversation's messages only while the store holds the conversation: one the store no longer names is
+// forgotten (the list held every conversation's last messages for the page's life); a card seen once is never new again
+test('the walk forgets a conversation the store no longer holds; a card seen once is never new again', () => {
+  const walked = new Map();
+  const known = new Set();
+  const one = [followCard('fp_aaaaaaaa')];
+  const two = [words(40)];
+  assert.deepEqual(cardsArrived([{ id: 's1', messages: one }, { id: 's2', messages: two }], walked, known), ['fp_aaaaaaaa']);
+  assert.deepEqual([...walked.keys()], ['s1', 's2']);
+  assert.deepEqual(cardsArrived([{ id: 's2', messages: two }], walked, known), []);
+  assert.deepEqual([...walked.keys()], ['s2'], 's1 forgotten');
+  assert.deepEqual(cardsArrived([{ id: 's2', messages: 'not yet read' }, null], walked, known), []);
+  assert.deepEqual([...walked.keys()], ['s2'], 'a conversation still held keeps its walk, its messages unread or not');
+  assert.deepEqual(cardsArrived(undefined, walked, known), []);
+  assert.equal(walked.size, 0, 'none held: none kept');
+  assert.deepEqual(cardsArrived([{ id: 's1', messages: one }], walked, known), [], 's1 again: walked again, its card not new');
+  assert.deepEqual(cardsArrived([{ id: 's1', messages: [...one, followCard('fp_bbbbbbbb', 42)] }], walked, known), ['fp_bbbbbbbb']);
+});
+
+test('through the host: a conversation dropped and its card seen again reads nothing more', async () => {
+  const r = rig({ answer: deskFollows() });
+  r.put([followCard('fp_aaaaaaaa')]);
+  await settle();
+  assert.equal(r.reads.length, 1);
+  r.store.dispatch('drop');
+  r.put([followCard('fp_aaaaaaaa')]);
+  await settle();
+  assert.equal(r.reads.length, 1);
 });
 
 // the Following list's Stop (Task 10): POST { id } to remove, then the follows and the desk status read again; one Stop of a

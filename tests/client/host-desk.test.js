@@ -94,6 +94,32 @@ test('one read in flight at a time: a tick while one is out asks nothing', async
   assert.equal(r.s().status, 'ready');
 });
 
+// the status read after an act (the Following list's Stop, host/desk-follows.js): a read asked after the act - one in flight
+// was asked before it, so it is one more once that settles, shared by every ask meanwhile; with none in flight, at once
+test('read() after an act is a read asked after it: one more once the one in flight settles, shared by every ask meanwhile', async () => {
+  const releases = [];
+  const r = rig({ status: () => new Promise(res => { releases.push(() => res(deskStatus())); }) });
+  r.desk.show(true);
+  assert.equal(r.reads.length, 1, 'a read in flight, asked before the act');
+  let done = 0;
+  const first = r.desk.read().then(() => { done++; });
+  const second = r.desk.read().then(() => { done++; });
+  assert.equal(r.reads.length, 1, 'not asked over the one in flight');
+  releases[0](); await settle();
+  assert.equal(r.reads.length, 2, 'one more, asked after the act');
+  assert.equal(done, 0, "the act waits for the read asked after it, not the one before");
+  releases[1](); await Promise.all([first, second]);
+  assert.equal(done, 2);
+  assert.equal(r.reads.length, 2, 'the two asks shared one read');
+  const third = r.desk.read();
+  assert.equal(r.reads.length, 3, 'none in flight: at once');
+  releases[2](); await third;
+  assert.equal(r.s().status, 'ready');
+  r.desk.dispose();
+  await r.desk.read();
+  assert.equal(r.reads.length, 3, 'disposed: nothing read');
+});
+
 test('a failed read keeps the last view with its message; a body that is not the status is a failure too; no pause to post', async () => {
   const r = rig();
   r.desk.show(true); await settle();
