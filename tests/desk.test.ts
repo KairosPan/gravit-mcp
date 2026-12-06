@@ -2131,6 +2131,9 @@ test("installDesk hands the watch the news step: watchRow's reads, a judge on th
   const handle = await desk.watchRow;
   assert.ok(handle !== undefined);
   await watchClock.advance(0);
+  /* the step's first poll waits for the follow store's first answer, which a real read may give after the first tick */
+  await until("the follow store's first answer", () => handle.newsStatus()?.follows === "ok");
+  await watchClock.advance(5_000);
   await until("the seeding poll", () => asks.length === 1);
   assert.equal(handle.status().state, "watching", "the news rule alone is something to watch");
   await until("the conversation's start", () => fake.listeners.size === 1);
@@ -2228,6 +2231,9 @@ test("the desk hands the watch the follows, the Account's symbols and a follow's
   const handle = await desk.watchRow;
   assert.ok(handle !== undefined);
   await watchClock.advance(0);
+  /* the step's first poll waits for the follow store's first answer, which a real read may give after the first tick */
+  await until("the follow store's first answer", () => handle.newsStatus()?.follows === "ok");
+  await watchClock.advance(5_000);
   await until("the seeding poll", () => asks.length === 1);
   await until("the conversation's start", () => fake.listeners.size === 1);
   const phone: string[] = [];
@@ -2275,6 +2281,9 @@ test("a news judge that cannot be wired costs the judge alone: the reads stand, 
   const handle = await desk.watchRow;
   assert.ok(handle !== undefined);
   await watchClock.advance(0);
+  /* the step's first poll waits for the follow store's first answer, which a real read may give after the first tick */
+  await until("the follow store's first answer", () => handle.newsStatus()?.follows === "ok");
+  await watchClock.advance(5_000);
   await until("the bus read", () => asks.length === 1);
   assert.equal(handle.newsStatus()?.rule, true);
   assert.deepEqual(logs.filter((line) => line.includes("news")), ["gravit-face: desk: the news judge could not be wired: the model registry is torn; the news step runs without it"]);

@@ -48,10 +48,12 @@
  * THE FOLLOWS (plan 3; spec §5.3, §5.15). In a watch given the news reads and the follow store's read
  * ({@link WatchDeps.newsHooks} `follows`), each tick asks the store once, after the files, and nothing waits for the
  * answer - not the tick, the price watch or the step's poll, which takes the follows the watch holds; a store still
- * answering is not asked again, so a hung one is asked once. An answer is the follows held; a read past the cut
- * ({@link NEWS_SEAM_MS}) keeps the follows last held, with one failure line, the cut in the status and nothing on the
- * phone; a store that cannot be loaded keeps them too, its sentence in the status and, once an ET date, one phone line
- * (src/follow-shape.ts `followsUnreadableLine`) - no failure line. A follow held is something to watch: the step runs
+ * answering is not asked again, so a hung one is asked once. Only the step's first poll of the run waits, for the
+ * store's first answer or its cut, so it never takes the follows for none. An answer is the follows held; a read past
+ * the cut ({@link NEWS_SEAM_MS}) keeps the follows last held, with one failure line, the cut in the status and nothing
+ * on the phone; a store that cannot be loaded keeps them too, as a book file keeps its last good load: its sentence in
+ * the status and, once an ET date, one phone line (src/follow-shape.ts `followsUnreadableLine`) that says how many
+ * follows held go on, or that none is judged - no failure line. A follow held is something to watch: the step runs
  * the book's news rule with the follows joining it, and with no news rule the rule follows imply (`IMPLIED_NEWS_RULE`:
  * no symbols, no market-wide news, a brief); with the last follow gone and no news rule the watch is idle again. The
  * Account's holdings reader (`holdings`, src/news-holdings.ts `createAccountHoldings`) is asked only while the news
@@ -609,6 +611,9 @@ export function installWatch(deps: WatchDeps): WatchHandle {
    * time, which the ask and {@link bookHasWatch} share. */
   let followsAsk: Promise<void> | undefined;
   let followsRead: Promise<readonly FollowName[]> | undefined;
+  /** Whether the follows step's first ask of the run has settled - an answer, a load error or the cut: until then the
+   * news step is not ticked, so its first poll never takes the follows for none. */
+  let followsSettled = false;
   /** The Account's holdings as last asked, for the status: `ok`, or why the names are none or kept ones; none until the
    * Account is asked, and none again once the news rule no longer says `holdings`. */
   let holdingsState: string | undefined;
@@ -1634,8 +1639,8 @@ export function installWatch(deps: WatchDeps): WatchHandle {
   }
 
   /** The follows step (see THE FOLLOWS): the store asked when no ask is under way, its answer the follows held; nothing
-   * waits for it. A cut keeps the follows held and is one failure line; a load error keeps them too and is one phone
-   * line an ET date. */
+   * waits for it but the step's first poll. A cut keeps the follows held and is one failure line; a load error keeps
+   * them too and is one phone line an ET date, saying how many are held. */
   function followsStep(at: number): void {
     const hook = followsHook();
     if (hook === undefined || followsAsk !== undefined) return;
@@ -1650,12 +1655,15 @@ export function installWatch(deps: WatchDeps): WatchHandle {
         followsState = "ok";
       } else if ("error" in got) {
         followsState = got.error;
-        sayOnce(`followsUnreadable:${etDate(new Date(at))}`, followsUnreadableLine(got.error), { at });
+        sayOnce(`followsUnreadable:${etDate(new Date(at))}`, followsUnreadableLine(got.error, followsHeld.length), { at });
       } else {
         followsState = `${FOLLOWS_FILE} did not answer in ${late}`;
         fail("follows", new Error(`it did not answer in ${late}`));
       }
-    }).catch((err: unknown) => { fail("follows", err); }).finally(() => { followsAsk = undefined; });
+    }).catch((err: unknown) => { fail("follows", err); }).finally(() => {
+      followsAsk = undefined;
+      followsSettled = true;
+    });
   }
 
   /** The step's `accountSymbols` over the Account's holdings reader: none unless the news rule's symbols say `holdings`;
@@ -1985,6 +1993,9 @@ export function installWatch(deps: WatchDeps): WatchHandle {
       fail("filings", err);
     }
     if (!newsAny) return;
+    /* the store's first answer, or its cut, before the step's first poll: a poll handed no follow for want of a read
+     * would make every follow new at the next, and what came in while the face was down would be seeded, not judged */
+    if (followsHook() !== undefined && !followsSettled) return;
     try {
       newsStep?.tick(at);
     } catch (err) {

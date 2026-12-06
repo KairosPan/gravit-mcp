@@ -183,15 +183,22 @@ test("IMPLIED_NEWS_RULE is the spec's rule", () => {
   assert.throws(() => { IMPLIED_NEWS_RULE.symbols.symbols.push("NVDA"); }, TypeError);
 });
 
-test("followsUnreadableLine, word for word", () => {
+test("followsUnreadableLine, word for word: with no follow held none is judged; with some, they go on", () => {
   assert.equal(
-    followsUnreadableLine("follows.json is not JSON: x"),
+    followsUnreadableLine("follows.json is not JSON: x", 0),
     "关注列表 follows.json 读不了（follows.json is not JSON: x），读得到之前不判断任何关注的名字；规则里的名字照常",
   );
-  assert.equal(followsUnreadableLine("a\nb"), "关注列表 follows.json 读不了（a b），读得到之前不判断任何关注的名字；规则里的名字照常", "one line");
-  const long = followsUnreadableLine("e".repeat(1_000));
-  assert.equal(Array.from(long).length, 500);
-  assert.ok(long.startsWith("关注列表 follows.json 读不了（eee") && long.endsWith("e…"), long.slice(-5));
+  assert.equal(
+    followsUnreadableLine("follows.json is not JSON: x", 3),
+    "关注列表 follows.json 读不了（follows.json is not JSON: x），读得到之前沿用此前读到的 3 个关注；规则里的名字照常",
+  );
+  assert.equal(followsUnreadableLine("a\nb", 0), "关注列表 follows.json 读不了（a b），读得到之前不判断任何关注的名字；规则里的名字照常", "one line");
+  assert.equal(followsUnreadableLine("a\nb", 1), "关注列表 follows.json 读不了（a b），读得到之前沿用此前读到的 1 个关注；规则里的名字照常", "one line");
+  for (const held of [0, 2]) {
+    const long = followsUnreadableLine("e".repeat(1_000), held);
+    assert.equal(Array.from(long).length, 500);
+    assert.ok(long.startsWith("关注列表 follows.json 读不了（eee") && long.endsWith("e…"), long.slice(-5));
+  }
 });
 
 test("follows.ts re-exports the leaf's shapes, the same values", () => {

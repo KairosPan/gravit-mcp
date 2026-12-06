@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import type { DeskLine } from "../src/conversation.ts";
 import { ALERTS_FILE, deskDir, WATCH_LEASE_FILE } from "../src/desk.ts";
 import type { DeliverOpts } from "../src/desk-conversation.ts";
+import type { DeskClock } from "../src/desk-session.ts";
 import { etDate } from "../src/et.ts";
 import type { MarketQuoteSource } from "../src/market-quotes.ts";
 import type { AccountHoldings } from "../src/news-holdings.ts";
@@ -91,8 +92,10 @@ const keyedJudge: NewsJudgeCall = async ({ user }) => {
 /** A follow as the store hands it to the watch: OpenAI, a company with no listing, matched by its two names. */
 const OPENAI: FollowName = { id: "f_0a1b2c3d", name: "OpenAI", kind: "company", listing: "unlisted", names: ["OpenAI", "奥特曼"] };
 
-/** The phone line of a follow store that cannot be read, its reason `follows.json is not JSON: x` (spec §5.15). */
+/** The phone line of a follow store that cannot be read, its reason `follows.json is not JSON: x` (spec §5.15): with no
+ * follow held, none is judged; with one held, it goes on. */
 const UNREADABLE_LINE = "关注列表 follows.json 读不了（follows.json is not JSON: x），读得到之前不判断任何关注的名字；规则里的名字照常";
+const UNREADABLE_HELD_LINE = "关注列表 follows.json 读不了（follows.json is not JSON: x），读得到之前沿用此前读到的 1 个关注；规则里的名字照常";
 
 /** The Account's holdings reader as the watch takes it (src/news-holdings.ts `createAccountHoldings`): its US symbols
  * and its served answer, each ask counted. */
@@ -559,12 +562,13 @@ test("the follow store unreadable: the rule's names go on, one phone line an ET 
   assert.deepEqual(r.watch.newsStatus()?.names.map((n) => n.key), ["f_0a1b2c3d", "NVDA"]);
   assert.equal(r.sent.filter((x) => x.text === UNREADABLE_LINE).length, 1);
 
-  /* the next ET day: one line again */
+  /* the next ET day: one line again, and now it says the follow held goes on (a mid-run tear; the boot's said none) */
   r.wall.jump(86_400_000);
   await r.wall.advance(0);
-  await until("the next day's line", () => r.sent.filter((x) => x.text === UNREADABLE_LINE).length === 2);
+  await until("the next day's line", () => r.sent.some((x) => x.text === UNREADABLE_HELD_LINE));
   await r.wall.advance(5_000);
-  assert.equal(r.sent.filter((x) => x.text === UNREADABLE_LINE).length, 2);
+  assert.deepEqual(r.sent.filter((x) => x.text.startsWith("关注列表")).map((x) => x.text), [UNREADABLE_LINE, UNREADABLE_HELD_LINE]);
+  assert.equal(r.watch.newsStatus()?.follows, "follows.json is not JSON: x", "the status keeps the load's sentence");
   assert.deepEqual(r.logs.filter((l) => l.includes("follows")), [], "no failure line: the phone line and the status say it");
 
   store = "empty";
@@ -582,7 +586,15 @@ test("the Account's symbols join the rule's holdings only when the rule says hol
   await until("the first poll", () => news.asks.length === 1);
   assert.deepEqual([...news.asks[0]!.symbols].sort(), ["MSFT", "NVDA"]);
   assert.equal(r.watch.newsStatus()?.holdings, "ok");
-  assert.ok(reader.asked >= 1);
+  assert.equal(reader.asked, 1);
+
+  /* the rule stops naming holdings: the Account is not asked again, and the status's holdings goes */
+  await writeFile(join(r.root, "desk", "rules.yml"), NEWS_RULE);
+  await r.wall.advance(30_000);
+  await until("the second poll", () => news.asks.length === 2);
+  assert.deepEqual(news.asks[1]?.symbols, ["NVDA"]);
+  assert.equal(reader.asked, 1);
+  assert.equal(Object.hasOwn(r.watch.newsStatus() ?? {}, "holdings"), false, "no holdings key once the rule names none");
   await r.watch.dispose();
 
   const plainNews = new FakeNews();
@@ -623,17 +635,22 @@ test("the Account down or slow: the file's holdings go on, no poll waits past th
   assert.equal(k.watch.newsStatus()?.holdings, "the Account answered 502");
   await k.watch.dispose();
 
-  /* a first read that hangs: cut at 10 s on the watch's clock, the poll goes on with the file's names */
+  /* a first read that hangs: the tick is not held - NVDA's price alert goes while it hangs -; cut at 10 s on the watch's
+   * clock, the poll goes on with the file's names, and the cut is one stderr line */
   const slowNews = new FakeNews();
   const hung = holdingsReader(() => new Promise<readonly string[]>(() => {}), { ok: true, holdings: [] });
-  const s = await rig({ files, news: slowNews.read, more: { newsHooks: { holdings: hung } } });
+  const s = await rig({
+    files: { ...files, "desk/levels.yml": NVDA_STOP }, news: slowNews.read, quotes: priced(169, "2026-11-30T15:20:44Z"), more: { newsHooks: { holdings: hung } },
+  });
   await s.wall.advance(0);
   await until("the hung ask", () => hung.asked === 1);
-  assert.equal(slowNews.asks.length, 0);
+  await until("NVDA's price alert", () => s.sent.some((x) => x.text.startsWith("NVDA 169")));
+  assert.equal(slowNews.asks.length, 0, "the news poll waits for the Account; the price watch did not");
   await s.wall.advance(10_000);
   await until("the first poll", () => slowNews.asks.length === 1);
   assert.deepEqual(slowNews.asks[0], { after: 0, symbols: ["AAPL"] });
   assert.equal(s.watch.newsStatus()?.holdings, "the Account did not answer in 10 s");
+  assert.deepEqual(s.logs.filter((l) => l.includes("holdings")), ["gravit-face: desk: watch news holdings: the Account did not answer in 10 s"]);
   await s.watch.dispose();
 });
 
@@ -650,4 +667,80 @@ test("bookHasWatch counts a follow: a face held elsewhere says so for a book of 
     assert.deepEqual(news.asks, [], `${label}: a face held elsewhere reads no news`);
     await r.watch.dispose();
   }
+});
+
+/** A clock that moves only when told, and fires the timers set for one delay without waiting for their work: a tick
+ * that waits on a later timer of its own clock can be driven with it (a WallClock awaits the tick first). */
+class HandClock implements DeskClock {
+  private t = Date.parse(START);
+  private readonly timers = new Map<number, { fn: () => void; ms: number }>();
+  private next = 0;
+  now(): number { return this.t; }
+  setTimeout(fn: () => void, ms: number): unknown {
+    this.next += 1;
+    this.timers.set(this.next, { fn, ms });
+    return this.next;
+  }
+  clearTimeout(handle: unknown): void { this.timers.delete(handle as number); }
+  /** Move `ms` forward and fire every timer set for `ms`. */
+  fire(ms: number): void {
+    this.t += ms;
+    for (const [id, timer] of [...this.timers]) {
+      if (timer.ms !== ms) continue;
+      this.timers.delete(id);
+      timer.fn();
+    }
+  }
+}
+
+test("bookHasWatch over a follow store that never answers: a face held elsewhere answers within the cut, asks the store once and says nothing", async () => {
+  const hand = new HandClock();
+  const news = new FakeNews();
+  let asked = 0;
+  const r = await rig({
+    news: news.read,
+    more: { clock: hand, newsHooks: { follows: () => { asked += 1; return new Promise<readonly FollowName[]>(() => {}); } }, alive: (p) => p === 4242 || p === 11 },
+  });
+  await writeFile(join(deskDir(r.home), WATCH_LEASE_FILE), JSON.stringify({ pid: 11, since: START, beat: START }));
+  hand.fire(0);
+  await until("the store's read", () => asked === 1);
+  assert.equal(r.watch.status().state, "held-elsewhere");
+  hand.fire(NEWS_SEAM_MS);
+  await r.watch.tick();
+  assert.equal(asked, 1, "the hung read is not asked again: the next tick takes the answer the cut gave");
+  assert.deepEqual([r.sent, news.asks], [[], []], "a store that never answered holds no follow: nothing to say, nothing read");
+  await r.watch.dispose();
+});
+
+test("the news step waits for the store's first answer or its cut: a late store holds the first poll, never the tick", async () => {
+  /* the store answers late: no poll before it, then the follow judged from the first poll */
+  const news = new FakeNews();
+  let answer: ((follows: readonly FollowName[]) => void) | undefined;
+  let asked = 0;
+  const r = await rig({
+    files: { "desk/rules.yml": NEWS_RULE }, cursor: true, news: news.read,
+    more: { newsHooks: { follows: () => { asked += 1; return new Promise<readonly FollowName[]>((done) => { answer = done; }); } } },
+  });
+  await r.wall.advance(0);
+  await until("the store's read", () => asked === 1);
+  assert.equal(r.watch.status().state, "watching");
+  await r.wall.advance(5_000);
+  assert.deepEqual([news.asks, asked], [[], 1], "no poll before the store answers, and the store asked once");
+  answer?.([OPENAI]);
+  await r.wall.advance(5_000);
+  await until("the first poll", () => news.asks.length === 1);
+  assert.deepEqual(r.watch.newsStatus()?.names.map((n) => n.key), ["f_0a1b2c3d", "NVDA"], "the follow is in the first poll's names");
+
+  /* the store never answers: the cut lets the step go, with no follow */
+  const cutNews = new FakeNews();
+  const c = await rig({ files: { "desk/rules.yml": NEWS_RULE }, cursor: true, news: cutNews.read, more: { newsHooks: { follows: () => new Promise<readonly FollowName[]>(() => {}) } } });
+  await c.wall.advance(0);
+  await c.wall.advance(5_000);
+  assert.equal(cutNews.asks.length, 0);
+  await c.wall.advance(5_000);
+  await until("the first poll", () => cutNews.asks.length === 1);
+  assert.deepEqual(cutNews.asks[0], { after: 0, symbols: ["NVDA"] });
+  assert.equal(c.watch.newsStatus()?.follows, "follows.json did not answer in 10 s");
+  await r.watch.dispose();
+  await c.watch.dispose();
 });

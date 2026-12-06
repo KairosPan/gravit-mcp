@@ -313,11 +313,15 @@ const LINE_MAX = 500;
 const LINE_BREAKS_RE = /[\n\r\v\f\x85\p{Zl}\p{Zp}]+/gu;
 
 /**
- * The phone line said when the store cannot be read (spec §5.15): no follow is judged until it reads; the rule's own
- * names go on. One line, cut to 500 characters (code points) with a `…`, as the news step's own lines are.
+ * The phone line said when the store cannot be read (spec §5.15), saying what is judged until it reads: with no follow
+ * held, none; with some held from an earlier read, those go on (the watch keeps its last good read, as it keeps a book
+ * file's); the rule's own names go on either way. One line, cut to 500 characters (code points) with a `…`, as the news
+ * step's own lines are.
  * @param error - why the store cannot be read: {@link FollowError}'s message.
+ * @param held - how many follows the watch still holds from its last good read.
  */
-export function followsUnreadableLine(error: string): string {
-  const chars = [...`关注列表 ${FOLLOWS_FILE} 读不了（${error}），读得到之前不判断任何关注的名字；规则里的名字照常`.replace(LINE_BREAKS_RE, " ")];
+export function followsUnreadableLine(error: string, held: number): string {
+  const judged = held > 0 ? `读得到之前沿用此前读到的 ${held} 个关注` : "读得到之前不判断任何关注的名字";
+  const chars = [...`关注列表 ${FOLLOWS_FILE} 读不了（${error}），${judged}；规则里的名字照常`.replace(LINE_BREAKS_RE, " ")];
   return chars.length <= LINE_MAX ? chars.join("") : `${chars.slice(0, LINE_MAX - 1).join("")}…`;
 }

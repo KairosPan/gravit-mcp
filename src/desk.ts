@@ -112,7 +112,7 @@ import { createBusHeadlines } from "./news-headlines.ts";
 import type { AccountHoldings, AccountRead } from "./news-holdings.ts";
 import type { NewsJudgeCall } from "./news-judge.ts";
 import type { NewsBusRead, NewsNamesRead } from "./news-read.ts";
-import type { NewsStatus } from "./news-step.ts";
+import type { NewsStatus, NewsStepDeps } from "./news-step.ts";
 import { quietOfIdentity } from "./quiet-hours.ts";
 import type { UpstreamAnswer } from "./upstream-proxy.ts";
 import type { WatchDeps, WatchHandle, WatchStatus } from "./watch.ts";
@@ -2278,7 +2278,8 @@ export function installDesk(
    * the follow store, the one Account holdings reader on the watch's clock `watchTime`, a follow's price abroad), their
    * modules loaded here, on the watch's chain; none when `bus` or `newsNames` is null. The reads' module that cannot
    * load is one line, and the watch runs without the step; a judge that cannot be wired is one line, and the step runs
-   * without a judge; a holdings reader that cannot be made is one line, and the news rule's `holdings` is the file's. */
+   * without a judge; a holdings reader that cannot be made is one line, and the news rule's `holdings` is the file's; a
+   * price module that cannot load is one line, and a follow listed abroad is pushed with no price read. */
   const identity = deps.identity;
   const account = deps.account;
   const listing = deps.listing;
@@ -2314,7 +2315,21 @@ export function installDesk(
           log(`${BIN}: desk: the Account's holdings could not be wired: ${reasonOf(err)}; the news rule's holdings are the file's`);
         }
       }
-      const prices = listing === undefined ? undefined : { reads: listing, module: await import("./follow-listing.ts") };
+      /* a follow's price abroad through the Market's quotes read: a module that cannot load costs that price alone */
+      let followPrice: NewsStepDeps["followPrice"];
+      if (listing !== undefined) {
+        try {
+          const { listingPrice } = await import("./follow-listing.ts");
+          /* the step asks only for a follow listed abroad; any other has no price here */
+          followPrice = async ({ listing: on, symbol }) => {
+            if (on === null || on === "US" || on === "unlisted") return { unavailable: `no price read for ${on ?? "a person"}` };
+            if (symbol === undefined) return { unavailable: `no symbol on ${on}` };
+            return listingPrice(listing, on, symbol);
+          };
+        } catch (err) {
+          log(`${BIN}: desk: a follow's price abroad could not be wired: ${reasonOf(err)}; a follow listed abroad is pushed with no price read`);
+        }
+      }
       return {
         newsRead,
         ...(judge === undefined ? {} : { judge }),
@@ -2323,14 +2338,7 @@ export function installDesk(
         newsHooks: {
           follows: () => followNames(home),
           ...(holdings === undefined ? {} : { holdings }),
-          ...(prices === undefined ? {} : {
-            /* the step asks only for a follow listed abroad; any other has no price here */
-            followPrice: async ({ listing: on, symbol }) => {
-              if (on === null || on === "US" || on === "unlisted") return { unavailable: `no price read for ${on ?? "a person"}` };
-              if (symbol === undefined) return { unavailable: `no symbol on ${on}` };
-              return prices.module.listingPrice(prices.reads, on, symbol);
-            },
-          }),
+          ...(followPrice === undefined ? {} : { followPrice }),
         },
       };
     } catch (err) {
