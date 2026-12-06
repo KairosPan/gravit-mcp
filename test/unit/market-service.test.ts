@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
-import { answers, LABEL, plan } from "../../src/market-service.ts";
+import { answers, ENV_FILES, LABEL, plan, staleEnvFiles, staleEnvLine } from "../../src/market-service.ts";
 
 /** The LaunchAgent that keeps the market up: what launchd is told to run, and what it is not given */
 describe("the market as a background service", () => {
@@ -12,21 +12,28 @@ describe("the market as a background service", () => {
     MARKET_BIND: "0.0.0.0",
     IFIND_ACCESS_TOKEN: "ifind-fixture-token",
     SECRET_TOKEN: "secret-fixture-value",
+    NEWS_ALPACA_KEY_ID: "alpaca-key-fixture",
+    NEWS_ALPACA_SECRET_KEY: "alpaca-secret-fixture",
+    NEWS_FINNHUB_KEY: "finnhub-key-fixture",
   };
   const p = plan(["--port", "4821"], { node: "/opt/homebrew/bin/node", root: "/r/market", logs: "/l", env });
 
   it("runs this folder's market server under node and tsx by their full paths", () => {
-    expect(p.args).toEqual(["/opt/homebrew/bin/node", "--env-file-if-exists=/r/.env.ifind", "/r/market/node_modules/tsx/dist/cli.mjs", "/r/market/src/server.ts", "--port", "4821"]);
+    expect(p.args).toEqual(["/opt/homebrew/bin/node", "--env-file-if-exists=/r/.env.ifind", "--env-file-if-exists=/r/.env.news", "/r/market/node_modules/tsx/dist/cli.mjs", "/r/market/src/server.ts", "--port", "4821"]);
     expect(LABEL).toBe("com.gravit.market");
     expect(p.plist).toContain("<key>Label</key><string>com.gravit.market</string>");
     expect(p.plist).toContain("<key>WorkingDirectory</key><string>/r/market</string>");
     expect(p.path.endsWith("/Library/LaunchAgents/com.gravit.market.plist")).toBe(true);
   });
 
-  it("loads the iFinD token by its file's path at each start, never by value", () => {
+  it("loads the iFinD token and the news keys by their files' paths at each start, never by value", () => {
+    expect(ENV_FILES).toEqual([".env.ifind", ".env.news"]);
     expect(p.plist).toContain("<string>--env-file-if-exists=/r/.env.ifind</string>");
-    expect(p.plist).not.toContain("ifind-fixture-token");
-    expect(plan([], { node: "/n", root: "/r/market", repo: "/elsewhere", logs: "/l", env }).args[1]).toBe("--env-file-if-exists=/elsewhere/.env.ifind");
+    expect(p.plist).toContain("<string>--env-file-if-exists=/r/.env.news</string>");
+    for (const s of ["ifind-fixture-token", "NEWS_ALPACA_KEY_ID", "NEWS_ALPACA_SECRET_KEY", "NEWS_FINNHUB_KEY", "alpaca-key-fixture", "alpaca-secret-fixture", "finnhub-key-fixture"]) expect(p.plist).not.toContain(s);
+    const elsewhere = plan([], { node: "/n", root: "/r/market", repo: "/elsewhere", logs: "/l", env }).args;
+    expect(elsewhere[1]).toBe("--env-file-if-exists=/elsewhere/.env.ifind");
+    expect(elsewhere[2]).toBe("--env-file-if-exists=/elsewhere/.env.news");
   });
 
   it("starts at login, again only after an exit by accident, logs only the user can read", () => {
@@ -42,7 +49,14 @@ describe("the market as a background service", () => {
     expect(p.plist).toContain("<key>PATH</key><string>/opt/homebrew/bin:/usr/bin</string>");
     expect(p.plist).toContain("<key>HOME</key><string>/Users/me</string>");
     expect(p.plist).toContain("<key>MARKET_AKSHARE_BIN</key><string>/opt/x/akshare-mcp</string>");
-    for (const s of ["MARKET_BIND", "0.0.0.0", "IFIND_ACCESS_TOKEN", "ifind-fixture-token", "SECRET_TOKEN", "secret-fixture-value", "node_modules/.bin"]) expect(p.plist).not.toContain(s);
+    for (const s of ["MARKET_BIND", "0.0.0.0", "IFIND_ACCESS_TOKEN", "ifind-fixture-token", "SECRET_TOKEN", "secret-fixture-value", "NEWS_ALPACA_KEY_ID", "alpaca-key-fixture", "NEWS_ALPACA_SECRET_KEY", "alpaca-secret-fixture", "NEWS_FINNHUB_KEY", "finnhub-key-fixture", "node_modules/.bin"]) expect(p.plist).not.toContain(s);
+  });
+
+  it("status names an env file the installed plist does not read", () => {
+    // a plist installed before .env.news joined the flags: restart keeps its arguments, so status says install again
+    expect(staleEnvFiles(["/n", "--env-file-if-exists=/r/.env.ifind", "/t", "/r/market/src/server.ts"], p.args)).toEqual(["/r/.env.news"]);
+    expect(staleEnvFiles(p.args, p.args)).toEqual([]);
+    expect(staleEnvLine("/r/.env.news")).toBe("the installed LaunchAgent does not read /r/.env.news: run npm run market:service -- install (restart keeps its old arguments)");
   });
 
   it("writes what it is given as XML text", () => {

@@ -9,8 +9,10 @@
  *   npm run market:service -- uninstall                  stop it and take it out of launchd
  *
  * What it runs is the code in this folder: a change here reaches it on the next restart. The market keeps no state: a restart reads its
- * sources again. The iFinD token stays in the repo's gitignored .env.ifind: the LaunchAgent names that file's path (node's
- * --env-file-if-exists, read at each start), never its contents, and this installer never reads it.
+ * sources again. The iFinD token and the news keys stay in the repo's gitignored .env.ifind and .env.news (ENV_FILES): the LaunchAgent
+ * names those files' paths (node's --env-file-if-exists, each read at each start when it exists), never their contents, and this
+ * installer never reads them. A restart keeps the plist's old arguments, so a plist installed before a file joined ENV_FILES does not
+ * read it: status names that file, and install writes the plist again.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,6 +22,11 @@ import { fileURLToPath } from "node:url";
 
 export const LABEL = "com.gravit.market";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+/** the repo's env files the market reads at each start, by path only and in this order (the `market` script's): the iFinD token, the news keys */
+export const ENV_FILES = [".env.ifind", ".env.news"] as const;
+const ENV_FLAG = "--env-file-if-exists=";
+/** the env files a list of node's arguments names, by path */
+const envFilesOf = (args: readonly string[]): string[] => args.filter((a) => a.startsWith(ENV_FLAG)).map((a) => a.slice(ENV_FLAG.length));
 
 export interface ServicePlan {
   plist: string;
@@ -39,7 +46,7 @@ const d0 = (f: string): boolean => {
 const xml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** the LaunchAgent for `npm run market -- <serverArgs>`: node and tsx by their full paths (launchd has no shell to find them), the repo's
- * .env.ifind by its path, this folder as the working directory, restarted when it exits by accident, a log only the user can read (umask 077) */
+ * env files by their paths, this folder as the working directory, restarted when it exits by accident, a log only the user can read (umask 077) */
 export function plan(serverArgs: string[], o: { node?: string; root?: string; repo?: string; logs?: string; env?: Record<string, string | undefined> } = {}): ServicePlan {
   const env = o.env ?? process.env;
   // node as the PATH finds it (Homebrew's /opt/homebrew/bin/node), not the versioned folder it resolves to: an upgrade does not break it
@@ -49,8 +56,9 @@ export function plan(serverArgs: string[], o: { node?: string; root?: string; re
   const logs = o.logs ?? join(homedir(), "Library", "Logs", "gravit-market");
   const log = join(logs, "market.log");
   const errLog = join(logs, "market.err.log");
-  // the same flag the `market` script passes: the token is read from the file at each start, and the plist holds only the file's path
-  const args = [node, `--env-file-if-exists=${join(repo, ".env.ifind")}`, join(root, "node_modules", "tsx", "dist", "cli.mjs"), join(root, "src", "server.ts"), ...serverArgs];
+  // the same flags the `market` script passes, in its order: the token and the keys are read from their files at each start, and the plist
+  // holds only the files' paths
+  const args = [node, ...ENV_FILES.map((f) => `${ENV_FLAG}${join(repo, f)}`), join(root, "node_modules", "tsx", "dist", "cli.mjs"), join(root, "src", "server.ts"), ...serverArgs];
   // the AKShare command is found where the user put it; the bind, the hosts, a token and everything else stay out
   // (without the folders npm puts first on PATH while it runs this script: they are npm's, not the user's)
   const path = (env.PATH ?? "").split(":").filter((d) => d !== "" && !d.includes("/node_modules/")).join(":");
@@ -117,14 +125,26 @@ export async function answers(port: number, http: typeof fetch = fetch): Promise
   }
 }
 
-/** the server's own options in the installed LaunchAgent (what follows server.ts in its ProgramArguments) */
-function installed(): { args: string[] } | undefined {
+/** the installed LaunchAgent's ProgramArguments: `all` of them, and `args`, the server's own options (what follows server.ts) */
+function installed(): { args: string[]; all: string[] } | undefined {
   const p = plan([]).path;
   if (!existsSync(p)) return undefined;
   const block = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(readFileSync(p, "utf8"))?.[1] ?? "";
   const strings = [...block.matchAll(/<string>([^<]*)<\/string>/g)].map((m) => m[1]!.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
   const i = strings.findIndex((s) => s.endsWith("/src/server.ts"));
-  return { args: i >= 0 ? strings.slice(i + 1) : [] };
+  return { args: i >= 0 ? strings.slice(i + 1) : [], all: strings };
+}
+
+/** the env files the planned arguments pass (`--env-file-if-exists=<path>`) and the installed ones (a plist's ProgramArguments) do not:
+ * restart keeps a plist's old arguments, so a file added to ENV_FILES after the install is not read until install writes the plist again */
+export function staleEnvFiles(installed: readonly string[], planned: readonly string[]): string[] {
+  const read = new Set(envFilesOf(installed));
+  return envFilesOf(planned).filter((f) => !read.has(f));
+}
+
+/** status's line for one such file */
+export function staleEnvLine(path: string): string {
+  return `the installed LaunchAgent does not read ${path}: run npm run market:service -- install (restart keeps its old arguments)`;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
@@ -139,7 +159,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     writeFileSync(p.path, p.plist, { mode: 0o644 });
     launchctl(["bootstrap", domain(), p.path]);
     launchctl(["enable", `${domain()}/${LABEL}`], true);
-    console.log(`installed: ${p.path}\n  runs: npm run market -- ${rest.join(" ") || "(no options)"} — at login, and again if it stops by accident\n  log: ${p.log} (only you can read it)\n  the market is at http://127.0.0.1:${portOf(rest)} · npm run market:service -- status`);
+    console.log(`installed: ${p.path}\n  runs: npm run market -- ${rest.join(" ") || "(no options)"} — at login, and again if it stops by accident\n  reads at each start, when they exist: ${envFilesOf(p.args).join(", ")} (by path; the plist holds no token or key)\n  log: ${p.log} (only you can read it)\n  the market is at http://127.0.0.1:${portOf(rest)} · npm run market:service -- status`);
   } else if (cmd === "uninstall") {
     launchctl(["bootout", `${domain()}/${LABEL}`], true);
     rmSync(p.path, { force: true });
@@ -153,7 +173,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const info = launchctl(["print", `${domain()}/${LABEL}`], true);
     const state = /state = (\w+)/.exec(info)?.[1];
     const pid = /pid = (\d+)/.exec(info)?.[1];
-    const port = portOf(installed()?.args ?? rest);
+    const inst = installed();
+    const port = portOf(inst?.args ?? rest);
     console.log(info ? `${LABEL}: ${state ?? "loaded"}${pid ? ` (pid ${pid})` : ""} · ${(await answers(port)) ? `answering at http://127.0.0.1:${port}` : `not answering on ${port} yet`}` : `${LABEL}: not installed (npm run market:service -- install)`);
+    if (inst) for (const f of staleEnvFiles(inst.all, p.args)) console.log(staleEnvLine(f));
   }
 }
