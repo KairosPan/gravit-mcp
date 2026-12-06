@@ -1,0 +1,41 @@
+{
+  "news": [
+    {
+      "id": 49210001,
+      "headline": "Nvidia Faces SEC Probe Over Accounting, Reuters Says",
+      "summary": "<p>The SEC is examining Nvidia&#39;s accounting.</p>",
+      "author": "Benzinga Newsdesk",
+      "created_at": "2026-11-20T19:02:11Z",
+      "updated_at": "2026-11-20T19:02:12Z",
+      "url": "https://www.benzinga.com/news/26/11/49210001/nvidia-faces-sec-probe",
+      "content": "",
+      "symbols": ["NVDA"],
+      "source": "benzinga"
+    },
+    {
+      "id": 49209874,
+      "headline": "Stocks Mixed In Afternoon Trade As Treasury Yields Edge Higher",
+      "summary": "",
+      "author": "Benzinga Newsdesk",
+      "created_at": "2026-11-20T18:55:40Z",
+      "updated_at": "2026-11-20T18:55:40Z",
+      "url": "https://www.benzinga.com/markets/26/11/49209874/stocks-mixed-in-afternoon-trade",
+      "content": "",
+      "symbols": [],
+      "source": "benzinga"
+    },
+    {
+      "id": 49209650,
+      "headline": "AMD, Intel Shares Move In Sympathy With Nvidia",
+      "summary": "<p>Chip stocks are trading in sympathy with Nvidia.</p>",
+      "author": "Benzinga Newsdesk",
+      "created_at": "2026-11-20T18:47:03Z",
+      "updated_at": "2026-11-20T18:47:05Z",
+      "url": "https://www.benzinga.com/news/26/11/49209650/amd-intel-shares-move-in-sympathy-with-nvidia",
+      "content": "",
+      "symbols": ["AMD", "INTC", "NVDA"],
+      "source": "benzinga"
+    }
+  ],
+  "next_page_token": "MTc5NTIwMDQyMzAwMDAwMDAwMHw0OTIwOTY1MA=="
+}

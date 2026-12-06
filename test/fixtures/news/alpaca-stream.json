@@ -1,0 +1,6 @@
+[
+  { "at": "2026-11-20T19:00:00.104Z", "data": "[{\"T\":\"success\",\"msg\":\"connected\"}]" },
+  { "at": "2026-11-20T19:00:00.231Z", "data": "[{\"T\":\"success\",\"msg\":\"authenticated\"}]" },
+  { "at": "2026-11-20T19:00:00.358Z", "data": "[{\"T\":\"subscription\",\"news\":[\"*\"]}]" },
+  { "at": "2026-11-20T19:02:12.040Z", "data": "[{\"T\":\"n\",\"id\":49210001,\"headline\":\"Nvidia Faces SEC Probe Over Accounting, Reuters Says\",\"summary\":\"<p>The SEC is examining Nvidia&#39;s accounting.</p>\",\"author\":\"Benzinga Newsdesk\",\"created_at\":\"2026-11-20T19:02:11Z\",\"updated_at\":\"2026-11-20T19:02:12Z\",\"url\":\"https://www.benzinga.com/news/26/11/49210001/nvidia-faces-sec-probe\",\"content\":\"\",\"symbols\":[\"NVDA\"],\"source\":\"benzinga\"}]" }
+]

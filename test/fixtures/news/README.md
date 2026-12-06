@@ -1,7 +1,8 @@
-# News fixtures: the five flash feeds and Tencent's US names, each read once on 2026-12-05
+# News fixtures: the five flash feeds and Tencent's US names, each read once on 2026-12-05; Alpaca's news, built from its documentation
 
-Each file is one reply's bytes as received. One GET per URL, once, by the coordinator (plan 1, coordinator steps A and
-B); no 403 or 429 was met. Tests and implementers read these files and never the live sites.
+Each recorded file is one reply's bytes as received. One GET per URL, once, by the coordinator (plan 1, coordinator
+steps A and B); no 403 or 429 was met. The two Alpaca files are not recordings: they were built by hand (see "Built,
+not recorded" below). Tests and implementers read these files and never the live sites.
 
 The requests are what the Market's flash readers send: AKShare 1.18.94's request for each feed, plus `accept: */*`,
 with a Chrome user-agent (114 for 财联社, 东方财富, 新浪 and 同花顺; 111 for 富途). Tencent was asked as the Market's
@@ -51,6 +52,21 @@ One link as written:
 
 So Tencent's US quote carries a Chinese name where it has one (NVDA, INTC), and a Latin name where it has none
 (CRWV): plan 1's Task 7 is built on its Branch A.
+
+## Built, not recorded: Alpaca's news (Benzinga)
+
+| File | What it stands for | Provenance |
+|---|---|---|
+| `alpaca-rest.json` | One REST page of `GET https://data.alpaca.markets/v1beta1/news`: `{ news, next_page_token }`, three articles newest first (one with no symbols), and a next token | built from the documentation, not recorded; step C replaces alpaca-stream.json |
+| `alpaca-stream.json` | One stream session at `wss://stream.data.alpaca.markets/v1beta1/news`: an array of `{ at, data }`, `at` when a message came (ISO UTC) and `data` its text; the messages are `connected`, `authenticated`, the subscription to `["*"]`, and one article | built from the documentation, not recorded; step C replaces alpaca-stream.json |
+
+Both were built by hand on 2026-12-06 (plan 5, Task 3), with no request sent: from the spec's reading of Alpaca's
+documentation (§4 "Benzinga through Alpaca", read 2026-11-21: https://docs.alpaca.markets/reference/news-3 and
+https://docs.alpaca.markets/us/docs/streaming-real-time-news, not fetched for these files) and the plan's Nvidia
+article. An article carries only the fields §4 lists (`id`, `headline`, `summary`, `author`, `created_at`,
+`updated_at`, `content`, `url`, `symbols`, `source`; the stream's with `T: "n"`); what else a live answer carries, and
+whether news is real-time on the free plan, is unknown until coordinator step C records a live session. The ids, the
+times, the token and every article but the plan's are made up for the tests.
 
 ## Log (UTC time, status, bytes on the wire, file, URL)
 
