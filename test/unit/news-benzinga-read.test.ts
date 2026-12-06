@@ -231,10 +231,12 @@ describe("Benzinga's reader: the stream", () => {
     expect([BENZINGA_RETRY_STREAM_MS, BENZINGA_READY_MS, BENZINGA_OPEN_FAILS, BENZINGA_STEADY_MS]).toEqual([900_000, 10_000, 3, 60_000]);
     // the hub's own, exported for this reader with their values unchanged
     expect([LOOK_MS, SLEEP_MS, BACKOFF_MIN_MS, BACKOFF_MAX_MS]).toEqual([500, 5_000, 500, 30_000]);
-    expect(BENZINGA_WORDS.limit).toBe("Alpaca's one news stream is held by another connection (406); reading by REST every minute");
+    // a 406 blames no one: the connection holding the stream may be this Market's own last one, not yet let go
+    expect(BENZINGA_WORDS.limit).toBe("Alpaca's one news stream is held by a connection, another or this Market's last one not yet let go (406); reading by REST every minute");
     expect(BENZINGA_WORDS.noStream(409)).toBe("this Alpaca plan has no news stream (409); reading by REST every minute");
     expect(BENZINGA_WORDS.unopened).toBe("Alpaca's news stream could not be opened; reading by REST every minute");
     expect(BENZINGA_WORDS.reopening).toBe("Alpaca's news stream closed; opening it again");
+    expect(BENZINGA_WORDS.restDown(FLASH_WORDS.paused(403))).toBe("the REST backfill is not read: paused for 15 minutes after HTTP 403");
   });
 
   it("opens one stream, authenticates by message, subscribes to all news", async () => {
@@ -453,19 +455,23 @@ describe("Benzinga's reader: the REST read", () => {
     expect(b.asks.map((a) => a.at - T0)).toEqual([0, 5 * MIN, 10 * MIN]);
   });
 
-  it("a REST failure while streaming leaves it ok; while polling it says why", async () => {
-    // streaming: a backfill that fails still ends the first read, and the stream is the source
+  it("a REST failure while streaming leaves it ok, saying so beside the word; while polling it says why", async () => {
+    // streaming: a backfill that fails still ends the first read, and the stream is the source; the failure is said beside `ok`
     const s = make();
     s.queue.push(status(500));
     s.start();
     ready(lastWs());
     await turn();
-    expect(s.state()).toEqual({ id: ID, state: "ok" });
+    expect(s.state()).toEqual({ id: ID, state: "ok", reason: BENZINGA_WORDS.restDown(FLASH_WORDS.status(500)) });
     s.queue.push(status(503));
     lastWs().say(nv(1, 0));
     await vi.advanceTimersByTimeAsync(BENZINGA_CHECK_MS);
     expect(s.asks).toHaveLength(2);
-    expect(s.state()).toEqual({ id: ID, state: "ok", lastOkAt: iso(T0) });
+    expect(s.state()).toEqual({ id: ID, state: "ok", reason: BENZINGA_WORDS.restDown(FLASH_WORDS.status(503)), lastOkAt: iso(T0) });
+    // the next check that ends ok takes the reason away
+    await vi.advanceTimersByTimeAsync(BENZINGA_CHECK_MS);
+    expect(s.asks).toHaveLength(3);
+    expect(s.state()).toEqual({ id: ID, state: "ok", lastOkAt: iso(T0 + 2 * BENZINGA_CHECK_MS) });
     s.stop();
 
     // polling (a plan with no stream): each read's end is the state
@@ -878,7 +884,7 @@ describe("Benzinga's reader: reopening, polling, refusals", () => {
     expect(FakeWs.all).toHaveLength(2);
   });
 
-  it("a REST 403 is not the keys: REST held a quarter of an hour, the stream ok and read", async () => {
+  it("a REST 403 is not the keys: REST held a quarter of an hour, the stream ok and read, the hold said beside it", async () => {
     const b = make();
     b.queue.push(status(403));
     b.start();
@@ -886,11 +892,14 @@ describe("Benzinga's reader: reopening, polling, refusals", () => {
     ready(ws);
     await turn();
     expect(ws.closed).toBe(false);
-    expect(b.state()).toEqual({ id: ID, state: "ok" });
+    const held = { id: ID, state: "ok", reason: BENZINGA_WORDS.restDown(FLASH_WORDS.paused(403)) };
+    expect(b.state()).toEqual(held);
     ws.say(nv(1, 0));
     expect(b.items().map((i) => i.id)).toEqual(["benzinga:1"]);
     await vi.advanceTimersByTimeAsync(PAUSE_MS - 1);
     expect(b.asks).toHaveLength(1);
+    // said for as long as the hold stands, an article off the stream meanwhile
+    expect(b.state()).toEqual({ ...held, lastOkAt: iso(T0) });
     await vi.advanceTimersByTimeAsync(1);
     expect(b.asks).toHaveLength(2);
     expect(b.state()).toEqual({ id: ID, state: "ok", lastOkAt: iso(T0 + PAUSE_MS) });
@@ -1037,7 +1046,7 @@ describe("Benzinga's reader: binary frames, REST's hold at a start, and the tran
     expect(e.state().state).toBe("ok");
   });
 
-  it("REST held when a start begins: the start's first read still asks once, its items sunk before the word turns ok; the reads after it wait", async () => {
+  it("REST held when a start begins: the start's first read still asks once, its items sunk before the word turns ok; ending ok, it ends the hold", async () => {
     const b = make();
     // polling, a 404 holds REST a quarter of an hour (the reader's own hold: the guard pauses a host for a 403, a 429 or a 3xx only)
     b.queue.push(status(404));
@@ -1061,11 +1070,67 @@ describe("Benzinga's reader: binary frames, REST's hold at a start, and the tran
     await turn();
     expect(b.sunk.at(-1)).toEqual([item(nv(1, 0))]);
     expect(b.state()).toEqual({ id: ID, state: "ok", lastOkAt: iso(T0 + MIN + 1_000) });
-    // the five-minute check is still held: it asks when the quarter of an hour from the 404 is over
-    await vi.advanceTimersByTimeAsync(PAUSE_MS - MIN - 1_000 - 1);
+    // a read that ended ok ends the 404's hold: the five-minute check asks on its own time, not the quarter of an hour's
+    await vi.advanceTimersByTimeAsync(BENZINGA_CHECK_MS - 1_000 - 1);
     expect(b.asks).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(1);
     expect(b.asks).toHaveLength(3);
+    expect(b.asks[2]!.at - T0).toBe(MIN + BENZINGA_CHECK_MS);
+  });
+
+  it("a good first read after a stop ends the slow-down: polling, the minute's reads ask again at once", async () => {
+    const p = make();
+    for (let k = 0; k < 5; k++) p.queue.push(status(503));
+    p.start();
+    refusedWith(lastWs(), 409);
+    await turn();
+    await vi.advanceTimersByTimeAsync(4 * MIN);
+    expect(p.asks).toHaveLength(5);
+    expect(p.state().reason).toBe("HTTP 503; asking once every 15 minutes");
+    // an outage, then a sleep: the bus's idle stop, a start, and the start's first read ends ok
+    p.stop();
+    p.start();
+    refusedWith(lastWs(), 409);
+    await turn();
+    expect(p.asks).toHaveLength(6);
+    expect(p.state()).toEqual({ id: ID, state: "polling", reason: BENZINGA_WORDS.noStream(409), lastOkAt: iso(Date.now()) });
+    await vi.advanceTimersByTimeAsync(BENZINGA_POLL_MS);
+    expect(p.asks).toHaveLength(7);
+    expect(p.state().state).toBe("polling");
+  });
+
+  it("an article the stream hands on while the backfill's first page is out does not end the paging", async () => {
+    const b = make();
+    let release!: (r: CnReply) => void;
+    b.queue.push(() => new Promise<CnReply>((go) => (release = go)), page([nv(10, 120_000), nv(9, 150_000)]));
+    b.start();
+    ready(lastWs());
+    await turn();
+    expect(b.asks).toHaveLength(1);
+    // the newest article comes by the stream while the first page is out, then that page holds it too
+    lastWs().say(nv(12, 0));
+    expect(b.items().map((i) => i.id)).toEqual(["benzinga:12"]);
+    release(page([nv(12, 0), nv(11, 60_000)], "a"));
+    await turn();
+    const s = "2026-12-05T14:30:00.000Z";
+    expect(b.asks.map((a) => a.url)).toEqual([restUrl(s), restUrl(s, "a")]);
+    expect(b.sunk.at(-1)!.map((i) => i.id)).toEqual(["benzinga:12", "benzinga:11", "benzinga:10", "benzinga:9"]);
+    // an id handed on before a read began still ends that read's paging
+    b.queue.push(page([nv(13, 0), nv(10, 120_000)], "b"), page([nv(8, 200_000)]));
+    await vi.advanceTimersByTimeAsync(BENZINGA_CHECK_MS);
+    expect(b.asks).toHaveLength(3);
+  });
+
+  it("a page asked once more after a timeout waits its turn in the lane again", async () => {
+    const lanes: string[] = [];
+    const b = make({ pace: async (lane) => void lanes.push(lane) });
+    b.queue.push(new Error("timeout"), page([nv(1, 0)]));
+    b.start();
+    ready(lastWs());
+    await turn();
+    expect(b.asks).toHaveLength(2);
+    expect(lanes).toEqual(["alpaca-news", "alpaca-news"]);
+    expect(b.items().map((i) => i.id)).toEqual(["benzinga:1"]);
   });
 
   it("the guard's own pause ends a start's first read as a failure, and only when that read ends", async () => {
@@ -1088,9 +1153,9 @@ describe("Benzinga's reader: binary frames, REST's hold at a start, and the tran
     expect(b.state()).toEqual(NOT_YET);
     go!();
     await turn();
-    // the guard said "paused" without asking: the read ended, a failure, and the stream is the source
+    // the guard said "paused" without asking: the read ended, a failure, and the stream is the source, the pause said beside it
     expect(b.asks).toHaveLength(1);
-    expect(b.state()).toEqual({ id: ID, state: "ok" });
+    expect(b.state()).toEqual({ id: ID, state: "ok", reason: BENZINGA_WORDS.restDown(FLASH_WORDS.paused(429)) });
   });
 
   it("an unnamed error frame, or an error, after a subscription reopens after the wait, the word ok throughout", async () => {

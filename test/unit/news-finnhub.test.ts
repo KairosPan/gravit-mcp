@@ -195,8 +195,9 @@ describe("a Finnhub article", () => {
     for (const sep of [0x2022, 0x30fb, 0xff0f, 0x2215, 0x2027, 0x0387]) expect(outlet(`Reuters${String.fromCodePoint(sep)}AP`), sep.toString(16)).toBe("Finnhub/Reuters AP");
     // letters that look like them: the Latin letter sinological dot, the Canadian syllabics final middle dot, the Latin letter dental click
     for (const sep of [0xa78f, 0x1427, 0x01c0]) expect(outlet(`Reuters${String.fromCodePoint(sep)}AP`), sep.toString(16)).toBe("Finnhub/Reuters AP");
-    // a combining mark that draws a slash or a bar over a letter is dropped, the letter kept
-    for (const mark of [0x334, 0x335, 0x336, 0x337, 0x338, 0x20d2, 0x20d3, 0x20e5]) {
+    // a combining mark that draws a slash or a bar over a letter is dropped, the letter kept (the reverse solidus overlay, the double
+    // vertical stroke overlay and the long double solidus overlay among them)
+    for (const mark of [0x334, 0x335, 0x336, 0x337, 0x338, 0x20d2, 0x20d3, 0x20e5, 0x20e6, 0x20eb]) {
       expect(outlet(`Reuters${String.fromCodePoint(mark)}AP`), mark.toString(16)).toBe("Finnhub/ReutersAP");
     }
     // as a character reference too: decoded first, then dropped
@@ -513,6 +514,31 @@ describe("the Finnhub reader", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(iso(net.asks.at(-1)!.at)).toBe("2026-12-06T05:00:00.000Z");
     expect(net.asks.at(-1)!.symbol).toBe("NVDA");
+  });
+
+  it("a share answering 403 again on the next New York date holds the others whose last answer was a 403 for that date, unasked: one quarter of an hour a night", async () => {
+    const net = fakeNet();
+    net.answer = (a) => (a.general ? json([]) : reply(403));
+    const r = run(net, { followed: () => ["NVDA", "INTC", "AMD"] });
+    // the first day: each share's 403 costs its quarter of an hour (the test above)
+    await vi.advanceTimersByTimeAsync(50_000 * SEC);
+    expect([secs(net.of("NVDA")), secs(net.of("INTC")), secs(net.of("AMD"))]).toEqual([[4], [908], [1812]]);
+    // a start in the night (the bus's idle stop and a read): the holds outlive it, this start's outcomes begin empty
+    r.reader.stop();
+    r.start();
+    // 00:00 New York time: NVDA, asked longest ago, answers 403 again; INTC and AMD are held for the new date without an ask
+    await vi.advanceTimersByTimeAsync(400 * SEC);
+    expect(iso(net.asks.at(-1)!.at)).toBe("2026-12-06T05:00:00.000Z");
+    expect(net.asks.at(-1)!.symbol).toBe("NVDA");
+    await vi.advanceTimersByTimeAsync(3_600 * SEC);
+    expect([secs(net.of("NVDA")), secs(net.of("INTC")), secs(net.of("AMD"))]).toEqual([[4, 50_400], [908], [1812]]);
+    // one quarter of an hour without general news that night, then general news every minute
+    const night = secs(net.generalAsks()).filter((t) => t > 50_400);
+    expect(night[0]).toBe(51_300);
+    expect(night.every((t, i) => i === 0 || t - night[i - 1]! === 60)).toBe(true);
+    // the three said as the first day said them, in this start's count too, never refused
+    const all = "3 of 3 symbols not read: HTTP 403 for its company news; asked again on the next New York day";
+    expect(r.state()).toEqual({ id: "finnhub", state: "unavailable", reason: all, lastOkAt: iso(NOW + night.at(-1)! * SEC) });
   });
 
   it("one share's failures move only that share: a 404 holds it alone, a 500 never changes the word", async () => {

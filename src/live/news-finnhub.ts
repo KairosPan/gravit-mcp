@@ -17,7 +17,8 @@
  * retry each, which the `finnhub` lane (history.ts), waited in before every ask, also holds. One share never takes the source down: a
  * share's own failure holds or marks that share only, and the source's word follows general news (general news is on every plan). The key
  * is refused (news-keys.ts credentialHold, until the New York date changes) by a 401 on any ask or a 403 on general news; a 403 on a
- * share's company news holds that share until the New York date changes. A 429, a redirect, any 4xx on general news, and a 403 on
+ * share's company news holds that share until the New York date changes, and when that share's last answer was a 403 too, every other
+ * share whose last answer was one is held for that date as well, unasked. A 429, a redirect, any 4xx on general news, and a 403 on
  * anything (the keyed guard pauses the host after one) hold the whole reader a quarter of an hour, as the guard holds the host; another 4xx
  * on a share holds that share a quarter of an hour; after SLOW_AFTER general reads in a row that did not end ok it asks once a quarter of
  * an hour until one does. Never throws, never logs: the bus logs a change of its word. */
@@ -77,9 +78,10 @@ export function finnhubAsk(url: string, key: string): { url: string; headers: Re
   return { url, headers: { [FINNHUB_KEY_HEADER]: key } };
 }
 
-/** the combining marks that draw a slash or a bar over a letter (combining tilde overlay to long solidus overlay, the long vertical line
- * overlay, the short vertical line overlay, the double vertical stroke overlay): dropped from a source's name */
-const OVERLAYS: ReadonlySet<number> = new Set([0x334, 0x335, 0x336, 0x337, 0x338, 0x20d2, 0x20d3, 0x20e5]);
+/** the combining marks that draw a slash or a bar over a letter (combining tilde overlay to long solidus overlay, U+0334 to U+0338; the
+ * long and the short vertical line overlays, U+20D2 and U+20D3; the reverse solidus overlay, U+20E5; the double vertical stroke overlay,
+ * U+20E6; the long double solidus overlay, U+20EB): dropped from a source's name */
+const OVERLAYS: ReadonlySet<number> = new Set([0x334, 0x335, 0x336, 0x337, 0x338, 0x20d2, 0x20d3, 0x20e5, 0x20e6, 0x20eb]);
 /** letters that look like the face's separators (the Latin letter sinological dot, the Canadian syllabics final middle dot, the Latin
  * letter dental click): a space in a source's name */
 const SEPARATOR_LIKE: ReadonlySet<number> = new Set([0xa78f, 0x1427, 0x1c0]);
@@ -155,8 +157,9 @@ export interface FinnhubDeps { key: string; http: CnHttp; pace?: Pace; clock?: (
  * date changes */
 const SHARE_403 = "HTTP 403 for its company news; asked again on the next New York day";
 
-/** how an ask ended: the answer's items, the words of a failure, or the key refused (the hold says it, and no word is kept) */
-type Asked = { items: BusItemIn[] } | { reason: string } | { refused: true };
+/** how an ask ended: the answer's items, the words of a failure (with the other shares a share's 403 held unasked), or the key refused (the
+ * hold says it, and no word is kept) */
+type Asked = { items: BusItemIn[] } | { reason: string; alsoHeld?: readonly string[] } | { refused: true };
 /** a share's own hold: until a time (a 4xx), or for a New York date (a 403) */
 type ShareHold = { until: number } | { day: string };
 
@@ -172,7 +175,10 @@ type ShareHold = { until: number } | { day: string };
  *
  * How a read ends: a 401 on any ask, or a 403 on general news, refuses the key until the New York date changes (a 403 also holds the reader
  * a quarter of an hour, as the guard holds the host after one). A 403 on a share's company news holds that share until the New York date
- * changes, and the reader a quarter of an hour (the guard's). A 429 or a redirect holds the reader PAUSE_MS; any other 4xx holds the reader
+ * changes, and the reader a quarter of an hour (the guard's); when that share's last company answer was a 403 too (a night after the
+ * first), every other share whose last company answer was a 403 is held for that date without an ask, and ends in this start as that
+ * share does, so the plan's refusal costs one quarter of an hour a night, not one a share (any other answer of a share, or a share
+ * forgotten, forgets its 403). A 429 or a redirect holds the reader PAUSE_MS; any other 4xx holds the reader
  * on general news, that share alone on company news. Anything else is that read's failure, in FLASH_WORDS' words: general news's count
  * towards the slow-down (after SLOW_AFTER general reads in a row not ok it asks once every PAUSE_MS until one is), a share's only that
  * share's.
@@ -181,8 +187,9 @@ type ShareHold = { until: number } | { day: string };
  * stop); else, while the reader is held, unavailable in the words of the read that held it; else general news's: not read yet in this
  * start, its failure's words, or ok. With general news ok, the followed shares read in this start count: unavailable only when every
  * followed share's last read failed, else ok, with `<k> of <n> symbols not read: <the latest failure's words>` while some did; `lastOkAt`
- * throughout. A refusal leaves no word behind: from 00:00 New York time the state is what it was before it. The holds, the count, `minId`
- * and when each was last asked outlive a stop and a start; general news's and the shares' outcomes are a start's. A read of an earlier
+ * throughout. A refusal leaves no word behind: from 00:00 New York time the state is what it was before it. The holds, the count, `minId`,
+ * the shares whose last answer was a 403 and when each was last asked outlive a stop and a start; general news's and the shares' outcomes
+ * are a start's. A read of an earlier
  * start (one that ends after a stop) changes nothing but a hold. Never throws, never logs */
 export function finnhubReader(d: FinnhubDeps): NewsReader {
   const id = "finnhub";
@@ -221,6 +228,9 @@ export function finnhubReader(d: FinnhubDeps): NewsReader {
   /** each share held on its own, by a 4xx for a quarter of an hour or by a 403 for its New York date */
   const shareHolds = new Map<string, ShareHold>();
   const holding = (h: ShareHold, now: number): boolean => ("until" in h ? now < h.until : etDay(now) === h.day);
+  /** the shares whose last company answer was a 403: when one of them answers 403 again, the others are held for that New York date
+   * without an ask, so the plan's refusal costs one quarter of an hour a night, not one a share */
+  const refused403 = new Set<string>();
   /** the highest id general news has carried and the sink has taken */
   let minId: number | null = null;
   /** when general news was last asked, and each share */
@@ -249,7 +259,11 @@ export function finnhubReader(d: FinnhubDeps): NewsReader {
   const due = (followed: readonly string[], now: number): { symbol?: string } | undefined => {
     if (generalAt === undefined || now - generalAt >= FINNHUB_GENERAL_MS) return {};
     const symbols = shares(followed);
-    for (const [s, at] of symbolAt) if (!symbols.includes(s) && now - at >= FINNHUB_SYMBOL_MS) symbolAt.delete(s);
+    for (const [s, at] of symbolAt)
+      if (!symbols.includes(s) && now - at >= FINNHUB_SYMBOL_MS) {
+        symbolAt.delete(s);
+        refused403.delete(s);
+      }
     for (const s of ended.keys()) if (!symbols.includes(s)) ended.delete(s);
     for (const [s, h] of shareHolds) if (!holding(h, now)) shareHolds.delete(s);
     let pick: string | undefined;
@@ -275,6 +289,8 @@ export function finnhubReader(d: FinnhubDeps): NewsReader {
         return http(a.url, { timeoutMs: FLASH_TIMEOUT_MS, maxBytes: FLASH_MAX_BYTES, headers: { accept: "application/json", ...a.headers } });
       });
       const status = reply.status;
+      // a share's answer other than a 403 forgets its last one
+      if (symbol !== undefined && status !== 403) refused403.delete(symbol);
       // a refusal and a hold hold whichever start asked. The guard pauses the host a quarter of an hour after a 403, a 429 or a redirect,
       // and the reader holds itself as long
       if (status === 401 || (status === 403 && symbol === undefined)) {
@@ -283,9 +299,14 @@ export function finnhubReader(d: FinnhubDeps): NewsReader {
         return { refused: true };
       }
       if (status === 403 && symbol !== undefined) {
-        shareHolds.set(symbol, { day: etDay(clock()) });
+        const now = clock();
+        const day = etDay(now);
+        // its last answer a 403 too: the others whose last answer was one are held for this date as well, unasked
+        const alsoHeld = refused403.has(symbol) ? [...refused403].filter((s) => s !== symbol && !holding(shareHolds.get(s) ?? { until: 0 }, now)) : [];
+        for (const s of [symbol, ...alsoHeld]) shareHolds.set(s, { day });
+        refused403.add(symbol);
         pauseAll(status);
-        return { reason: SHARE_403 };
+        return { reason: SHARE_403, alsoHeld };
       }
       if (status === 429 || (status >= 300 && status < 400) || (status >= 400 && status < 500 && symbol === undefined)) {
         pauseAll(status);
@@ -322,7 +343,11 @@ export function finnhubReader(d: FinnhubDeps): NewsReader {
       // a refusal: the hold says it while it holds, and no outcome keeps its words
       if ("refused" in asked) return;
       if ("reason" in asked) {
-        if (symbol !== undefined) return end(symbol, asked.reason);
+        if (symbol !== undefined) {
+          // the shares its 403 held unasked end as it does, said in this start's count as their own 403 would have been
+          for (const s of asked.alsoHeld ?? []) end(s, asked.reason);
+          return end(symbol, asked.reason);
+        }
         failures++;
         if (failures >= SLOW_AFTER) hold(asked.reason);
         general = asked.reason;
@@ -388,11 +413,11 @@ export function finnhubReader(d: FinnhubDeps): NewsReader {
       if (general !== null) return unavailable(said(general));
       // general news is ok: the followed shares read in this start count, the latest failure's words said
       const followed = shares(following?.() ?? []);
-      const read = followed.filter((s) => ended.has(s));
+      const readThisStart = followed.filter((s) => ended.has(s));
       const failing = [...ended].filter(([s, words]) => words !== null && followed.includes(s));
       const last = failing.at(-1);
       if (last === undefined) return { id, state: "ok", ...since() };
-      const words = `${failing.length} of ${read.length} symbols not read: ${last[1]}`;
+      const words = `${failing.length} of ${readThisStart.length} symbols not read: ${last[1]}`;
       if (failing.length === followed.length) return unavailable(words);
       return { id, state: "ok", reason: words, ...since() };
     },

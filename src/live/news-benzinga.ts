@@ -197,12 +197,15 @@ export const BENZINGA_RETRY_STREAM_MS = 900_000,
   BENZINGA_OPEN_FAILS = 3,
   BENZINGA_STEADY_MS = 60_000;
 
-/** the reader's own reasons: why it reads by REST, and a stream that closed and has not opened again */
-export const BENZINGA_WORDS: Readonly<{ limit: string; noStream(code: number): string; unopened: string; reopening: string }> = {
-  limit: "Alpaca's one news stream is held by another connection (406); reading by REST every minute",
+/** the reader's own reasons: why it reads by REST, a stream that closed and has not opened again, and, beside `ok` while it streams, a REST
+ * read that failed or is held (the backfill and the five-minute check, in that read's words). A 406 blames no one: the connection holding
+ * the stream may be this Market's own last one, which Alpaca has not let go yet */
+export const BENZINGA_WORDS: Readonly<{ limit: string; noStream(code: number): string; unopened: string; reopening: string; restDown(words: string): string }> = {
+  limit: "Alpaca's one news stream is held by a connection, another or this Market's last one not yet let go (406); reading by REST every minute",
   noStream: (code) => `this Alpaca plan has no news stream (${code}); reading by REST every minute`,
   unopened: "Alpaca's news stream could not be opened; reading by REST every minute",
   reopening: "Alpaca's news stream closed; opening it again",
+  restDown: (words) => `the REST backfill is not read: ${words}`,
 };
 
 /** the reader's only log lines: fixed words and a count, nothing Alpaca wrote and nothing sent. The size line is said for the 1st, 10th,
@@ -274,16 +277,18 @@ function messageText(d: unknown): string | null {
  * THE REST READ (the backfill, the poll and the check), one out at a time, one asked meanwhile following it. Its `start` is the earlier of
  * the last read that ended ok (an article taken off the stream counts) and BENZINGA_BACK_MS back, by the reader's own clock and floored to
  * the second, never an article's time. Pages go on while there is a next token not seen before in the read, BENZINGA_PAGES_MOST at most,
- * and stop after a page holding an article already handed on; each waits its turn in the "alpaca-news" line and is asked once more after a
- * timeout or a network error. A 401 refuses the keys (credentialHold) and closes the socket. A redirect or any other 4xx (a 403 among them:
- * Alpaca answers one for a time range a plan does not serve) holds REST PAUSE_MS. Any other status, an answer that does not read, a
- * timeout, too many bytes or no answer is a failure, in FLASH_WORDS' words; after SLOW_AFTER in a row REST asks once every PAUSE_MS until
- * one ends ok. REST's hold skips the reads after a start's first only: each start's first read asks once. The articles read go to the
- * sink keyless (withoutKeys), those of pages read before a failure too.
+ * and stop after a page holding an article handed on before the read began (one the stream hands on while a page is out does not stop
+ * them); each is asked once more after a timeout or a network error, each ask waiting its turn in the "alpaca-news" line. A 401 refuses the
+ * keys (credentialHold) and closes the socket. A redirect or any other 4xx (a 403 among them: Alpaca answers one for a time range a plan
+ * does not serve) holds REST PAUSE_MS. Any other status, an answer that does not read, a timeout, too many bytes or no answer is a failure,
+ * in FLASH_WORDS' words; after SLOW_AFTER in a row REST asks once every PAUSE_MS until one ends ok. REST's hold skips the reads after a
+ * start's first only: each start's first read asks once. A read that ends ok ends REST's hold and the slow-down. The articles read go to
+ * the sink keyless (withoutKeys), those of pages read before a failure too.
  *
  * Kept for the reader's life, across a stop and a start: the keys' hold, REST's hold and its count of failures, the last read that ended
- * ok, the ids handed on (BUS_MOST, the oldest out). A read or a frame that ends after a stop hands nothing on and changes nothing but a
- * hold. Never throws; logs LINES only, never a message sent, a header or anything Alpaca wrote. */
+ * ok, the ids handed on (BUS_MOST, the least recently handed out) with the count of hand-ons, the count of stream messages dropped for
+ * their size, and whether the page token's line was said. A read or a frame that ends after a stop hands nothing on and changes nothing but
+ * a hold. Never throws; logs LINES only, never a message sent, a header or anything Alpaca wrote. */
 export function benzingaReader(d: BenzingaDeps): NewsReader {
   const id = "benzinga";
   const clock = d.clock ?? (() => Date.now());
@@ -300,8 +305,10 @@ export function benzingaReader(d: BenzingaDeps): NewsReader {
   const hold = credentialHold("Alpaca", clock);
   /** when the last read ended ok, or an article was last taken off the stream, by the reader's clock */
   let lastOkMs: number | undefined;
-  /** the ids handed on, the oldest first */
-  const handed = new Set<string>();
+  /** the hand-ons the sink took, counted; and the ids handed on, the least recently handed first, each with the count of the hand-on that
+   * first took it: a read's paging stops only at an id handed on before that read began */
+  let handOns = 0;
+  const handed = new Map<string, number>();
   /** REST reads in a row that did not end ok */
   let failures = 0;
   /** no REST before quietUntil (a redirect's or a 4xx's hold, or the slow-down), with the words of the read that held it */
@@ -356,10 +363,12 @@ export function benzingaReader(d: BenzingaDeps): NewsReader {
     } catch {
       return false;
     }
+    handOns++;
     for (const it of clean) {
+      const first = handed.get(it.id) ?? handOns;
       handed.delete(it.id);
-      handed.add(it.id);
-      if (handed.size > BUS_MOST) handed.delete(handed.values().next().value!);
+      handed.set(it.id, first);
+      if (handed.size > BUS_MOST) handed.delete(handed.keys().next().value!);
     }
     return true;
   };
@@ -534,11 +543,17 @@ export function benzingaReader(d: BenzingaDeps): NewsReader {
 
   // ---- the REST read
 
-  /** one page, asked once more after a timeout or a network error; a redirect or a 4xx other than 401 holds REST here */
-  const page = async (start: string, pageToken: string | undefined): Promise<Paged> => {
+  /** one page of start `mine`'s read, asked once more after a timeout or a network error, each ask waiting its turn in the "alpaca-news"
+   * line (so the line itself holds the ten a minute, retries and all); nothing asked once a stop or a start has moved `run` on. A redirect
+   * or a 4xx other than 401 holds REST here */
+  const page = async (mine: number, start: string, pageToken: string | undefined): Promise<Paged> => {
     try {
       const url = benzingaRestUrl({ start, ...(pageToken !== undefined ? { pageToken } : {}) });
-      const reply = await retryOnce(() => http(url, { timeoutMs: FLASH_TIMEOUT_MS, maxBytes: FLASH_MAX_BYTES, headers }));
+      const reply = await retryOnce(async () => {
+        await pace("alpaca-news");
+        if (mine !== run) throw new Error("stopped");
+        return http(url, { timeoutMs: FLASH_TIMEOUT_MS, maxBytes: FLASH_MAX_BYTES, headers });
+      });
       if (reply.status === 401) return { refused: 401 };
       if (reply.status >= 300 && reply.status < 500) {
         pausedFor = FLASH_WORDS.paused(reply.status);
@@ -567,15 +582,17 @@ export function benzingaReader(d: BenzingaDeps): NewsReader {
   /** one REST read of start `mine`, asked at `now`: its pages, then what they hold to the sink and how it ended */
   const read = async (mine: number, now: number): Promise<void> => {
     const start = new Date(Math.floor(Math.min(lastOkMs ?? now, now - BENZINGA_BACK_MS) / 1_000) * 1_000).toISOString();
+    /** the hand-ons before this read: an article the stream hands on while a page is out does not end the paging */
+    const before = handOns;
     const items: BusItemIn[] = [];
     let words: string | null = null;
     const tokens = new Set<string>();
     let token: string | undefined;
     for (let n = 0; n < BENZINGA_PAGES_MOST; n++) {
-      await pace("alpaca-news");
-      if (mine !== run) return;
-      const got = await page(start, token);
+      const got = await page(mine, start, token);
+      // a refusal holds whichever start asked; anything else of an earlier start's read changes nothing
       if ("refused" in got) return refuse(got.refused);
+      if (mine !== run) return;
       if ("words" in got) {
         words = got.words;
         break;
@@ -585,7 +602,7 @@ export function benzingaReader(d: BenzingaDeps): NewsReader {
         tokenSaid = true;
         say(LINES.token);
       }
-      if (got.items.some((it) => handed.has(it.id)) || got.next === null || tokens.has(got.next)) break;
+      if (got.items.some((it) => (handed.get(it.id) ?? Infinity) <= before) || got.next === null || tokens.has(got.next)) break;
       tokens.add(got.next);
       token = got.next;
     }
@@ -593,7 +610,9 @@ export function benzingaReader(d: BenzingaDeps): NewsReader {
     if ((items.length > 0 || words === null) && !handOn(items)) return;
     readOnce = true;
     if (words === null) {
+      // a read that ended ok ends REST's hold and the slow-down with it
       failures = 0;
+      quietUntil = 0;
       lastWords = null;
       lastOkMs = clock();
       return;
@@ -619,7 +638,7 @@ export function benzingaReader(d: BenzingaDeps): NewsReader {
     lastAskAt = now;
     void read(run, now)
       .catch(() => {
-        // only the line's pace could reject: the read ends with nothing said
+        // the line's pace is asked inside the page's own catch: only a log line that throws could reject here, and the read ends there
       })
       .finally(() => {
         out = false;
@@ -708,17 +727,16 @@ export function benzingaReader(d: BenzingaDeps): NewsReader {
     },
     /** refused while the keys are held (asked each time, so the word ends with the New York day); not read yet until this start's first
      * REST read has ended; polling: unavailable while REST is held or its last read failed (slowed, said so), else polling and why;
-     * streaming: unavailable while the stream is reopening after an open failed, else ok */
+     * streaming: unavailable while the stream is reopening after an open failed, else ok, saying beside it (BENZINGA_WORDS.restDown) in
+     * the same words while REST is held or its last read failed — the stream is the source, but the backfill of every reopening is not */
     state() {
       const refused = hold.reason();
       if (refused !== undefined) return { id, state: "refused", reason: refused };
       if (!readOnce) return unavailable(NOT_READ_YET);
-      if (polling !== undefined) {
-        if (clock() < quietUntil) return unavailable(said(quietFor));
-        if (typeof lastWords === "string") return unavailable(said(lastWords));
-        return { id, state: "polling", reason: polling.why, ...since() };
-      }
-      return streamDown ? unavailable(BENZINGA_WORDS.reopening) : { id, state: "ok", ...since() };
+      const restWords = clock() < quietUntil ? said(quietFor) : typeof lastWords === "string" ? said(lastWords) : undefined;
+      if (polling !== undefined) return restWords !== undefined ? unavailable(restWords) : { id, state: "polling", reason: polling.why, ...since() };
+      if (streamDown) return unavailable(BENZINGA_WORDS.reopening);
+      return { id, state: "ok", ...(restWords !== undefined ? { reason: BENZINGA_WORDS.restDown(restWords) } : {}), ...since() };
     },
   };
 }
