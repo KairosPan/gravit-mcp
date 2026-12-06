@@ -7,9 +7,9 @@
  * → `{ follow }`. The three acts are src/follows.ts'. No tool calls them, and the page's click is the only caller the
  * face ships; every route sits behind the browser fence of src/http.ts as the routines' do. That fence stops a page in
  * another site, not a program on this machine: anything that can make a request here - a shell turn of gravit's
- * included, with no Origin or any it likes - can call these acts, as it can the routines' cards. What bounds a follow
- * confirmed that way is the news cap, the quiet hours, MUTE and OFF, its row on the Following list with Stop, and its
- * `confirmed` line in `follows.jsonl`.
+ * included, with no Origin, or one it sets to the face's own - can call these acts, as it can the routines' cards.
+ * What bounds a follow confirmed that way is the news cap, the quiet hours, MUTE and OFF, its row on the Following list
+ * with Stop, and its `confirmed` line in `follows.jsonl`.
  *
  * Refusals, worded as src/routine-routes.ts words its own: a body whose `proposal` is not a follow proposal's id, or
  * whose `id` is not a follow's id, is `400` with a fixed message that does not echo it; an act's {@link FollowError}

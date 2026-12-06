@@ -23,9 +23,10 @@
  *
  * When to follow is told to gravit by `follow_propose`'s own description alone: no prompt file names these tools.
  *
- * No tool here confirms, dismisses or removes a follow, and nothing here calls the store's acts that do: only the
- * operator's click does. The tools are handed the store's `propose` alone (tests/follow-tools.test.ts reads this file
- * for it too).
+ * No tool here confirms, dismisses or removes a follow, and nothing here calls the store's acts that do: the follows'
+ * routes call them (src/follow-routes.ts), and the page's click is the only caller of those the face ships - though
+ * anything that can make a request on this machine, a shell turn of gravit's included, can call them, as it can the
+ * routines'. The tools are handed the store's `propose` alone (tests/follow-tools.test.ts reads this file for it too).
  * @module
  */
 import type { TaskOrigin } from "./conversation.ts";

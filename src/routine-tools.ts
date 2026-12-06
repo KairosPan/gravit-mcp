@@ -10,7 +10,9 @@
  * echoes it, before anything is stored. A `RoutineError` from the store reaches the model as its message (dsh hands a
  * thrown error to the model as "Error: <message>"). The when line is the face's ({@link whenText}), never the model's.
  *
- * No tool here confirms, switches, tests or deletes a routine: only the operator's click does.
+ * No tool here confirms, switches, tests or deletes a routine: the routines' routes do (src/routine-routes.ts), and the
+ * page's click is the only caller of those the face ships; but their browser fence stops a page of another site, not a
+ * program on this machine, so anything that can make a request here - a shell turn of gravit's included - can call them.
  * @module
  */
 import type { TaskOrigin } from "./conversation.ts";

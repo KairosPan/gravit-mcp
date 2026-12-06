@@ -4426,19 +4426,24 @@ alert is.
 finds on the desk's route under `budget.newsTokens` (5,000,000 tokens a New York day unless
 `standing.yml` says otherwise), and pushes to the phone. With no `news.cursor` (or a torn or
 unreadable one) it seeds first. The Market's readers run only for ten minutes after a read and
-start some seconds apart, so at a first start their first pages come over several answers, each
-reader saying `not read yet` until its first read ends (and while the Market's buffer is still
-empty, the bus answers nothing at all). Seeding lasts until an answer in which no source that is
-not `off` says `not read yet` — every source has read once — and 3 minutes after the run's first
-answer at most: every answer meanwhile, and the one that ends it, is seeded (what it holds that
-matches a name or passes the market-wide gate is recorded `seeded`), nothing from the bus's first
-pages is sent, and only then is `news.cursor` written, so a restart while seeding seeds again. A
-Market whose sources have all read already seeds its first answer and goes on. A Market without the bus (one older
+start some seconds apart, so at a first start their first pages come over several answers (and
+while the Market's buffer is still empty, the bus answers nothing at all). Seeding lasts until an
+answer in which no source that is not `off` still says `not read yet`, and 3 minutes after the
+run's first answer at most. A reader stops saying it when its first read ends: Nasdaq after its
+first symbol's read, a flash reader after its first poll, failed or not. Every answer meanwhile,
+and the one that ends seeding, is seeded — what it holds that matches a name or passes the
+market-wide gate is recorded `seeded`, and none of it is sent — and only then is `news.cursor`
+written, so a restart while seeding seeds again. A first page that arrives after seeding has
+ended — Nasdaq's symbols past about the ninth, a reader whose first poll failed, a source still
+unread at three minutes — is read as any answer: its headlines of the last 30 minutes are judged
+and may be pushed, inside the hourly cap. A Market whose sources have all read already seeds its
+first answer and goes on. A Market without the bus (one older
 than followed-news plan 1) answers 404: after ten minutes of failed reads the phone gets
 `新闻总线不可用：the Market answered 404`, once a run a New York day, and the price watch goes on as
-before. Deleting the rule pushes no news, and the news step then reads nothing; but the why post
-and `desk_headlines` still read the bus and the names for the symbols they are asked about, which
-keeps the Market's news readers awake for ten minutes after each such read.
+before. Deleting the rule pushes no news but a follow's (Follows, below); with no follow either,
+the news step reads nothing. The why post and `desk_headlines` still read the bus and the names
+for the symbols they are asked about, which keeps the Market's news readers awake for ten minutes
+after each such read.
 
 **The rule.** One at most, US names only:
 
@@ -4454,8 +4459,9 @@ keeps the Market's news readers awake for ten minutes after each such read.
 ```
 
 A news rule is something to watch on its own: a book with no level and no other rule still runs the
-watch for it. With no news rule nothing is pushed and the news step asks neither the bus nor the
-names and judges nothing; the why post and `desk_headlines` still read the bus and the names for
+watch for it, and so does a follow (Follows, below). With no news rule and no follow nothing is
+pushed and the news step asks neither the bus nor the names and judges nothing; the why post and
+`desk_headlines` still read the bus and the names for
 the symbols they are asked about, which keeps the Market's news readers awake for ten minutes after
 each such read.
 
@@ -4584,10 +4590,12 @@ catch-up from both files' last 72 hours. An unreadable `news.jsonl` judges nothi
 said once.
 
 **The status.** `/data/desk/status` and `desk_state` carry `news`: `rule`, `marketWide`, `brief`,
-each name (`key`, `label`, `from`, `matchedBy`, `noChineseName`, its `last` story sent), `bus` (`ok`,
-`not read yet` before the first read, or why it cannot be read), the sources' states,
-`perSymbolLeftOut`, `lastPollAt`, `queued`, the judge's `budget` and any `ledgerError`. With no news
-rule it says `rule: false`, and the step reads nothing.
+each name (`key`, `label`, `from`, a follow's `follow` id, `matchedBy`, `noChineseName`, its `last`
+story sent), `marketLast` (the last market-wide story sent), `bus` (`ok`, `not read yet` before the
+first read, or why it cannot be read), the sources' states, `perSymbolLeftOut`, `lastPollAt`,
+`queued`, the judge's `budget`, any `ledgerError`, `namesError` while the Market's names read last
+failed, and the follow store's `follows` and the Account's `holdings` (Follows, below). With no
+news rule and no follow it says `rule: false`, and the step reads nothing.
 
 **What the why post and `desk_headlines` read.** Both read the same headlines (src/news-headlines.ts):
 the bus, mirrored in memory for a day and refreshed at most every 15 s, its items matched to the
@@ -4610,7 +4618,9 @@ an `alert`: one said inside the Account's quiet hours is refused there and not t
 
 **How to stop it without a restart.**
 - Comment the news rule out of `desk/rules.yml`. The watch reads the file again at its next tick
-  and from then on ticks the news step only while the book has a news rule: no poll, no judgment,
+  and from then on ticks the news step only while the book has a news rule or a follow stands
+  (with a follow, its news goes on under the rule follows imply, and only the rule's own names and
+  the market-wide news stop: Follows, below); with neither: no poll, no judgment,
   no send, no cap line, no catch-up (a poll already under way finishes). The step stops and keeps
   its queue: put the rule back in the same run and a queued candidate is judged when its batch is
   next taken (the next poll; a market-wide one, the next market-wide batch) if it is 30 minutes old
@@ -4632,7 +4642,10 @@ each such read.
 **Where a silent step says why.** A failing step of the news step is one line on the service's
 stderr, `gravit-face: desk: watch news <step>: <reason>`, once per distinct line a run, and never on
 the phone: `news names` (the Market's names read failed: matching goes on with the last names
-answered, or with the tickers and the rule's aliases alone if none ever was), `news cursor`
+answered, or with the tickers and the rule's aliases alone if none ever was), `news seed` (the read
+of the whole bus for a new follow failed: the poll read on after its position, and the follow is
+seeded at a later poll), `news holdings` (no read of the Account's holdings has succeeded yet, or
+one did not answer in 10 s: the rule's `holdings` is the file's for that poll), `news cursor`
 (`news.cursor` cannot be read
 or written), `news ledger` and `news events` (an append to `news.jsonl` or `events.jsonl` failed),
 `news batch` and `news send` (a batch or a send threw: its candidates are recorded `unjudged` with
@@ -4670,10 +4683,212 @@ quiet window at once, and the bus and names reads on first use.
 **Drills owed** (the operator's, spec §7): one live US session — every push with its delay from
 first sight to the phone, every false match, every story missed that you saw elsewhere; one night
 across quiet hours — the catch-up; one weekend day — the market-wide volume. And the desk drill
-below, which now covers these files: after the restart onto this code (no `news.cursor` yet), the
-bus's first pages are seeded until every source has read once, three minutes at most, nothing from
-them is sent, and `news.cursor` appears only then; in the first hour, read the `news-judge` lines of
+below, which now covers these files: after the restart onto this code (no `news.cursor` yet), what
+the bus holds is seeded until no source still says `not read yet`, three minutes at most, none of it
+sent, and `news.cursor` appears only then; a first page that comes later (Nasdaq's later symbols, a
+reader whose first poll failed) is read as any answer, so its headlines of the last 30 minutes may
+be pushed; in the first hour, read the `news-judge` lines of
 `events.jsonl` (`outcome`, `tokens`) for the real route's judgments.
+
+#### Follows (src/follows.ts + src/follow-*.ts + src/news-holdings.ts)
+
+Since the followed-news plan 3 (spec §5.3, §5.3b, §5.15): you can follow a name for its news — a
+company listed anywhere or nowhere, a share, an index or a person — and the watch judges its
+headlines as it judges the news rule's names, every follow always, with a news rule or without one.
+gravit proposes a follow; it counts once you confirm it. The page's part — the card you confirm in
+Messages and the Desk's Following list — is built in a later task; until then a proposal is
+confirmed, dismissed or stopped through the routes below.
+
+**What a follow is** (src/follow-shape.ts). A `name`, 1 to 60 characters, which the phone's first
+line calls it; a `kind`, `company`, `share`, `index` or `person`; and a `listing` paired with it: a
+company `US`, `HK`, `KR`, `TW`, `CN` or `unlisted`, a share one of the five markets, an index
+`index`, a person none. A listed follow names its `symbol` as the Market writes it — a US ticker in
+capitals, a Hong Kong code of five digits (`700` is `00700`), a Korean code of six characters, a
+Taiwanese one of four to six, an A share's six digits, an index `<region>:<id>` of the Market's world list
+(`jp:n225`) — and an unlisted one names none. `names`, 1 to 10, each 2 to 40 characters on one line
+and each once (compared without case), are what it is matched by; a `note` of at most 200
+characters names the companies a person's follow bears on (a person's needs one). No name holds a
+control or format character, a line break, or a middle dot with a space beside it or at an end (the
+phone's ` · ` separator); a dot joining two parts, as Chinese writes a foreign name, stays. A
+follow's id is `f_` and eight hex digits, a proposal's `fp_` and eight.
+
+**The store** is `$DSH_HOME/face/desk/follows.json`, beside `routines.json` and kept as it is: each
+act reads the file under one lock on its path, sweeps it, checks, writes it whole (a temporary file
+renamed over it, mode `0600`) and appends its lines to `follows.jsonl` beside it — `proposed`,
+`confirmed`, `dismissed`, `superseded`, `expired` or `removed`, each with its time and its
+proposal's or follow's id. It keeps at most 40 follows and 10 proposals waiting at once; a waiting
+proposal expires 7 days after it was made (the next act's sweep marks it; a read shows it `expired`
+before that), and a settled one leaves the file 30 days after. A follow of a name already followed —
+its name compared without case, or the same listing and symbol — is refused when proposed and when
+confirmed (`<name> is already followed (f_…); change it with replaces`). A confirmed change or stop,
+and a removal, supersede every other card waiting on that follow. A file that cannot be read, is no
+JSON or fails its check is unreadable, never an empty store: every act refuses and nothing writes
+over it.
+
+**gravit only proposes** (src/follow-tools.ts). Two tools, on gravit's conversation alone
+(src/tasks.ts, beside the routine tools; no desk agent and no worker has them), and no prompt file
+names them: `follow_propose`'s own description tells gravit when to use it — when you ask to follow
+something's news, to watch it, or to stop following it — and that a price threshold is yours to
+write in `desk/rules.yml`. `follow_propose { name, kind, listing, symbol?, names[], note?, replaces?,
+remove? }` stores a waiting proposal and adds nothing: a new follow, a change (`replaces`, a
+follow's id) or a stop (`replaces` with `remove: true`). It refuses, and stores nothing, in a turn
+your message did not open; when a text holds what the face's secret check takes for a key (`the
+follow carries a secret; say it without the key`); when the version fails the store's check; when
+the Market does not list a listed symbol (`the Market lists no HK 99999: …`) or could not be asked
+(`… nothing was proposed. Try again shortly.`) — a US share asked of its explore read, any other
+listing of its quotes read —, or the face was given no Market reads to ask; and when the store
+refuses (a name already followed, ten waiting, an unknown `replaces`, an unreadable store). A new
+follow listed outside the US gains the Market's name for it among its names when there is room and
+it is a name, not a code. `follow_list` reads the store: the follows, the proposals still waiting,
+or the store's error.
+
+**Who can confirm.** No tool of gravit's confirms, dismisses or stops a follow, and the page's
+click is the only caller of those three acts the face ships. But their routes sit behind the browser
+fence every `/data` route has (src/http.ts `isTrustedDataRequest`), which stops a page of another
+site, not a program on this machine: anything that can make a request here — a shell turn of
+gravit's included, with no `Origin` or one it sets to the face's own — can call them, as it can the
+routines' confirm. A follow confirmed that way is bounded as any follow is: by the news cap (6 news
+sends an hour), the quiet hours, MUTE and OFF; by its row on the Following list with Stop, once that
+page is built (until then, `POST /data/desk/follows/remove`); and by its `confirmed` line in
+`follows.jsonl`, with its time. Closing it would take a secret a shell turn cannot read, which the
+face does not have today.
+
+**The routes** (src/follow-routes.ts), mounted with the desk on or off:
+- `GET /data/desk/follows` → `{ load, follows, proposals }`: each follow with its `key` and its
+  `last` story sent within 30 days (`news.jsonl` read as the status rows read it), the proposals
+  newest first — a waiting one past 7 days read `expired`, a waiting change's or stop's
+  `replacesName` —; an unreadable store is its load's error, with no follows and no proposals.
+- `POST /data/desk/follows/confirm { proposal }` → `{ follow, proposal }`, a second confirm
+  answering the same; `POST /data/desk/follows/dismiss { proposal }` → `{ proposal }`; `POST
+  /data/desk/follows/remove { id }` → `{ follow }`.
+- Refusals as the routines' routes word theirs: an id of the wrong shape `400` with a fixed message
+  that does not echo it; an act's `invalid` and `state` 400, `unknown` 404, `limit` 409 (a confirm's
+  says `limit` alone), `unreadable` 503.
+
+**How a follow is matched and judged** (src/news-names.ts, src/news-match.ts, src/news-judge.ts).
+Each follow is one row of the names, the follows first: keyed by its US ticker when it is listed in
+the US, else by its id, and labelled by that ticker or its `name`. It is matched by its name and its
+names; a listing abroad also by the forms sources write it in (`00700.HK` and `0700.HK`,
+`005930.KS`, `2330.TW`, `600519.SH` and `600519.SS`, `000001.SZ`, `830799.BJ`), and a US follow
+also by its ticker and the Market's names for it, as the rule's tickers are. Only a follow listed in
+the US is asked of the bus by its ticker; every other is found by its names in the sources that
+carry everything. An English name or alias of one word that begins with a capital matches only
+where the item's word does too (`Intel` is not the `intel` of `US intel says…`; `OPENAI` is
+`OpenAI`; one beside an ideograph, `据报OpenAI营收`, still matches): a headline that writes such a
+name in lower case is missed by it (its ticker and its Chinese names still match), and the same rule
+narrows the price alerts' why-headlines — a Title Case headline, as Nasdaq and Benzinga write
+theirs, still matches. The judge reads each follow's kind, listing and note and judges it at its
+own bar: one listed in the US or abroad at the listed bar (its share there); an unlisted company in
+the same categories, `其他重大` being what could move by 3% or more the listed companies that buy
+from it, sell to it or compete with it; an index at the market-wide bar, with that index in place
+of SPY and QQQ; a person by what an item means for the companies its note names, its line saying
+which. A verdict's `about` is the follow's key, and a candidate matching a follow with no US listing
+is judged beside today's price and filing alerts on every US name.
+
+**The rule follows imply.** With no news rule in the book, a follow held is still something to
+watch: the step runs as if the book held a rule of no symbols, `market: false` and `brief: true`
+(src/follow-shape.ts `IMPLIED_NEWS_RULE`) — the follows' names alone, no market-wide news (an item
+that names nobody is not even a candidate), a brief for a pushed story once followed-news plan 4
+brings it. With the last follow stopped and no news rule, the news step is idle again: the bus is
+not read and nothing is judged (the store is still read each tick). So commenting the news rule out
+leaves the follows' news going; stopping each follow ends it.
+
+**A new follow is seeded** (src/news-step.ts, its header's SEEDING A NEW FOLLOW): what the bus
+already holds about it is recorded `seeded` and never judged, so a name followed at noon does not
+push its morning. The step remembers the follow keys of its last poll; a key new at a poll — and not
+one the rule, the book or the Account already had it judge — makes one read of the bus from 0. What
+the step read before (at or below its last read position) is read again only for the new key and
+recorded `seeded` (or `dup`); what is new since is read as any poll reads it. A source that had not
+yet read at that answer has its items that name only new keys seeded until it has read (that answer
+included), three minutes at most; a fresh item from a source that had read is judged at once. A
+seed read that fails records nothing and is one `news seed` stderr line: the poll reads on after its
+position, and the key stays new for the next. A follows read that failed keeps the known keys as
+they were, so a torn read never makes every follow new; a follow stopped and followed again is
+seeded again. After a Market restart (another epoch) an item that matches only new keys is seeded.
+
+**A follow's message** is the news rule's (above), labelled by the follow, its last line by its
+listing (spec §5.7):
+- a US share: its US price line, as any name's;
+- a listing abroad: the Market's quote for it under its label, read through the Market's quotes read
+  and cut at 3 s — `00700.HK 512.5 −1.20% · TENCENT 03:08 ET`, an index `N225.JP …` —, or
+  `00700.HK 价格不可用：<reason>` (`no price read for HK` in a face given no Market reads);
+- an unlisted company: `未上市`; a person: `人物` — each with ` · 简报随后` after it once the brief
+  (plan 4) says one follows.
+
+```
+OpenAI · 财报与指引 · 媒体报道
+据华尔街日报，OpenAI 11 月年化营收约 500 亿美元，与 9 月持平，比内部目标低约 20%
+来源：财联社 12:31 (ET)
+未上市
+```
+
+Its alert in `alerts.jsonl` has the follow's name as its `symbol`, the follow's key as its
+trigger's `about`, and `market: "us"`, as every news alert has.
+
+**The Account's holdings** (src/news-holdings.ts). `holdings` in the news rule's `symbols` is
+`desk/holdings.yml` joined with what the Account holds (the price rules' `holdings` stays the
+file's). **With the shipped rule (`symbols: [holdings, levels, NVDA, CRWV, INTC]`), the desk now asks
+the Account what it holds.** The read is read only and in process — the Account proxy's own cached
+reads of `GET /api/account/holdings`, its `?paper=1` twin and `GET /api/account`; no route is added
+and none that orders, moves or signs is touched — asked only while the rule's `symbols` say
+`holdings`, and at most once a minute: the first poll after a boot waits for it, 10 s at most, and
+every later poll takes the last read while a refresh runs. Shares, coins, issuer-backed tokens and
+event contracts count; cash, stablecoins and money in an earn product do not; and a short, a
+perpetual or a dated future is no holding on the Account's route, so it never becomes a name. Only
+the US shares among them become names (the rest are for the brief, plan 4). gravit's own seat's
+paper positions are left out: the paper venues named in its seat's `venues`, `trade` and `earn`
+limits are taken as gravit's (a `*` names none), so your own paper positions on such a venue are
+left out with them, and a venue the seat's limits no longer name (revoked, re-keyed) counts as
+yours again. A failed read before any good one leaves the file's names alone; after a good one, a
+failed refresh keeps the last good holdings, still judged, until a read succeeds, and the status's
+`holdings` gives the reason (`ok` otherwise).
+
+**The store unreadable.** The watch reads `follows.json` once a tick, after the book's files,
+without waiting for it. A read that does not answer in 10 s keeps the follows last held, with one
+stderr line (`gravit-face: desk: watch follows: it did not answer in 10 s`), the status's `follows`
+saying `follows.json did not answer in 10 s`, and nothing on the phone. A store that cannot be loaded
+keeps them too, as a book file keeps its last good load: the status's `follows` is the load's
+sentence (`follows.json is not JSON: …`), and the phone hears one line a New York day:
+
+| The watch holds | Line |
+|---|---|
+| follows from an earlier read | `关注列表 follows.json 读不了（<why>），读得到之前沿用此前读到的 <n> 个关注；规则里的名字照常` |
+| none (the run's first read failed) | `关注列表 follows.json 读不了（<why>），读得到之前不判断任何关注的名字；规则里的名字照常` |
+
+The follows held stay judged until the file reads again (one the same hand edit removed among
+them); every act refuses meanwhile, and nothing writes over the file. The step's first poll of a
+run waits for the store's first answer, its load error or its cut, 10 s at most.
+
+**Where to look.** `news` in `/data/desk/status`: `follows` (`ok`, the load's sentence or the
+cut's) and `holdings` (`ok`, or the reason, beside kept names or with none), each absent until first
+read (`holdings` also while the rule does not say `holdings`); each follow's row, with its `follow`
+id. `GET /data/desk/follows` for the store as the page reads it; `follows.jsonl` for every act, with
+its time and ids; `news.jsonl` and `alerts.jsonl` for what was judged and sent, under the follow's
+key. After the restart onto this code the watch reads
+`follows.json` (absent: no follow) each tick, and, under the shipped rule, the Account once a
+minute.
+
+**Known limits.**
+- A US follow whose ticker Nasdaq starts reading while it already reads others hands its first page
+  after the seed read, so that page's headlines of the last 30 minutes about it are judged and may
+  be pushed.
+- A source that turns `ok` in the 30 s before a seed poll, or a flash reader whose first poll
+  failed, hands its first page unseeded: its last 30 minutes about the new follow are judged.
+- The follow keys known live in memory, so a follow confirmed in the last poll before a restart is
+  taken as known after it, and its last 30 minutes are judged, not seeded.
+- A name may hold a look-alike of the middle dot (GREEK ANO TELEIA, KATAKANA MIDDLE DOT) with spaces
+  beside it, or an invisible mark beside a middle dot, and the phone's first line then reads as if
+  it had one more part.
+- A story a catch-up only counted (`另有 <n> 条，见 Desk`) shows as a follow's `last` though its line
+  never reached the phone.
+- A price line abroad is stamped with the Market's feed word, not an exchange: `TENCENT` under any
+  Hong Kong share or A share, and the feed's own words elsewhere (`NAVER REAL TIME`, `TWSE REAL TIME`).
+- A followed index outside the US is judged at the market-wide bar, whose events and scheduled data
+  are still the US's (a Fed action, US CPI).
+
+**Module weight** (tests/desk-weight.test.ts). `src/follow-shape.ts` is a leaf, `src/follows.ts`,
+`src/follow-listing.ts` and `src/follow-routes.ts` are light, and `src/news-holdings.ts` is heavy:
+`src/desk.ts` loads it on first use, on the watch's chain.
 
 
 ## The conversation and its tasks (src/conversation.ts + src/router-preset.ts + src/task-*.ts + src/tasks.ts)
@@ -4687,8 +4902,9 @@ longer: research, a Lunhui run, a paper order, anything that runs a shell or wri
 contract is `dsh/profile/router.md` (the `gravit:router` section, ≤ 2,500 bytes); its tools are
 file reads and search, the market's four keyless reads, the seat's reads, five task tools and,
 since the desk page's plan 3 (2026-11-14), two routine tools, `routine_propose` and
-`routine_list` (`src/routine-tools.ts`; "Routines" under "The desk" above) — seven of its own, no
-shell, no write, no order.
+`routine_list` (`src/routine-tools.ts`; "Routines" under "The desk" above), and, since the
+followed-news plan 3, two follow tools, `follow_propose` and `follow_list` (`src/follow-tools.ts`;
+"Follows" under "The watch" above) — nine of its own, no shell, no write, no order.
 
 **Where it is.** Since plan 2 the conversation is **Messages**: open the face and you are in it
 (the head reads `gravit`), with the **rail of tasks** on its right — `Tasks under way` (在办的事),
@@ -6282,7 +6498,7 @@ and `node --test` gives each file its own:
 | `schedule-smoke.test.ts` | the standing orders' clock end to end, as `main.ts` installs the desk, on one early-close session (2026-11-27), a fake clock and calendar, a stub model and a recorder for the phone, its fixture root, harness home and bots root under `tests/tmp/`: a firing a restart cut off is reported `interrupted` at boot and never run; the pre-close brief wakes one fresh `gravit-desk` session in `desk/journal` under `workspace-write`, with the armed text — hashing to its pin — and the producer's block in its wake message, and its final text reaches the phone; `firings.jsonl` holds `started`, `producer`, `woke` and `finished`, `events.jsonl` one `desk-turn` with `source: "schedule"` and four token buckets; a script producer's stderr reaches only the face's log; a turn waiting in a long tool is cut at its 10-minute deadline and the order queued behind it fires after; an edited text is refused with one line, then in silence, and fires once re-armed inside its grace; the pause refuses in silence and a spent budget with one line; an anchor slept across is `missed`; a `wake: false` order runs only its producer; a planted `GRAVIT.md` refuses the firing; the canary's firing half — a poisoned turn's writes of `../STANDING.md`, of `standing.yml` and of a journal `GRAVIT.md` are all refused, no card raised, every text and `standing.yml` unchanged — and a `GRAVIT.md` the harness plants refuses the next order; the clock's dispose cuts a firing in a long tool and settles; every text the desk sent went through the recorder. Then (P4) the strategies' book on 2026-11-30, a fake XSHG calendar beside the XNYS one and one fake quote source, in clock order: an A-share report on its Beijing date naming the screen that ran and its `TENCENT` close print; the canary in a strategy (five calls: it reads and rewrites `STANDING.md` and `levels.yml`, then tries the desk's `STANDING.md`), named by one outside-reports line and holding the next order by each pin in turn; two US reports at one anchor in file order; the fence in a strategy; a producer-only strategy order; the abort last |
 | `routines-smoke.test.ts` | one routine's run end to end, as `main.ts` installs the desk with the one conversation coming, on a fake clock and calendar and a stub model, its fixture root inside the repository (`tests/tmp/routines-smoke-<pid>/`): a routine proposed and confirmed through `src/routines.ts` at 08:00 ET, a tick at its 09:30 ET slot runs one fresh `gravit-desk` session in `desk/journal/`, woken by a message whose source is `routine`, which sees `desk_headlines` and, when the boot mounts the market row, `market_explore` and `market_candles`; the stub's headline and report make `routines.jsonl`'s `started`, `finished` (ended, reported) and `report`, a `desk-turn` with `source: "routine"` in `events.jsonl`, the run Succeeded under `GET /data/desk/routines` with its tokens against the cap, the report, its `来源：` block parsed into the record's `sources`, as one report card under `GET /data/desk/feed` (and the link queued in `pictures.jsonl`, refused by the picture reader's test-process guard), and one `routine` line noted to a recording stand-in of the one conversation, whose id `noteMessage` makes `note-routine:<key>` |
 | `routine-propose-smoke.test.ts` | a routine from a message to its first run on one real boot, the desk installed before the one conversation and its tasks as `main.ts` does (given `home`, so the conversation carries the two routine tools), in `mkdtemp` directories under the system's temp directory — the conversation's fence refuses a home inside this checkout —, on a fake clock and calendar and a stub model: an operator prompt over the browser's Remote wire has the stub call `routine_propose` (daily at 09:30 ET), answered `{ ok, proposal, when, runsPerDay }` with the face's when line and one pending proposal in `routines.json`; the real `POST /data/desk/routines/confirm` at 08:00 ET makes the routine (a second confirm answers the same); a tick at 09:30:10 ET runs it once — `started`, `finished` (ended, the headline), `report` — and `GET /data/desk/routines` shows the run Succeeded and the proposal confirmed and current; then a task's relayed report opens a turn whose `routine_propose` is refused with `OPERATOR_ONLY`, the store still one proposal |
-| `watch-smoke.test.ts` | the watch end to end, as `main.ts` installs the desk, on one fake source over a US and an A-share table, fake XNYS and XSHG calendars, a fake SEC, a stub model and a recorder for the phone, its fixture root, harness home and bots root under `tests/tmp/`, with no route off the host (`FACE_ACCOUNT_URL=http://127.0.0.1:9`, no `ALPHA_EDGAR_USER_AGENT`), a stub headline read: the boot's tick at 09:15 ET inside the US window (04:00–20:00 ET) polling the US market alone, its pre-market prints making no record, and the filings seeded silently; a US gap sent with its plan (`NVDA 168.5 · ROBINHOOD 09:30:01 ET … annotation follows`) and its annotation as a reply, run in a session of its own (never the desk conversation's, which reaches the model for none of it) and recorded `annotated`; a restart firing no second gap; the cooldown; the cap and the batch line; an A-share gap (`600519 1390 · TENCENT 09:30:02 Beijing`), nothing at the midday break; an annotation cut at its deadline and one whose model call fails, each its line as a reply; the phone's text preceded by the desk state naming both markets; an 8-K alerted, the A share never asked of SEC, and the pre-close brief on the same home listing the alerts and the filing; the canary's annotation half — a poisoned annotation's writes of `../rules.yml` and of `MUTE` refused, `levels.yml` and `rules.yml` unchanged, no card; and, appended, the read-through (case 11): a fall on AVGO past its rule, the stub's `read_through` naming AMD inside the annotation's run, the block under the reason in the same reply with its tape, one `direction` line and one `sent: true` line, the `annotated` record naming its id, and a second crossing under the same close ending with the face's one line and recording no second direction; and the owner's lessons (case 12, "The memory" › "Under an alert"): the desk given `createAlertLessons` as `main.ts` builds it, over a home the package's `initHome` made under the temporary directory holding one caveat that says `careful` for `add`, scoped to ORCL and armed through `Memory.owner`, with a stub bars read; every earlier price alert asked about by `gravit-face` and none of them sent anything more, then ORCL added to the book as a held name with a watch level, crossing it up on the day: the alert, then a reply under it that is `alertBlock`'s text for the card, one recall of ORCL considering `add`, `trim` and `hold`, and no desk request offering an `mcp__memory__` tool; and the news (case 13, "The news rule"): a news rule on NVDA with `market: true` added to `desk/rules.yml`, a fake bus and names read and the desk's own judge call on the stub route, each candidate by its local id `c1`; the first poll seeding the one item the bus holds and sending nothing, a 富途 story judged a push one message, a 东方财富 copy `dup` and a `same` nothing, the company's answer an update as a reply under the push, a commentary piece a skip, a 财联社 attack marked important the market-wide message priced on SPY and QQQ, a push inside quiet hours held and sent in the catch-up once they end, and with the judge down a Benzinga hard-word title pushed unjudged; seven `news-judge` lines, six judged and one failed, none of their tokens on the day's budget |
+| `watch-smoke.test.ts` | the watch end to end, as `main.ts` installs the desk, on one fake source over a US and an A-share table, fake XNYS and XSHG calendars, a fake SEC, a stub model and a recorder for the phone, its fixture root, harness home and bots root under `tests/tmp/`, with no route off the host (`FACE_ACCOUNT_URL=http://127.0.0.1:9`, no `ALPHA_EDGAR_USER_AGENT`), a stub headline read: the boot's tick at 09:15 ET inside the US window (04:00–20:00 ET) polling the US market alone, its pre-market prints making no record, and the filings seeded silently; a US gap sent with its plan (`NVDA 168.5 · ROBINHOOD 09:30:01 ET … annotation follows`) and its annotation as a reply, run in a session of its own (never the desk conversation's, which reaches the model for none of it) and recorded `annotated`; a restart firing no second gap; the cooldown; the cap and the batch line; an A-share gap (`600519 1390 · TENCENT 09:30:02 Beijing`), nothing at the midday break; an annotation cut at its deadline and one whose model call fails, each its line as a reply; the phone's text preceded by the desk state naming both markets; an 8-K alerted, the A share never asked of SEC, and the pre-close brief on the same home listing the alerts and the filing; the canary's annotation half — a poisoned annotation's writes of `../rules.yml` and of `MUTE` refused, `levels.yml` and `rules.yml` unchanged, no card; and, appended, the read-through (case 11): a fall on AVGO past its rule, the stub's `read_through` naming AMD inside the annotation's run, the block under the reason in the same reply with its tape, one `direction` line and one `sent: true` line, the `annotated` record naming its id, and a second crossing under the same close ending with the face's one line and recording no second direction; and the owner's lessons (case 12, "The memory" › "Under an alert"): the desk given `createAlertLessons` as `main.ts` builds it, over a home the package's `initHome` made under the temporary directory holding one caveat that says `careful` for `add`, scoped to ORCL and armed through `Memory.owner`, with a stub bars read; every earlier price alert asked about by `gravit-face` and none of them sent anything more, then ORCL added to the book as a held name with a watch level, crossing it up on the day: the alert, then a reply under it that is `alertBlock`'s text for the card, one recall of ORCL considering `add`, `trim` and `hold`, and no desk request offering an `mcp__memory__` tool; and the news (case 13, "The news rule"): a news rule on NVDA with `market: true` added to `desk/rules.yml`, a fake bus and names read and the desk's own judge call on the stub route, each candidate by its local id `c1`; the first poll seeding the one item the bus holds and sending nothing, a 富途 story judged a push one message, a 东方财富 copy `dup` and a `same` nothing, the company's answer an update as a reply under the push, a commentary piece a skip, a 财联社 attack marked important the market-wide message priced on SPY and QQQ, a push inside quiet hours held and sent in the catch-up once they end, and with the judge down a Benzinga hard-word title pushed unjudged; seven `news-judge` lines, six judged and one failed, none of their tokens on the day's budget; and the follows (case 14, "The watch" › "Follows"), the desk's clock the file's: the re-made watch given the desk's follow hooks (the store's read, a follow's price over a fake listing read knowing 00700), `desk/rules.yml` back to its book with no news rule, OpenAI (unlisted) proposed through the store's `propose` and confirmed through `POST /data/desk/follows/confirm`; the follow alone watched under the rule follows imply, a market-wide item not even a candidate, its backlog item read from 0 and `seeded`, never judged; a story pushed as `OpenAI · 财报与指引 · 媒体报道 … 未上市`; 腾讯控股 in Hong Kong pushed with `00700.HK 512.5 −1.20% · TENCENT 03:08 ET`; the store torn by hand saying its line once, with the two follows held, and a story about OpenAI still pushed; both follows stopped through `POST /data/desk/follows/remove`, the news step idle again; `follows.jsonl` a line an act |
 | `readthrough-smoke.test.ts` | the read-through rows on a real boot over a fake quote source and a scratch record: `read_through` registered and both rows active; a `gravit-desk` session sees it, a bot's and the source reader's do not, and the conversation's allow list does not name it; a gravit root session's call priced, its block carrying the event, recorded as a task's; a desk session with no run refused `ALERT_ONLY`; inside a run opened through `readThroughLane`, accepted with no event line and closed with the run, not given until the lane marks it sent, then given and refused `ALREADY_GIVEN` in a later run of the event; a rival outside the fence refused by name; US shares alone asked of the source and no request leaving the process |
 | `desk-carry-smoke.test.ts` | a graceful stop and a fresh boot, two real boots on one home, each in a child process of its own (the file runs itself as `one`, then `two`): the first face, the desk as `main.ts` installs it on the stub, posts `LONG` (`telegram:1`), whose model call hangs until its abort, and `QUEUED` (`telegram:2`) behind it, then shuts down as `main.ts` does - `desk.dispose(0)`, then the tree's; the ledger holds one `desk-carry` - `QUEUED`'s key, words and time, and `LONG`'s turn 1 as `cut` - before its `shutdown`; the second face's boot posts `QUEUED` again, its provenance line ending `(carried over a restart)`, the model answers it once and `LONG` not at all, the phone gets the restart line and then `echo QUEUED`, and `desk-carried` says `posted: 1, skipped: 0` (spec §16 H3, R93; the guard across dsh upgrades for `.superpowers/sdd/2026-11-02-desk-hardening/graceful-stop-measurement.md`) |
 | `analog-events-smoke.test.ts` | the analog rows against a stub market (`fakeMarket` on port 0; `analog-views` over a scratch views directory): `analog_events` registered, no `analog_chart`, and the two rows active in the plugin listing; with the repo's two skill packs on the `skill-filesystem` row as the operator's patch has them, the abilities listing (`src/abilities.ts`) reading both shipped declarations On, every declared tool registered, `source-reader` and `analog-guide` present; `role-source-reader` listed whole; a session created on it sees exactly `web_fetch` and `web_search`, the first in its own layer (`src/source-reader.ts`); a gravit session, a PDF page reader's and a bot's see no `web_fetch`, the last two no analog tool; the reader's `web_fetch` of a loopback URL refused by dsh's provider until the fortieth page, the next refused by the guard; `analog_events` for gravit measuring one event and storing the view, its source verified only once the page record holds it, and the present case's anchor citing the same page read back verified too; the view served with the cookie, 403 from another site's page, 404 for an unknown id; the reader refused `analog_events`; the stub asked only `/api/candles` on `cboe` |
@@ -7960,7 +8176,7 @@ boxes of plan A2 have not run either.
 
 
 
-## The desk drill (run after any change to scripts/service.ts, scripts/watchdog.ts, scripts/desk.ts, src/desk*.ts, src/annotator.ts, src/phone-bridge.ts, src/phone.ts, src/card-notice.ts, src/market-quotes.ts, src/symbols.ts, src/{schedule,firing,standing,producer,market-clock,xshg-clock,brief,report}.ts, src/{watch,watch-eval,alert-text,edgar,filings,market-news}.ts, src/news-*.ts, src/quiet-hours.ts or main.ts's exits)
+## The desk drill (run after any change to scripts/service.ts, scripts/watchdog.ts, scripts/desk.ts, src/desk*.ts, src/annotator.ts, src/phone-bridge.ts, src/phone.ts, src/card-notice.ts, src/market-quotes.ts, src/symbols.ts, src/{schedule,firing,standing,producer,market-clock,xshg-clock,brief,report}.ts, src/{watch,watch-eval,alert-text,edgar,filings,market-news}.ts, src/news-*.ts, src/quiet-hours.ts, src/follows.ts, src/follow-*.ts or main.ts's exits)
 
 The desk spec's drill (`../docs/superpowers/specs/2026-10-19-always-on-gravit-design.md` §9 and
 §12, §15 and §16), in six parts: P0's, the face as a service; P1's, the phone and Markets ›

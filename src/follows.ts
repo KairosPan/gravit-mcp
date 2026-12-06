@@ -8,10 +8,12 @@
  * cannot be read, does not parse or fails its check loads as unreadable - never as a store with no follows - and then
  * every act refuses and writes nothing: the operator's file is never written over.
  *
- * No tool confirms, dismisses or removes a follow: {@link FollowOps.confirm}, `dismiss` and `remove` answer the
- * operator's click alone, on the card or the Following list; a tool only proposes. A proposal's texts are checked here
- * for their lengths, counts and characters ({@link checkFollowVersion}); the face's secret check reads them first, in
- * the tool that proposes.
+ * No tool confirms, dismisses or removes a follow: a tool only proposes. {@link FollowOps.confirm}, `dismiss` and
+ * `remove` are called by the follows' routes (src/follow-routes.ts), and the page's click - on the card or the Following
+ * list - is the only caller of those the face ships; but anything that can make a request on this machine, a shell turn
+ * of gravit's included, can call them, as it can the routines' (src/follow-routes.ts says what bounds a follow
+ * confirmed that way). A proposal's texts are checked here for their lengths, counts and characters
+ * ({@link checkFollowVersion}); the face's secret check reads them first, in the tool that proposes.
  *
  * Light by rule: it imports `desk.ts`, `routines.ts`, the leaf `follow-shape.ts` - whose shapes it re-exports, so a
  * news module takes them from the leaf with no cycle -, the atomic-write package and node built-ins, and
