@@ -6,22 +6,27 @@
  * seconds), `headline`, `id`, `image`, `related`, `source`, `summary`, `url`.
  *
  * Every field Finnhub writes is outside text: a headline and a summary become plain text of a bounded length (news-text.ts plainText), a
- * link is kept only when it is https, symbols only when they are US tickers, an id only when it is a positive whole number, a time only
- * when it is whole epoch seconds. An article whose id, headline or time does not read is no item; an answer that is not a list is null;
- * nothing here throws. `category` and `image` are never read.
+ * link is kept only when it is https, symbols only when they are US tickers, an id only when it is a positive whole number (or a string of
+ * its digits), a time only when it is whole epoch seconds. An article whose id, headline or time does not read is no item; an answer that
+ * is not a list, or whose articles all fail to read, is null; nothing here throws. `category` and `image` are never read. A company
+ * answer's items take their ids in a space of their own (`finnhub:c<id>`, general news's being `finnhub:<id>`): the two endpoints' ids are
+ * not known to be one sequence, and the face's title rule folds a story that comes by both.
  *
  * THE READER ticks at its start and every FINNHUB_TICK_MS, and a tick asks at most one thing: general news when it is due, else the
- * followed share asked longest ago once it is due, a share never asked first. So at most 15 reads a minute, 30 asks with their one retry
- * each, which the `finnhub` lane (history.ts) also holds. Its failure rules are the flash readers' (news-flash.ts): a 401 or a 403 is a
- * refusal of the key, held until the New York date changes (news-keys.ts credentialHold); a 403, a 429, a redirect or any other 4xx holds
- * the reader a quarter of an hour, as the keyed guard holds the host; after SLOW_AFTER reads in a row that did not end ok it asks once a
- * quarter of an hour until one does. Never throws, never logs: the bus logs a change of its word. */
+ * followed share asked longest ago once it is due, a share never asked first. So at most 15 reads a minute, and 30 asks with their one
+ * retry each, which the `finnhub` lane (history.ts), waited in before every ask, also holds. One share never takes the source down: a
+ * share's own failure holds or marks that share only, and the source's word follows general news (general news is on every plan). The key
+ * is refused (news-keys.ts credentialHold, until the New York date changes) by a 401 on any ask or a 403 on general news; a 403 on a
+ * share's company news holds that share until the New York date changes. A 429, a redirect, any 4xx on general news, and a 403 on
+ * anything (the keyed guard pauses the host after one) hold the whole reader a quarter of an hour, as the guard holds the host; another 4xx
+ * on a share holds that share a quarter of an hour; after SLOW_AFTER general reads in a row that did not end ok it asks once a quarter of
+ * an hour until one does. Never throws, never logs: the bus logs a change of its word. */
 import type { CnHttp } from "./cn-http.ts";
 import { hostLane, type Pace } from "./history.ts";
 import { PAUSE_MS, retryOnce } from "./local-http.ts";
 import { NOT_READ_YET, SLOW_AFTER, slowedWords, type BusItemIn, type NewsReader, type SourceState } from "./news-bus.ts";
 import { FLASH_MAX_BYTES, FLASH_TIMEOUT_MS, FLASH_WORDS } from "./news-flash.ts";
-import { credentialHold, KEYED_WORDS, keyedHosts, withoutKeys } from "./news-keys.ts";
+import { credentialHold, etDay, keyedHosts, withoutKeys } from "./news-keys.ts";
 import { epochIso, httpsUrl, NEWS_US_TICKER, plainText, SUMMARY_MAX, TITLE_MAX } from "./news-text.ts";
 
 /** Finnhub's one host, behind the keyed guard (news-keys.ts keyedHosts) */
@@ -48,6 +53,12 @@ const fieldsOf = (v: unknown): Fields | null => (v !== null && typeof v === "obj
 
 /** a positive whole number, as an id or a minId */
 const positiveId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+/** a string id: 1 to 20 digits, the first not 0 */
+const DIGITS_ID = /^[1-9]\d{0,19}$/;
+/** an article's own id: a positive safe integer, or a string of 1 to 20 digits that names one (DIGITS_ID); else null */
+const articleId = (v: unknown): string | null => (positiveId(v) ? String(v) : typeof v === "string" && DIGITS_ID.test(v) ? v : null);
+/** the prefix of a company item's own id, after `finnhub:`: the two endpoints' ids are not known to be one sequence */
+const COMPANY_ID = "c";
 
 /** market-wide news, only that after `minId` when it is a positive whole number. No key: it goes in FINNHUB_KEY_HEADER */
 export function finnhubGeneralUrl(minId: number | null): string {
@@ -66,14 +77,25 @@ export function finnhubAsk(url: string, key: string): { url: string; headers: Re
   return { url, headers: { [FINNHUB_KEY_HEADER]: key } };
 }
 
-/** Finnhub's `source` as an outlet's name: plain text, then anything but a letter, a mark, a digit, a space or one of . , ' & ( ) + - a
- * space, then at most SOURCE_MAX code points. So it holds no slash, no middle dot or look-alike, no line break that would read as the face's
- * own separators, and no `;` or `<` that the bus's own plain text could read as an entity or a tag again */
+/** the combining marks that draw a slash or a bar over a letter (combining tilde overlay to long solidus overlay, the long vertical line
+ * overlay, the short vertical line overlay, the double vertical stroke overlay): dropped from a source's name */
+const OVERLAYS: ReadonlySet<number> = new Set([0x334, 0x335, 0x336, 0x337, 0x338, 0x20d2, 0x20d3, 0x20e5]);
+/** letters that look like the face's separators (the Latin letter sinological dot, the Canadian syllabics final middle dot, the Latin
+ * letter dental click): a space in a source's name */
+const SEPARATOR_LIKE: ReadonlySet<number> = new Set([0xa78f, 0x1427, 0x1c0]);
+/** what a source's name keeps as it is: a letter, a mark, a digit, a space, or one of . , ' & ( ) + - */
+const NAME_CHAR = /^[\p{L}\p{M}\p{N} .,'&()+-]$/u;
+
+/** Finnhub's `source` as an outlet's name: plain text; then an overlay mark dropped, and a separator-like letter or anything NAME_CHAR
+ * does not keep a space; then at most SOURCE_MAX code points. So it holds no slash, no middle dot or look-alike, no line break that would
+ * read as the face's own separators, and no `;` or `<` that the bus's own plain text could read as an entity or a tag again */
 function sourceName(raw: unknown): string {
-  const words = plainText(raw, TITLE_MAX)
-    .replace(/[^\p{L}\p{M}\p{N} .,'&()+-]/gu, " ")
-    .replace(/ +/g, " ")
-    .trim();
+  const kept = Array.from(plainText(raw, TITLE_MAX), (c) => {
+    const cp = c.codePointAt(0)!;
+    if (OVERLAYS.has(cp)) return "";
+    return SEPARATOR_LIKE.has(cp) || !NAME_CHAR.test(c) ? " " : c;
+  });
+  const words = kept.join("").replace(/ +/g, " ").trim();
   return Array.from(words).slice(0, SOURCE_MAX).join("").trimEnd();
 }
 
@@ -90,18 +112,20 @@ function symbolsOf(related: unknown, asked: string | undefined): string[] {
   return [...out];
 }
 
-/** one article as a bus item: `finnhub:<id>`, `datetime` as ISO UTC, `Finnhub/<source>` (or `Finnhub` with no source), the headline and
- * the summary as plain text, the link when it is https, the US tickers of `related` and the share `asked` for (company news is that share's
- * own answer); null when its id, headline or datetime does not read */
+/** one article as a bus item: `finnhub:<id>` for general news, `finnhub:c<id>` for a share's company news (an answer `asked` for a
+ * share), `datetime` as ISO UTC, `Finnhub/<source>` (or `Finnhub` with no source), the headline and the summary as plain text, the link
+ * when it is https, the US tickers of `related` and the share `asked` for (company news is that share's own answer); null when its id,
+ * headline or datetime does not read */
 export function finnhubItem(raw: unknown, asked?: string): BusItemIn | null {
   const a = fieldsOf(raw);
-  if (a === null || !positiveId(a.id)) return null;
+  const own = a === null ? null : articleId(a.id);
+  if (a === null || own === null) return null;
   const time = epochIso(a.datetime);
   const title = plainText(a.headline, TITLE_MAX);
   if (time === null || title === "") return null;
   const source = sourceName(a.source);
   return {
-    id: `finnhub:${a.id}`,
+    id: `finnhub:${asked === undefined ? "" : COMPANY_ID}${own}`,
     source: "finnhub",
     outlet: source === "" ? OUTLET : `${OUTLET}/${source}`,
     time,
@@ -114,7 +138,7 @@ export function finnhubItem(raw: unknown, asked?: string): BusItemIn | null {
   };
 }
 
-/** one answer (a list of articles): those that read, in its order; null when it is not a list */
+/** one answer (a list of articles): those that read, in its order; null when it is not a list, or a list none of whose articles reads */
 export function parseFinnhub(json: unknown, asked?: string): BusItemIn[] | null {
   if (!Array.isArray(json)) return null;
   const out: BusItemIn[] = [];
@@ -122,28 +146,44 @@ export function parseFinnhub(json: unknown, asked?: string): BusItemIn[] | null 
     const it = finnhubItem(raw, asked);
     if (it) out.push(it);
   }
-  return out;
+  return json.length > 0 && out.length === 0 ? null : out;
 }
 
 export interface FinnhubDeps { key: string; http: CnHttp; pace?: Pace; clock?: () => number }
 
-/** how an ask ended: the answer's items, or the reason it gave none */
-type Asked = { items: BusItemIn[] } | { reason: string };
+/** a share's words after its company news answered 403 (believed to be data outside the plan, not the key): held until the New York
+ * date changes */
+const SHARE_403 = "HTTP 403 for its company news; asked again on the next New York day";
 
-/** THE READER over `d.http` wrapped in keyedHosts(http, FINNHUB_HOSTS), in Finnhub's lane (`d.pace`, by default the process's: hostLane).
- * Its start says NOT_READ_YET and ticks at once, then every FINNHUB_TICK_MS; its stop clears the tick. Whenever the key's refusal holds
- * as the state is asked (right after it, after a start, across a stop), the state is `refused` with the hold's reason, whatever ended
- * last; from 00:00 New York time on, it is what ended last again. A tick that finds an ask out, the key refused or nothing due asks
- * nothing; one held by a pause or the slow-down asks nothing and says unavailable in the words of the read that held it. Else it asks
- * general news when it was never asked or FINNHUB_GENERAL_MS has
- * passed since, after the highest id its answers carried; else the followed share asked longest ago once FINNHUB_SYMBOL_MS has passed, a
- * share never asked first, in `followed()`'s order; a share no longer followed is forgotten. An ask waits its turn in the lane, is asked
- * once more after a timeout or a network error, and reads a 200 as UTF-8 JSON: its items, with no key left in them (withoutKeys), go to the
- * sink, and once the sink has taken them the state is ok, `lastOkAt` the read's end. A 401 or a 403 refuses the key until the New York date
- * changes; a 403, a 429, a redirect or any other 4xx holds the reader PAUSE_MS; anything else is unavailable in FLASH_WORDS' words, with the
- * last `lastOkAt`. After SLOW_AFTER reads in a row that did not end ok it asks once every PAUSE_MS until one does. The holds, the count,
- * the highest id and when each was last asked outlive a stop and a start; a read of an earlier start (one that ends after a stop) changes
- * nothing but a hold. Never throws, never logs */
+/** how an ask ended: the answer's items, the words of a failure, or the key refused (the hold says it, and no word is kept) */
+type Asked = { items: BusItemIn[] } | { reason: string } | { refused: true };
+/** a share's own hold: until a time (a 4xx), or for a New York date (a 403) */
+type ShareHold = { until: number } | { day: string };
+
+/** THE READER over `d.http` wrapped in keyedHosts(http, FINNHUB_HOSTS), each ask in Finnhub's lane (`d.pace`, by default the process's:
+ * hostLane). Its start says NOT_READ_YET and ticks at once, then every FINNHUB_TICK_MS; its stop clears the tick. A tick that finds an ask
+ * out, the key refused, the reader held or nothing due asks nothing. Else it asks general news when it was never asked or
+ * FINNHUB_GENERAL_MS has passed since (after `minId`, the highest id general answers carried); else the followed share asked longest ago
+ * once FINNHUB_SYMBOL_MS has passed and it is not held, a share never asked first, in `followed()`'s order. A share no longer followed is
+ * forgotten once FINNHUB_SYMBOL_MS has passed since its last ask, so a followed list that flickers never moves it up. An ask waits its turn
+ * in the lane, is asked once more (in the lane again) after a timeout or a network error, and reads a 200 as UTF-8 JSON: its items, with no
+ * key left in them (withoutKeys), go to the sink, then that read ended ok and `lastOkAt` is its end. When a general ask that carried a
+ * `minId` comes back with no item, `minId` is forgotten: the next general ask is the plain latest page (the bus drops the repeats).
+ *
+ * How a read ends: a 401 on any ask, or a 403 on general news, refuses the key until the New York date changes (a 403 also holds the reader
+ * a quarter of an hour, as the guard holds the host after one). A 403 on a share's company news holds that share until the New York date
+ * changes, and the reader a quarter of an hour (the guard's). A 429 or a redirect holds the reader PAUSE_MS; any other 4xx holds the reader
+ * on general news, that share alone on company news. Anything else is that read's failure, in FLASH_WORDS' words: general news's count
+ * towards the slow-down (after SLOW_AFTER general reads in a row not ok it asks once every PAUSE_MS until one is), a share's only that
+ * share's.
+ *
+ * The state: `refused`, with the hold's reason, whenever the key's refusal holds as it is asked (right after it, after a start, across a
+ * stop); else, while the reader is held, unavailable in the words of the read that held it; else general news's: not read yet in this
+ * start, its failure's words, or ok. With general news ok, the followed shares read in this start count: unavailable only when every
+ * followed share's last read failed, else ok, with `<k> of <n> symbols not read: <the latest failure's words>` while some did; `lastOkAt`
+ * throughout. A refusal leaves no word behind: from 00:00 New York time the state is what it was before it. The holds, the count, `minId`
+ * and when each was last asked outlive a stop and a start; general news's and the shares' outcomes are a start's. A read of an earlier
+ * start (one that ends after a stop) changes nothing but a hold. Never throws, never logs */
 export function finnhubReader(d: FinnhubDeps): NewsReader {
   const id = "finnhub";
   const key = d.key;
@@ -156,15 +196,14 @@ export function finnhubReader(d: FinnhubDeps): NewsReader {
   let lastOkAt: string | undefined;
   const since = (): { lastOkAt?: string } => (lastOkAt !== undefined ? { lastOkAt } : {});
   const unavailable = (reason: string): SourceState => ({ id, state: "unavailable", reason, ...since() });
-  /** `refused`, with the hold's reason, while the key is refused; else undefined. The state kept below never says `refused` */
+  /** `refused`, with the hold's reason, while the key is refused; else undefined. No outcome kept below ever holds a refusal */
   const refused = (): SourceState | undefined => {
     const reason = refusal.reason();
     return reason === undefined ? undefined : { id, state: "refused", reason, ...since() };
   };
-  let state = unavailable(NOT_READ_YET);
-  /** how many reads in a row did not end ok */
+  /** how many general reads in a row did not end ok */
   let failures = 0;
-  /** a failure's words as the state says them: slowed, they say so */
+  /** a general failure's words as the state says them: slowed, they say so */
   const said = (words: string): string => (failures >= SLOW_AFTER ? slowedWords(words, PAUSE_MS) : words);
   /** nothing is asked before `quietUntil`, held by a pause or by the slow-down, with the words of the read that held it */
   let quietUntil = 0;
@@ -173,26 +212,50 @@ export function finnhubReader(d: FinnhubDeps): NewsReader {
     quietUntil = Math.max(quietUntil, clock() + PAUSE_MS);
     quietFor = words;
   };
-  /** the reason the last pause gave: what a read says should the guard still hold the host */
+  /** the words of the last pause of the whole reader: what a read says should the guard still hold the host */
   let pausedFor: string | undefined;
+  const pauseAll = (status: number): void => {
+    pausedFor = FLASH_WORDS.paused(status);
+    hold(pausedFor);
+  };
+  /** each share held on its own, by a 4xx for a quarter of an hour or by a 403 for its New York date */
+  const shareHolds = new Map<string, ShareHold>();
+  const holding = (h: ShareHold, now: number): boolean => ("until" in h ? now < h.until : etDay(now) === h.day);
   /** the highest id general news has carried and the sink has taken */
   let minId: number | null = null;
-  /** when general news was last asked, and each followed share */
+  /** when general news was last asked, and each share */
   let generalAt: number | undefined;
   const symbolAt = new Map<string, number>();
+  /** this start's outcomes: general news's (undefined: not read; null: ok; else its failure's words), and each followed share's last read
+   * (null or its failure's words), the latest last */
+  let general: string | null | undefined;
+  const ended = new Map<string, string | null>();
+  const end = (symbol: string, words: string | null): void => {
+    ended.delete(symbol);
+    ended.set(symbol, words);
+  };
+  /** the followed shares of the last start */
+  let following: (() => readonly string[]) | undefined;
   /** which start the tick and the read out belong to: a stop or a start moves it on */
   let run = 0;
   let out = false;
   let every: ReturnType<typeof setInterval> | undefined;
 
-  /** what to ask now: general news when due, else the share due that was asked longest ago (one never asked first); undefined for nothing */
+  /** the followed shares that are US tickers, each once */
+  const shares = (followed: readonly string[]): string[] => [...new Set(followed.filter((s) => typeof s === "string" && NEWS_US_TICKER.test(s)))];
+
+  /** what to ask now: general news when due, else the share due and not held that was asked longest ago (one never asked first);
+   * undefined for nothing */
   const due = (followed: readonly string[], now: number): { symbol?: string } | undefined => {
     if (generalAt === undefined || now - generalAt >= FINNHUB_GENERAL_MS) return {};
-    const symbols = followed.filter((s) => typeof s === "string" && NEWS_US_TICKER.test(s));
-    for (const s of symbolAt.keys()) if (!symbols.includes(s)) symbolAt.delete(s);
+    const symbols = shares(followed);
+    for (const [s, at] of symbolAt) if (!symbols.includes(s) && now - at >= FINNHUB_SYMBOL_MS) symbolAt.delete(s);
+    for (const s of ended.keys()) if (!symbols.includes(s)) ended.delete(s);
+    for (const [s, h] of shareHolds) if (!holding(h, now)) shareHolds.delete(s);
     let pick: string | undefined;
     let pickAt = Infinity;
     for (const s of symbols) {
+      if (shareHolds.has(s)) continue;
       const at = symbolAt.get(s);
       if (at === undefined) return { symbol: s };
       if (now - at >= FINNHUB_SYMBOL_MS && at < pickAt) {
@@ -205,21 +268,33 @@ export function finnhubReader(d: FinnhubDeps): NewsReader {
 
   const ask = async (symbol: string | undefined): Promise<Asked> => {
     try {
-      await pace("finnhub");
-      const a = finnhubAsk(symbol === undefined ? finnhubGeneralUrl(minId) : finnhubCompanyUrl(symbol, clock()), key);
-      const reply = await retryOnce(() =>
-        http(a.url, { timeoutMs: FLASH_TIMEOUT_MS, maxBytes: FLASH_MAX_BYTES, headers: { accept: "application/json", ...a.headers } }),
-      );
+      // each ask waits its turn in the lane, the retry too, so the lane itself holds the thirty a minute
+      const reply = await retryOnce(async () => {
+        await pace("finnhub");
+        const a = finnhubAsk(symbol === undefined ? finnhubGeneralUrl(minId) : finnhubCompanyUrl(symbol, clock()), key);
+        return http(a.url, { timeoutMs: FLASH_TIMEOUT_MS, maxBytes: FLASH_MAX_BYTES, headers: { accept: "application/json", ...a.headers } });
+      });
       const status = reply.status;
-      // a refusal of the key, and a pause, hold whichever start asked. A redirect or any 4xx but a 401 holds the reader a quarter of an
-      // hour: the guard pauses the host as long after a 403, a 429 or a redirect, so a 403 is both a refusal and a pause
-      if (status === 401 || status === 403) refusal.refuse(status);
-      if (status >= 300 && status < 500 && status !== 401) {
-        pausedFor = FLASH_WORDS.paused(status);
-        hold(pausedFor);
+      // a refusal and a hold hold whichever start asked. The guard pauses the host a quarter of an hour after a 403, a 429 or a redirect,
+      // and the reader holds itself as long
+      if (status === 401 || (status === 403 && symbol === undefined)) {
+        refusal.refuse(status);
+        if (status === 403) pauseAll(status);
+        return { refused: true };
       }
-      if (status === 401 || status === 403) return { reason: KEYED_WORDS.refused("Finnhub", status) };
-      if (status >= 300 && status < 500) return { reason: FLASH_WORDS.paused(status) };
+      if (status === 403 && symbol !== undefined) {
+        shareHolds.set(symbol, { day: etDay(clock()) });
+        pauseAll(status);
+        return { reason: SHARE_403 };
+      }
+      if (status === 429 || (status >= 300 && status < 400) || (status >= 400 && status < 500 && symbol === undefined)) {
+        pauseAll(status);
+        return { reason: FLASH_WORDS.paused(status) };
+      }
+      if (status >= 400 && status < 500 && symbol !== undefined) {
+        shareHolds.set(symbol, { until: clock() + PAUSE_MS });
+        return { reason: FLASH_WORDS.paused(status) };
+      }
       if (status !== 200) return { reason: FLASH_WORDS.status(status) };
       let items: BusItemIn[] | null;
       try {
@@ -241,26 +316,30 @@ export function finnhubReader(d: FinnhubDeps): NewsReader {
   const read = async (mine: number, symbol: string | undefined, sink: (items: BusItemIn[]) => void): Promise<void> => {
     out = true;
     try {
+      const carried = minId !== null;
       const asked = await ask(symbol);
       if (mine !== run) return;
+      // a refusal: the hold says it while it holds, and no outcome keeps its words
+      if ("refused" in asked) return;
       if ("reason" in asked) {
+        if (symbol !== undefined) return end(symbol, asked.reason);
         failures++;
         if (failures >= SLOW_AFTER) hold(asked.reason);
-        // a refusal's words too: state() says `refused` over them while the hold holds
-        state = unavailable(said(asked.reason));
+        general = asked.reason;
         return;
       }
       sink(withoutKeys(asked.items, [key]));
-      // the highest id general news carried, once the sink has taken its items
       if (symbol === undefined) {
+        // once the sink has taken them: the highest safe id general news carried; none at all after a `minId`, and `minId` is forgotten
+        if (carried && asked.items.length === 0) minId = null;
         for (const it of asked.items) {
           const n = Number(it.id.slice(`${id}:`.length));
-          if (minId === null || n > minId) minId = n;
+          if (Number.isSafeInteger(n) && n > 0 && (minId === null || n > minId)) minId = n;
         }
-      }
-      failures = 0;
+        failures = 0;
+        general = null;
+      } else end(symbol, null);
       lastOkAt = new Date(clock()).toISOString();
-      state = { id, state: "ok", lastOkAt };
     } catch {
       // only the bus's sink can throw here: the bus contains a reader's start, stop and state, not its sink, so the throw stops here (a
       // rejection left to a timer would end the Market), and the state does not say the items were taken
@@ -270,12 +349,8 @@ export function finnhubReader(d: FinnhubDeps): NewsReader {
   };
 
   const tick = (mine: number, sink: (items: BusItemIn[]) => void, followed: () => readonly string[]): void => {
-    if (out || refusal.held()) return;
     const now = clock();
-    if (now < quietUntil) {
-      state = unavailable(said(quietFor));
-      return;
-    }
+    if (out || refusal.held() || now < quietUntil) return;
     const next = due(followed(), now);
     if (next === undefined) return;
     if (next.symbol === undefined) generalAt = now;
@@ -293,7 +368,9 @@ export function finnhubReader(d: FinnhubDeps): NewsReader {
     start(sink, followed) {
       halt();
       const mine = ++run;
-      state = unavailable(NOT_READ_YET);
+      general = undefined;
+      ended.clear();
+      following = followed;
       every = setInterval(() => tick(mine, sink, followed), FINNHUB_TICK_MS);
       every.unref?.();
       tick(mine, sink, followed);
@@ -302,7 +379,22 @@ export function finnhubReader(d: FinnhubDeps): NewsReader {
       run++;
       halt();
     },
-    // the hold is asked each time: `refused` while it holds, whatever ended last, and not a moment after the New York date changes
-    state: () => refused() ?? state,
+    state() {
+      // the hold is asked each time: `refused` while it holds, whatever ended last, and not a moment after the New York date changes
+      const held = refused();
+      if (held) return held;
+      if (clock() < quietUntil) return unavailable(said(quietFor));
+      if (general === undefined) return unavailable(NOT_READ_YET);
+      if (general !== null) return unavailable(said(general));
+      // general news is ok: the followed shares read in this start count, the latest failure's words said
+      const followed = shares(following?.() ?? []);
+      const read = followed.filter((s) => ended.has(s));
+      const failing = [...ended].filter(([s, words]) => words !== null && followed.includes(s));
+      const last = failing.at(-1);
+      if (last === undefined) return { id, state: "ok", ...since() };
+      const words = `${failing.length} of ${read.length} symbols not read: ${last[1]}`;
+      if (failing.length === followed.length) return unavailable(words);
+      return { id, state: "ok", reason: words, ...since() };
+    },
   };
 }

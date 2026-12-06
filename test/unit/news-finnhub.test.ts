@@ -193,6 +193,16 @@ describe("a Finnhub article", () => {
     expect(outlet("<b>CNBC</b>")).toBe("Finnhub/CNBC");
     // look-alike dots and slashes too: a bullet, the katakana middle dot, the fullwidth solidus, the division slash
     for (const sep of [0x2022, 0x30fb, 0xff0f, 0x2215, 0x2027, 0x0387]) expect(outlet(`Reuters${String.fromCodePoint(sep)}AP`), sep.toString(16)).toBe("Finnhub/Reuters AP");
+    // letters that look like them: the Latin letter sinological dot, the Canadian syllabics final middle dot, the Latin letter dental click
+    for (const sep of [0xa78f, 0x1427, 0x01c0]) expect(outlet(`Reuters${String.fromCodePoint(sep)}AP`), sep.toString(16)).toBe("Finnhub/Reuters AP");
+    // a combining mark that draws a slash or a bar over a letter is dropped, the letter kept
+    for (const mark of [0x334, 0x335, 0x336, 0x337, 0x338, 0x20d2, 0x20d3, 0x20e5]) {
+      expect(outlet(`Reuters${String.fromCodePoint(mark)}AP`), mark.toString(16)).toBe("Finnhub/ReutersAP");
+    }
+    // as a character reference too: decoded first, then dropped
+    expect(outlet("Reuters&#824;AP")).toBe("Finnhub/ReutersAP");
+    // other combining marks stay: an accent is part of a name
+    expect(outlet(`Cafe${String.fromCodePoint(0x301)} News`)).toBe(`Finnhub/Cafe${String.fromCodePoint(0x301)} News`);
     // a name's own words stay: letters of any script, digits, and . , ' & ( ) + -
     expect(outlet("Investing.com")).toBe("Finnhub/Investing.com");
     expect(outlet("S&P Global (Market-Intelligence)")).toBe("Finnhub/S&P Global (Market-Intelligence)");
@@ -211,11 +221,15 @@ describe("a Finnhub article", () => {
 
   it("an article that does not read is null; a bad link loses the link, not the article", () => {
     for (const change of [{ id: -1 }, { headline: undefined }, { datetime: "x" }]) expect(finnhubItem({ ...FH, ...change }), JSON.stringify(change)).toBeNull();
-    // an id is a positive safe integer
-    for (const id of [1, Number.MAX_SAFE_INTEGER]) expect(finnhubItem({ ...FH, id })?.id, String(id)).toBe(`finnhub:${id}`);
-    for (const id of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Infinity, Number.NaN, "7461234", "", null, undefined, true, [1], { id: 1 }]) {
+    // an id is a positive safe integer, or a string of its 1 to 20 digits with no leading 0
+    for (const id of [1, Number.MAX_SAFE_INTEGER, "1", "7461234", "12345678901234567890"]) expect(finnhubItem({ ...FH, id })?.id, String(id)).toBe(`finnhub:${id}`);
+    for (const id of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Infinity, Number.NaN, "0", "007", "123456789012345678901", "-1", "1.5", "1e3", " 1", "1\n", "", null, undefined, true, [1], { id: 1 }]) {
       expect(finnhubItem({ ...FH, id }), String(id)).toBeNull();
     }
+    // a share's company news takes its ids in a space of their own
+    expect(finnhubItem(FH, "NVDA")?.id).toBe("finnhub:c7461234");
+    expect(finnhubItem({ ...FH, id: "7461234" }, "NVDA")?.id).toBe("finnhub:c7461234");
+    expect(normalizeItem(finnhubItem(FH, "NVDA")!, "finnhub", Date.parse("2026-11-22T01:05:00Z"))?.id).toBe("finnhub:c7461234");
     // a time is whole epoch seconds
     for (const datetime of [null, undefined, "", "2026-11-22", "2026-11-22T01:04:17Z", 1795309457.5, 1795309457000, -1, 0]) {
       expect(finnhubItem({ ...FH, datetime }), String(datetime)).toBeNull();
@@ -254,8 +268,13 @@ describe("a Finnhub article", () => {
   it("an answer: its articles that read, in its order; null when it is not a list", () => {
     expect(parseFinnhub([FH, { ...FH, id: -1 }, 7, { ...FH, id: 7461233, headline: "Two" }])).toEqual([FH_ITEM, { ...FH_ITEM, id: "finnhub:7461233", title: "Two" }]);
     expect(parseFinnhub([])).toEqual([]);
-    expect(parseFinnhub([FH], "NVDA")).toEqual([{ ...FH_ITEM, symbols: ["NVDA"] }]);
+    expect(parseFinnhub([FH], "NVDA")).toEqual([{ ...FH_ITEM, id: "finnhub:c7461234", symbols: ["NVDA"] }]);
     for (const answer of [{ error: "x" }, {}, null, undefined, "x", 1, { 0: FH }]) expect(parseFinnhub(answer), JSON.stringify(answer)).toBeNull();
+    // a list that holds articles of which none reads is no answer either
+    for (const answer of [[{ ...FH, id: -1 }], [7, null, "x"], [{ ...FH, headline: "" }, { ...FH, datetime: "x" }]]) {
+      expect(parseFinnhub(answer), JSON.stringify(answer)).toBeNull();
+      expect(parseFinnhub(answer, "NVDA"), JSON.stringify(answer)).toBeNull();
+    }
   });
 });
 
@@ -285,38 +304,44 @@ describe("the Finnhub reader", () => {
     expect(r.sunk).toHaveLength(8);
     expect(r.sunk[1]!.map((i) => i.symbols)).toEqual([["NVDA"]]);
     expect(r.sunk[0]!.map((i) => i.id)).toEqual(["finnhub:1000"]);
+    // a company answer's ids are in their own space, and never move minId
+    expect(r.sunk[1]!.map((i) => i.id)).toEqual(["finnhub:c2002"]);
     expect(r.state()).toEqual({ id: "finnhub", state: "ok", lastOkAt: iso(NOW + 188 * SEC) });
   });
 
   it("never more than thirty asks a minute", async () => {
     const thirty = Array.from({ length: 30 }, (_, i) => `S${String.fromCharCode(65 + Math.floor(i / 26))}${String.fromCharCode(65 + (i % 26))}`);
-    // every ask a timeout: each read asked twice, then five reads not ok slow the reader
+    // every ask a timeout: each read asked twice, the shares' failures their own, then five general reads not ok slow the reader
     const failing = fakeNet();
     failing.answer = () => {
       throw new Error("timeout");
     };
     const slowed = run(failing, { followed: () => thirty });
-    // every read's first ask a timeout and its retry answered: two asks a tick, every tick
+    // every read's first ask a timeout and its retry answered: two asks a tick, every tick, each in the lane
     const retried = fakeNet();
     retried.answer = (_a, n) => {
       if (n % 2 === 0) throw new Error("timeout");
       return json([]);
     };
-    const paced = run(retried, { followed: () => thirty });
+    const lanes: string[] = [];
+    const paced = run(retried, { followed: () => thirty, pace: async (host) => void lanes.push(host) });
     await vi.advanceTimersByTimeAsync(10 * MIN);
 
     expect(mostInAMinute(failing.asks)).toBeLessThanOrEqual(30);
-    expect(secs(failing.asks)).toEqual([0, 0, 4, 4, 8, 8, 12, 12, 16, 16]);
+    expect(secs(failing.generalAsks())).toEqual([0, 0, 60, 60, 120, 120, 180, 180, 240, 240]);
+    expect(secs(failing.asks).at(-1)).toBe(240);
     expect(slowed.state()).toEqual({ id: "finnhub", state: "unavailable", reason: `${FLASH_WORDS.timeout}; asking once every 15 minutes` });
 
     expect(mostInAMinute(retried.asks)).toBe(30);
+    // the lane is waited in before every ask, the retry too: it holds the thirty itself
+    expect(lanes).toHaveLength(retried.asks.length);
     expect(paced.state().state).toBe("ok");
     // general each minute, then the thirty in turn, each every three minutes
     expect(secs(retried.generalAsks())).toEqual([0, 0, 60, 60, 120, 120, 180, 180, 240, 240, 300, 300, 360, 360, 420, 420, 480, 480, 540, 540, 600, 600]);
     for (const s of thirty) expect(retried.of(s).length, s).toBeGreaterThanOrEqual(2 * 3);
   });
 
-  it("a symbol no longer followed is asked no more", async () => {
+  it("a symbol no longer followed is asked no more, and a list that flickers never moves it up", async () => {
     const net = fakeNet();
     let followed = ["NVDA", "INTC"];
     run(net, { followed: () => followed });
@@ -325,17 +350,24 @@ describe("the Finnhub reader", () => {
     followed = ["INTC"];
     await vi.advanceTimersByTimeAsync(4 * SEC);
     expect(secs(net.asks)).toEqual([0, 4, 8]);
-    // followed again four seconds on, it was forgotten: a share never read, asked at the next tick, not three minutes after its last
+    // followed again four seconds on: its last ask is kept, so it waits its three minutes, not a share never read
     followed = ["INTC", "NVDA"];
     await vi.advanceTimersByTimeAsync(4 * SEC);
-    expect(secs(net.of("NVDA"))).toEqual([4, 12]);
+    expect(secs(net.asks)).toEqual([0, 4, 8]);
+    await vi.advanceTimersByTimeAsync(172 * SEC);
+    expect(secs(net.of("NVDA"))).toEqual([4, 184]);
+    // dropped for good: not asked while it is not followed, and forgotten three minutes after its last ask
     followed = ["INTC"];
     await vi.advanceTimersByTimeAsync(10 * MIN);
-    expect(secs(net.of("NVDA"))).toEqual([4, 12]);
-    expect(secs(net.of("INTC"))).toEqual([8, 188, 368, 548]);
+    expect(secs(net.of("NVDA"))).toEqual([4, 184]);
+    expect(secs(net.of("INTC"))).toEqual([8, 188, 368, 548, 728]);
+    // followed again then, it is a share never read: asked at the next tick general news does not take
+    followed = ["INTC", "NVDA"];
+    await vi.advanceTimersByTimeAsync(4 * SEC);
+    expect(secs(net.of("NVDA"))).toEqual([4, 184, 788]);
   });
 
-  it("a refusal holds until the New York date changes", async () => {
+  it("a 401 refuses the key until the New York date changes; the refusal leaves no word behind", async () => {
     // 23:58 in New York on 4 December
     vi.setSystemTime(Date.parse("2026-12-05T04:58:00Z"));
     const net = fakeNet();
@@ -357,13 +389,18 @@ describe("the Finnhub reader", () => {
     await vi.advanceTimersByTimeAsync(MIN - 1);
     expect(net.asks).toHaveLength(1);
     expect(r.state()).toEqual(refused);
-    // 00:00 in New York: one ask, within the tick
+    // stopped across 00:00 in New York, no tick running: refused no more, and nothing read yet, not the refusal's sentence
+    r.reader.stop();
     await vi.advanceTimersByTimeAsync(1);
+    expect(r.state()).toEqual({ id: "finnhub", state: "unavailable", reason: "not read yet" });
+    // started: one ask at once
+    r.start();
+    await vi.advanceTimersByTimeAsync(0);
     expect(net.asks.map((a) => iso(a.at))).toEqual(["2026-12-05T04:58:00.000Z", "2026-12-05T05:00:00.000Z"]);
     expect(r.state()).toEqual({ id: "finnhub", state: "ok", lastOkAt: "2026-12-05T05:00:00.000Z" });
   });
 
-  it("the refusal is asked of the hold each time: after an ok read it keeps lastOkAt; stopped across 00:00 New York time, it is refused no more", async () => {
+  it("a 401 on a share's company news refuses the key too; after an ok read it keeps lastOkAt, and from 00:00 New York time says its last word", async () => {
     vi.setSystemTime(Date.parse("2026-12-05T04:57:00Z"));
     const net = fakeNet();
     net.answer = (a) => (a.general ? json([art(1)]) : reply(401));
@@ -375,16 +412,16 @@ describe("the Finnhub reader", () => {
     r.reader.stop();
     await vi.advanceTimersByTimeAsync(3 * MIN - 4 * SEC - 1);
     expect(r.state()).toEqual(refused);
-    // 00:00 in New York, no tick running: the state is what ended last, the refusal's words, and no longer refused
+    // 00:00 in New York, no tick running: the last word that was not the refusal, general news's ok
     await vi.advanceTimersByTimeAsync(1);
-    expect(r.state()).toEqual({ id: "finnhub", state: "unavailable", reason: KEYED_WORDS.refused("Finnhub", 401), lastOkAt: "2026-12-05T04:57:00.000Z" });
+    expect(r.state()).toEqual({ id: "finnhub", state: "ok", lastOkAt: "2026-12-05T04:57:00.000Z" });
     r.start();
     await vi.advanceTimersByTimeAsync(0);
     expect(net.asks.map((a) => iso(a.at)).at(-1)).toBe("2026-12-05T05:00:00.000Z");
     expect(r.state()).toEqual({ id: "finnhub", state: "ok", lastOkAt: "2026-12-05T05:00:00.000Z" });
   });
 
-  it("a 403 is refused until the next New York date, and holds its quarter of an hour as the guard holds the host", async () => {
+  it("a 403 on general news is refused until the next New York date, and holds its quarter of an hour as the guard holds the host", async () => {
     // at 15:00Z: refused until 05:00Z the next morning
     const day = fakeNet();
     day.answer = (_a, n) => (n === 0 ? reply(403) : json([]));
@@ -404,7 +441,7 @@ describe("the Finnhub reader", () => {
     expect(r.state()).toEqual({ id: "finnhub", state: "ok", lastOkAt: "2026-12-06T05:00:00.000Z" });
   });
 
-  it("a 403 two minutes before the date changes: past it, paused until its quarter of an hour ends", async () => {
+  it("a 403 on general news two minutes before the date changes: past it, paused until its quarter of an hour ends", async () => {
     vi.setSystemTime(Date.parse("2026-12-05T04:58:00Z"));
     const net = fakeNet();
     net.answer = (_a, n) => (n === 0 ? reply(403) : json([]));
@@ -417,6 +454,141 @@ describe("the Finnhub reader", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(net.asks.map((a) => iso(a.at))).toEqual(["2026-12-05T04:58:00.000Z", "2026-12-05T05:13:00.000Z"]);
     expect(r.state()).toEqual({ id: "finnhub", state: "ok", lastOkAt: "2026-12-05T05:13:00.000Z" });
+  });
+
+  it("a 403 on a share's company news holds that share for the New York date, never refuses the key; general news reads on", async () => {
+    // NVDA answers 403 once, then its news; INTC answers its news
+    const net = fakeNet();
+    let nvda = 0;
+    net.answer = (a) => (a.symbol === "NVDA" && nvda++ === 0 ? reply(403) : json([]));
+    const r = run(net, { followed: () => ["NVDA", "INTC"] });
+    await vi.advanceTimersByTimeAsync(4 * SEC);
+    // the guard pauses the host a quarter of an hour after any 403, and the reader with it: unavailable, never refused
+    expect(r.state()).toEqual({ id: "finnhub", state: "unavailable", reason: FLASH_WORDS.paused(403), lastOkAt: iso(NOW) });
+    await vi.advanceTimersByTimeAsync(15 * MIN - 1);
+    expect(secs(net.asks)).toEqual([0, 4]);
+    await vi.advanceTimersByTimeAsync(4 * SEC + 1);
+    // then general news, then INTC; NVDA held, said in counts and fixed words
+    expect(secs(net.asks)).toEqual([0, 4, 904, 908]);
+    const nvdaHeld = "1 of 2 symbols not read: HTTP 403 for its company news; asked again on the next New York day";
+    expect(r.state()).toEqual({ id: "finnhub", state: "ok", reason: nvdaHeld, lastOkAt: iso(NOW + 908 * SEC) });
+    // until 00:00 in New York (05:00Z the next morning): general news every minute, INTC every three, NVDA never, the word never refused
+    const words = new Set<string>();
+    for (let t = 908; t < 50_396; t += 4) {
+      await vi.advanceTimersByTimeAsync(4 * SEC);
+      words.add(r.state().state);
+    }
+    expect([...words]).toEqual(["ok"]);
+    const general = secs(net.generalAsks());
+    expect(general.slice(0, 3)).toEqual([0, 904, 964]);
+    expect(general.slice(1).every((t, i, all) => i === 0 || t - all[i - 1]! === 60)).toBe(true);
+    expect(general.at(-1)).toBe(50_344);
+    expect(secs(net.of("NVDA"))).toEqual([4]);
+    expect(secs(net.of("INTC")).slice(0, 3)).toEqual([908, 1088, 1268]);
+    // the New York date changes: NVDA asked again, at once
+    await vi.advanceTimersByTimeAsync(4 * SEC);
+    expect(iso(net.asks.at(-1)!.at)).toBe("2026-12-06T05:00:00.000Z");
+    expect(secs(net.of("NVDA"))).toEqual([4, 50_400]);
+    expect(r.state()).toEqual({ id: "finnhub", state: "ok", lastOkAt: "2026-12-06T05:00:00.000Z" });
+  });
+
+  it("three shares each answering 403: three quarter-hours without general news, then general news every minute and the three held until 00:00 New York time", async () => {
+    const net = fakeNet();
+    net.answer = (a) => (a.general ? json([]) : reply(403));
+    const r = run(net, { followed: () => ["NVDA", "INTC", "AMD"] });
+    await vi.advanceTimersByTimeAsync(3_600 * SEC);
+    // each 403 pauses the host, and the reader, a quarter of an hour: general news at 0, 904, 1808 and 2712, then every minute
+    expect(secs(net.generalAsks()).slice(0, 6)).toEqual([0, 904, 1808, 2712, 2772, 2832]);
+    expect([secs(net.of("NVDA")), secs(net.of("INTC")), secs(net.of("AMD"))]).toEqual([[4], [908], [1812]]);
+    // every followed share's last read failed: unavailable in counts and fixed words, never refused
+    const all = { id: "finnhub", state: "unavailable", reason: "3 of 3 symbols not read: HTTP 403 for its company news; asked again on the next New York day", lastOkAt: iso(NOW + 3_552 * SEC) };
+    expect(r.state()).toEqual(all);
+    // and so until 00:00 in New York: no share asked, general news every minute
+    await vi.advanceTimersByTimeAsync(50_400 * SEC - 3_600 * SEC - 1);
+    expect(net.asks.filter((a) => !a.general)).toHaveLength(3);
+    expect(r.state().state).toBe("unavailable");
+    const general = secs(net.generalAsks());
+    expect(general.slice(3).every((t, i, list) => i === 0 || t - list[i - 1]! === 60)).toBe(true);
+    // the next New York day, the three are asked again, the one asked longest ago first
+    await vi.advanceTimersByTimeAsync(1);
+    expect(iso(net.asks.at(-1)!.at)).toBe("2026-12-06T05:00:00.000Z");
+    expect(net.asks.at(-1)!.symbol).toBe("NVDA");
+  });
+
+  it("one share's failures move only that share: a 404 holds it alone, a 500 never changes the word", async () => {
+    // NVDA answers 404, MU 500, INTC its news; in two readers, so each case is seen alone
+    const held = fakeNet();
+    held.answer = (a) => (a.symbol === "NVDA" ? reply(404) : json([]));
+    const r404 = run(held, { followed: () => ["NVDA", "INTC"] });
+    const failing = fakeNet();
+    failing.answer = (a) => (a.symbol === "MU" ? reply(500) : json([]));
+    const r500 = run(failing, { followed: () => ["MU", "INTC"] });
+    const words = new Set<string>();
+    await vi.advanceTimersByTimeAsync(0);
+    for (let t = 0; t < 1_810; t += 4) {
+      await vi.advanceTimersByTimeAsync(4 * SEC);
+      words.add(r500.state().state);
+    }
+    // general news every minute in both
+    const minutes = Array.from({ length: 31 }, (_, i) => i * 60);
+    expect(secs(held.generalAsks())).toEqual(minutes);
+    expect(secs(failing.generalAsks())).toEqual(minutes);
+    // the 404 holds NVDA alone a quarter of an hour; INTC every three minutes
+    expect(secs(held.of("NVDA"))).toEqual([4, 904, 1804]);
+    expect(secs(held.of("INTC"))).toEqual([8, 188, 368, 548, 728, 908, 1088, 1268, 1448, 1628, 1808]);
+    expect(r404.state()).toEqual({ id: "finnhub", state: "ok", reason: "1 of 2 symbols not read: paused for 15 minutes after HTTP 404", lastOkAt: iso(NOW + 1_808 * SEC) });
+    // the 500 is MU's alone: asked at its pace, no slow-down, and the word ok throughout
+    expect(secs(failing.of("MU"))).toEqual([4, 184, 364, 544, 724, 904, 1084, 1264, 1444, 1624, 1804]);
+    expect([...words]).toEqual(["ok"]);
+    expect(r500.state()).toEqual({ id: "finnhub", state: "ok", reason: "1 of 2 symbols not read: HTTP 500", lastOkAt: iso(NOW + 1_808 * SEC) });
+  });
+
+  it("general news ok but every followed share failing: unavailable, in counts; ok again once one is read", async () => {
+    const net = fakeNet();
+    let mu = 0;
+    net.answer = (a) => (a.symbol === "MU" && mu++ === 0 ? reply(500) : json([]));
+    const r = run(net, { followed: () => ["MU"] });
+    await vi.advanceTimersByTimeAsync(4 * SEC);
+    expect(r.state()).toEqual({ id: "finnhub", state: "unavailable", reason: "1 of 1 symbols not read: HTTP 500", lastOkAt: iso(NOW) });
+    // general news is read on meanwhile
+    await vi.advanceTimersByTimeAsync(176 * SEC);
+    expect(secs(net.generalAsks())).toEqual([0, 60, 120, 180]);
+    expect(r.state().state).toBe("unavailable");
+    await vi.advanceTimersByTimeAsync(4 * SEC);
+    expect(secs(net.of("MU"))).toEqual([4, 184]);
+    expect(r.state()).toEqual({ id: "finnhub", state: "ok", lastOkAt: iso(NOW + 184 * SEC) });
+  });
+
+  it("a minId that brings nothing back is forgotten: a garbled id never stops general news", async () => {
+    // a page that holds an id as large as a safe integer goes, and a new article comes at 100 s; asked after a minId, only those after it
+    const poisoned = fakeNet();
+    const page = () => [art(5), art(Number.MAX_SAFE_INTEGER), ...(Date.now() >= NOW + 100 * SEC ? [art(6)] : [])];
+    poisoned.answer = (a) => (a.general ? json(page().filter((x) => a.minId === null || x.id > Number(a.minId))) : json([]));
+    const r = run(poisoned);
+    await vi.advanceTimersByTimeAsync(4 * MIN);
+    expect(poisoned.generalAsks().map((a) => [(a.at - NOW) / SEC, a.minId])).toEqual([
+      [0, null],
+      [60, String(Number.MAX_SAFE_INTEGER)],
+      [120, null],
+      [180, String(Number.MAX_SAFE_INTEGER)],
+      [240, null],
+    ]);
+    // the new article came within two asks of the poisoned answer; the word ok throughout
+    expect(r.sunk.map((b) => b.map((i) => i.id))).toEqual([
+      ["finnhub:5", `finnhub:${Number.MAX_SAFE_INTEGER}`],
+      [],
+      ["finnhub:5", `finnhub:${Number.MAX_SAFE_INTEGER}`, "finnhub:6"],
+      [],
+      ["finnhub:5", `finnhub:${Number.MAX_SAFE_INTEGER}`, "finnhub:6"],
+    ]);
+    expect(r.state()).toEqual({ id: "finnhub", state: "ok", lastOkAt: iso(NOW + 4 * MIN) });
+
+    // an id that is no safe integer never becomes minId
+    const huge = fakeNet();
+    huge.answer = (a) => (a.general ? json([art(7, MIN, { id: "99999999999999999999" }), art(7)]) : json([]));
+    run(huge);
+    await vi.advanceTimersByTimeAsync(MIN);
+    expect(huge.generalAsks().map((a) => a.minId)).toEqual([null, "7"]);
   });
 
   it("a 429 pauses, a 200 that is not its JSON is unreadable", async () => {
@@ -441,61 +613,87 @@ describe("the Finnhub reader", () => {
     expect(r.sunk).toEqual([]);
   });
 
-  it("a redirect or any other 4xx holds the reader a quarter of an hour: one ask, then none for fifteen minutes", async () => {
-    const runs = [302, 404, 418, 422].map((status) => {
+  it("a redirect or any other 4xx on general news, and a redirect or a 429 on a share's, hold the whole reader a quarter of an hour", async () => {
+    const general = [302, 404, 418, 422].map((status) => {
       const net = fakeNet();
       net.answer = (_a, n) => (n === 0 ? reply(status, '{"error":"x"}') : json([]));
       return { net, r: run(net, { followed: () => ["NVDA"] }), status };
     });
     await vi.advanceTimersByTimeAsync(0);
-    for (const { net, r, status } of runs) {
+    for (const { net, r, status } of general) {
       expect(net.asks, String(status)).toHaveLength(1);
       expect(r.state(), String(status)).toEqual({ id: "finnhub", state: "unavailable", reason: `paused for 15 minutes after HTTP ${status}` });
     }
     await vi.advanceTimersByTimeAsync(15 * MIN - 1);
-    for (const { net, status } of runs) expect(net.asks, String(status)).toHaveLength(1);
+    for (const { net, status } of general) expect(net.asks, String(status)).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(4 * SEC + 1);
-    for (const { net, r, status } of runs) {
+    for (const { net, r, status } of general) {
       // general first, then the share it held back
       expect(secs(net.asks), String(status)).toEqual([0, 900, 904]);
       expect(r.state(), String(status)).toEqual({ id: "finnhub", state: "ok", lastOkAt: iso(NOW + 904 * SEC) });
     }
+
+    // on a share: the guard pauses the host after a redirect or a 429, so general news waits too
+    const start = Date.now();
+    const share = [301, 429].map((status) => {
+      const net = fakeNet();
+      let first = true;
+      net.answer = (a) => {
+        if (a.symbol !== "NVDA" || !first) return json([]);
+        first = false;
+        return reply(status);
+      };
+      return { net, r: run(net, { followed: () => ["NVDA"] }), status };
+    });
+    await vi.advanceTimersByTimeAsync(4 * SEC);
+    for (const { r, status } of share) {
+      expect(r.state(), String(status)).toEqual({ id: "finnhub", state: "unavailable", reason: `paused for 15 minutes after HTTP ${status}`, lastOkAt: iso(start) });
+    }
+    await vi.advanceTimersByTimeAsync(15 * MIN + 4 * SEC);
+    for (const { net, r, status } of share) {
+      expect(net.asks.map((a) => [(a.at - start) / SEC, a.symbol]), String(status)).toEqual([[0, null], [4, "NVDA"], [904, null], [908, "NVDA"]]);
+      expect(r.state(), String(status)).toEqual({ id: "finnhub", state: "ok", lastOkAt: iso(start + 908 * SEC) });
+    }
   });
 
-  it("five reads in a row that do not end ok slow the reader to one ask a quarter of an hour, until one ends ok", async () => {
+  it("five general reads in a row that do not end ok slow the reader to one ask a quarter of an hour, until one ends ok", async () => {
     const net = fakeNet();
-    net.answer = (_a, n) => (n < 6 ? reply(503) : json([]));
-    const r = run(net, { followed: () => ["NVDA", "INTC", "AMD", "TSM", "MU"] });
-    await vi.advanceTimersByTimeAsync(12 * SEC);
-    expect(secs(net.asks)).toEqual([0, 4, 8, 12]);
-    expect(r.state()).toEqual({ id: "finnhub", state: "unavailable", reason: "HTTP 503" });
-    // the fifth slows it, and it says so
+    let general = 0;
+    net.answer = (a) => (a.general && general++ < 6 ? reply(503) : json([]));
+    const r = run(net, { followed: () => ["NVDA"] });
+    // the shares are read meanwhile, and their reads ok do not end the count: the word follows general news
+    await vi.advanceTimersByTimeAsync(236 * SEC);
+    expect(secs(net.generalAsks())).toEqual([0, 60, 120, 180]);
+    expect(secs(net.of("NVDA"))).toEqual([4, 184]);
+    const since = { lastOkAt: iso(NOW + 184 * SEC) };
+    expect(r.state()).toEqual({ id: "finnhub", state: "unavailable", reason: "HTTP 503", ...since });
+    // the fifth slows it, and it says so; nothing at all is asked for a quarter of an hour
     await vi.advanceTimersByTimeAsync(4 * SEC);
-    const slowed = { id: "finnhub", state: "unavailable", reason: "HTTP 503; asking once every 15 minutes" };
+    const slowed = { id: "finnhub", state: "unavailable", reason: "HTTP 503; asking once every 15 minutes", ...since };
     expect(r.state()).toEqual(slowed);
     await vi.advanceTimersByTimeAsync(15 * MIN - 1);
-    expect(net.asks).toHaveLength(5);
+    expect(secs(net.asks).at(-1)).toBe(240);
     expect(r.state()).toEqual(slowed);
     // asked once at the quarter's end: not ok again, another quarter
     await vi.advanceTimersByTimeAsync(1);
-    expect(secs(net.asks)).toEqual([0, 4, 8, 12, 16, 916]);
+    expect(secs(net.generalAsks())).toEqual([0, 60, 120, 180, 240, 1140]);
     expect(r.state()).toEqual(slowed);
     await vi.advanceTimersByTimeAsync(15 * MIN);
-    expect(secs(net.asks)).toEqual([0, 4, 8, 12, 16, 916, 1816]);
-    expect(r.state()).toEqual({ id: "finnhub", state: "ok", lastOkAt: iso(NOW + 1816 * SEC) });
-    // then the pace is back: the share never read, then the others, one a tick
-    await vi.advanceTimersByTimeAsync(8 * SEC);
-    expect(secs(net.asks).slice(7)).toEqual([1820, 1824]);
-    expect([net.asks[7]!.symbol, net.asks[8]!.symbol]).toEqual(["MU", "NVDA"]);
+    expect(secs(net.generalAsks())).toEqual([0, 60, 120, 180, 240, 1140, 2040]);
+    expect(r.state()).toEqual({ id: "finnhub", state: "ok", lastOkAt: iso(NOW + 2040 * SEC) });
+    // then the pace is back
+    await vi.advanceTimersByTimeAsync(4 * SEC);
+    expect(secs(net.of("NVDA"))).toEqual([4, 184, 2044]);
   });
 
-  it("the other ends of a read: a status, a network error, too large; lastOkAt stays across failures", async () => {
+  it("the other ends of a read: a status, a network error, too large, articles none of which reads; lastOkAt stays across failures", async () => {
     const net = fakeNet();
     net.answer = (_a, n) => {
       if (n === 0) return json([art(1)]);
       if (n === 1) return reply(503, "busy");
       if (n === 2 || n === 3) throw new TypeError("fetch failed");
       if (n === 4) throw new Error("too-large");
+      if (n === 5) return json([art(2, MIN, { id: -1 }), art(3, MIN, { headline: "" })]);
       return json([]);
     };
     const r = run(net);
@@ -510,8 +708,11 @@ describe("the Finnhub reader", () => {
     expect(r.state()).toEqual({ id: "finnhub", state: "unavailable", reason: FLASH_WORDS.unreachable, ...since });
     await vi.advanceTimersByTimeAsync(MIN);
     expect(r.state()).toEqual({ id: "finnhub", state: "unavailable", reason: FLASH_WORDS.tooLarge, ...since });
+    // a list of articles none of which reads is no answer: unreadable, not ok
     await vi.advanceTimersByTimeAsync(MIN);
-    expect(r.state()).toEqual({ id: "finnhub", state: "ok", lastOkAt: iso(NOW + 4 * MIN) });
+    expect(r.state()).toEqual({ id: "finnhub", state: "unavailable", reason: FLASH_WORDS.unreadable, ...since });
+    await vi.advanceTimersByTimeAsync(MIN);
+    expect(r.state()).toEqual({ id: "finnhub", state: "ok", lastOkAt: iso(NOW + 5 * MIN) });
     expect(r.sunk.map((b) => b.length)).toEqual([1, 0]);
   });
 
@@ -609,9 +810,10 @@ describe("the Finnhub reader", () => {
         await vi.advanceTimersByTimeAsync(t === 0 ? 0 : 4 * SEC);
         states.push(r.state());
       }
-      expect(states.map((s) => (s as { state: string }).state), key).toEqual(["unavailable", "ok", "unavailable", "unavailable", "refused"]);
-      expect((states[2] as { reason: string }).reason).toBe(FLASH_WORDS.unreachable);
-      expect((states[3] as { reason: string }).reason).toBe(FLASH_WORDS.status(500));
+      // the shares' failures are theirs, said in counts and the reader's own words; the 401 on AMD refuses the key
+      expect(states.map((s) => (s as { state: string }).state), key).toEqual(["unavailable", "ok", "ok", "ok", "refused"]);
+      expect((states[2] as { reason: string }).reason).toBe(`1 of 1 symbols not read: ${FLASH_WORDS.unreachable}`);
+      expect((states[3] as { reason: string }).reason).toBe(`2 of 2 symbols not read: ${FLASH_WORDS.status(500)}`);
       for (const a of net.asks) {
         expect(a.headers?.[FINNHUB_KEY_HEADER], key).toBe(key);
         for (const f of forms) expect(a.url, key).not.toContain(f);
@@ -650,5 +852,6 @@ describe("the answers built from Finnhub's SDK's fields", () => {
     expect(nvda!.length).toBeGreaterThan(0);
     expect(nvda).toHaveLength(company.length);
     for (const it of nvda!) expect(it.symbols, it.id).toContain("NVDA");
+    for (const it of nvda!) expect(it.id.startsWith("finnhub:c"), it.id).toBe(true);
   });
 });
