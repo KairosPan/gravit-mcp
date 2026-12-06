@@ -27,7 +27,7 @@ import type { QuietRead } from "../src/quiet-hours.ts";
 import type { AlertDelivered, AlertHit, NewsTrigger } from "../src/watch-eval.ts";
 import {
   CATCH_UP_CHECK_MS, createNewsStep, JUDGE_FAILS_LINE, NEWS_AGE_NOTE_MS, NEWS_BUS_DOWN_MS, NEWS_MARKET_BATCH_MS, NEWS_NAMES_RETRY_MS, NEWS_POLL_MS,
-  NEWS_QUOTE_WAIT_MS, NEWS_SECOND_SIGNAL_MS, NEWS_STALE_MS, newsStatusOf, newsStepMemory, type NewsPush, type NewsStep, type NewsStepDeps,
+  NEWS_QUOTE_WAIT_MS, NEWS_SECOND_SIGNAL_MS, NEWS_SEED_WAIT_MS, NEWS_STALE_MS, newsStatusOf, newsStepMemory, type NewsPush, type NewsStep, type NewsStepDeps,
 } from "../src/news-step.ts";
 import { fakeCalendar, recordingDeliver, WallClock } from "./desk-fakes.ts";
 
@@ -70,10 +70,11 @@ function item(over: Partial<BusItem> & Pick<BusItem, "id" | "title" | "time">): 
 const SOURCES: SourceState[] = [{ id: "cls", state: "ok" }, { id: "benzinga", state: "polling" }];
 
 /** The Market's news bus, scripted: its items (each given the next `seq` as it is added), its epoch, `next` the last
- * `seq`, and a switch that answers it unreachable. Every read is kept. */
+ * `seq`, its sources' states, and a switch that answers it unreachable. Every read is kept. */
 class ScriptedBus {
   epoch = "e1";
   items: BusItem[] = [];
+  sources: SourceState[] = SOURCES;
   down: string | undefined;
   readonly asks: { after: number; symbols: string[] }[] = [];
 
@@ -95,7 +96,7 @@ class ScriptedBus {
     if (this.down !== undefined) return { unreachable: this.down };
     /* as the Market's route: a read naming a symbol its rule refuses is a 400 */
     if (!symbols.every((s) => US_TICKER.test(s))) return { unreachable: "the Market answered 400" };
-    return { epoch: this.epoch, next: this.items.at(-1)?.seq ?? 0, items: this.items.filter((i) => i.seq > after), sources: SOURCES };
+    return { epoch: this.epoch, next: this.items.at(-1)?.seq ?? 0, items: this.items.filter((i) => i.seq > after), sources: this.sources };
   };
 }
 
@@ -323,6 +324,7 @@ test("the step's values are the spec's", () => {
   assert.equal(NEWS_NAMES_RETRY_MS, 600_000);
   assert.equal(CATCH_UP_CHECK_MS, 60_000);
   assert.equal(JUDGE_FAILS_LINE, 3);
+  assert.equal(NEWS_SEED_WAIT_MS, 180_000);
 });
 
 test("with no news rule nothing is read", async () => {
@@ -626,6 +628,96 @@ test("a restart reads news.cursor and goes on after it; a torn cursor seeds agai
   assert.deepEqual((await third.items()).slice(before).map((i) => [i.id, i.decision, i.of]), [["cls:81", "seeded", undefined], ["em:82", "dup", "cls:81"]]);
   assert.equal(third.judge.calls.length, 0);
   assert.deepEqual(third.out.texts, []);
+});
+
+/** What the Market's news bus says of a source whose reader has not ended its first read (market/src/live/news-bus.ts
+ * `NOT_READ_YET`): the Market's readers run for ten minutes after a read, so at a first start they have not run. */
+const NOT_READ_YET = "not read yet";
+/** A Market nobody has asked yet: its readers not read yet, Benzinga off for want of its key. */
+const COLD: SourceState[] = [
+  { id: "benzinga", state: "off", reason: "set NEWS_ALPACA_KEY_ID and NEWS_ALPACA_SECRET_KEY in .env.news" },
+  { id: "cls", state: "unavailable", reason: NOT_READ_YET },
+  { id: "em", state: "unavailable", reason: NOT_READ_YET },
+];
+
+test("a cold bus does not end seeding: the first answer that carries an item is seeded, and the cursor is written only then", async () => {
+  const market = await readFile(join(HERE, "..", "..", "market", "src", "live", "news-bus.ts"), "utf8");
+  assert.ok(market.includes(`export const NOT_READ_YET = "${NOT_READ_YET}";`), "the Market's own words");
+  const r = await makeRig();
+  const cursorFile = join(deskDir(r.home), NEWS_CURSOR_FILE);
+  r.bus.sources = COLD;
+  await r.pollAt("2026-11-20T19:00:00Z");
+  assert.deepEqual(await r.items(), []);
+  await assert.rejects(readFile(cursorFile, "utf8"), { code: "ENOENT" }, "no cursor after a cold answer");
+
+  /* 30 s on, one feed has read its first page */
+  r.bus.sources = [{ id: "cls", state: "ok" }, { id: "em", state: "unavailable", reason: NOT_READ_YET }];
+  r.bus.add(item({ id: "cls:410", title: "英伟达遭SEC调查", time: "2026-11-20T19:00:20Z" }));
+  r.judge.verdicts.set("cls:410", push("L"));
+  await r.pollAt("2026-11-20T19:00:30Z");
+  assert.deepEqual(r.bus.asks.map((a) => a.after), [0, 0], "read from 0 again");
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision]), [["cls:410", "seeded"]]);
+  assert.equal(r.judge.calls.length, 0);
+  assert.deepEqual(r.out.texts, []);
+  assert.deepEqual(JSON.parse(await readFile(cursorFile, "utf8")), { epoch: "e1", next: 1 });
+
+  /* seeding is over: the next item is judged */
+  r.bus.add(item({ id: "cls:411", title: "英伟达CFO辞职", time: "2026-11-20T19:00:50Z" }));
+  r.judge.verdicts.set("cls:411", push("L2", { category: "高管变动" }));
+  await r.pollAt("2026-11-20T19:01:00Z");
+  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:411"]]);
+  assert.equal(r.out.texts.length, 1);
+});
+
+test("a bus whose sources never leave not read yet ends seeding 3 minutes after the run's first answer; an off source's words hold nothing", async () => {
+  const r = await makeRig();
+  const cursorFile = join(deskDir(r.home), NEWS_CURSOR_FILE);
+  r.bus.sources = COLD;
+  for (let at = Date.parse("2026-11-20T19:00:00Z"); at < Date.parse("2026-11-20T19:03:00Z"); at += NEWS_POLL_MS) await r.pollAt(new Date(at).toISOString());
+  assert.equal(r.bus.asks.length, 6);
+  await assert.rejects(readFile(cursorFile, "utf8"), { code: "ENOENT" }, "no cursor inside the 3 minutes");
+  await r.pollAt("2026-11-20T19:03:00Z");
+  assert.deepEqual(JSON.parse(await readFile(cursorFile, "utf8")), { epoch: "e1", next: 0 }, "3 minutes after the first answer, seeding ends on it");
+  assert.deepEqual(await r.items(), []);
+
+  r.bus.add(item({ id: "cls:420", title: "英伟达遭SEC调查", time: "2026-11-20T19:03:10Z" }));
+  r.judge.verdicts.set("cls:420", push("L"));
+  await r.pollAt("2026-11-20T19:03:30Z");
+  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:420"]], "the next matching item is judged");
+  assert.equal(r.out.texts.length, 1);
+
+  /* a source that is off is no reader to wait for, whatever it says */
+  const off = await makeRig();
+  off.bus.sources = [{ id: "benzinga", state: "off", reason: NOT_READ_YET }, { id: "cls", state: "ok" }];
+  await off.pollAt("2026-11-20T19:00:00Z");
+  assert.deepEqual(JSON.parse(await readFile(join(deskDir(off.home), NEWS_CURSOR_FILE), "utf8")), { epoch: "e1", next: 0 });
+});
+
+test("an unjudged item holds its id, not its title: another source's copy ten minutes later is judged; a fallback push holds its title", async () => {
+  const r = await makeRig();
+  await r.pollAt("2026-11-20T19:00:00Z");
+  r.judge.failing = { outcome: "timed-out" };
+  const GAME = "英伟达发布新款游戏显卡";
+  const SEC = "英伟达遭SEC调查";
+  r.bus.add(item({ id: "cls:430", title: GAME, time: "2026-11-20T19:00:10Z" }), item({ id: "cls:431", title: SEC, time: "2026-11-20T19:00:20Z" }));
+  await r.pollAt("2026-11-20T19:00:30Z");
+  assert.deepEqual((await r.items()).map((i) => [i.id, i.decision, i.reason]), [["cls:430", "unjudged", "the call timed out"], ["cls:431", "push", undefined]]);
+  assert.equal(r.out.texts.length, 1, "the hard word's title, pushed without a judgment");
+
+  /* the judge is back: the unjudged title's copy is judged; the pushed title's copy is a dup */
+  r.judge.failing = undefined;
+  r.bus.add(item({ id: "em:432", title: GAME, time: "2026-11-20T19:10:20Z" }), item({ id: "em:433", title: SEC, time: "2026-11-20T19:10:25Z" }));
+  r.judge.verdicts.set("em:432", { ...push("显卡"), decision: "skip" });
+  await r.pollAt("2026-11-20T19:10:30Z");
+  assert.deepEqual(r.judge.calls.map((c) => c.ids), [["cls:430", "cls:431"], ["em:432"]]);
+  assert.deepEqual((await r.items()).slice(2).map((i) => [i.id, i.decision, i.of]), [["em:433", "dup", "cls:431"], ["em:432", "skip", undefined]]);
+
+  /* the unjudged item itself is never judged twice: handed again under a new epoch, it is passed over */
+  r.bus.restart("e2");
+  r.bus.add(item({ id: "cls:430", title: GAME, time: "2026-11-20T19:00:10Z" }));
+  await r.pollAt("2026-11-20T19:11:00Z");
+  assert.equal(r.judge.calls.length, 2);
+  assert.equal((await r.items()).length, 4);
 });
 
 test("the judge down: a name's hard-word title goes verbatim; the rest are unjudged; three in a row is one line", async () => {

@@ -19,7 +19,8 @@
  * its cap dropped an item its source still lists - so what the face has seen is this ledger's to say, from the file alone
  * after a restart as from the records in memory during a run: the ids recorded within {@link NEWS_ID_WINDOW_MS}, each
  * title key first seen within {@link NEWS_DUP_WINDOW_MS} (a later sighting does not extend it: the same headline a day
- * later may be a new event, and is judged again), the stories opened within {@link NEWS_STORY_WINDOW_MS}, and each
+ * later may be a new event, and is judged again; a `dup` or an `unjudged` item is no key's first sight), the stories
+ * opened within {@link NEWS_STORY_WINDOW_MS}, and each
  * such story's last push or update. A record is within a window when `now` less its `t` is at most the window's length,
  * so one stamped after `now` - a clock set back since - is within every window. No function here reads the clock: every
  * `now` is the caller's.
@@ -275,7 +276,8 @@ export interface NewsMemory {
   ids: Set<string>;
   /** Each title key first seen within {@link NEWS_DUP_WINDOW_MS}: its first item, that item's story, and the item's
    * time, ms since the epoch. A later sighting does not move it: a key is held for the window from its first sight, a
-   * `dup` is never a first, and once the key has aged out the next item with it that is no `dup` is its first again. */
+   * `dup` or an `unjudged` item is never a first (one failed judgment holds no title for a day), and once the key has
+   * aged out the next item with it that is neither is its first again. */
   titleKeys: Map<string, { item: string; story?: string; t: number }>;
   /** The stories opened within {@link NEWS_STORY_WINDOW_MS}, oldest first. */
   stories: Map<string, NewsStory>;
@@ -288,20 +290,21 @@ export interface NewsMemory {
  * The memory `records` leave as of `now`: what a run keeps of the records it has written, and what a restart rebuilds
  * from the file alone.
  * @param records - `news.jsonl`'s records, in the ledger's order: the whole ledger, or any slice of it that reaches back
- * {@link NEWS_STORY_WINDOW_MS} or more from `now`, which gives the same memory, since a `dup` is never a key's first
- * sight and so no key's hold rests on a record before the slice.
+ * {@link NEWS_STORY_WINDOW_MS} or more from `now`, which gives the same memory, since a `dup` or an `unjudged` record is
+ * never a key's first sight and so no key's hold rests on a record before the slice.
  * @param now - the time the memory is built at, ms since the epoch.
  */
 export function newsMemoryOf(records: readonly NewsRecord[], now: number): NewsMemory {
   const index = indexOf(records);
   const ids = new Set<string>();
   /* each key's first sight, replayed in the ledger's order as a run keeps it: a `dup` was held when it was recorded, so
-   * it is a copy and never a first; another sighting within the window of the key's first moves nothing; one past it
+   * it is a copy and never a first; an `unjudged` item was never judged, so it holds its id and never its key, and the
+   * next copy of its title is judged; another sighting within the window of the key's first moves nothing; one past it
    * is the key's first again */
   const firsts = new Map<string, { item: string; story?: string; t: number }>();
   for (const r of index.items) {
     if (within(r.t, NEWS_ID_WINDOW_MS, now)) ids.add(r.id);
-    if (r.decision === "dup") continue;
+    if (r.decision === "dup" || r.decision === "unjudged") continue;
     const at = Date.parse(r.t);
     const held = firsts.get(r.titleKey);
     if (held !== undefined && at - held.t <= NEWS_DUP_WINDOW_MS) continue;

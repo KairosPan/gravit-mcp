@@ -3,7 +3,7 @@
  * and nothing else, a torn line skipped; a story read back as its record, every item that names it as a source (a dup
  * through its first item), oldest first, and its updates; only a window's stories, oldest first; a push without a
  * judgment `judged: false`; the memory the step keeps - the ids of 48 h, each title key's first item held 24 h from its
- * first sight (a copy never moves it, and is never a first), the stories of 72 h, each story's last sent line - the same
+ * first sight (a copy never moves it, and neither a copy nor an unjudged item is ever a first), the stories of 72 h, each story's last sent line - the same
  * from the records in memory and from the file after a restart, under a wall clock set years back, and the same title
  * keys from the last 72 h as from the whole ledger;
  * `news.cursor` round-tripped at 0600, none `undefined`, a torn one said so; an unreadable `news.jsonl` rejecting. Offline;
@@ -297,12 +297,15 @@ test("a title key is held 24 h from its first sight; seen after that, its item i
   check(first, next, "after a restart");
 });
 
-test("the title keys are the same from the last 72 h as from the whole ledger: a dup is never a key's first sight", () => {
+test("the title keys are the same from the last 72 h as from the whole ledger: a dup or an unjudged record is never a key's first sight", () => {
   const key = titleKey("英伟达股价大跌");
   const START = NOW - 120 * HOUR;
   /** The ledger the step writes for a key seen every 20 h for five days: each sighting a `dup` of the key's first item
-   * when the memory built from `slice` of the records so far holds the key, else judged (`skip`). */
-  const ledger = (slice: (records: readonly NewsRecord[], at: number) => readonly NewsRecord[]): NewsItemRecord[] => {
+   * when the memory built from `slice` of the records so far holds the key, else `fresh(k)` - judged (`skip`), or left
+   * without a judgment (`unjudged`). */
+  const ledger = (
+    slice: (records: readonly NewsRecord[], at: number) => readonly NewsRecord[], fresh: (k: number) => "skip" | "unjudged" = () => "skip",
+  ): NewsItemRecord[] => {
     const records: NewsItemRecord[] = [];
     for (let k = 0; k * 20 <= 120; k++) {
       const at = START + k * 20 * HOUR;
@@ -311,7 +314,7 @@ test("the title keys are the same from the last 72 h as from the whole ledger: a
         id: `cls:k${k}`,
         t: new Date(at).toISOString(),
         title: k % 2 === 0 ? "英伟达股价大跌" : "【英伟达股价大跌】",
-        decision: held === undefined ? "skip" : "dup",
+        decision: held === undefined ? fresh(k) : "dup",
         ...(held === undefined ? {} : { of: held.item }),
       }));
     }
@@ -319,6 +322,13 @@ test("the title keys are the same from the last 72 h as from the whole ledger: a
   };
   /** The records of the last 72 h at `at`, as the step reads them. */
   const last72h = (records: readonly NewsRecord[], at: number): NewsRecord[] => records.filter((r) => at - Date.parse(r.t) <= NEWS_STORY_WINDOW_MS);
+  /** Every 4 h over the five days and the day after, the last 72 h's title keys are the whole ledger's. */
+  const sameKeys = (whole: readonly NewsItemRecord[], label: string): void => {
+    for (let at = START; at <= NOW + 24 * HOUR; at += 4 * HOUR) {
+      const sofar = whole.filter((r) => Date.parse(r.t) <= at);
+      assert.deepEqual(newsMemoryOf(last72h(sofar, at), at).titleKeys, newsMemoryOf(sofar, at).titleKeys, `${label}: ${new Date(at).toISOString()}`);
+    }
+  };
 
   const whole = ledger((records) => records);
   /* a sighting more than 24 h after its key's first is judged again: the key never stays dup */
@@ -326,11 +336,22 @@ test("the title keys are the same from the last 72 h as from the whole ledger: a
   assert.deepEqual(whole.map((r) => r.of), [undefined, "cls:k0", undefined, "cls:k2", undefined, "cls:k4", undefined]);
   /* the step's way, the memory rebuilt from the last 72 h at each sighting, writes the same ledger */
   assert.deepEqual(ledger(last72h), whole);
-  /* every 4 h over the five days and the day after, the last 72 h's title keys are the whole ledger's */
-  for (let at = START; at <= NOW + 24 * HOUR; at += 4 * HOUR) {
-    const sofar = whole.filter((r) => Date.parse(r.t) <= at);
-    assert.deepEqual(newsMemoryOf(last72h(sofar, at), at).titleKeys, newsMemoryOf(sofar, at).titleKeys, new Date(at).toISOString());
-  }
+  sameKeys(whole, "judged");
+
+  /* every third sighting the key's holder did not hold is left without a judgment: it holds no key, so the next
+   * sighting, 20 h later, is judged, not a copy of it */
+  const third = (k: number): "skip" | "unjudged" => (k % 3 === 0 ? "unjudged" : "skip");
+  const mixed = ledger((records) => records, third);
+  assert.deepEqual(mixed.map((r) => r.decision), ["unjudged", "skip", "dup", "unjudged", "skip", "dup", "unjudged"]);
+  assert.deepEqual(mixed.map((r) => r.of), [undefined, undefined, "cls:k1", undefined, undefined, "cls:k4", undefined]);
+  assert.deepEqual(ledger(last72h, third), mixed);
+  sameKeys(mixed, "unjudged among them");
+});
+
+test("an unjudged record holds its id, never its title key", () => {
+  const memory = newsMemoryOf([item({ id: "cls:u", t: ago(10 * MINUTE), decision: "unjudged", reason: "the call timed out" })], NOW);
+  assert.deepEqual(memory.ids, new Set(["cls:u"]), "the item itself is never judged twice");
+  assert.deepEqual(memory.titleKeys, new Map(), "another source's copy of its title is judged");
 });
 
 test("a slice that begins with a dup whose first lies before it: the dup does not hold the key", () => {

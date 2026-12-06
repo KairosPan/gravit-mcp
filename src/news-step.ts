@@ -20,7 +20,11 @@
  * keeps of earlier dates: the keys of the lines said, and the stories' update counts. An unreadable `news.jsonl` is
  * `NEWS_LINES.ledgerUnreadable`, said once in the run; nothing is read from the bus or judged until it reads. No cursor,
  * a torn one or one that cannot be read makes the poll a seeding one: it reads the bus from 0, records `seeded` each
- * item that matches or passes the prefilter and is no copy (a copy is still `dup`), and sends nothing.
+ * item that matches or passes the prefilter and is no copy (a copy is still `dup`), and sends nothing. A cold bus's
+ * answer - no item, and a source that is not `off` saying `not read yet`, as the Market's readers do until their first
+ * read ends - neither ends seeding nor writes the cursor: seeding ends at the first answer that carries an item or in
+ * which no such source says so, and in any case at the first answer {@link NEWS_SEED_WAIT_MS} or more after the run's
+ * first, whatever it carries.
  *
  * THE NAMES are `buildNewsNames` over the rule, the book, the follows and the Account's symbols (a hook that rejects is
  * none, and one line) and the Market's names - asked again (`names(busSymbols(…))`, never with an empty list) when the US
@@ -37,7 +41,8 @@
  * {@link NEWS_SECOND_SIGNAL_MS} (every market-wide item with a macro word that is not stale is remembered for it - a
  * restart's backlog, re-read with a fresh first sight, is no one's signal - and the copies that failed it alone are
  * then recorded `dup` of the key's first) - else it is unrecorded; (3) an item whose title key is
- * held (never the empty key) is `dup`, `of` the key's first item and in its story; (4) a seeding poll's is `seeded`; (5)
+ * held (never the empty key; an `unjudged` item holds its id, never its key) is `dup`, `of` the key's first item and in
+ * its story; (4) a seeding poll's is `seeded`; (5)
  * one more than {@link NEWS_STALE_MS} old at the poll's first sight is `stale`; (6) the rest are queued, the id and the
  * title key held at once.
  *
@@ -139,6 +144,9 @@ export const NEWS_NAMES_RETRY_MS = 600_000;
 export const CATCH_UP_CHECK_MS = 60_000;
 /** How many batches in a row without a judgment, the budget's aside, put one line on the phone, once an ET date. */
 export const JUDGE_FAILS_LINE = 3;
+/** How long after the run's first bus answer a cold bus holds seeding open: the answer at or past it is seeded,
+ * whatever it carries. */
+export const NEWS_SEED_WAIT_MS = 180_000;
 
 /** A story's push or update as it was sent or held. Plan 4's brief starts from one. */
 export interface NewsPush {
@@ -304,6 +312,13 @@ interface Price { line: string; snap: QuoteSnap | null }
 /** Why a hold kept a push from the phone. */
 type Hold = NonNullable<NewsPush["held"]>;
 
+/** What the Market's news bus says of a source whose reader has not ended its first read (market/src/live/news-bus.ts
+ * `NOT_READ_YET`). */
+const SOURCE_NOT_READ_YET = "not read yet";
+/** Whether `answer` is a cold bus's: no item, and some source that is not `off` has not ended its first read - which is
+ * no "no news" (the Market's readers run only for a while after a read, so at a first start none has run). */
+const isCold = (answer: BusAnswer): boolean => answer.items.length === 0 && answer.sources.some((s) => s.state !== "off" && s.reason === SOURCE_NOT_READ_YET);
+
 const JUDGE_MISSING = "judge-missing";
 const PAST_UPDATES = "past 3 updates today";
 const NARROWED = "the news budget is past 80%";
@@ -356,6 +371,8 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
   /** Where the next poll reads from: the last answer's epoch and `next` (the cursor's at a run's first poll). */
   let readFrom: NewsCursor | undefined;
   let seeding = false;
+  /** When the run's first bus answer came: a cold bus holds seeding open {@link NEWS_SEED_WAIT_MS} from it at most. */
+  let firstAnswerAt: number | undefined;
   /** The cursor last written, as `<epoch>:<next>`. */
   let cursorWritten: string | undefined;
   let names: NewsName[] = [];
@@ -1143,6 +1160,9 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     names = built;
     const answer = await readBus(at, busSymbols(built));
     if (answer === undefined || stopped) return;
+    firstAnswerAt ??= at;
+    /* a cold answer neither ends seeding nor writes the cursor: the next poll reads from where this one did */
+    if (seeding && isCold(answer) && at - firstAnswerAt < NEWS_SEED_WAIT_MS) return;
     sightItems(answer, rule, at);
     readFrom = { epoch: answer.epoch, next: answer.next };
     seeding = false;
