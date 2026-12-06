@@ -5156,7 +5156,7 @@ stops is not sent: one still being posted records nothing, and one whose turn ha
 
 **A restart between the headline and its brief.** The promise is kept in memory alone: a story
 promised before a restart is never briefed after it, so the phone said `简报随后` and nothing follows;
-its card on the Desk stays pending up to 30 minutes after the push, then stands with no brief. A
+its card on the Desk stays pending up to 30 minutes after the push, then says the brief did not come. A
 push a crash left unsent, replayed late at the next boot (`late: the face restarted …`, as any alert
 a restart caught, "The watch" above), is sent without its
 `简报随后` (`未上市 · 简报随后` becomes `未上市`): no brief follows a replay, though its word still
@@ -5240,10 +5240,11 @@ its mockups approved by the operator on 2026-12-06). The Feed draws a story's ca
 own, never in a price card's layout, top to bottom:
 - **The head**: the dot while unseen, `News`, the push's time (`HH:MM ET`) and where the push went —
   `Sent to Telegram` (iMessage, Slack), `Sending`, `Queued`, `Held back: <why>` (`cap`, `muted`,
-  `paused` for OFF, `quiet hours`), or `Undelivered` in the warning tone: an outlet that did not take
-  it (the Account's `quiet hours` answer among them) or a push lost to a restart, for which the wire
-  gives no reason. A news card never says `no reason`: a market-wide or unjudged push has no brief
-  by design.
+  `paused` for OFF, `quiet hours` — the step's own window, or the Account answering `quiet hours`:
+  either way the catch-up brings it), or `Undelivered` in the warning tone: a push lost to a restart,
+  for which the wire gives no reason, or another send the outlet did not take (`paused`, `no
+  phone`, a failed send). A news card never says `no reason`: a market-wide or unjudged push has no
+  brief by design.
 - **One row**: the story's label (a US ticker links to its Markets page; a follow's name and `大盘`
   link nowhere); `category · certainty` (the certainty alone for a market-wide story), or the grey
   chip `Not judged by gravit` in its place for a push made without a judgment; and at the row's end
@@ -5252,27 +5253,28 @@ own, never in a price card's layout, top to bottom:
 - **The story's line**, as the phone showed it, and under it, dim, `pushed <n> minutes after it was
   published` when the item that opened the story was over 10 minutes old at first sight.
 - **The brief's first line**: `gravit is writing the brief` while the card is pending; `gravit's
-  brief did not come` for a brief that was refused, timed out, failed or ended with no text; nothing
-  for a push no brief follows, nor once a pending card's 30 minutes have passed with no brief.
-- **Each update, a row**: `Update`, its time, its line and its own delivery word — `Sent` (the wire
-  gives no update's network), `Held back: quiet hours`, `Held back: cap`, or `Held back: past 3
-  updates today` for one the day's three had already used, at the time of the poll that judged it.
+  brief did not come` for a brief that was refused, timed out, failed or ended with no text, and for
+  a promised brief that never came — a restart cut it — once the card's 30 minutes have passed;
+  nothing for a push no brief was promised to.
+- **Each update, a row**: `Update`, its time, its line and its own delivery word — `Sent to
+  <network>` as the push's, `Held back: quiet hours`, `Held back: cap`, or `Held back: past 3 updates
+  today` for one the day's three had already used, at the time of the poll that judged it.
 - **The story's sources** as source rows (outlet and `HH:MM ET`, title, host), the first three, then
   `More sources (n)`.
 - **The keys**: **Ask gravit** (where the box stands; it quotes `<label> · <HH:MM> ET · <the story's
-  line>`), **More**, and the chart of a US ticker's story.
+  line>`), **More** (only when More holds something), and the chart of a US ticker's story.
 - **More**: the brief after its first line — its `和你有关` and `市场反应` parts, as gravit wrote them —,
-  then the brief's own sources on one line, `Sources: <outlet> <time>, …` (`来源：…` in Chinese), each
-  a link where it had an http(s) one, then the invitation, `回一句，我出完整分析（持仓 / 中下游 / 竞争对手）`;
-  under them `<n> pages read` when the brief read any, and **Open its session**, the brief's session
-  in History. A brief cut at 2,000 characters ends where it was cut, with no invitation, and the
-  line saying so.
+  then the brief's own `来源` part as the brief wrote it: its head on a line of its own, then one line
+  a source, `<outlet> <time> · <title>`, a link where the source has an http(s) one; then the
+  invitation, `回一句，我出完整分析（持仓 / 中下游 / 竞争对手）`; under them `<n> pages read` when the brief read
+  any, and **Open its session**, the brief's session in History. A brief cut at 2,000 characters ends
+  where it was cut, with no invitation, and the line saying so.
 
 The Feed's chips are `All`, `Alerts` (price and filing cards only), `News` (the news cards: drawn on
 every Feed, `News 0` with none), `Reports`, then each name, a news card filed under its label. In
 Chinese the card reads `新闻`, `未经 gravit 判断`, `发布 <n> 分钟后推送`, `gravit 正在写简报`, `gravit 的简报没写成`,
-`更新`, `已拦下：静默时段`, `已拦下：今日更新已满 3 条`, `未送达` and `来源：`; the label, the story's line, its
-sources and the brief are drawn as written, escaped, in either language.
+`更新`, `已拦下：静默时段`, `已拦下：今日更新已满 3 条` and `未送达`; the label, the story's line, its sources and
+the brief, its `来源` part included, are drawn as written, escaped, the same in either language.
 
 **The three measures**, kept in the ledgers, each by its own read (`~/.dsh`, or your `DSH_HOME`):
 - the delay from the headline's `delivered` to the brief's `annotated`, joined by the brief's
@@ -9261,9 +9263,10 @@ step 6 needs a story pushed, a US session's the likeliest.
    name, the price at the push; the story's line as the phone's second line; the sources as rows; and, for a judged
    push about a name (the phone's message ending `简报随后`), `gravit is writing the brief` until the brief lands under
    the phone's headline (a minute or two, five minutes at most behind another brief), then the brief's first line in
-   its place, without the card moving. **More**: the rest of the brief (`和你有关`, `市场反应`), `Sources: …` with its
-   links, the invitation, and **Open its session**, which opens the brief's session in History. An update (the company's answer, a new fact) is one `Update` row under the brief's
-   line, with its time, its line and `Sent`, and a reply under the headline on the phone. The `News` chip shows the
+   its place, without the card moving. **More**: the rest of the brief (`和你有关`, `市场反应`), its `来源` part as the
+   brief wrote it, one line a source with its link, the invitation, and **Open its session**, which opens the brief's
+   session in History. An update (the company's answer, a new fact) is one `Update` row under the brief's line, with
+   its time, its line and `Sent to <your network>`, and a reply under the headline on the phone. The `News` chip shows the
    news cards alone and `Alerts` none of them; **Ask gravit**, with the box standing, quotes `<label> · <HH:MM> ET ·
    <the story's line>`. On Following, the name's row shows the story as its last. An update cannot be asked for:
    record whether one came, and each time against the ledgers as drill 6 reads them.
@@ -9277,15 +9280,15 @@ step 6 needs a story pushed, a US session's the likeliest.
    own answer did, not what holds now.
 9. **Chinese.** Settings' language to 中文 and back. PASS: the cards read `关注 · OpenAI` (`已关注`, **在值守台查看**),
    `公司 · 未上市`, `取消关注 · OpenAI` (`已取消`); the switch `动态 · 例行任务 · 关注`; the list's head `来源 6 正常 · 2
-   未开`, `未上市`, `大盘` `开`, **取消关注** and **保留**; the news card's `新闻`, `更新`, `来源：…`; and no name, story line,
-   source or brief changes language.
+   未开`, `未上市`, `大盘` `开`, **取消关注** and **保留**; the news card's `新闻`, `更新`; and no name, story line, source or
+   brief (its `来源` part included) changes language.
 10. **The look.** Hold each screen against its mockup on the Design canvas the operator approved (the follow cards,
     Following and its states, the news card's three boards): a long name or reason wrapping, the chips' tones, the
     keys' places, the sources opened. Note any wording to change.
 
 **Not staged by hand**, so not in the steps: what the live face reaches only through an outage, a crash, a day's
-count or a week's wait — a push lost to a restart (`Undelivered`, the warning tone), a brief that did not come, the
-late line, an update held past the day's three, a push held by the news cap; the store unreadable (both of its
+count or a week's wait — a push lost to a restart (`Undelivered`, the warning tone), a brief that did not come
+(refused, timed out, or cut by a restart and shown so after its 30 minutes), the late line, an update held past the day's three, a push held by the news cap; the store unreadable (both of its
 lines), the bus down, the Market's names or the Account's holdings unreadable, the news ledger unreadable; a card
 `Expired`, `Closed` or `Replaced`, and the 40-follow limit's line. The golden states above pin each as drawn; record
 any the live face shows during the drill, with what the page drew. Two can be staged when the day allows: a story
