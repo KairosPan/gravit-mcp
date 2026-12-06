@@ -4989,10 +4989,15 @@ among others — or one only queued, said `简报随后` and gets no brief. Of t
 is the invitation in the brief's place; a push the step's own window held is there too, with no word.
 
 `今日简报已满` has a second cause: the briefs' token cap. The face learns it is spent from the lane's
-first refusal: that push said `简报随后`, and under its headline comes the cap's line (the table
-below), once; every push after it until 00:00 ET says `今日简报已满`, promises nothing and counts
-nothing. The face keeps this in memory alone: after a restart on the same day the next push promises
-again, its brief is refused once more with the same line, and the pushes after it are full again.
+first refusal (on the New York date the refused brief was posted, even when the answer comes after
+midnight): that push said `简报随后`, and under its headline comes the cap's line (the table below) —
+under each push already promised a brief when the cap ran out, usually that one alone (pushes worded
+before the refusal came back, in one poll or while a brief waited on the holdings, each get it).
+From then on no brief is asked for until 00:00 ET or a restart: every push says `今日简报已满`,
+promises nothing and counts nothing. So a cap raised in `standing.yml` that day brings the briefs
+back only after a face restart, or the next day. The face keeps this in memory alone: after a
+restart on the same day the next push promises again, its brief is refused once more with the same
+line (unless the cap was raised), and the pushes after it are full again.
 
 **The lane** (src/desk.ts, `DeskHandle.newsBriefLane`). A second annotation lane beside the alerts'
 lane (src/annotator.ts), so a brief never waits behind a why post: each brief is a fresh desk agent
@@ -5036,7 +5041,7 @@ saying why (`refused`, `timed-out`, `failed`):
 
 | When | Line, then the invitation |
 |---|---|
-| the briefs' cap spent (once: the pushes after it say `今日简报已满`) | `the news briefs' token budget for today is spent: <used> of <cap> tokens since 00:00 ET. Briefs wait for midnight ET, or raise budget.newsBriefTokens in standing.yml` |
+| the briefs' cap spent (under each push already promised a brief when it ran out, usually one; the pushes after it say `今日简报已满` until 00:00 ET or a face restart, so a cap raised that day counts only then) | `the news briefs' token budget for today is spent: <used> of <cap> tokens since 00:00 ET. Briefs wait for midnight ET, or raise budget.newsBriefTokens in standing.yml` |
 | the fence | the fence's refusal line ("The fence" above) |
 | the lane failed, or the model call failed | `the desk could not annotate this alert: <error>` |
 | the turn cut at 240 s | `timed out after 4 min; a card or a long tool was pending` |

@@ -149,8 +149,9 @@ export const NEWS_STORIES_DESCRIPTION: string =
   `The stories the desk pushed or held in the last ${WINDOW_HOURS} hours, or those since \`since\` (an ISO time inside that window), newest first, at most ${LIST_MAX} (more only when over ${LIST_MAX} share one time): ` +
   "each story's id, when the desk first judged it, its name and line, how many sources and updates it has, the state of the news brief written under it (none, completed, refused or timed-out), " +
   "and `reach`: `phone` when its headline reached the operator's phone, `quiet` while it waits for the quiet hours' catch-up, " +
-  "`desk` when it never reached the phone and is on the Desk alone, with `held` saying why: cap (the hour's cap), muted, off, quiet (no catch-up brought it), undelivered (the outlet refused it) or pending (still being sent). " +
-  "Never call a `desk` story pushed: the operator saw it on the Desk, not on the phone. " +
+  "`desk` when it did not reach the phone and is on the Desk alone, with `held` saying why: cap (the hour's cap), muted, off, quiet (no catch-up brought it) or undelivered (the outlet refused it); " +
+  "never call such a story pushed: the operator saw it on the Desk, not on the phone. " +
+  "The one exception is a `desk` story held pending: it is being sent now and may reach the phone within seconds. " +
   "`before` (an ISO time) lists only the stories opened before it: when more qualify than are listed, the line after the list gives the `before` that lists the next older ones. " +
   "Call it without `story` to find the story a reply is about, then with `story` (its id) for the one to analyse: its head, each source, each update and its brief, one per line; " +
   `with \`story\`, \`since\` and \`before\` are ignored and the whole ${WINDOW_HOURS} hours are searched. ` +

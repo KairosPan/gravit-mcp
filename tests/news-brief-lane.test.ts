@@ -391,6 +391,26 @@ test("a brief refused for the spent token cap: its line once under its headline,
   assert.deepEqual([again.posts.length, again.sends.length], [1, 1]);
 });
 
+test("a cap refusal posted at 23:59:59 ET and answered at 00:00:01 ET marks the day it was posted full, never the next", async () => {
+  const r = await rig();
+  const SPENT = "the news briefs' token budget for today is spent";
+  /* 23:59:59 ET on Thursday 2026-12-03; the lane answers at 00:00:01 ET on Friday */
+  r.clock.at = Date.parse("2026-12-04T04:59:59.000Z");
+  r.set.answer = () => {
+    r.clock.at = Date.parse("2026-12-04T05:00:01.000Z");
+    return { refused: "budget", line: SPENT };
+  };
+  assert.equal(pushed(r, nthPush(1)), "简报随后");
+  await r.briefs.settled();
+  assert.deepEqual(r.annotations.map((a) => (a.result === "refused" ? a.reason : a.result)), ["budget"]);
+  /* 10:00 ET on Friday: Thursday's refusal leaves Friday's briefs promised */
+  r.clock.at = Date.parse("2026-12-04T15:00:00.000Z");
+  r.set.answer = (_input, n) => ({ opened: true, sessionId: `s-${n}` });
+  assert.equal(pushed(r, nthPush(2)), "简报随后");
+  await r.briefs.settled();
+  assert.equal(r.posts.length, 2, "its brief is posted");
+});
+
 test("a refusal other than the cap's promises on: the pause, an error, the fence each leave the next word 简报随后", async () => {
   const r = await rig();
   const answers: PostResult[] = [

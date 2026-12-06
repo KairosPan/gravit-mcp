@@ -15,10 +15,13 @@
  * promises its story a brief, kept in memory by story id.
  *
  * THE CAP SPENT (the final review's I2): once the lane refuses a brief for the briefs' spent token cap (`refused:
- * "budget"`), every later word of that ET date of the clock is `今日简报已满` (src/news-brief.ts `NEWS_BRIEF_FULL`) -
- * no promise the face already knows it cannot keep, and no second line of the cap's - and counts nothing; a new ET
- * date promises again. The first refusal's line still goes under its headline, once, so the operator learns why. It is
- * memory alone: after a restart the first brief refuses once and sets it again.
+ * "budget"`), every later word of that ET date - the date of the clock when the refused brief was posted, not when the
+ * lane answered - is `今日简报已满` (src/news-brief.ts `NEWS_BRIEF_FULL`): no promise the face already knows it cannot
+ * keep, and none counted. No brief is asked for again until 00:00 ET or a restart, so a cap raised in `standing.yml`
+ * that day (the lane reads it live) brings the briefs back only after a face restart, or the next day. The cap's line
+ * goes under each push already promised a brief when the cap ran out (usually one: those worded before the first
+ * refusal came back - one poll's, or while a brief waited on the holdings - each get it), so the operator learns why.
+ * It is memory alone: after a restart the first brief refuses once and sets it again.
  *
  * THE RESTART (§5.12): {@link NewsBriefs.load} counts the day's words back (src/news-brief.ts `briefsToday`: an alert
  * lost to a restart counts nothing) - src/desk.ts hands it the records of the watch's first read as the news step keeps
@@ -154,7 +157,8 @@ export function createNewsBriefs(deps: NewsBriefsDeps): NewsBriefs {
   const say = (what: string): void => { log(`${BIN}: desk: news brief: ${what}`); };
   /** The ET date counted and how many words `简报随后` it gave. */
   let day = { date: "", count: 0 };
-  /** The ET date on which the lane refused a brief for the spent token cap: while it is the clock's, no word promises. */
+  /** The ET date a brief was posted on that the lane refused for the spent token cap: while it is the clock's, no word
+   * promises. */
   let spentOn = "";
   /** By story id, when its brief was promised. */
   const promised = new Map<string, number>();
@@ -282,7 +286,8 @@ export function createNewsBriefs(deps: NewsBriefsDeps): NewsBriefs {
     }
     /* the lane's shutdown answers a post under way: nothing of it reaches the phone or the records */
     if (disposed) return;
-    if ("refused" in result && result.refused === "budget") spentOn = etDate(new Date(deps.now()));
+    /* the day the post was made, not the day it was answered: a refusal answered past 00:00 ET is the day before's */
+    if ("refused" in result && result.refused === "budget") spentOn = etDate(new Date(now));
     const head: Omit<AlertAnnotation, "result"> = { t: iso(deps.now()), kind: "annotation", pass: push.pass, alerts: [push.alertId], post: NEWS_BRIEF_SOURCE };
     deps.record.annotation("opened" in result ? { ...head, result: "opened", sessionId: result.sessionId } : { ...head, result: "refused", reason: result.refused });
     if ("refused" in result) await refusal(push, replyTo, result.line);
