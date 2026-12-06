@@ -548,6 +548,82 @@ test("the brief is the card's reason once written; pending while promised and yo
     ["a number's id", delivered("nb-1", { sent: [100] })],
   ];
   for (const [name, d] of never) assert.equal(card([push(), d], ms + 5 * 60_000).pending, false, name);
+
+  /* the push row says the push promised a brief (its text ends 简报随后, as briefsToday reads it); none when it did not */
+  assert.equal(answered.alerts[0]!.promised, true);
+  assert.equal(old.alerts[0]!.promised, true, "promised, past pending, no brief: the page says it did not come");
+  assert.ok(!("promised" in card([push({ trigger: { text: NVDA_PUSHED } }), sent], ms + 5 * 60_000).alerts[0]!));
+});
+
+test("a brief that ended with no text, the lane's line and the invitation after it, is no brief: its outcome is no-text", () => {
+  const ms = Date.parse(PUSH_T);
+  const records = (text: string): Record<string, unknown>[] => [
+    newsAlert("s-n", PUSH_T, { id: "nn-1", pass: "pn", trigger: { text: NVDA_PROMISED } }), delivered("nn-1", { sent: ["imessage:m-n"] }),
+    briefAnnotation("pn", "nn-1", "2026-11-13T19:05:10.000Z"),
+    annotated("pn", "2026-11-13T19:08:00.000Z", text, { post: NEWS_BRIEF_SOURCE }),
+  ];
+  const reason = (text: string) => byId(buildFeed({ records: records(text), fetches: [], now: ms + 5 * 60_000 }), "news:s-n").reason!;
+  /* the lane's tail follows the no-text line (src/annotator.ts): the first line is what tells */
+  assert.equal(reason(`${NO_CHECK}\n${NEWS_BRIEF_INVITE}`).outcome, "no-text");
+  assert.equal(reason(NO_CHECK).outcome, "no-text");
+  assert.equal(reason(NVDA_BRIEF).outcome, "ended");
+  assert.equal(reason(`${NVDA_BRIEF}\n${NO_CHECK}`).outcome, "ended", "only a first line that is the lane's own");
+});
+
+test("a news brief's reason carries its sources part's head as the brief wrote it; no other reason does", () => {
+  /* the head the Feed finds is the one src/desk-sources.ts reads a sources part by */
+  assert.ok(readFileSync(new URL("../src/desk-sources.ts", import.meta.url), "utf8").includes(String.raw`const HEAD = /^[ \t]*(?:\*\*)?来源(?:\*\*)?[:：](?:\*\*)?(.*)$/;`));
+  const ms = Date.parse(PUSH_T);
+  const brief = (sourcesPart: string[]): string =>
+    ["发生了什么：据路透报道，美国 SEC 对英伟达的调查聚焦其会计处理。", "和你有关：NVDA（你持有）", "市场反应：NVDA 盘中 -1.2%", ...sourcesPart, NEWS_BRIEF_INVITE].join("\n");
+  const reasonOf = (text: string) => byId(buildFeed({
+    records: [
+      newsAlert("s-h", PUSH_T, { id: "nh-1", pass: "ph", trigger: { text: NVDA_PROMISED } }), delivered("nh-1", { sent: ["imessage:m-h"] }),
+      briefAnnotation("ph", "nh-1", "2026-11-13T19:05:10.000Z"), annotated("ph", "2026-11-13T19:08:00.000Z", text, { post: NEWS_BRIEF_SOURCE }),
+    ],
+    fetches: [], now: ms + 5 * 60_000,
+  }), "news:s-h").reason!;
+  /* the shape the brief is told to write: its head on its own line, a source a line */
+  const block = reasonOf(brief(["来源：", "- Reuters 14:01 ET · SEC probes Nvidia's accounting · https://www.reuters.com/a", "- Benzinga 14:02 ET · Nvidia faces SEC probe · https://www.benzinga.com/b", "- desk_quotes"]));
+  assert.equal(block.sourcesHead, "来源：");
+  assert.deepEqual(block.sources, [
+    { outlet: "Reuters", time: "14:01 ET", title: "SEC probes Nvidia's accounting", url: "https://www.reuters.com/a", host: "reuters.com" },
+    { outlet: "Benzinga", time: "14:02 ET", title: "Nvidia faces SEC probe", url: "https://www.benzinga.com/b", host: "benzinga.com" },
+    { outlet: "desk_quotes" },
+  ]);
+  assert.equal(block.text, `和你有关：NVDA（你持有）\n市场反应：NVDA 盘中 -1.2%\n${NEWS_BRIEF_INVITE}`, "the sources part leaves the text");
+  /* written otherwise, the head as written: bold, indented, the one-line form's head without its sources */
+  assert.equal(reasonOf(brief(["**来源**：", "- Reuters 14:01 ET"])).sourcesHead, "**来源**：");
+  assert.equal(reasonOf(brief(["  来源:", "- Reuters 14:01 ET"])).sourcesHead, "来源:");
+  assert.equal(reasonOf(brief(["来源：Reuters 14:01 ET · Benzinga 14:02 ET"])).sourcesHead, "来源：");
+  /* none written: no head */
+  assert.ok(!("sourcesHead" in reasonOf(brief([]))));
+  /* a price card's reason never carries one, though its reply has a sources part */
+  const pa = byId(buildFeed({ records: answeredEarlier(), fetches: [], now: FRIDAY }), "pa").reason!;
+  assert.ok(pa.sources.length > 0);
+  assert.ok(!("sourcesHead" in pa));
+});
+
+test("an answer of the Account's quiet hours holds a news push or update for the catch-up; any other undelivered answer stays undelivered", () => {
+  /* the gate's words, pinned: a push the Account answered so waits for the catch-up (src/news-gate.ts heldForCatchUp) */
+  assert.ok(readFileSync(new URL("../src/news-gate.ts", import.meta.url), "utf8").includes(`d.undelivered === "quiet hours"`));
+  const ms = Date.parse(PUSH_T);
+  const update = newsAlert("s-k", "2026-11-13T19:31:00.000Z", { id: "nk-2", trigger: { decision: "update", line: "U", text: "NVDA · 更新\nU" } });
+  const records = [
+    newsAlert("s-k", PUSH_T, { id: "nk-1", trigger: { text: NVDA_PROMISED } }), delivered("nk-1", { undelivered: "quiet hours" }),
+    update, delivered("nk-2", { undelivered: "quiet hours" }),
+  ];
+  const card = byId(buildFeed({ records, fetches: [], now: ms + 5 * 60_000 }), "news:s-k");
+  assert.deepEqual([card.alerts[0]!.delivery, card.alerts[0]!.held, card.alerts[0]!.network], ["held", "quiet", null]);
+  assert.equal(card.pending, false, "held: no brief to wait for");
+  assert.deepEqual(card.news!.updates, [{ id: "nk-2", t: "2026-11-13T19:31:00.000Z", line: "U", delivery: "held", held: "quiet", network: null }]);
+  for (const why of ["lost to a restart", "send failed: outlet down", "paused"]) {
+    const other = byId(buildFeed({ records: [records[0]!, delivered("nk-1", { undelivered: why })], fetches: [], now: ms + 5 * 60_000 }), "news:s-k");
+    assert.deepEqual([other.alerts[0]!.delivery, other.alerts[0]!.held], ["undelivered", undefined], why);
+  }
+  /* a price alert the Account answered so is undelivered, as before: no catch-up brings it */
+  const price = byId(buildFeed({ records: [alert("NVDA", PUSH_T, { id: "pq-1" }), delivered("pq-1", { undelivered: "quiet hours" })], fetches: [], now: ms + 5 * 60_000 }), "pq-1");
+  assert.deepEqual([price.alerts[0]!.delivery, "held" in price.alerts[0]!], ["undelivered", false]);
 });
 
 test("an update folds into its story's card with its own delivery word; price and news cards never fold into each other", () => {
@@ -579,10 +655,11 @@ test("an update folds into its story's card with its own delivery word; price an
   assert.deepEqual(card.alerts.map((r) => r.id), ["nc-0"], "one row: the push");
   assert.ok(!("folded" in card));
   assert.equal(card.updatedAt, "2026-11-13T19:45:00.000Z");
-  /* the cap-held update's item record (`held`, a fact) has its alert: one row, the alert's, never a second */
+  /* the cap-held update's item record (`held`, a fact) has its alert: one row, the alert's, never a second; a sent update
+   * says its network, as the push row does */
   assert.deepEqual(card.news!.updates, [
-    { id: "nc-1", t: "2026-11-13T19:31:00.000Z", line: UPDATE_1, delivery: "held", held: "cap" },
-    { id: "nc-2", t: "2026-11-13T19:45:00.000Z", line: UPDATE_2, delivery: "sent" },
+    { id: "nc-1", t: "2026-11-13T19:31:00.000Z", line: UPDATE_1, delivery: "held", held: "cap", network: null },
+    { id: "nc-2", t: "2026-11-13T19:45:00.000Z", line: UPDATE_2, delivery: "sent", network: "imessage" },
   ]);
   assert.deepEqual(card.news!.sources.map((s) => s.outlet), ["Benzinga", "财联社"]);
 
@@ -623,10 +700,11 @@ test("an update past the day's three, recorded without an alert, is a held row o
     fourth,
   ];
   const card = byId(buildFeed({ records, fetches: [], news, now: FRIDAY }), "news:s-d");
+  /* a held row the step recorded with no alert went nowhere: no network */
   assert.deepEqual(card.news!.updates, [
-    { id: "nd-1", t: "2026-11-13T19:10:00.000Z", line: "U1", delivery: "sent" },
-    { id: "nd-2", t: "2026-11-13T19:20:00.000Z", line: "U2", delivery: "sent" },
-    { id: "nd-3", t: "2026-11-13T19:30:00.000Z", line: "U3", delivery: "sent" },
+    { id: "nd-1", t: "2026-11-13T19:10:00.000Z", line: "U1", delivery: "sent", network: "imessage" },
+    { id: "nd-2", t: "2026-11-13T19:20:00.000Z", line: "U2", delivery: "sent", network: "imessage" },
+    { id: "nd-3", t: "2026-11-13T19:30:00.000Z", line: "U3", delivery: "sent", network: "imessage" },
     { id: "cls:nd-4", t: "2026-11-13T19:41:00.000Z", line: "F4", delivery: "held", held: "updates" },
   ]);
   assert.deepEqual(card.alerts.map((r) => r.id), ["nd-0"]);
