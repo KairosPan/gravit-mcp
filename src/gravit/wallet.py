@@ -33,6 +33,17 @@ CREATE TABLE IF NOT EXISTS ledger (
     tool_id TEXT,
     meta TEXT
 );
+CREATE TABLE IF NOT EXISTS runs (
+    id TEXT PRIMARY KEY,
+    ts REAL NOT NULL,
+    tool_id TEXT NOT NULL,
+    args TEXT NOT NULL,
+    status TEXT NOT NULL,        -- succeeded | failed | cached
+    cost_micro INTEGER NOT NULL,
+    latency_ms INTEGER,
+    result TEXT,                 -- JSON data on success
+    error TEXT                   -- JSON error on failure
+);
 """
 
 
@@ -141,12 +152,75 @@ class Wallet:
             return run_id
 
     def _insert(self, kind: str, amount: int, tool_id: str | None, meta: dict[str, Any]) -> str:
-        rid = "run_" + uuid.uuid4().hex[:16] if kind == "charge" else "top_" + uuid.uuid4().hex[:16]
+        rid = ("chg_" if kind == "charge" else "top_") + uuid.uuid4().hex[:16]
         self._db.execute(
             "INSERT INTO ledger(id,ts,kind,amount_micro,tool_id,meta) VALUES(?,?,?,?,?,?)",
             (rid, time.time(), kind, amount, tool_id, json.dumps(meta)),
         )
         return rid
+
+    # -- runs -----------------------------------------------------------
+    def record_run(
+        self,
+        tool_id: str,
+        args: dict[str, Any],
+        status: str,
+        cost_usd: float = 0.0,
+        latency_ms: int | None = None,
+        result: Any = None,
+        error: dict[str, Any] | None = None,
+    ) -> str:
+        rid = "run_" + uuid.uuid4().hex[:16]
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO runs(id,ts,tool_id,args,status,cost_micro,latency_ms,result,error) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                (
+                    rid,
+                    time.time(),
+                    tool_id,
+                    json.dumps(args, default=str),
+                    status,
+                    to_micro(cost_usd),
+                    latency_ms,
+                    json.dumps(result, default=str) if result is not None else None,
+                    json.dumps(error, default=str) if error else None,
+                ),
+            )
+            self._db.commit()
+        return rid
+
+    def _run_row(self, r: tuple, with_result: bool) -> dict[str, Any]:
+        out = {
+            "run_id": r[0],
+            "time": datetime.fromtimestamp(r[1], timezone.utc).isoformat(timespec="seconds"),
+            "tool_id": r[2],
+            "args": json.loads(r[3]),
+            "status": r[4],
+            "cost_usd": to_usd(r[5]),
+            "latency_ms": r[6],
+        }
+        if r[8]:
+            out["error"] = json.loads(r[8])
+        if with_result and r[7]:
+            out["data"] = json.loads(r[7])
+        return out
+
+    def get_run(self, run_id: str) -> dict[str, Any] | None:
+        r = self._db.execute(
+            "SELECT id,ts,tool_id,args,status,cost_micro,latency_ms,result,error FROM runs WHERE id=?",
+            (run_id,),
+        ).fetchone()
+        return self._run_row(r, True) if r else None
+
+    def list_runs(self, limit: int = 20, tool_id: str | None = None) -> list[dict[str, Any]]:
+        q = "SELECT id,ts,tool_id,args,status,cost_micro,latency_ms,result,error FROM runs"
+        params: tuple = ()
+        if tool_id:
+            q += " WHERE tool_id=?"
+            params = (tool_id,)
+        rows = self._db.execute(q + " ORDER BY ts DESC LIMIT ?", (*params, limit)).fetchall()
+        return [self._run_row(r, False) for r in rows]
 
     def history(self, limit: int = 20) -> list[dict[str, Any]]:
         rows = self._db.execute(

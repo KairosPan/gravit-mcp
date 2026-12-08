@@ -7,6 +7,7 @@ from ..models import UpstreamError
 from .base import Provider
 
 CHART = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
+SEARCH = "https://query1.finance.yahoo.com/v1/finance/search"
 
 RANGES = ["1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "ytd", "max"]
 INTERVALS = ["1m", "5m", "15m", "30m", "60m", "1d", "1wk", "1mo"]
@@ -53,6 +54,83 @@ class Yahoo(Provider):
             freshness="intraday",
             tags=("ohlc", "candles", "history", "global"),
         )
+
+        self.tool(
+            "search",
+            self.search,
+            capability="reference.symbol_search",
+            title="Find a ticker symbol",
+            description="Resolve a company or fund name (e.g. 'Tencent', 'Kweichow Moutai', 'S&P 500 ETF') to tradable symbols with exchange and asset type.",
+            params={
+                "properties": {
+                    "query": {"type": "string", "description": "Company, fund or index name"},
+                    "limit": {"type": "integer", "default": 8},
+                },
+                "required": ["query"],
+            },
+            price_usd=0.001,
+            coverage="global listings",
+            freshness="reference data",
+            tags=("symbol", "ticker", "lookup", "search", "company"),
+        )
+        self.tool(
+            "news",
+            self.news,
+            capability="news.headlines",
+            title="Market news headlines",
+            description="Recent news headlines for a ticker, company or topic, with publisher, time and link.",
+            params={
+                "properties": {
+                    "query": {"type": "string", "description": "Ticker, company or topic"},
+                    "limit": {"type": "integer", "default": 10},
+                },
+                "required": ["query"],
+            },
+            price_usd=0.002,
+            coverage="global financial news",
+            freshness="minutes",
+            tags=("news", "headlines", "sentiment"),
+        )
+
+    def _search(self, query: str, quotes: int, news: int) -> dict[str, Any]:
+        return self.get_json(
+            SEARCH,
+            {"q": query, "quotesCount": quotes, "newsCount": news, "listsCount": 0, "enableFuzzyQuery": "false"},
+        )
+
+    def search(self, query: str, limit: int = 8) -> dict[str, Any]:
+        d = self._search(query, max(1, min(limit, 25)), 0)
+        return {
+            "query": query,
+            "matches": [
+                {
+                    "symbol": q.get("symbol"),
+                    "name": q.get("longname") or q.get("shortname"),
+                    "type": q.get("quoteType"),
+                    "exchange": q.get("exchDisp") or q.get("exchange"),
+                    "sector": q.get("sector"),
+                    "industry": q.get("industry"),
+                }
+                for q in d.get("quotes", [])
+                if q.get("symbol")
+            ],
+        }
+
+    def news(self, query: str, limit: int = 10) -> dict[str, Any]:
+        d = self._search(query, 0, max(1, min(limit, 25)))
+        return {
+            "query": query,
+            "articles": [
+                {
+                    "title": n.get("title"),
+                    "publisher": n.get("publisher"),
+                    "published": _ts(n.get("providerPublishTime")),
+                    "url": n.get("link"),
+                    "tickers": n.get("relatedTickers", []),
+                }
+                for n in d.get("news", [])
+            ],
+        }
 
     def _chart(self, symbol: str, range_: str, interval: str) -> dict[str, Any]:
         data = self.get_json(CHART.format(symbol=symbol), {"range": range_, "interval": interval})

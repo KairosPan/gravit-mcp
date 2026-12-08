@@ -14,7 +14,20 @@ response formats, you give it Gravit. The agent can then:
 
 It speaks **MCP**, **HTTP** and **CLI**, and ships a `SKILL.md` for Claude Code / Cursor.
 
-> 中文简介：Gravit 是一个为 AI agent 设计的金融数据网关，是"金融版 Monid"。agent 只需接入一次，就能用自然语言发现、比较并调用行情、K 线、SEC 财报、基本面、汇率、加密货币、宏观经济等工具；每次调用按次计费，从带预算上限的钱包里扣款，失败不扣费，30 秒内的重复调用走缓存免费。支持 MCP、HTTP API 和命令行三种接入方式。
+> 中文简介：Gravit 是一个为 AI agent 设计的金融数据网关，是"金融版 Monid"。agent 只需接入一次，就能用自然语言发现、比较并调用行情、K 线、SEC 财报、基本面、汇率、加密货币、宏观经济等工具；每次调用按次计费，从带预算上限的钱包里扣款，失败不扣费，30 秒内的重复调用走缓存免费；每次调用都有 run 记录，可按 run_id 免费回查结果。整体仿照 Monid 的形态（发现、比较、调用、钱包、预算控制、run 记录、公开工具目录），但只做金融领域的工具。支持 MCP、HTTP API、命令行和 SKILL.md 四种接入方式。
+
+## Modelled on Monid, specialised for finance
+
+| Monid | Gravit |
+|---|---|
+| One integration for many data providers | One integration for finance data providers (market data, filings, fundamentals, FX, crypto, macro, news) |
+| Discover → Inspect → Compare → Run | `discover` → `inspect` → `compare` → `run` (plus `route` for auto-pick with fallback) |
+| Prepaid wallet, pay per call | Local prepaid wallet, per-call prices, charged only on success |
+| Controls API (budgets, run caps) | Per-run cap and daily cap (`wallet limits`) |
+| Runs / Resources APIs | Every run is stored; `get_run(run_id)` re-reads the full result for free |
+| Public Registry | `GET /v1/registry` / `gravit registry`: machine-readable catalogue |
+| MCP server, Skill, CLI, HTTP API | Same four: `gravit mcp`, `SKILL.md`, `gravit` CLI, `gravit serve` |
+| x402 pay-per-call (USDC) | On the roadmap |
 
 ## Tools (v0.1)
 
@@ -28,6 +41,9 @@ It speaks **MCP**, **HTTP** and **CLI**, and ships a `SKILL.md` for Claude Code 
 | `fx.rate` / `fx.history` | `frankfurter.*` | $0.001 / $0.002 | ECB | ~30 currencies incl. CNY |
 | `crypto.price` / `crypto.history` | `coingecko.*` | $0.001 / $0.002 | CoinGecko | 10k+ assets |
 | `macro.series` / `macro.search` | `fred.*` | $0.002 / $0.001 | FRED | needs `FRED_API_KEY` |
+| `reference.symbol_search` | `yahoo.search` | $0.001 | Yahoo Finance | name → ticker, e.g. "Tencent" → 0700.HK |
+| `news.headlines` | `yahoo.news` | $0.002 | Yahoo Finance | headlines with tickers & links |
+| `company.profile` | `sec.profile` | $0.001 | SEC EDGAR | industry, exchanges, FY end, former names |
 | `equity.quote` / `equity.history` | `demo.*` | free | synthetic | offline testing |
 
 Prices are Gravit's per-call list prices charged to the local wallet; the upstream
@@ -49,6 +65,8 @@ gravit run frankfurter.rate base=USD symbols=CNY,HKD,JPY
 gravit wallet            # balance, today's spend, limits
 gravit wallet limits --max-per-run 0.01 --daily-limit 2
 gravit wallet history    # audit trail: every charge with its args
+gravit runs               # recent runs; `gravit runs run_xxx` returns the full stored result
+gravit registry           # machine-readable catalogue of every tool
 ```
 
 A new wallet gets **$1.00** of credit. Every response includes the run id, cost and
@@ -71,7 +89,7 @@ Remote / Streamable HTTP: `gravit mcp --http --port 8403` then point the client 
 `http://host:8403/mcp`.
 
 MCP tools: `discover_tools`, `list_capabilities`, `inspect_tool`, `compare_tools`,
-`run_tool`, `route`, `wallet`, `wallet_history`.
+`run_tool`, `route`, `get_run`, `list_runs`, `wallet`, `wallet_history`.
 
 ### HTTP API
 
@@ -90,11 +108,13 @@ curl -X POST localhost:8402/v1/tools/coingecko.price/run -H 'content-type: appli
 | GET | `/v1/compare/{capability}` | side-by-side providers |
 | POST | `/v1/tools/{id}/run` | `{"args": {...}}` |
 | POST | `/v1/route` | `{"capability": "...", "args": {...}}` |
+| GET | `/v1/runs`, `/v1/runs/{run_id}` | past runs; full stored result by id |
+| GET | `/v1/registry` | public tool catalogue (no auth) |
 | GET | `/v1/wallet`, `/v1/wallet/history` | balance & audit trail |
 | POST | `/v1/wallet/limits`, `/v1/wallet/topup` | spend controls |
 
 Errors are JSON with a stable `error` code: `tool_not_found` (404),
-`invalid_arguments` (422), `budget_exceeded` / `insufficient_funds` (402),
+`run_not_found` (404), `invalid_arguments` (422), `budget_exceeded` / `insufficient_funds` (402),
 `provider_unavailable` (503), `upstream_error` (502). OpenAPI docs live at `/docs`.
 
 ### Skill
@@ -107,6 +127,7 @@ Point your agent at [`SKILL.md`](SKILL.md).
 * **Daily cap** (default $1.00, UTC day).
 * **Charge on success only**: validation errors and upstream failures cost nothing.
 * **Free cache**: identical calls within 30s return cached data at $0.
+* **Stored runs**: failed runs are recorded too (status `failed`, cost $0) so agents can debug.
 * **Audit trail**: `wallet history` records tool, args, latency and cost for every run.
 
 ## Configuration

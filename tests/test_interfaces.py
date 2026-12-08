@@ -14,6 +14,10 @@ def test_http_api(gw, monkeypatch):
     assert c.get("/v1/discover", params={"q": "bitcoin"}).json()["results"][0]["id"] == "coingecko.price"
     r = c.post("/v1/tools/yahoo.quote/run", json={"args": {"symbol": "AAPL"}})
     assert r.status_code == 200 and r.json()["data"]["price"] == 200.0
+    run_id = r.json()["run_id"]
+    assert c.get(f"/v1/runs/{run_id}").json()["data"]["price"] == 200.0
+    assert c.get("/v1/runs/run_nope").status_code == 404
+    assert len(c.get("/v1/registry").json()["tools"]) >= 15
     assert c.post("/v1/tools/yahoo.quote/run", json={"args": {}}).status_code == 422
     assert c.get("/v1/tools/nope").status_code == 404
     c.post("/v1/wallet/limits", json={"max_per_run_usd": 0.0001})
@@ -34,7 +38,7 @@ def test_mcp_tools(gw):
 
     async def go():
         names = {t.name for t in await mcp.list_tools()}
-        assert {"discover_tools", "inspect_tool", "compare_tools", "run_tool", "route", "wallet"} <= names
+        assert {"discover_tools", "inspect_tool", "compare_tools", "run_tool", "route", "wallet", "get_run", "list_runs"} <= names
         out = await mcp.call_tool("run_tool", {"tool_id": "frankfurter.rate", "args": {"symbols": "CNY"}})
         payload = json.loads(out.content[0].text)
         assert payload["data"]["rates"]["CNY"] == 7.1

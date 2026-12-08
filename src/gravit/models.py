@@ -57,6 +57,10 @@ class ToolNotFound(GravitError):
     code = "tool_not_found"
 
 
+class RunNotFound(GravitError):
+    code = "run_not_found"
+
+
 class InvalidArguments(GravitError):
     code = "invalid_arguments"
 

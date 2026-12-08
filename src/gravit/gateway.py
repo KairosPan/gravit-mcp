@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .models import GravitError, InvalidArguments, ToolNotFound
+from .models import GravitError, InvalidArguments, RunNotFound, ToolNotFound
 from .providers import Provider, default_providers
 from .registry import Registry
 from .wallet import Wallet
@@ -83,6 +83,8 @@ class Gateway:
 
     # -- execution ------------------------------------------------------
     def run(self, tool_id: str, args: dict[str, Any] | None = None, use_cache: bool = True) -> dict[str, Any]:
+        """Execute a tool. Every attempt is recorded as a run that can be fetched
+        later with ``get_run``; only successful, uncached runs are charged."""
         args = args or {}
         if not isinstance(args, dict):
             raise InvalidArguments("args must be an object")
@@ -90,31 +92,61 @@ class Gateway:
         key = tool_id + "|" + json.dumps(args, sort_keys=True, default=str)
         now = time.time()
         if use_cache and key in self._cache and now - self._cache[key][0] < self.cache_ttl:
+            data = self._cache[key][1]
+            run_id = self.wallet.record_run(tool_id, args, "cached", 0.0, 0, data)
             return {
-                "run_id": None,
+                "run_id": run_id,
                 "tool_id": tool_id,
+                "status": "cached",
                 "cost_usd": 0.0,
                 "cached": True,
-                "data": self._cache[key][1],
+                "data": data,
                 "wallet": self.wallet.status(),
             }
-        if spec.price_usd > 0:
-            self.wallet.check(spec.price_usd, tool_id)  # fail fast before hitting upstream
         started = time.time()
-        data = self.registry.provider_for(tool_id).run(tool_id, args)
-        latency_ms = int((time.time() - started) * 1000)
-        run_id = None
-        if spec.price_usd > 0:
-            run_id = self.wallet.charge(spec.price_usd, tool_id, {"args": args, "latency_ms": latency_ms})
+        try:
+            if spec.price_usd > 0:
+                self.wallet.check(spec.price_usd, tool_id)  # fail fast before hitting upstream
+            data = self.registry.provider_for(tool_id).run(tool_id, args)
+            latency_ms = int((time.time() - started) * 1000)
+            if spec.price_usd > 0:
+                self.wallet.charge(spec.price_usd, tool_id, {"args": args, "latency_ms": latency_ms})
+        except GravitError as e:
+            latency_ms = int((time.time() - started) * 1000)
+            e.details["run_id"] = self.wallet.record_run(
+                tool_id, args, "failed", 0.0, latency_ms, error=e.to_dict()
+            )
+            raise
+        run_id = self.wallet.record_run(tool_id, args, "succeeded", spec.price_usd, latency_ms, data)
         self._cache[key] = (now, data)
         return {
             "run_id": run_id,
             "tool_id": tool_id,
+            "status": "succeeded",
             "cost_usd": spec.price_usd,
             "cached": False,
             "latency_ms": latency_ms,
             "data": data,
             "wallet": self.wallet.status(),
+        }
+
+    def get_run(self, run_id: str) -> dict[str, Any]:
+        run = self.wallet.get_run(run_id)
+        if run is None:
+            raise RunNotFound(f"No run {run_id!r}", run_id=run_id)
+        return run
+
+    def list_runs(self, limit: int = 20, tool_id: str | None = None) -> dict[str, Any]:
+        return {"runs": self.wallet.list_runs(limit, tool_id)}
+
+    def registry_export(self) -> dict[str, Any]:
+        """Machine-readable catalogue of every tool (like a public registry)."""
+        return {
+            "name": "gravit",
+            "tools": [
+                {**s.to_dict(), "available": self.registry.is_available(s)}
+                for s in sorted(self.registry.tools.values(), key=lambda s: s.id)
+            ],
         }
 
     def route(

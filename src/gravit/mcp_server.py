@@ -13,7 +13,8 @@ INSTRUCTIONS = """Gravit gives you financial data through one wallet.
 Workflow: discover_tools(query) -> inspect_tool(tool_id) -> (optional) compare_tools(capability)
 -> run_tool(tool_id, args). Or call route(capability, args) to auto-pick the cheapest working
 provider. Every paid run is charged to the wallet; check wallet() before large batches.
-Repeated identical calls within 30s are free (cached). Errors come back as
+Repeated identical calls within 30s are free (cached), and get_run(run_id) re-reads any past
+result for free. Errors come back as
 {"error": code, "message": ...}; on budget_exceeded ask the user to raise limits."""
 
 
@@ -59,6 +60,17 @@ def build(gateway: Gateway | None = None) -> MCPServer:
         """Run the best available provider for a capability, with automatic fallback.
         prefer: "cheapest" (default) or "priciest" (usually fresher data)."""
         return safe(gw.route, capability, args or {}, prefer)
+
+    @mcp.tool()
+    def get_run(run_id: str) -> dict[str, Any]:
+        """Fetch a past run (args, status, cost, full result) by run_id, so you can re-read
+        data without paying again."""
+        return safe(gw.get_run, run_id)
+
+    @mcp.tool()
+    def list_runs(limit: int = 20, tool_id: str | None = None) -> dict[str, Any]:
+        """List recent runs (without result payloads)."""
+        return gw.list_runs(limit, tool_id)
 
     @mcp.tool()
     def wallet() -> dict[str, Any]:

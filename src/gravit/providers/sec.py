@@ -76,6 +76,22 @@ class SecEdgar(Provider):
             tags=("fundamentals", "financials", "earnings", "revenue", "balance"),
         )
 
+        self.tool(
+            "profile",
+            self.profile,
+            capability="company.profile",
+            title="Company profile (SEC)",
+            description="Legal name, tickers, exchanges, SIC industry, state of incorporation, fiscal year end, addresses and former names.",
+            params={
+                "properties": {"ticker": {"type": "string", "description": "US ticker or CIK"}},
+                "required": ["ticker"],
+            },
+            price_usd=0.001,
+            coverage="all SEC registrants",
+            freshness="as filed",
+            tags=("company", "profile", "industry", "sec"),
+        )
+
     def _lookup(self, ticker: str) -> dict[str, Any]:
         t = ticker.strip().upper()
         if t.isdigit():
@@ -115,6 +131,27 @@ class SecEdgar(Provider):
             if len(out) >= limit:
                 break
         return {"cik": co["cik"], "name": d.get("name") or co["name"], "filings": out}
+
+    def profile(self, ticker: str) -> dict[str, Any]:
+        co = self._lookup(ticker)
+        d = self.get_json(SUBMISSIONS.format(cik=co["cik"]))
+        biz = (d.get("addresses") or {}).get("business") or {}
+        return {
+            "cik": co["cik"],
+            "name": d.get("name"),
+            "tickers": d.get("tickers", []),
+            "exchanges": d.get("exchanges", []),
+            "sic": d.get("sic"),
+            "industry": d.get("sicDescription"),
+            "state_of_incorporation": d.get("stateOfIncorporation"),
+            "fiscal_year_end": d.get("fiscalYearEnd"),
+            "website": d.get("website") or None,
+            "phone": d.get("phone"),
+            "business_address": ", ".join(
+                x for x in [biz.get("street1"), biz.get("city"), biz.get("stateOrCountry"), biz.get("zipCode")] if x
+            ),
+            "former_names": [f.get("name") for f in d.get("formerNames", [])],
+        }
 
     def fundamentals(self, ticker: str, years: int = 4) -> dict[str, Any]:
         co = self._lookup(ticker)

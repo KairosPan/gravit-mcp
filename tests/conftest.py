@@ -11,7 +11,7 @@ from gravit.wallet import Wallet
 def fake_upstream(request: httpx.Request) -> httpx.Response:
     url = str(request.url)
     host = request.url.host
-    if host == "query1.finance.yahoo.com":
+    if host == "query1.finance.yahoo.com" and "/chart/" in url:
         meta = {
             "symbol": "AAPL",
             "longName": "Apple Inc.",
@@ -25,6 +25,12 @@ def fake_upstream(request: httpx.Request) -> httpx.Response:
             "timestamp": [1765000000, 1765086400],
             "indicators": {"quote": [{"open": [1, 2], "high": [2, 3], "low": [0.5, 1.5], "close": [1.5, None], "volume": [10, 20]}]},
         }], "error": None}})
+    if host == "query1.finance.yahoo.com" and "/search" in url:
+        return httpx.Response(200, json={
+            "quotes": [{"symbol": "0700.HK", "longname": "Tencent Holdings Limited", "quoteType": "EQUITY", "exchDisp": "HKSE"}],
+            "news": [{"title": "Tencent results", "publisher": "Reuters", "providerPublishTime": 1765000000,
+                      "link": "https://example.com/a", "relatedTickers": ["0700.HK"]}],
+        })
     if host == "stooq.com":
         return httpx.Response(200, text="Symbol,Date,Time,Open,High,Low,Close,Volume\nAAPL.US,2026-12-04,22:00:00,198,201,197,199.5,1000\n")
     if host == "api.frankfurter.app":
@@ -34,7 +40,10 @@ def fake_upstream(request: httpx.Request) -> httpx.Response:
     if host == "www.sec.gov" and url.endswith("company_tickers.json"):
         return httpx.Response(200, json={"0": {"cik_str": 320193, "ticker": "AAPL", "title": "Apple Inc."}})
     if host == "data.sec.gov" and "submissions" in url:
-        return httpx.Response(200, json={"name": "Apple Inc.", "filings": {"recent": {
+        return httpx.Response(200, json={"name": "Apple Inc.", "tickers": ["AAPL"], "exchanges": ["Nasdaq"],
+            "sic": "3571", "sicDescription": "Electronic Computers", "fiscalYearEnd": "0927",
+            "addresses": {"business": {"street1": "One Apple Park Way", "city": "Cupertino", "stateOrCountry": "CA"}},
+            "formerNames": [{"name": "APPLE COMPUTER INC"}], "filings": {"recent": {
             "form": ["8-K", "10-K"],
             "filingDate": ["2026-11-01", "2026-10-31"],
             "reportDate": ["", "2026-09-27"],

@@ -35,6 +35,12 @@ _SYNONYMS = {
     "inflation": ["macro", "cpi"],
     "rates": ["macro", "fx"],
     "gdp": ["macro"],
+    "ticker": ["symbol", "lookup"],
+    "lookup": ["search", "symbol"],
+    "find": ["search"],
+    "headlines": ["news"],
+    "industry": ["profile", "company"],
+    "sector": ["profile", "company"],
     "unemployment": ["macro"],
 }
 

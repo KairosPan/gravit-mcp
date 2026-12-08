@@ -15,6 +15,7 @@ from .models import GravitError
 
 _STATUS = {
     "tool_not_found": 404,
+    "run_not_found": 404,
     "invalid_arguments": 422,
     "budget_exceeded": 402,
     "insufficient_funds": 402,
@@ -89,6 +90,19 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
     @app.post("/v1/route", dependencies=deps)
     def route(body: RouteBody):
         return gw.route(body.capability, body.args, body.prefer)
+
+    @app.get("/v1/runs", dependencies=deps)
+    def runs(limit: int = 20, tool_id: str | None = None):
+        return gw.list_runs(limit, tool_id)
+
+    @app.get("/v1/runs/{run_id}", dependencies=deps)
+    def get_run(run_id: str):
+        return gw.get_run(run_id)
+
+    @app.get("/v1/registry")
+    def registry():
+        """Public, machine-readable tool catalogue (no auth)."""
+        return gw.registry_export()
 
     @app.get("/v1/wallet", dependencies=deps)
     def wallet():

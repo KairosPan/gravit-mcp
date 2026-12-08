@@ -61,6 +61,13 @@ def main(argv: list[str] | None = None) -> int:
     ro.add_argument("args", nargs="*")
     ro.add_argument("--prefer", default="cheapest", choices=["cheapest", "priciest"])
 
+    rs = sub.add_parser("runs", help="list past runs, or show one: gravit runs [RUN_ID]")
+    rs.add_argument("run_id", nargs="?")
+    rs.add_argument("--limit", type=int, default=20)
+    rs.add_argument("--tool")
+
+    sub.add_parser("registry", help="print the full machine-readable tool catalogue")
+
     w = sub.add_parser("wallet", help="balance, history, limits, topup")
     w.add_argument("action", nargs="?", default="status", choices=["status", "history", "limits", "topup"])
     w.add_argument("--max-per-run", type=float)
@@ -107,6 +114,10 @@ def main(argv: list[str] | None = None) -> int:
             _out(gw.run(a.tool_id, _parse_args(a.args), use_cache=not a.no_cache))
         elif a.cmd == "route":
             _out(gw.route(a.capability, _parse_args(a.args), a.prefer))
+        elif a.cmd == "runs":
+            _out(gw.get_run(a.run_id) if a.run_id else gw.list_runs(a.limit, a.tool))
+        elif a.cmd == "registry":
+            _out(gw.registry_export())
         elif a.cmd == "wallet":
             if a.action == "history":
                 _out({"entries": gw.wallet.history()})
