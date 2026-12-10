@@ -119,7 +119,7 @@ test("a proposal's reason, words, lesson and evidence with a mark and markup are
 
 test('the frame draws the Waiting tab for a connected waiting read', () => {
   const html = renderMemoryScreen(loaded(memoryWaiting({ proposals: memoryWaitingProposals() })), NOW);
-  assert.match(html, />Waiting · 3<\/a>/);
+  assert.match(html, />Waiting<span class="mp-tab-n">3<\/span><\/a>/);
   assert.match(html, /<div class="mp-page"><div class="mp-body mp-waiting">/);
 });
 

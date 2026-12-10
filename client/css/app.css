@@ -876,10 +876,17 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .fd-run-h { min-width: 0; overflow-wrap: anywhere; font-size: calc(13px * var(--fs)); }
 .fd-earlier-row { display: flex; align-items: center; gap: 12px; }
 .fd-earlier { min-width: 96px; }
-/* the Memory screen (#/memory/<tab>): the tabs under the head, then the open tab's read */
+/* the Desk's Memory panel (#/desk/memory[/<tab>]), inside the Desk's 900 px body: the intro, the underline tabs with their
+   counts, then the open tab's body */
 .main.mp { overflow-y: auto; }
-.mp-tabs { padding: 16px 30px 0; }
-.mp-page { box-sizing: border-box; width: 100%; max-width: 1240px; padding: 18px 30px 40px; display: flex; flex-direction: column; gap: 12px; }
+.mp { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.mp-intro { margin: 0; font-size: calc(14px * var(--fs)); line-height: 1.5; color: var(--dim); }
+.mp-tabs { display: flex; gap: 22px; overflow-x: auto; border-bottom: 1px solid var(--border); }
+.mp-tab { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--dim); font-size: calc(14px * var(--fs)); font-weight: 650; text-decoration: none; white-space: nowrap; }
+.mp-tab:hover { color: var(--text); }
+.mp-tab[aria-current="page"] { border-bottom-color: var(--accent-ink); color: var(--text); }
+.mp-tab-n { font-size: calc(12px * var(--fs)); font-weight: 600; color: var(--dim); font-variant-numeric: tabular-nums; }
+.mp-page { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .mp-dim { margin: 0; font-size: calc(13px * var(--fs)); color: var(--dim); }
 .mp-body { margin: 0; font-size: calc(14px * var(--fs)); color: var(--text); }
 .mp-say { margin: 0; font-size: calc(14px * var(--fs)); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -940,9 +947,9 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .mp-section-head { margin: 0; font-size: calc(14px * var(--fs)); font-weight: 600; }
 .mp-ledgers { display: flex; flex-direction: column; gap: 4px; }
 .mp-ledger { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-/* the owner's acts: the line under the head for a page that does not sign; a row's keys; the act's drawer - what it acts
+/* the owner's acts: the line under the intro for a page that does not sign; a row's keys; the act's drawer - what it acts
    on, the owner's words, What you sign, what was said, done */
-.mp-signs { margin: 0; padding: 10px 30px 0; font-size: calc(13px * var(--fs)); }
+.mp-signs { margin: 0; font-size: calc(13px * var(--fs)); }
 .mp-signs-link { color: var(--warn-text); }
 .mp-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .mp-act .drawer-body { display: flex; flex-direction: column; gap: 12px; }
@@ -1007,9 +1014,6 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
   .sr-page { padding: 16px 16px 96px; }
   .dk-body { padding: 16px 16px 96px; }
   .mp-diff { grid-template-columns: minmax(0, 1fr); }
-  .mp-tabs { padding: 16px 16px 0; }
-  .mp-signs { padding: 10px 16px 0; }
-  .mp-page { padding: 18px 16px 32px; }
 }
 /* a plugin's and a market's own page: the way back, the head with its keys, then the body */
 .main.plugin-page, .main.mk-page { gap: 18px; }

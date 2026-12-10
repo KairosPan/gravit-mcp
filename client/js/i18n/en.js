@@ -2334,10 +2334,11 @@ export const EN = Object.freeze({
   'gbox.asked': 'Asked from {where}',
   // the Memory screen (memory screen plan Task 2)
   'memory.page.title': 'Memory',
+  'memory.page.intro': 'What gravit keeps: its strategies, your lessons, and the decisions with what followed them.',
+  'memory.page.strategies': 'Strategies',
   'memory.page.lessons': 'Lessons',
   'memory.page.decisions': 'Decisions',
   'memory.page.waiting': 'Waiting',
-  'memory.page.waitingCount': 'Waiting · {n}',
   'memory.page.health': 'Health',
   'memory.page.unavailable': 'Unavailable',
   'memory.page.notRead': 'not an answer from the memory',

@@ -259,7 +259,7 @@ test('for any role but signs the keys are absent and the commands drawn; a role 
     assert.doesNotMatch(html, /memoryActOpen/, role);
     assert.match(html, /<code class="mp-command">npx --no gravit-memory retire no-chasing/, role);
     assert.match(html, /<code class="mp-command">npx --no gravit-memory arm trim-into-strength/, role);
-    const line = /<\/header><p class="mp-signs"><a class="mp-signs-link" href="#\/account\/portfolio">This browser does not sign for the account<\/a><\/p>/;
+    const line = /<p class="mp-intro">[^<]*<\/p><p class="mp-signs"><a class="mp-signs-link" href="#\/account\/portfolio">This browser does not sign for the account<\/a><\/p>/;
     if (role === 'unknown') assert.doesNotMatch(html, /mp-signs/, 'the Account has not answered: no line');
     else assert.match(html, line, role);
   }

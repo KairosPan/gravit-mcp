@@ -9,8 +9,10 @@
 // `after` (event analog redesign §4.5), the sessions drawn after day 0, is kept only from 61 to 250: 60 is the page's own.
 // The Desk's tab is its id (desk-feed plan 3 R1): #/desk the Feed (no id), #/desk/routines Routines; any other id is the Feed.
 const TABS = ['portfolio', 'money', 'venues', 'agents', 'cards', 'rules', 'identity'];
-/** The Memory screen's tabs, in the order drawn; the first is the one an address with no tab, or an unknown one, opens. */
-export const MEMORY_TABS = Object.freeze(['lessons', 'decisions', 'waiting', 'health']);
+/** The Memory panel's tabs, in the order drawn; the first is the one an address with no tab, or an unknown one, opens. */
+export const MEMORY_TABS = Object.freeze(['strategies', 'lessons', 'decisions', 'waiting', 'health']);
+/** A route on the Desk's Memory position: any of its tabs, or a strategy's record. */
+export const isMemoryRoute = r => r?.screen === 'desk' && r.id === 'memory';
 
 function restOf(path) {
   const at = path.indexOf('/');

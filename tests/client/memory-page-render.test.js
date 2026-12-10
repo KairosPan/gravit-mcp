@@ -1,36 +1,59 @@
-// The Memory screen's frame drawn (memory screen plan Task 2) over states built with the real reducers: the head, the four
-// tabs as links with the open one pressed and the waiting count in the third, Loading before a read, a memory not connected
-// (its words as given, made visible and escaped, and the command), a failed read over the data it kept, and one with nothing
-// kept; and the words under ZH.
+// The Desk's Memory panel drawn (strategies-in-memory plan 1 Task 5; memory screen plan Task 2 before it) over states built
+// with the real reducers: the intro line, five underline tabs as links with the open one current and the counts of
+// Strategies and Waiting, the Strategies tab's cards, Loading before a read, a memory not connected (its words as given, made
+// visible and escaped, and the command), a failed read over the data it kept, and one with nothing kept; and the words under
+// ZH.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reducers as R } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
-import { renderMemoryScreen } from '../../client/js/render/memory-page.js';
+import { renderMemoryPanel } from '../../client/js/render/memory-page.js';
+import { strategiesHtml } from '../../client/js/render/desk-strategies.js';
 import { withTable } from '../../client/js/i18n/words.js';
 import { ZH } from '../../client/js/i18n/zh.js';
 import { memoryLessons, memoryNotConnected, memoryWaiting, memoryProposals } from './helpers/memory-page.js';
+import { cardWire } from './helpers/strategies.js';
 
 const NOW = Date.parse('2026-11-16T15:00:00.000Z');
-const on = (tab = 'lessons') => R.nav(emptyState(), { screen: 'memory', tab });
+const on = (tab = 'lessons') => R.nav(emptyState(), { screen: 'desk', id: 'memory', tab });
 const loaded = (s, read, data) => R.memoryPageLoaded(s, { read, data, at: NOW });
-const draw = s => renderMemoryScreen(s, NOW);
+const listed = (s, data) => R.strategiesLoaded(s, { data, at: NOW });
+const draw = s => renderMemoryPanel(s, NOW);
 const count = (html, needle) => html.split(needle).length - 1;
 
-test('the head reads Memory; the four tabs are links, the open one pressed', () => {
+test('the intro line, then five underline tabs as links, the open one current', () => {
   const html = draw(on('decisions'));
-  assert.match(html, /<h1 class="head-title">Memory<\/h1>/);
-  const links = [...html.matchAll(/<a class="seg-item[^"]*"[^>]*href="([^"]+)">([^<]+)<\/a>/g)].map(m => [m[1], m[2]]);
-  assert.deepEqual(links, [['#/memory/lessons', 'Lessons'], ['#/memory/decisions', 'Decisions'], ['#/memory/waiting', 'Waiting'], ['#/memory/health', 'Health']]);
-  assert.match(html, /<a class="seg-item pressed" aria-current="page" href="#\/memory\/decisions">/);
-  assert.equal(count(html, 'pressed'), 1);
-  assert.match(html, /<\/main>$/, 'ends in </main>, for the drawers spliced in before it');
+  assert.match(html, /^<div class="mp"><p class="mp-intro">What gravit keeps: its strategies, your lessons, and the decisions with what followed them\.<\/p>/);
+  assert.match(html, /<nav class="mp-tabs" aria-label="Memory">/);
+  const links = [...html.matchAll(/<a class="mp-tab"[^>]*href="([^"]+)">([^<]+)/g)].map(m => [m[1], m[2]]);
+  assert.deepEqual(links, [['#/desk/memory', 'Strategies'], ['#/desk/memory/lessons', 'Lessons'], ['#/desk/memory/decisions', 'Decisions'], ['#/desk/memory/waiting', 'Waiting'], ['#/desk/memory/health', 'Health']]);
+  assert.match(html, /<a class="mp-tab" aria-current="page" href="#\/desk\/memory\/decisions">/);
+  assert.equal(count(html, 'aria-current'), 1, 'one tab current');
+  assert.doesNotMatch(html, /<main|<h1|<header/);
+  assert.match(html, /<\/div>$/, 'the panel closes its own div');
+  assert.match(draw(on('nowhere')), /<a class="mp-tab" aria-current="page" href="#\/desk\/memory">Strategies/, 'an unknown tab is Strategies');
 });
 
-test('with two proposals waiting the third tab reads Waiting · 2; none, or a memory not connected, reads Waiting', () => {
-  assert.match(draw(loaded(on(), 'waiting', memoryWaiting({ proposals: memoryProposals() }))), />Waiting · 2<\/a>/);
+test('Waiting and Strategies carry their counts; none, or not connected, none', () => {
+  assert.match(draw(loaded(on(), 'waiting', memoryWaiting({ proposals: memoryProposals() }))), />Waiting<span class="mp-tab-n">2<\/span><\/a>/);
+  assert.match(draw(listed(on('strategies'), { connected: true, strategies: [cardWire(), cardWire({ name: 'b-2' })] })), />Strategies<span class="mp-tab-n">2<\/span><\/a>/);
   assert.match(draw(loaded(on(), 'waiting', memoryWaiting())), />Waiting<\/a>/);
   assert.match(draw(loaded(on(), 'waiting', memoryNotConnected())), />Waiting<\/a>/);
+  assert.match(draw(listed(on('strategies'), { connected: true, strategies: [] })), />Strategies<\/a>/);
+  assert.match(draw(listed(on('strategies'), { connected: false, say: 'no memory here', command: '' })), />Strategies<\/a>/);
+  assert.match(draw(on('strategies')), />Strategies<\/a>/, 'before the list answers');
+  assert.doesNotMatch(draw(on()), /mp-tab-n/);
+});
+
+test('the Strategies tab draws the cards', () => {
+  const st = listed(on('strategies'), { connected: true, strategies: [cardWire(), cardWire({ name: 'b-2' })] });
+  const html = draw(st);
+  assert.ok(html.includes(`<div class="mp-page">${strategiesHtml(st.strategies.list, NOW)}</div>`), "strategiesHtml's markup inside mp-page");
+  assert.equal(count(html, '<article class="sg-card">'), 2);
+  assert.doesNotMatch(html, /mp-body mp-lessons|Loading/);
+  assert.match(draw(on('strategies')), /<div class="mp-page"><div class="mp-body sg-list"><p class="mp-dim">Loading…<\/p><\/div><\/div>/, 'its own Loading… before the list answers');
+  const notRead = draw(loaded(on('strategies'), 'lessons', memoryLessons()));
+  assert.doesNotMatch(notRead, /mp-lessons/, 'a memory read held for another tab is not drawn on Strategies');
 });
 
 test("before a read: Loading…; read: the open tab's body, a body with nothing in its read drawn whole", () => {
@@ -84,7 +107,6 @@ test('a failed read with data kept: one dim line with its words above the body a
   assert.match(none, /<p class="mp-dim">the memory could not be read<\/p><p class="mp-dim">Unavailable<\/p>/);
   assert.doesNotMatch(none, /mp-body/);
   assert.match(draw(R.memoryPageFailed(on(), { read: 'lessons', at: NOW })), /<div class="mp-page"><p class="mp-dim">Unavailable<\/p><\/div>/, 'no words: Unavailable alone');
-  assert.match(html, /<\/main>$/);
 });
 
 test("a failure's words from the memory are made visible and escaped, kept data or none", () => {
@@ -98,6 +120,7 @@ test("a failure's words from the memory are made visible and escaped, kept data 
 
 test('the frame under ZH', () => {
   const html = withTable(ZH, () => draw(loaded(on('waiting'), 'waiting', memoryWaiting({ proposals: memoryProposals() }))));
-  for (const word of ['记忆', '教训', '决策', '待处理 · 2', '健康']) assert.ok(html.includes(word), word);
+  for (const word of ['记忆', '策略', '教训', '决策', '待处理<span class="mp-tab-n">2</span>', '健康']) assert.ok(html.includes(word), word);
+  assert.ok(html.includes('<p class="mp-intro">gravit 记住的东西：它的策略、你的教训，以及每个决策和之后的走势。</p>'), 'the intro');
   assert.ok(withTable(ZH, () => draw(on())).includes('加载中…'));
 });
