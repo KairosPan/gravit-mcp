@@ -11,6 +11,7 @@ import { chip } from './thread.js';
 import { markdownHtml } from './markdown.js';
 import { kv } from './controls.js';
 import { runsView } from '../host/runs-view.js';
+import { bytesWord } from '../host/strategies-view.js';
 import { railOf, scheduledOf } from '../host/rail-view.js';
 import { taskLineHtml, scheduledLineHtml } from './tasks.js';
 import { positionSideWord } from './account.js';
@@ -21,12 +22,6 @@ import { t, th, tn } from '../i18n/words.js';
 const JOURNAL_ROWS = 20;
 const LATEST_FIELDS = 12;
 
-export function bytesWord(n) {
-  if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) return '—';
-  if (n < 1024) return t('channel.bytes.b', { n });
-  if (n < 1024 * 1024) return t('channel.bytes.kb', { n: (n / 1024).toFixed(1) });
-  return t('channel.bytes.mb', { n: (n / 1024 / 1024).toFixed(1) });
-}
 const scalar = v => v === null || ['number', 'string', 'boolean'].includes(typeof v);
 const fieldWord = v => (typeof v === 'number' && !Number.isInteger(v) ? String(Math.round(v * 1e4) / 1e4) : String(v));
 const sec = (label, body) => `<section class="dsec"><div class="dsec-label">${esc(label)}</div>${body}</section>`;
