@@ -62,15 +62,11 @@ export const ZH = Object.freeze({
   'nav.account': '账户',
   'nav.worthPaper': '{worth} · 模拟',
 
-  // the side panel beside Messages (render/side.js), the search's channel names (host/search-view.js), a session's
+  // an archived hit in the right column (render/column.js), the search's channel names (host/search-view.js), a session's
   // title (host/sessions.js) and who speaks in it
-  'list.title': '消息',
-  'list.show': '展开对话列表',
-  'list.hide': '收起对话列表',
   'list.archived': '已归档',
   'list.desk': '值守台',
   'list.noChannel': '未分频道',
-  'list.strategies': '策略',
   'list.untitled': '未命名',
   'list.you': '你',
   'list.role': '角色 · {name}',

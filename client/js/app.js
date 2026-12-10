@@ -9,7 +9,8 @@ import { emptyState } from './data/empty.js';
 import { sizeOf, cleanFont, seenMarkOf, applyPrefs } from './prefs.js';
 import { langOf, tableOf, htmlLangOf } from './i18n/langs.js';
 import { parseHash, toHash, isMemoryRoute, DESK_TABS } from './router.js';
-import { renderRail } from './render/rail.js';
+import { renderNav } from './render/rail.js';
+import { renderColumn, COLUMN_SCREENS } from './render/column.js';
 import { renderMessagesScreen, currentConversation } from './render/messages.js';
 import { renderTaskScreen } from './render/task.js';
 import { renderHistoryScreen } from './render/history.js';
@@ -663,8 +664,8 @@ export function boot(win, host = {}) {
   // the operator's keys shown through their eye, as `<convId>|<msgId>|<n>` (render/thread.js): the page's, not the store's,
   // and forgotten once their conversation leaves the screen (D26)
   const revealed = new Set();
-  // the rail's lines the operator opened, by task id (render/tasks.js): the page's, so a render (the tasks' poll, a stream
-  // frame) never folds one, nor does a visit to another screen
+  // the task lines the operator opened in the right column, by task id (render/tasks.js): the page's, so a render (the tasks'
+  // poll, a stream frame) never folds one, nor does a visit to another screen
   const tasksOpen = new Set();
   let last = { lightbox: false, shortcuts: false, overlay: null, opener: null, under: null, screen: null, drawer: null, thread: null, start: null, anchor: null, editor: null, confirm: null, query: '', key: null };
   let confirmFrom = null;
@@ -679,9 +680,9 @@ export function boot(win, host = {}) {
   let refocusing = false;   // render() putting focus back where it was: not a person's focus, no card for it
   let clockTimer = null;    // the jobs' ticking clocks in Details, written each second without a render while one is drawn
   let railHeld = false;     // a rail redraw asked for while a press is down: drawn when it lets go
-  let searchFocus = false;  // ⌥⌘K from a screen with no list: the box takes focus once Messages draws it
+  let searchFocus = false;  // ⌥⌘K from a screen with no column, or under a drawer: the box takes focus once it is drawn
   let sayFocus = false;     // ⌥⌘N from another screen: the composer takes focus once Messages draws it
-  let rowsAt = null;        // where the groups last stood: a query hides them, and they come back there when it clears (spec §5.1)
+  let rowsAt = null;        // where the task groups a query hides last stood: they come back there when it clears (spec §5.1)
   let boxGrowAt = null;     // when the gravit box last opened, while its panel's grow runs: a render then draws the grow on from there
 
   function applyTheme(theme) {
@@ -716,7 +717,7 @@ export function boot(win, host = {}) {
     // the scroll keep's anchor: the message drawn first at the anchor seq last time, where it stood, and the document's
     // scroll (a narrow window scrolls the page, not the thread)
     const docAt = doc.scrollingElement?.scrollTop ?? null;
-    const scrolls = { main: root.querySelector('main')?.scrollTop, rows: root.querySelector('.rail-rows')?.scrollTop, results: root.querySelector('.conv-results')?.scrollTop, drawer: root.querySelector('.drawer-body')?.scrollTop, waiting: root.querySelector('.gbox-waiting')?.scrollTop };
+    const scrolls = { main: root.querySelector('main')?.scrollTop, rows: root.querySelector('.tasks-body')?.scrollTop, results: root.querySelector('.conv-results')?.scrollTop, drawer: root.querySelector('.drawer-body')?.scrollTop, waiting: root.querySelector('.gbox-waiting')?.scrollTop };
     if (scrolls.rows != null) rowsAt = scrolls.rows;
     // a disclosure the person opened (its Raw, a trace; tool calls are stored but not drawn) is the page's, not the store's: open again by its id
     // (a job's disclosure is the store's: open while it is the job open, never kept open by the page)
@@ -753,7 +754,7 @@ export function boot(win, host = {}) {
       : s.route.screen === 'trade' ? renderTradeScreen(s, now()) : s.route.screen === 'discover' ? renderDiscover(s, now())
       : s.route.screen === 'history' ? renderHistoryScreen(s, now(), { revealed, anchor: anchorSeq, rail })
       : s.route.screen === 'task' ? renderTaskScreen(s, now(), { revealed, anchor: anchorSeq, rail })
-      : s.route.screen === 'plugin' ? renderPlugin(s) : s.route.screen === 'module' ? renderModule(s, now()) : renderMessagesScreen(s, now(), { menu, files: filesOf(key), note: noteText }, { revealed, anchor: anchorSeq, rail, tasksOpen });
+      : s.route.screen === 'plugin' ? renderPlugin(s) : s.route.screen === 'module' ? renderModule(s, now()) : renderMessagesScreen(s, now(), { menu, files: filesOf(key), note: noteText }, { revealed, anchor: anchorSeq, rail });
     // the drawers of any screen, inside its <main>: Settings, the stock drawer, the owner sheet over whatever is open, a module card's Run sheet
     const drawers = (s.settingsOpen ? renderSettings(s, { mac }) : '') + stockDrawerHtml(s) + (s.sellMany ? renderSellMany(s) : '') + (sheetUp(s) ? renderSheet(s, now()) : '') + (!sheetUp(s) && s.identity?.connect ? renderConnectDrawer(s) : '') + (s.runSheet ? renderRunSheet(s, now()) : '')
       + (memoryActUp(s) ? renderMemoryAct(s, now()) : '');
@@ -769,7 +770,8 @@ export function boot(win, host = {}) {
     // the operator's click on a page that redraws on each quote)
     if (boxGrowAt !== null && now() - boxGrowAt >= BOX_GROW_MS) boxGrowAt = null;
     const boxHtml = renderBox(s, now(), { menu, files: filesOf(key), note: noteText }, { revealed, anchor: anchorSeq, rail, mac, grow: boxGrowAt === null ? null : now() - boxGrowAt });
-    root.innerHTML = renderRail(s, now(), { mac }) + (drawers ? screen.replace(/<\/main>$/, drawers + '</main>') : screen) + boxHtml + scHtml + overlayHtml + lightHtml;
+    // the nav, the screen with its drawers inside its <main>, the right column beside Messages, a task and History (render/column.js)
+    root.innerHTML = renderNav(s) + (drawers ? screen.replace(/<\/main>$/, drawers + '</main>') : screen) + renderColumn(s, now(), { mac, open: tasksOpen }) + boxHtml + scHtml + overlayHtml + lightHtml;
     const note1 = doc.getElementById('composer-note');
     if (note0 && note1 && note0 !== note1 && typeof note1.replaceWith === 'function') note1.replaceWith(note0);
     // the open job's output in place before any scroll keep: drawn empty it is hidden, and the drawer's keep would be
@@ -811,9 +813,9 @@ export function boot(win, host = {}) {
     const keep = saySel === null ? null : sameKey ? saySel : [endOf, endOf];
     if (say) editor.write(say, currentRuns(), keep?.[0] ?? null, keep?.[1]);
 
-    // scroll: the rows keep their place; the page keeps its place on the same screen; a drawer while it stays the same drawer
+    // scroll: the column's task groups keep their place; the page keeps its place on the same screen; a drawer while it stays the same drawer
     const sameScreen = last.screen === screenOf(s);
-    const rows = root.querySelector('.rail-rows');
+    const rows = root.querySelector('.tasks-body');
     const rowsTop = scrolls.rows ?? rowsAt;
     if (rows && rowsTop != null) rows.scrollTop = rowsTop;
     // the results while the same query stands (a stream frame, a pin, a list refresh, the content answer); a new query starts at the top
@@ -1112,8 +1114,8 @@ export function boot(win, host = {}) {
     const fixed = settle(store, win.location.hash);
     if (fixed) win.history.replaceState(null, '', fixed);
     const r = store.get().route;
-    // ⌥⌘K's focus waits only for the list it was asked on: a route without one forgets it
-    if (!['messages', 'task', 'history'].includes(r.screen)) searchFocus = false;
+    // ⌥⌘K's focus waits only for the column it was asked on: a route without one forgets it
+    if (!COLUMN_SCREENS.has(r.screen)) searchFocus = false;
     if (r.screen !== 'messages') sayFocus = false;
     // the owner's act belongs to the Desk's Memory: leaving it closes the act, and nothing in its air lands after
     if (!isMemoryRoute(r) && store.get().memoryPage.act) memoryActs.close();
@@ -2270,8 +2272,12 @@ export function boot(win, host = {}) {
   };
 
   root.addEventListener('click', ev => {
-    // a row or a hit followed from the side panel folds it on a narrow window, the page it names already on screen too
-    if (ev.target.closest('.list-body a[href]')?.tagName === 'A') store.dispatch('setListOpen', false);
+    // a link followed in the right column (History, a hit, a task's full process) folds its disclosure on a narrow window, the
+    // page it names already on screen too: closed before the hash moves, so the next render does not open it again
+    if (ev.target.closest('.conv-side a[href]')?.tagName === 'A') {
+      const fold = doc.getElementById('tasks-fold');
+      if (fold) fold.open = false;
+    }
     const el = ev.target.closest('[data-action]');
     if (!el || el.tagName === 'FORM' || el.tagName === 'INPUT' || el.tagName === 'SELECT') return;
     const fn = act[el.dataset.action];
@@ -2446,25 +2452,38 @@ export function boot(win, host = {}) {
     pending = false;
   });
 
-  // ⌥⌘K (Ctrl+Alt+K off a Mac) focuses the list's search box from anywhere: matched on the key's place, since ⌥ changes the
-  // character a Mac reports; off a screen with the list it goes to Messages first
+  // the drawers that can stand over the right column, closed (the owner sheet is not one: ⌥⌘K does nothing under it)
+  function closeDrawers() {
+    if (store.get().runSheet) runSheet.close();
+    if (store.get().identity?.connect) identity.close();
+    if (store.get().sellMany) sellMany.close();
+    if (store.get().lunhui?.stock) store.dispatch('lunhuiStockClose');
+    if (store.get().detailsOpen) store.dispatch('toggleDetails');
+    if (store.get().settingsOpen) store.dispatch('closeSettings');
+  }
+  // ⌥⌘K (Ctrl+Alt+K off a Mac) focuses the right column's search box from anywhere: matched on the key's place, since ⌥
+  // changes the character a Mac reports. The column stands right of the screen, where the drawers open: from 861 px Details
+  // and the stock drawer take its side (app.css), on a narrow window they lie over it, and Settings lies over it at every
+  // width — so an open drawer closes first and the box takes focus once drawn. Off the column's screens it goes to Messages,
+  // closing any drawer on the way, in the same press
   function focusSearch() {
     const s = store.get();
-    // on a medium window Details or the stock drawer folds the list away (app.css): close each that is open first, and the
-    // box takes focus once the list is drawn
-    if ((s.detailsOpen || s.lunhui?.stock) && win.matchMedia?.('(min-width: 861px) and (max-width: 1399px)')?.matches) {
+    const onColumn = COLUMN_SCREENS.has(s.route.screen);
+    if (onColumn && overlayOf(s) === 'drawer') {
       searchFocus = true;
-      if (s.lunhui?.stock) store.dispatch('lunhuiStockClose');
-      if (store.get().detailsOpen) store.dispatch('toggleDetails');
+      closeDrawers();
+      // a render took the focus there; none ran (a drawer this key does not close): the box now
+      if (searchFocus) { searchFocus = false; doc.getElementById('cq')?.focus(); }
       return;
     }
-    const box = doc.getElementById('cq');
+    const box = onColumn ? doc.getElementById('cq') : null;
     if (box) {
       store.dispatch('setListOpen', true);
       doc.getElementById('cq')?.focus();
       return;
     }
     searchFocus = true;
+    closeDrawers();
     go({ screen: 'messages', id: null });
     store.dispatch('setListOpen', true);
     doc.getElementById('cq')?.focus();

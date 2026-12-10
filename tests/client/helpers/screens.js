@@ -2,8 +2,8 @@
 // or to its classes (css.test.js). Paths below resolve from tests/client/helpers/.
 import { regionOptions } from '../../../client/js/host/regions.js';
 import { readFileSync } from 'node:fs';
-import { renderRail } from '../../../client/js/render/rail.js';
-import { renderSide } from '../../../client/js/render/side.js';
+import { renderNav } from '../../../client/js/render/rail.js';
+import { renderColumn, COLUMN_SCREENS } from '../../../client/js/render/column.js';
 import { renderMessagesScreen } from '../../../client/js/render/messages.js';
 import { renderTaskScreen } from '../../../client/js/render/task.js';
 import { renderHistoryScreen } from '../../../client/js/render/history.js';
@@ -375,7 +375,7 @@ function runSheetStates(all) {
   ];
 }
 
-// the side panel's search (plan 2 of the dsh UI port): searching, nothing found, failed, results with a marked snippet, an
+// the right column's search (plan 2 of the dsh UI port): searching, nothing found, failed, results with a marked snippet, an
 // archived hit and the more-than-twenty line
 export function searchStates(s) {
   const q = (q, then) => { const st = R.setSearchQuery(s, q); return then ? then(st, q) : st; };
@@ -1412,9 +1412,10 @@ function feedLightboxOf(st) {
   return p ? feedLightboxHtml({ src: p.src, name: p.caption, index: held.index, count: pics.length }) : '';
 }
 
-// a state's page as css.test.js draws it: the rail, the screen, then every drawer and sheet that may stand over it
+// a state's page as css.test.js draws it: the nav, the screen, the right column beside it (on Messages, a task and History),
+// then every drawer and sheet that may stand over it
 export function pageHtml(st, { mac = true } = {}) {
-  return renderRail(st, NOW, { mac }) + screenOf(st, NOW) + renderBox(st, NOW, {}, { mac }) + (st.settingsOpen ? renderSettings(st, { mac }) : '') + stockDrawerHtml(st) + renderSellMany(st) +
+  return renderNav(st) + screenOf(st, NOW) + renderColumn(st, NOW, { mac }) + renderBox(st, NOW, {}, { mac }) + (st.settingsOpen ? renderSettings(st, { mac }) : '') + stockDrawerHtml(st) + renderSellMany(st) +
     renderSheet(st, NOW) + renderConnectDrawer(st) + renderRunSheet(st, NOW) + (isMemoryRoute(st.route) ? renderMemoryAct(st, NOW) : '') + renderShortcuts(st, { mac }) + feedLightboxOf(st);
 }
 
@@ -1501,11 +1502,11 @@ export async function goldenEntries() {
   return [...corpus(), ...await hostCorpus()];
 }
 
-// the corpus, named and in order: every state, again off a Mac when it draws the side panel (whose search key names the chord), then
+// the corpus, named and in order: every state, again off a Mac where the right column is drawn (its search key names the chord), then
 // the composer's pieces; the markdown renderer unset, as the screens draw with it
 export function corpus() {
   setMarkdown(null);
-  const states = everyState().flatMap((st, i) => [[`state-${i}`, pageHtml(st)], ...(renderSide(st, NOW) ? [[`state-${i}-pc`, pageHtml(st, { mac: false })]] : [])]);
+  const states = everyState().flatMap((st, i) => [[`state-${i}`, pageHtml(st)], ...(COLUMN_SCREENS.has(st.route.screen) ? [[`state-${i}-pc`, pageHtml(st, { mac: false })]] : [])]);
   return [...states, ...namedStates().map(([name, st]) => [name, pageHtml(st)]), ...composerPieces().map(([name, html]) => [`composer-${name}`, html]), ...feedPieces().map(([name, html]) => [`feed-${name}`, html])];
 }
 

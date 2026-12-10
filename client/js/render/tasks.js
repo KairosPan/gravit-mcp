@@ -1,9 +1,11 @@
-// face/client/js/render/tasks.js — the rail of tasks (one-entry plan 2): a head per group that has a line — waiting on you,
+// face/client/js/render/tasks.js — the tasks under way (one-entry plan 2), drawn in the right column (render/column.js) beside
+// Messages, a task's page and History (strategies-in-memory plan 2): a head per group that has a line — waiting on you,
 // running, done today — and one line per task, a disclosure whose summary is only its state's dot, its title, its short
 // status and a caret. Expanded: its strategy, its steps (newest last), its open gate (answered on the line) or its result,
 // its tokens, and the keys its state allows — Stop, Continue — beside the link to its full process. A line is open while
 // the page holds its id open (app.js), so a whole-page render never folds one the operator opened. On a narrow window
-// the rail folds above the thread under one summary counting the lines waiting on you (app.css).
+// the column folds above the screen under one summary counting the lines waiting on you (app.css). On a task's page that
+// task's own line draws no gate: the page holds it, so a field's id is never drawn twice.
 // A task from the phone names its origin (one-entry plan 3). The desk's lines and its standing orders are the Desk
 // screen's (desk-page plan 1 Task 6), never the rail's; no screen draws a standing order as a line since the strategy page
 // left (strategies-in-memory plan 1 Task 8).
@@ -60,15 +62,17 @@ function lineHtml(id, dot, title, status, body, open, bot = '') {
 /** A line's dot: waiting while a gate waits on the operator; a waiting task answered here reads running until the next read. */
 export const dotOf = ({ task, gate }, group) => (gate ? 'waiting' : task.state === 'waiting' && group === 'running' ? 'running' : task.state);
 
-/** One task's line, as the rail draws it. */
+/** One task's line, as the column draws it. */
 export function taskLineHtml({ task, gate, status }, group, state, open) {
-  const record = gate ? state.conversations.find(c => c.id === task.id) : null;
+  // on its own page the line leaves the gate to the page's thread (the same card, the same field ids)
+  const here = state.route?.screen === 'task' && state.route.id === task.id;
+  const record = gate && !here ? state.conversations.find(c => c.id === task.id) : null;
   const dot = dotOf({ task, gate }, group);
   const strategy = strategyRow(task.strategy);
   const steps = Array.isArray(task.steps) && task.steps.length ? `<ol class="task-steps">${task.steps.map(s => `<li>${esc(maskExcerpt(String(s)))}</li>`).join('')}</ol>` : '';
   const end = record ? `<div class="task-gate">${gateHtml(record, gate, state, { rail: true })}</div>`
     // a gate the read says waits but this page has not seen (after a reload, until the worker is opened): its full process
-    : task.waitingFor && group !== 'running' ? `<div class="task-gate-there">${th('tasks.gateThere')}</div>`
+    : task.waitingFor && group !== 'running' && !here ? `<div class="task-gate-there">${th('tasks.gateThere')}</div>`
     : task.result?.text ? `<div class="task-result">${esc(maskExcerpt(task.result.text))}</div>` : '';
   return lineHtml(task.id, dot, task.title, status, `${originOf(task)}${strategy}${steps}${end}${usageOf(task.usage)}${keys(task, state.tasks.busy.includes(task.id))}`, open, task.bot);
 }
@@ -97,10 +101,4 @@ export function tasksPartHtml(state, now, { open = null } = {}) {
     : `<div class="tasks-none">${th('tasks.none')}</div>`;
   return `<details class="tasks-fold" id="tasks-fold"><summary class="tasks-fold-key">${th('tasks.fold', { n: rail.you.length })}</summary></details>` +
     `<h2 class="tasks-title">${th('tasks.rail')}</h2><div class="tasks-body">${body}</div>`;
-}
-
-/** The rail: '' while it has no line. `open` is the ids the page holds open. */
-export function renderTaskRail(state, now, { open = null } = {}) {
-  const rail = railOf(state, now);
-  return GROUPS.some(([g]) => rail[g].length) ? `<aside class="tasks" aria-label="${th('tasks.rail')}">${tasksPartHtml(state, now, { open })}</aside>` : '';
 }

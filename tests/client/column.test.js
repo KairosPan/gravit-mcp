@@ -87,7 +87,7 @@ test('a query replaces the task part, on a task page too; History stays', () => 
   assert.doesNotMatch(h, /tasks-fold|tasks-title|task-group|tasks-none/);
 });
 
-// the search, ported from the side panel's tests (side.test.js) with its anchors moved: a result list now ends before History
+// the search, ported from the side panel's tests (gone with render/side.js) with its anchors moved: a result list now ends before History
 test('a search hit on a task opens its task page and any other opens history', () => {
   const s = listed([conv('c', { title: 'Moutai here' }), conv('t1', { title: 'Moutai task', updatedAt: NOW - MIN }), conv('h1', { title: 'Moutai old', updatedAt: NOW - 2 * MIN })], { conversation: 'c', tasks: [task('t1')] });
   const h = renderColumn(searched(s, 'moutai'), NOW);

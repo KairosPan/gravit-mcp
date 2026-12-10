@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { renderRail } from '../../client/js/render/rail.js';
+import { renderColumn } from '../../client/js/render/column.js';
 import { renderRunSheet } from '../../client/js/render/run-sheet.js';
 import { renderSettings } from '../../client/js/render/account.js';
 import { renderShortcuts } from '../../client/js/render/shortcuts.js';
@@ -32,8 +32,8 @@ test('every class the screens emit has a rule in app.css, and app.css names no c
   assert.match(css, /\.key\.no[^{]*\{[^}]*color: var\(--down\)/);
 });
 
-test("the side panel's search: the box a pill, the results' lines, the match in the warn colours", () => {
-  const html = searchStates(R.nav(R.hostList(emptyState(), { conversations: [conv('s1'), conv('old', { title: 'T old', archived: 'face' })] }), { screen: 'history', id: null })).map(st => renderRail(st, NOW)).join('');
+test("the right column's search: the box a pill, the results' lines, the match in the warn colours", () => {
+  const html = searchStates(R.nav(R.hostList(emptyState(), { conversations: [conv('s1'), conv('old', { title: 'T old', archived: 'face' })] }), { screen: 'history', id: null })).map(st => renderColumn(st, NOW)).join('');
   for (const c of ['conv-search', 'conv-search-key', 'conv-results', 'conv-results-count', 'conv-hit', 'conv-hit archived', 'conv-hit-line', 'conv-hit-channel', 'conv-results-state', 'sk']) assert.ok(html.includes(`class="${c}"`), c);
   assert.match(html, /<mark>T<\/mark>/);
   assert.match(css, /\.conv-search\s*\{[^}]*height: 36px[^}]*border-radius: var\(--radius-pill\)/);
@@ -133,7 +133,7 @@ test("background jobs: the chip's dot, the command one mono line, the output a m
   assert.match(rule('.job-out:empty, .job-note:empty'), /display: none/);
 });
 
-test('the narrow layout: one dynamic viewport, a scrollable thread and a collapsible list', () => {
+test('the narrow layout: one dynamic viewport, a scrollable thread, the column stacked above the screen', () => {
   const narrow = css.match(/@media \(max-width: 860px\) \{\n([\s\S]*?)\n\}/)?.[1] ?? '';
   const rule = sel => narrow.match(new RegExp(`^\\s*${sel.replace(/[.]/g, '\\.')} \\{([^}]*)\\}`, 'm'))?.[1] ?? '';
   assert.match(rule('.app'), /height: 100dvh/, 'use the available phone viewport');
@@ -143,27 +143,42 @@ test('the narrow layout: one dynamic viewport, a scrollable thread and a collaps
   assert.match(rule('.turn-rail'), /display: none/, 'no rail on a narrow window');
   assert.match(rule('.composer'), /position: relative/);
   assert.match(rule('.composer'), /flex: 0 0 auto/, 'the editor does not shrink out of view');
-  assert.ok(narrow.includes('.list:not([data-list-open="true"]) .list-body { display: none; }'), 'closed list does not take room from the conversation');
+  assert.match(narrow, /\.main \{[^}]*order: 1;/, 'the screen after the column, which stands above it');
   assert.match(rule('.composer'), /background: var\(--bg\)/, 'the thread does not show through it');
 });
 
-test('Details never covers the conversation: it makes room, folding the list away on a medium window', () => {
+test('Details never covers the conversation: it makes room, and takes the right column\'s side from 861 px', () => {
   assert.match(css, /\.main\.with-drawer > \.head, \.main\.with-drawer > \.conv-cols \{ margin-right: 400px; \}/);
   assert.match(css, /\.main\.with-drawer\.with-stock > \.head, \.main\.with-drawer\.with-stock > \.conv-cols \{ margin-right: 460px; \}/);
-  // the drawer takes the rail of tasks' side (one-entry plan 2 Task 5)
-  assert.match(css, /\.main\.with-drawer \.conv-cols > \.tasks \{ display: none; \}/);
-  assert.match(css, /@media \(min-width: 861px\) and \(max-width: 1399px\) \{\s*\.list:has\(~ \.main\.with-drawer\) \{ display: none; \}/);
+  const wide = css.match(/@media \(min-width: 861px\) \{\n([\s\S]*?)\n\}/)?.[1] ?? '';
+  assert.match(wide, /\.main\.with-drawer ~ \.conv-side \{ display: none; \}/);
+  assert.doesNotMatch(css, /\.list:has\(/);
+  assert.doesNotMatch(css, /\.conv-cols > \.tasks/);
 });
 
-test('Messages lays the rail of tasks out on the right of the conversation, and folds it above the thread on a narrow window', () => {
+test('Messages keeps its one column in conv-cols, the right column beside the screen; on a narrow window the column folds above it', () => {
   const rule = sel => css.match(new RegExp(`^${sel.replace(/[.]/g, '\\.')} \\{([^}]*)\\}`, 'm'))?.[1] ?? '';
   assert.match(rule('.conv-cols'), /display: flex/);
   assert.match(rule('.conv-col'), /flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column/);
-  assert.match(rule('.tasks'), /flex: 0 0 320px[^}]*border-left: 1px solid var\(--border\)/);
+  assert.match(rule('.conv-side'), /flex: 0 0 320px[^}]*border-left: 1px solid var\(--border\)/);
   const narrow = css.match(/@media \(max-width: 860px\) \{\n([\s\S]*?)\n\}/)?.[1] ?? '';
   assert.match(narrow, /\.conv-cols \{ flex-direction: column; \}/);
-  assert.match(narrow, /\.conv-cols > \.tasks \{ order: -1;/);
-  assert.match(narrow, /\.tasks-fold:not\(\[open\]\) ~ \.tasks-body \{ display: none; \}/);
+  assert.doesNotMatch(narrow, /\.tasks-fold:not\(\[open\]\) ~ \.tasks-body \{ display: none; \}/, 'one combined fold rule (the column\'s test)');
+});
+
+test('the right column: full height on the right, History pinned under the scrolling parts, hidden under a drawer, stacked on a narrow window', () => {
+  const rule = sel => css.match(new RegExp(`^${sel.replace(/[.]/g, '\\.')} \\{([^}]*)\\}`, 'm'))?.[1] ?? '';
+  assert.match(rule('.conv-side'), /position: sticky[^}]*height: 100dvh[^}]*flex: 0 0 320px[^}]*flex-direction: column[^}]*border-left: 1px solid var\(--border\)/);
+  assert.match(rule('.tasks-body'), /flex: 1 1 auto; min-height: 0; overflow-y: auto/);
+  assert.match(rule('.side-history'), /flex: none[^}]*margin-top: auto/);
+  assert.match(rule('.tasks-none'), /color: var\(--dim\)/);
+  const wide = css.match(/@media \(min-width: 861px\) \{\n([\s\S]*?)\n\}/)?.[1] ?? '';
+  assert.match(wide, /\.main\.with-drawer ~ \.conv-side \{ display: none; \}/);
+  const narrow = css.match(/@media \(max-width: 860px\) \{\n([\s\S]*?)\n\}/)?.[1] ?? '';
+  assert.match(narrow, /\.conv-side \{ position: static; height: auto; width: auto; flex: 0 0 auto; max-height: 50dvh; overflow-y: auto;/);
+  assert.match(narrow, /\.tasks-fold:not\(\[open\]\) ~ \.tasks-body, \.tasks-fold:not\(\[open\]\) ~ \.side-history \{ display: none; \}/);
+  assert.doesNotMatch(narrow, /\.conv-side \.conv-search \{ display: none/, 'the box shows with the fold closed');
+  assert.match(narrow, /\.conv-results \{[^}]*overflow-y: auto/, 'the results scroll inside the stacked column');
 });
 
 test('a long tool description is clamped to two lines, and the page keys keep a gap', () => {
@@ -292,15 +307,9 @@ test("the operator's attachments in the thread: the column, the right-aligned ro
   assert.match(css, /\.you-thumb img \{[^}]*object-fit: cover/);
 });
 
-test("the side panel: its rows, a row's note after its title, the strategies' head; no pin or fold rules left; the mobile panel has a bounded scroll area", () => {
-  const channels = [{ workspaceId: 'w0', name: 'workbench', isRoot: true }, { workspaceId: 'w1', name: 'alpha', isRoot: false, status: 'paper' }];
-  const html = renderRail(R.nav(R.tasksLoaded(R.hostList(emptyState(), { conversations: [conv('s1'), conv('s2')], channels }), { conversation: 's1', tasks: [], at: NOW }), { screen: 'messages', id: null }), NOW);
-  for (const c of ['rail-rows', 'row current', 'dot', 'row-body', 'row-top', 'row-title', 'row-note', 'grp-head', 'grp-name']) assert.ok(html.includes(`class="${c}"`), c);
-  assert.match(css, /\.row-note\s*\{[^}]*color: var\(--dim\)[^}]*white-space: nowrap/);
-  for (const gone of ['pin-key', 'row-pin', 'row-wrap', 'grp-key', 'row-preview']) assert.doesNotMatch(css, new RegExp(`\\.${gone}\\b`), gone);
-  const narrow = css.match(/@media \(max-width: 860px\) \{\n([\s\S]*?)\n\}/)?.[1] ?? '';
-  assert.match(narrow, /\.list-body \{ max-height: min\(42dvh, 360px\)/);
-  assert.match(narrow, /\.rail-rows, \.conv-results \{[^}]*overflow-y: auto/);
+test("no rule is left for the old side panel's pins, folds, rows or groups", () => {
+  for (const gone of ['pin-key', 'row-pin', 'row-wrap', 'grp-key', 'row-preview', 'rail-rows', 'row-note', 'row-body', 'grp-head', 'grp-name', 'list-body', 'list-toggle']) assert.doesNotMatch(css, new RegExp(`\\.${gone}\\b`), gone);
+  assert.doesNotMatch(css, /--list:/);
 });
 
 test('a masked value: a mono box whose raw run lies transparent over its mask, the mask unselectable, the eye a 20 px key', () => {

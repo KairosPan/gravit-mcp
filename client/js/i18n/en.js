@@ -60,15 +60,11 @@ export const EN = Object.freeze({
   'nav.account': 'Account',
   'nav.worthPaper': '{worth} · Paper',
 
-  // the side panel beside Messages (render/side.js), the search's channel names (host/search-view.js), a session's
+  // an archived hit in the right column (render/column.js), the search's channel names (host/search-view.js), a session's
   // title (host/sessions.js) and who speaks in it
-  'list.title': 'Messages',
-  'list.show': 'Show conversations',
-  'list.hide': 'Hide conversations',
   'list.archived': 'Archived',
   'list.desk': 'Desk',
   'list.noChannel': 'No channel',
-  'list.strategies': 'Strategies',
   'list.untitled': 'Untitled',
   'list.you': 'You',
   'list.role': 'Role · {name}',

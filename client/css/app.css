@@ -18,14 +18,11 @@ h1, h2 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 button.link { border: 0; background: none; padding: 0; min-height: 32px; cursor: pointer; }
 button.link:disabled { color: var(--dim); cursor: default; }
 
-/* ---- the app frame: the first level, the second level on Messages, the main column ---- */
-:root { --nav: 220px; --nav-mini: 68px; --list: 300px; }
+/* ---- the app frame: the first level, the main column, the right column beside Messages, a task and History ---- */
+:root { --nav: 220px; --nav-mini: 68px; }
 .app { display: flex; min-height: 100vh; }
 .rail { position: sticky; top: 0; height: 100vh; overflow: hidden; flex: 0 0 var(--nav); width: var(--nav); min-width: 0; display: flex; flex-direction: column; gap: 18px; padding: 20px 12px; background: var(--rail-bg); border-right: 1px solid var(--border); }
 .rail.mini { flex-basis: var(--nav-mini); width: var(--nav-mini); padding: 16px 12px; }
-.list { position: sticky; top: 0; height: 100vh; flex: 0 0 var(--list); width: var(--list); min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 20px 12px; background: var(--rail-bg); border-right: 1px solid var(--border); }
-.list-head { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding-left: 10px; }
-.list-title { font-size: calc(22px * var(--fs)); font-weight: 800; letter-spacing: -0.02em; }
 .main { flex: 1 1 0; min-width: 0; position: relative; display: flex; flex-direction: column; height: 100vh; }
 .brand { display: flex; align-items: center; gap: 10px; min-height: 44px; padding-left: 8px; }
 .brand-name { flex: 1 1 auto; font-size: calc(22px * var(--fs)); font-weight: 800; letter-spacing: -0.02em; }
@@ -38,8 +35,6 @@ button.link:disabled { color: var(--dim); cursor: default; }
 .rail.mini .account { min-height: 44px; height: 44px; }
 .rail.mini .rail-lines { flex-direction: column; }
 .rail-group { display: flex; flex-direction: column; gap: 4px; }
-/* the conversation rows scroll on their own; the list's head stays put */
-.rail-rows { flex: 1 1 auto; display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow-y: auto; }
 .conv-search { display: flex; align-items: center; gap: 8px; height: 36px; flex: none; padding: 0 12px; border-radius: var(--radius-pill); border: 1px solid var(--border); background: var(--surface); color: var(--dim); }
 .conv-search:focus-within { border-color: var(--text); }
 .conv-search input { flex: 1 1 auto; min-width: 0; width: 0; border: 0; background: transparent; font-size: calc(13px * var(--fs)); outline: none; color: var(--text); }
@@ -57,9 +52,6 @@ button.link:disabled { color: var(--dim); cursor: default; }
 .conv-results-state { padding: 8px 10px; font-size: calc(12px * var(--fs)); color: var(--dim); }
 .sk { height: 44px; margin: 0 10px; border-radius: var(--radius-s); background: var(--surface-2); }
 /* a list group's head: the fold key and the channel's name (a link to its page) */
-.grp-head { display: flex; align-items: center; gap: 4px; min-height: 28px; margin-top: 8px; padding: 0 6px; }
-.grp-head:first-child { margin-top: 0; }
-.grp-name { min-width: 0; font-size: calc(12px * var(--fs)); font-weight: 700; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* a page of rows (a task's or History's; the channel page's before them): its body, a row per file, run or session, the
    line saying there is none */
 .main.chan { overflow: hidden; }
@@ -83,16 +75,9 @@ button.link:disabled { color: var(--dim); cursor: default; }
 .hist-tag { flex: none; }
 /* a record's or the strategies' stale line: when it was read, then Retry */
 .chan-stale { display: flex; align-items: center; gap: 10px; font-size: calc(12px * var(--fs)); }
-.row { display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 8px 10px; border-radius: var(--radius-s); color: var(--text); }
-.row:hover { background: var(--hover); }
-.row.current { background: var(--surface-2); }
-.dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: var(--radius-pill); background: transparent; }
-.dot.on { background: var(--alloc-equity); }
-.row-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .row-top { display: flex; align-items: baseline; gap: 8px; }
 .row-title { flex: 1 1 auto; min-width: 0; font-size: calc(14px * var(--fs)); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-time { font-size: calc(11px * var(--fs)); color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.row-note { flex: none; font-size: calc(11px * var(--fs)); color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .nav-item { position: relative; display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: var(--radius-s); color: var(--dim); font-weight: 500; }
 .nav-item:hover { background: var(--hover); }
 .nav-item.current { background: var(--surface-2); color: var(--text); font-weight: 700; }
@@ -487,14 +472,23 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .job-copy { margin-top: 6px; min-height: 28px; }
 /* the rail of tasks (one-entry plan 2 Task 4): under the head on Messages, a group head per group, a line per task — its
    summary the state's dot, the title, the short status and a caret; expanded, its body. On a narrow window it folds (below) */
-/* Messages is the one conversation (layout B): its column (the thread, the composer, the foot) and the rail of tasks on its right */
+/* Messages is the one conversation (layout B): its column (the thread, the composer, the foot), in conv-cols where Details makes room */
 .conv-cols { flex: 1 1 auto; min-height: 0; display: flex; }
 .conv-col { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.tasks { flex: 0 0 320px; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border-left: 1px solid var(--border); background: var(--surface); }
+/* the right column beside Messages, a task and History (strategies-in-memory spec §5.7): the search box, the task groups or a
+   query's results (each scrolls on its own), History pinned at the bottom */
+.conv-side { position: sticky; top: 0; height: 100dvh; flex: 0 0 320px; width: 320px; min-width: 0; display: flex; flex-direction: column; gap: 14px; padding: 18px 18px 12px; background: var(--surface); border-left: 1px solid var(--border); }
+.conv-side > .conv-search { margin: 0; }
 .tasks-fold { display: none; }
 .tasks-fold-key { cursor: pointer; font-size: calc(13px * var(--fs)); font-weight: 700; color: var(--text); }
 .tasks-title { margin: 0; font-size: calc(12px * var(--fs)); font-weight: 700; color: var(--dim); }
-.tasks-body { display: flex; flex-direction: column; gap: 8px; }
+.tasks-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.tasks-none { padding: 8px 0; font-size: calc(13px * var(--fs)); color: var(--dim); }
+.side-history { flex: none; margin-top: auto; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 10px; border-top: 1px solid var(--border); border-radius: var(--radius-s); color: var(--text); }
+.side-history:hover { background: var(--hover); }
+.side-history.current { background: var(--surface-2); color: var(--accent-ink); }
+.side-history-name { flex: 1 1 auto; min-width: 0; font-size: calc(13px * var(--fs)); font-weight: 600; }
+.side-history-count { flex: none; font-size: calc(11px * var(--fs)); color: var(--dim); font-variant-numeric: tabular-nums; }
 .task-group { display: flex; flex-direction: column; gap: 2px; }
 .task-group-head { margin: 0; font-size: calc(11px * var(--fs)); font-weight: 700; color: var(--dim); }
 .task-line { border-radius: var(--radius-s); }
@@ -703,12 +697,8 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 @media (min-width: 861px) {
   .main.with-drawer > .head, .main.with-drawer > .conv-cols { margin-right: 400px; }
   .main.with-drawer.with-stock > .head, .main.with-drawer.with-stock > .conv-cols { margin-right: 460px; }
-  /* the drawer takes the rail's side: the conversation keeps its width */
-  .main.with-drawer .conv-cols > .tasks { display: none; }
-}
-/* on a medium window the list folds away while Details is open, so the conversation keeps a usable width */
-@media (min-width: 861px) and (max-width: 1399px) {
-  .list:has(~ .main.with-drawer) { display: none; }
+  /* the drawer takes the right column's side: the conversation keeps its width */
+  .main.with-drawer ~ .conv-side { display: none; }
 }
 /* below 1180 px the first level folds to its icons by itself, so the list and the conversation keep their room */
 @media (min-width: 861px) and (max-width: 1180px) {
@@ -1355,12 +1345,12 @@ button.tk-at:hover { border-color: var(--dim); }
 /* ---- Research workspace, November 2026 ----
    Brand accents stay separate from market/asset colours. Existing state classes,
    editor IDs, font preferences and approval semantics remain the source of truth. */
-:root { --nav: 196px; --nav-mini: 68px; --list: 278px; }
+:root { --nav: 196px; --nav-mini: 68px; }
 ::selection { background: var(--accent-soft); color: var(--text); }
 :where(button, a, input, select, textarea, summary, [contenteditable]):focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
-:where(.rail-rows, .conv-results, .thread, .drawer-body, .main) { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+:where(.tasks-body, .conv-results, .thread, .drawer-body, .main) { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 .app { height: 100dvh; min-height: 0; overflow: hidden; }
-.rail, .list, .main { height: 100dvh; }
+.rail, .conv-side, .main { height: 100dvh; }
 .rail { padding: 22px 12px 14px; gap: 28px; background: var(--rail-bg); }
 .brand { gap: 10px; padding: 0 6px; min-height: 44px; }
 .brand > .av-g { display: none; }
@@ -1371,8 +1361,7 @@ button.tk-at:hover { border-color: var(--dim); }
 .nav-item { min-height: 44px; border: 1px solid transparent; border-radius: 9px; font-size: calc(13px * var(--fs)); gap: 12px; }
 .nav-item.current { color: var(--accent-ink); background: var(--accent-soft); border-color: var(--accent-edge); font-weight: 650; }
 .nav-item.current::before { content: ''; position: absolute; left: -13px; top: 12px; bottom: 12px; width: 3px; background: var(--accent-ink); border-radius: 0 3px 3px 0; }
-.nav-badge, .dot.on { background: var(--accent); color: var(--on-accent); }
-.dot.on { background: var(--accent-ink); }
+.nav-badge { background: var(--accent); color: var(--on-accent); }
 .rail-foot { gap: 10px; }
 .rail-lines .line-key { justify-content: flex-start; gap: 12px; padding: 0 12px; background: transparent; border-color: transparent; font-size: calc(13px * var(--fs)); }
 .rail-setting-label { font-size: inherit; }
@@ -1383,24 +1372,12 @@ button.tk-at:hover { border-color: var(--dim); }
 .account-title { font-size: calc(12px * var(--fs)); }
 .account-line { font-size: calc(10px * var(--fs)); }
 .account.current { border-color: var(--accent-edge); background: var(--accent-soft); }
-.list { padding: 22px 12px 14px; gap: 16px; background: var(--list-bg); }
-.list-head { min-height: 44px; padding: 0 8px; }
-.list-title { font-size: calc(18px * var(--fs)); font-weight: 700; letter-spacing: -.5px; }
 .conv-search { margin: 0 4px; height: 36px; border-radius: 8px; background: var(--bg); padding: 0 9px; gap: 6px; }
 .conv-search input { font-size: calc(12px * var(--fs)); }
 .conv-search-key { font-size: calc(9px * var(--fs)); padding: 2px 4px; border: 1px solid var(--border); border-radius: 4px; }
 .conv-search:focus-within { border-color: var(--accent-ink); }
-.rail-rows { gap: 3px; padding-right: 2px; }
-.grp-head { margin-top: 16px; min-height: 30px; gap: 2px; }
-.grp-name { font-size: calc(11px * var(--fs)); font-weight: 650; letter-spacing: .025em; }
-.row { position: relative; height: 30px; min-height: 30px; padding: 0 12px; gap: 8px; border: 1px solid transparent; border-radius: 7px; }
-.row.current { background: var(--surface); border-color: var(--border); box-shadow: var(--shadow-card); }
-.row.current .row-title { color: var(--accent-ink); }
-.row .dot { position: absolute; left: 5px; top: 50%; transform: translateY(-50%); width: 4px; height: 4px; }
 .row-title { font-size: calc(13px * var(--fs)); font-weight: 600; }
-.row-time, .row-note { font-size: calc(10px * var(--fs)); }
-.row .row-title, .row .row-time, .row .row-note { line-height: 1.2; }
-.row-body { gap: 0; }
+.row-time { font-size: calc(10px * var(--fs)); }
 .head { min-height: 76px; flex-shrink: 0; padding: 18px 30px; background: var(--bg); }
 .head-title { font-size: calc(16px * var(--fs)); font-weight: 650; letter-spacing: -.3px; }
 .btn, .btn-sm, .btn-primary, .btn-danger { border-radius: 8px; }
@@ -1494,9 +1471,7 @@ button.tk-at:hover { border-color: var(--dim); }
   .thinking span { animation: none; }
 }
 
-/* The conversation list is a disclosure on phones; the thread keeps its own scroll. */
-.list-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; gap: 16px; }
-.list-toggle { display: none; }
+/* On a phone the right column stands above the screen, its task groups and History a disclosure; the thread keeps its own scroll. */
 @media (max-width: 860px) {
   .app { flex-direction: column; height: 100dvh; min-height: 0; overflow: hidden; }
   .rail, .rail.mini { position: static; height: auto; width: auto; flex: 0 0 auto; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 6px; padding: 10px 12px; overflow: visible; border-right: 0; border-bottom: 1px solid var(--border); }
@@ -1510,24 +1485,17 @@ button.tk-at:hover { border-color: var(--dim); }
   .rail-foot { margin-top: 0; margin-left: auto; flex-direction: row; align-items: center; gap: 4px; }
   .rail.mini .rail-lines { flex-direction: row; }
   .rail .rail-lines .line-key { width: 40px; min-height: 40px; padding: 0; justify-content: center; }
-  .list { position: static; height: auto; width: auto; flex: 0 0 auto; padding: 6px 14px; gap: 6px; border-right: 0; border-bottom: 1px solid var(--border); }
-  .list-head { padding: 0; min-height: 40px; justify-content: flex-start; gap: 8px; }
-  .list-title { font-size: calc(13px * var(--fs)); }
-  .list-toggle { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 8px; color: var(--accent-ink); background: transparent; }
-  .list-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
-  .list-body { max-height: min(42dvh, 360px); padding-bottom: 8px; }
-  .list:not([data-list-open="true"]) .list-body { display: none; }
-  /* the rail of tasks folds above the thread: one summary counting the lines waiting on you, closed by default */
+  /* the right column stands above the screen (the screen's order: 1, below): the search box, then one summary counting the
+     lines waiting on you, closed by default, over the task groups and History */
   .conv-cols { flex-direction: column; }
-  .conv-cols > .tasks { order: -1; flex: 0 1 auto; max-height: 42dvh; padding: 6px 18px; border-left: 0; border-bottom: 1px solid var(--border); }
+  .conv-side { position: static; height: auto; width: auto; flex: 0 0 auto; max-height: 50dvh; overflow-y: auto; padding: 6px 14px; gap: 6px; border-left: 0; border-bottom: 1px solid var(--border); }
   .tasks-fold { display: block; }
   .tasks-title { display: none; }
-  .tasks-fold:not([open]) ~ .tasks-body { display: none; }
-  .rail-rows, .conv-results { min-height: 0; overflow-y: auto; }
+  .tasks-fold:not([open]) ~ .tasks-body, .tasks-fold:not([open]) ~ .side-history { display: none; }
+  .conv-results { min-height: 0; overflow-y: auto; }
   .conv-search { flex: 0 0 40px; margin: 0; }
   .conv-search input { font-size: calc(13px * var(--fs)); }
-  .grp-name { font-size: calc(11px * var(--fs)); }
-  .main { flex: 1 1 0; height: auto; min-height: 0; overflow: hidden; background: var(--bg); }
+  .main { order: 1; flex: 1 1 0; height: auto; min-height: 0; overflow: hidden; background: var(--bg); }
   .head { min-height: 60px; padding: 12px 18px; gap: 8px; }
   .head-title { font-size: calc(14px * var(--fs)); }
   .task-head-strategy { display: none; }
@@ -1564,7 +1532,7 @@ button.tk-at:hover { border-color: var(--dim); }
   .rail .nav-item, .rail .account, .rail .rail-lines .line-key { width: 38px; }
 }
 /* the display face (kairos-studio's titles): the brand, the page heads, the big numbers, in Instrument Serif at its one weight */
-.brand-name, .list-title, .empty-title, .plug-name, .disc-head .head-title, .acct-head .head-title, .mk-head .head-title, .tp-head .head-title, .mk-who .head-title, .networth, .mk-big { font-family: var(--font-display); font-weight: 400; letter-spacing: -0.01em; }
+.brand-name, .empty-title, .plug-name, .disc-head .head-title, .acct-head .head-title, .mk-head .head-title, .tp-head .head-title, .mk-who .head-title, .networth, .mk-big { font-family: var(--font-display); font-weight: 400; letter-spacing: -0.01em; }
 
 /* ---- the gravit box (plan 1 of the box, render/box.js): half a ball on the right edge, the panel over the page ---- */
 .gbox { display: contents; }

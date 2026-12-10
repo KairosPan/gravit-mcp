@@ -94,7 +94,7 @@ const send = f => f.fire('root', 'submit', { target: { closest: () => ({ dataset
 // Messages, its task's page or history
 const openSession = (f, id) => { f.win.location.hash = `#/messages/${id}`; f.fire('win', 'hashchange'); };
 
-test('before the host answers, Messages reads Loading… with a connecting status line and no composer; the side panel then counts history and opens the conversation', async () => {
+test('before the host answers, Messages reads Loading… with a connecting status line and no composer; the right column then counts history and opens the conversation', async () => {
   const f = fakeWindow({ hash: '' });
   const h = host({ rows: [row('s1', { projections: { values: { title: 'One' } } }), row('s2', { updatedAt: 9 })] });
   const store = started(f, h);
@@ -102,8 +102,7 @@ test('before the host answers, Messages reads Loading… with a connecting statu
   assert.doesNotMatch(f.html(), /class="composer"/, 'no composer while the tasks load');
   assert.match(f.html(), /status-line" role="status">connecting…</);
   await h.ready();
-  assert.match(f.html(), /class="row current" aria-current="page" href="#\/messages">/);
-  assert.match(f.html(), /href="#\/history"><span class="row-body"><span class="row-top"><span class="row-title">History<\/span><span class="row-note">1</, 'One, the session that is not the conversation');
+  assert.match(f.html(), /<a class="side-history" href="#\/history">[\s\S]*?<span class="side-history-count">1</, 'One, the session that is not the conversation');
   assert.deepEqual(store.get().route, { screen: 'messages', id: null });
   assert.equal(store.get().tasks.conversation, 's2', 'the conversation /data/tasks names');
   assert.equal(h.calls.some(c => c[0] === 'session/page' && c[1].request.address.sessionId === 's2' && c[1].request.maxMessages === undefined), true, 'the conversation was paged');
@@ -4727,7 +4726,7 @@ test('⌥⌘K focuses the box from the composer', async () => {
   assert.equal(store.get().route.screen, 'messages');
   assert.match(g.html(), /<kbd class="conv-search-key">Ctrl\+Alt\+K<\/kbd>/);
   assert.equal(g.doc.activeElement, cq2);
-  assert.equal(store.get().listOpen, true, 'the shortcut reveals the mobile conversation list after routing');
+  assert.match(g.html(), /<\/main><aside class="conv-side"/, 'the column after the screen');
 });
 
 test('Esc clears the query, then a second Esc leaves the box, before any drawer closes', async () => {
@@ -4747,7 +4746,7 @@ test('Esc clears the query, then a second Esc leaves the box, before any drawer 
   f.fire('doc', 'keydown', { key: 'Escape' });
   assert.equal(store.get().search.query, '', 'the first Esc clears the query');
   assert.equal(cq.value, '', 'and the box');
-  assert.match(f.html(), /class="rail-rows"[\s\S]*href="#\/history"/, 'the rows are back');
+  assert.match(f.html(), /class="tasks-body"[\s\S]*class="side-history" href="#\/history"/, 'the task groups are back');
   assert.equal(f.doc.activeElement, cq, 'the box keeps focus');
   assert.equal(store.get().settingsOpen, true, 'Settings is still open');
   f.fire('doc', 'keydown', { key: 'Escape' });
@@ -4780,7 +4779,7 @@ test('a list refresh mid-search keeps the query, the results, the focus and the 
   assert.equal(f.doc.activeElement, cq);
   assert.deepEqual([cq.selectionStart, cq.selectionEnd], [1, 1]);
   assert.match(f.html(), /conv-results-count">2 conversations</, 'the results follow the new list');
-  assert.doesNotMatch(f.html(), /class="rail-rows"/);
+  assert.doesNotMatch(f.html(), /class="tasks-body"/);
 });
 
 test('Esc while an IME composes in the box dismisses the candidate: the query and the store stay as they were', async () => {
@@ -4808,10 +4807,10 @@ test('Esc while an IME composes in the box dismisses the candidate: the query an
 });
 
 // the final review's fixes (plan 2 of the dsh UI port): the scroll boxes a query hides or redraws, ⌥⌘K's edges
-test('the rows keep their scroll for when a query clears; the results keep theirs across a render while the query stands', async () => {
+test('the task groups keep their scroll for when a query clears; the results keep theirs across a render while the query stands', async () => {
   const f = fakeWindow({ hash: '' });
   const cq = searchBox(f);
-  const rows = f.withSelector('.rail-rows', { presentIf: /class="rail-rows"/ });
+  const rows = f.withSelector('.tasks-body', { presentIf: /class="tasks-body"/ });
   const hits = f.withSelector('.conv-results', { presentIf: /class="conv-results"/ });
   const h = host({ rows: [titled('s1', 'Moutai'), titled('s2', 'Moutai two', { updatedAt: 3 })] });
   const store = started(f, h);
@@ -4820,7 +4819,7 @@ test('the rows keep their scroll for when a query clears; the results keep their
   cq.focus();
   cq.value = 'mou';
   f.fire('root', 'input', { target: cq });
-  assert.doesNotMatch(f.html(), /class="rail-rows"/);
+  assert.doesNotMatch(f.html(), /class="tasks-body"/);
   hits.scrollTop = 80;
   await store.live.refresh();
   await settle();
@@ -4831,27 +4830,90 @@ test('the rows keep their scroll for when a query clears; the results keep their
   assert.equal(hits.scrollTop, 0, 'a new query starts its results at the top');
   f.fire('doc', 'keydown', { key: 'Escape' });
   assert.equal(store.get().search.query, '');
-  assert.match(f.html(), /class="rail-rows"/);
+  assert.match(f.html(), /class="tasks-body"/);
   assert.equal(rows.scrollTop, 120, 'the groups come back where they stood');
   store.timers.clear();
 });
 
-test('⌥⌘K with Details open on a medium window closes Details first, then focuses the box; on a wide one Details stays', async () => {
-  for (const medium of [true, false]) {
+// the column stands right of the screen (strategies-in-memory plan 2): from 861 px Details hides it (app.css), below it the
+// drawer lies over it, and Settings lies over it at every width — so ⌥⌘K closes the drawer first, then the box takes focus
+const focusOrder = (cq, store) => {
+  const seen = [];
+  const focus = cq.focus;
+  cq.focus = () => { seen.push({ details: store.get().detailsOpen, settings: store.get().settingsOpen, stock: store.get().lunhui.stock ?? null }); focus.call(cq); };
+  return seen;
+};
+
+test('⌥⌘K with Details open on any window closes Details first, then focuses the box', async () => {
+  for (const wide of [true, false]) {
     const f = fakeWindow({ hash: '' });
     f.win.navigator = { platform: 'MacIntel' };
-    f.win.matchMedia = q => ({ matches: medium && q === '(min-width: 861px) and (max-width: 1399px)' });
+    f.win.matchMedia = q => ({ matches: wide && q === '(min-width: 861px)' });
     const cq = searchBox(f);
     const h = host({ rows: [row('s1')] });
     const store = started(f, h);
     await h.ready();
     f.click({ tagName: 'BUTTON', dataset: { action: 'toggleDetails' } });
     assert.equal(store.get().detailsOpen, true);
+    const seen = focusOrder(cq, store);
     f.fire('doc', 'keydown', keyK({ metaKey: true }));
-    assert.equal(store.get().detailsOpen, !medium, medium ? 'Details closed so the list shows' : 'Details stays open beside the list');
+    assert.equal(store.get().detailsOpen, false, wide ? 'Details closed so the column shows' : 'Details closed: it lay over the column');
     assert.equal(f.doc.activeElement, cq);
+    assert.deepEqual(seen.map(x => x.details), [false], 'closed before the box took focus');
     store.timers.clear();
   }
+});
+
+test('⌥⌘K with Settings open on the column\'s screens closes Settings first, then focuses the box', async () => {
+  for (const hash of ['', '#/history']) {
+    const f = fakeWindow({ hash });
+    f.win.navigator = { platform: 'MacIntel' };
+    const cq = searchBox(f);
+    const h = host({ rows: [row('s1'), row('s2', { updatedAt: 3 })] });
+    const store = started(f, h);
+    await h.ready();
+    f.click({ tagName: 'BUTTON', dataset: { action: 'openSettings' } });
+    assert.equal(store.get().settingsOpen, true);
+    const seen = focusOrder(cq, store);
+    const screen = store.get().route.screen;
+    f.fire('doc', 'keydown', keyK({ metaKey: true }));
+    assert.equal(store.get().settingsOpen, false, `${hash || 'Messages'}: Settings closed`);
+    assert.equal(store.get().route.screen, screen, 'the screen stays');
+    assert.equal(f.doc.activeElement, cq);
+    assert.deepEqual(seen.map(x => x.settings), [false], 'closed before the box took focus');
+    store.timers.clear();
+  }
+});
+
+test('⌥⌘K off the column\'s screens closes an open drawer and lands on Messages with the box focused, in one press', async () => {
+  const f = fakeWindow({ hash: '#/discover' });
+  f.win.navigator = { platform: 'MacIntel' };
+  // a medium window: every width query from 861 px matches
+  f.win.matchMedia = q => ({ matches: q.startsWith('(min-width: 861px)') });
+  const cq = searchBox(f);
+  const h = host({ rows: [row('s1')] });
+  const store = started(f, h);
+  await h.ready();
+  f.click({ tagName: 'BUTTON', dataset: { action: 'openSettings' } });
+  assert.equal(store.get().settingsOpen, true);
+  f.fire('doc', 'keydown', keyK({ metaKey: true }));
+  await settle();
+  assert.equal(store.get().settingsOpen, false);
+  assert.equal(store.get().route.screen, 'messages');
+  assert.equal(f.doc.activeElement, cq, 'one press');
+  // the stock drawer stands on any screen (a module's run): off the column's screens it closes on the way, in the same press
+  const back = () => { f.win.location.hash = '#/discover'; f.fire('win', 'hashchange'); };
+  back();
+  await settle();
+  const s = store.get();
+  store.reset({ ...s, lunhui: { ...s.lunhui, stock: { key: 'cn-market/r1/', code: '600001' } } });
+  f.doc.activeElement = f.body;
+  f.fire('doc', 'keydown', keyK({ metaKey: true }));
+  await settle();
+  assert.equal(store.get().lunhui.stock ?? null, null, 'the stock drawer closed');
+  assert.equal(store.get().route.screen, 'messages', 'and Messages reached in the same press');
+  assert.equal(f.doc.activeElement, cq);
+  store.timers.clear();
 });
 
 test('⌥⇧⌘K is not the search key', async () => {
@@ -5412,21 +5474,23 @@ test('a click that moves the caret off the token closes the menu, and Enter then
   store.timers.clear();
 });
 
-test('⌥⌘K with the stock drawer open on a medium window closes it first, then focuses the box; on a wide one it stays', async () => {
-  for (const medium of [true, false]) {
+test('⌥⌘K with the stock drawer open on any window closes it first, then focuses the box', async () => {
+  for (const wide of [true, false]) {
     const { f, store, open } = await stockAnswer();
-    f.win.matchMedia = q => ({ matches: medium && q === '(min-width: 861px) and (max-width: 1399px)' });
+    f.win.matchMedia = q => ({ matches: wide && q === '(min-width: 861px)' });
     const cq = searchBox(f);
     open();
     assert.ok(store.get().lunhui.stock);
+    const seen = focusOrder(cq, store);
     f.fire('doc', 'keydown', keyK({ ctrlKey: true }));   // off a Mac (the page was booted with no navigator)
-    assert.equal(store.get().lunhui.stock == null, medium, medium ? 'the stock drawer closed so the list shows' : 'the drawer stays beside the list');
+    assert.equal(store.get().lunhui.stock, null, wide ? 'the stock drawer closed so the column shows' : 'the stock drawer closed: it lay over the column');
     assert.equal(f.doc.activeElement, cq);
+    assert.deepEqual(seen.map(x => x.stock), [null], 'closed before the box took focus');
     store.timers.clear();
   }
   // both open at once (a state the reducers never make, the rule closes each)
   const { f, store, key } = await stockAnswer();
-  f.win.matchMedia = q => ({ matches: q === '(min-width: 861px) and (max-width: 1399px)' });
+  f.win.matchMedia = q => ({ matches: q === '(min-width: 861px)' });
   const cq = searchBox(f);
   const s = store.get();
   store.reset({ ...s, detailsOpen: true, lunhui: { ...s.lunhui, stock: { key, code: '600001' } } });
@@ -8148,7 +8212,7 @@ test('Show all opens the sheet over Settings with focus in its box; Esc closes t
   f.click(showAll);
   assert.deepEqual(store.get().shortcuts, { q: '' });
   assert.equal(store.get().settingsOpen, true, 'Settings stays under it');
-  assert.match(f.html(), /<aside class="drawer"[\s\S]*<\/main><div class="scrim" data-action="closeShortcuts"><\/div><section class="shortcuts"/, 'drawn after the drawers');
+  assert.match(f.html(), /<aside class="drawer"[\s\S]*<\/main><aside class="conv-side"[\s\S]*?<\/aside><div class="scrim" data-action="closeShortcuts"><\/div><section class="shortcuts"/, 'drawn after the drawers and the right column');
   assert.equal(f.doc.activeElement, box, 'focus in its box');
   f.fire('doc', 'keydown', { key: 'Escape' });
   assert.equal(store.get().shortcuts, null);
@@ -8604,36 +8668,23 @@ test('back to English draws the English bytes again', async () => {
 });
 
 
-test('the narrow side panel opens by its disclosure or the search shortcut and folds when a link in it is followed, preserving the draft', async () => {
+test('on a narrow window a link followed in the column folds its disclosure, and the draft stays', async () => {
   const f = fakeWindow({ hash: '#/messages' });
   f.win.navigator = { platform: 'MacIntel' };
   const cq = searchBox(f);
+  const fold = f.withId('tasks-fold', { tagName: 'DETAILS', open: true, presentIf: /id="tasks-fold"/ });
   const say = f.withId('say', { tagName: 'TEXTAREA' });
   const h = host({ rows: [row('s1', { updatedAt: 9 }), row('s2', { updatedAt: 5 })], conversation: 's1' });
   const store = started(f, h);
   await h.ready();
-  assert.equal(store.get().listOpen, false);
   say.value = 'Unsent research question';
   f.fire('root', 'input', { target: say });
-  f.click({ tagName: 'BUTTON', dataset: { action: 'toggleList' } });
-  assert.equal(store.get().listOpen, true);
-  assert.match(f.html(), /data-action="toggleList" aria-expanded="true"/);
-  assert.equal(say.value, 'Unsent research question');
-  // the gravit row, its page already on screen: the browser follows nothing new, the panel folds
-  f.click({ tagName: 'A', dataset: {} });
-  assert.equal(store.get().listOpen, false, 'following even the page on screen folds the panel');
+  f.click({ tagName: 'A', dataset: {} });            // the History row, or a hit: inside .conv-side
+  assert.equal(fold.open, false, 'following a link folds the column');
   assert.equal(say.value, 'Unsent research question');
   f.fire('doc', 'keydown', keyK({ metaKey: true }));
-  assert.equal(store.get().listOpen, true);
-  assert.equal(f.doc.activeElement, cq);
-  f.win.location.hash = '#/history';
-  f.fire('win', 'hashchange');
-  await settle();
-  assert.equal(store.get().listOpen, false, 'a new page folds it');
-  f.win.location.hash = '#/messages';
-  f.fire('win', 'hashchange');
-  await settle();
-  assert.equal(say.value, 'Unsent research question');
+  assert.equal(f.doc.activeElement, cq, 'the box is there with the fold closed');
+  assert.equal(store.get().route.screen, 'messages');
   store.timers.clear();
 });
 
