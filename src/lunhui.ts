@@ -84,6 +84,7 @@ export function lunhuiStrategyReader(deps: { open: () => Promise<MemoryStanding>
     return { dir: opened.dir, thesis: current?.thesis ?? "", wrongIf: current?.wrong_if ?? "" };
   };
 }
+
 /** Wire `strategy` into the `lunhuiRuns` service through `ctx.inject(["lunhuiRuns"], ...)`, as
  *  {@link import("./readthrough.ts").wireReadThrough} wires its service, so a reloaded row is wired again; a tree
  *  without the Lunhui rows is passed over. */

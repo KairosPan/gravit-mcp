@@ -97,13 +97,14 @@ function decisionsFilter(req: IncomingMessage): { symbol?: string; before?: stri
  * logged again for a path only when its words change or after a read of that path succeeded.
  * @param webServer - the host webserver service, or a test recorder.
  * @param deps - `log`, one line a refusal; `isTrusted`, the fence; `servedWhy`, the words a 502 serves for a coded
- *   cause.
+ *   cause; `prefix`, the words each logged line opens with (default `memory screen`).
  */
 export function memoryReadRoutes(
   webServer: RouteRegistrar,
-  deps: { log: (line: string) => void; isTrusted?: typeof isTrustedDataRequest; servedWhy?: (cause: unknown) => string },
+  deps: { log: (line: string) => void; isTrusted?: typeof isTrustedDataRequest; servedWhy?: (cause: unknown) => string; prefix?: string },
 ): (path: string, read: (req: IncomingMessage) => Promise<object>, opts?: { notFound?: string }) => void {
   const isTrusted = deps.isTrusted ?? isTrustedDataRequest;
+  const prefix = deps.prefix ?? "memory screen";
   const servedWhy = deps.servedWhy ?? memoryFaultWords;
   /** The last line logged for each path, kept until a read of that path succeeds. */
   const logged = new Map<string, string>();
@@ -129,15 +130,15 @@ export function memoryReadRoutes(
           if (err instanceof HttpError) return send(res, err.status, { ok: false, error: err.message });
           if (err instanceof ScreenFault) {
             if (err.why === "late") {
-              logOnce(path, `memory screen: ${path} - ${err.message}`);
+              logOnce(path, `${prefix}: ${path} - ${err.message}`);
               return send(res, 504, { ok: false, error: err.message });
             }
             const code = codeOf(err.cause);
             if (code === "E_NOT_FOUND" && opts.notFound !== undefined) return send(res, 404, { ok: false, error: opts.notFound });
-            logOnce(path, `memory screen: ${path} - ${err.message}: ${memoryFaultWords(err.cause)}`);
+            logOnce(path, `${prefix}: ${path} - ${err.message}: ${memoryFaultWords(err.cause)}`);
             return send(res, 502, code === undefined ? { ok: false, error: err.message } : { ok: false, error: err.message, why: servedWhy(err.cause) });
           }
-          logOnce(path, `memory screen: ${path} - request failed: ${memoryFaultWords(err)}`);
+          logOnce(path, `${prefix}: ${path} - request failed: ${memoryFaultWords(err)}`);
           return send(res, 500, { ok: false, error: "request failed" });
         }
       },

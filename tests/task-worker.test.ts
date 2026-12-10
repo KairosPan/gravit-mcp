@@ -139,8 +139,12 @@ test("a memory not connected refuses with its words; no strategy handle refuses 
     (e: Error) => e instanceof TaskInputError && e.message === MEMORY_NO_HOME_NOTICE);
   await assert.rejects(startWorker(f.deps(root), { ...input, strategy: "alpha" }),
     (e: Error) => e instanceof TaskInputError && e.message === "strategies live in the memory, and this face has no handle on it");
-  /* a linked folder of a known strategy is refused in strategyFolder's words */
+  assert.equal(f.created.length, 0);
+});
+
+test("a linked folder of a strategy the memory knows is refused in strategyFolder's words", async () => {
   const linked = await repo(["beta"]);
+  const f = new Fake();
   await assert.rejects(startWorker({ ...f.deps(linked), strategy: workerStrategy(memoryKnowing({ link: "active" }), linked) }, { ...input, strategy: "link" }),
     (e: Error) => e instanceof TaskInputError && e.message === "strategies/link is a link");
   assert.equal(f.created.length, 0);

@@ -260,14 +260,14 @@ export function createStrategyReads(deps: { open: () => Promise<MemoryStanding>;
 /**
  * Mount the two reads.
  * @param webServer - the host webserver service, or a test recorder.
- * @param deps - `reads`, the reads as bound now (undefined: none, every answer a 503); `log`, one line a refusal;
- *   `isTrusted`, the fence.
+ * @param deps - `reads`, the reads as bound now (undefined: none, every answer a 503); `log`, one line a refusal,
+ *   opening `strategies:` (the memory screen's open `memory screen:`); `isTrusted`, the fence.
  */
 export function registerStrategyRoutes(
   webServer: RouteRegistrar,
   deps: { reads: () => StrategyReads | undefined; log: (line: string) => void; isTrusted?: typeof isTrustedDataRequest },
 ): void {
-  const route = memoryReadRoutes(webServer, { log: deps.log, servedWhy: briefFaultWords, ...(deps.isTrusted === undefined ? {} : { isTrusted: deps.isTrusted }) });
+  const route = memoryReadRoutes(webServer, { log: deps.log, servedWhy: briefFaultWords, prefix: "strategies", ...(deps.isTrusted === undefined ? {} : { isTrusted: deps.isTrusted }) });
   /** The reads as bound now; none, a 503. */
   const reads = (): StrategyReads => {
     const bound = deps.reads();

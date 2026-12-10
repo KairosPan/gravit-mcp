@@ -202,7 +202,7 @@ const SCREENS = new Set(['messages', 'task', 'history', 'desk', 'markets', 'trad
 export const routeOf = hash => { const r = parseHash(hash); return SCREENS.has(r.screen) ? r : { screen: 'messages', id: null }; };
 // route by the address bar; a normalised route says which hash the bar should show instead. An old link lands where nav's
 // landing puts it (reducers/messages.js landingOf): a session on the conversation, its task or history, a channel on its
-// strategy's record; an old #/memory or #/strategy link is parsed as its Desk route, and the bar shows that
+// strategy's record (the Desk's Memory list when its name is no strategy's); an old #/memory or #/strategy link is parsed as its Desk route, and the bar shows that
 export function settle(store, hash) {
   const next = store.dispatch('nav', routeOf(hash)).route;
   const h = toHash(next);

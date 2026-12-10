@@ -165,7 +165,9 @@ export interface Report {
 }
 
 /** What the report closes over: the Market's quote source, the repository root, `now` (default `Date.now`), and
- * `strategy`, the reader of a strategy's status from the memory - none, and the status is `not connected`. */
+ * `strategy`, the reader of a strategy's status from the memory - none, and the status is `not connected`. The
+ * report awaits `strategy` before any quote and sets no time limit of its own, so it must be bounded: it answers
+ * (late, at worst) within its own bound and never hangs (src/strategy-memory.ts `reportStatusReader`, 5,000 ms). */
 export interface ReportDeps {
   quotes: Pick<MarketQuoteSource, "snapshot" | "unavailable">;
   root: string;

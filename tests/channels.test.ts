@@ -872,6 +872,9 @@ test("channels.json names each session's strategy from its cwd", async () => {
       { sessionId: "home", cwd: root },
       { sessionId: "none" },
       { sessionId: "__proto__", cwd: join(root, "strategies", "s2") },
+      { sessionId: "drill", cwd: join(root, "strategies", "room-drill") },
+      { sessionId: "template", cwd: join(root, "strategies", "_template") },
+      { sessionId: "mood", cwd: join(root, "strategies", "市场情绪") },
     ],
     lunhuiMounted: () => false,
     strategyNames: named(),
@@ -884,7 +887,8 @@ test("channels.json names each session's strategy from its cwd", async () => {
   assert.equal(Object.hasOwn(payload.strategies, "__proto__"), true, "a session id is a plain key");
   const { ["__proto__"]: proto, ...rest } = payload.strategies;
   assert.equal(proto, "s2");
-  assert.deepEqual(rest, { id1: "s1" }, "only a cwd that is exactly strategies/<name>; the root, a deeper folder and no cwd name none");
+  assert.deepEqual(rest, { id1: "s1", drill: "room-drill" },
+    "only a cwd that is exactly strategies/<name> with a strategy's name; the root, a deeper folder, no cwd, _template and 市场情绪 name none");
 });
 
 test("routes: a body that cannot be serialized answers one clean 500 with fixed text, never a head and then a throw", async () => {

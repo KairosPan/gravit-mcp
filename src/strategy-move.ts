@@ -61,8 +61,8 @@ function n(count: number): string {
 
 /**
  * A THESIS.md as the memory takes it: `title` the first `# ` heading's text (none: `name`); `wrongIf` the body of the
- * first `## Falsification` section - to the next `#` or `##` heading, or the end, as the Lunhui mode reads it
- * (`falsificationOf`) - trimmed, a tab made a space and every other control, format or separator character but the
+ * first `## Falsification` section - to the next `#` or `##` heading, or the end, as the Lunhui mode read it from
+ * THESIS.md before the move (it now takes `wrong_if` itself) - trimmed, a tab made a space and every other control, format or separator character but the
  * newline removed; `thesis` the text without that section, trimmed.
  */
 export function splitThesis(text: string, name: string): { title: string; thesis: string; wrongIf: string } {
@@ -266,7 +266,7 @@ function writtenOf(count: number): string {
   return parts.join(", ");
 }
 
-const FINISH = "finish it by hand with gravit-memory or ask gravit";
+const FINISH = "restore the memory's home from its backup and run the move again, or ask gravit to write the missing lines";
 
 /**
  * The move, over the memory at `home` and the folders in `from` (default `<root>/strategies`); its first two lines

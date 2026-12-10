@@ -29,6 +29,8 @@ import {
 } from "../plugins/lunhui/lib/contracts/mode.mjs";
 import { MAX_CONTEXT_BYTES, hypothesesVersion } from "../plugins/lunhui/lib/contract-core.mjs";
 import { writeArtifact } from "../plugins/lunhui/lib/runs.mjs";
+import { splitThesis } from "../src/strategy-move.ts";
+import { folderReader } from "./helpers/lunhui-folders.ts";
 import {
   ROLE, type Cleanup, type ToolDef, exec, fakeScope, frozenRun, idWhere, mount, rejectsWith, rowsOf,
 } from "./lunhui-contract-harness.ts";
@@ -289,18 +291,38 @@ test("mode contract: Chinese hypotheses of chapters 三 and 七 and P0159, the s
   assert.deepEqual(contract.exemptPaths, ["research_only_matches[*].label", "preconditions[*].name"]);
 });
 
-test("mode: the Falsification section read from THESIS.md - to the next heading, at most 1,500 bytes and flagged when cut, null when absent", () => {
+test("mode: the falsification is the memory's wrong_if itself - trimmed, at most 1,500 bytes and flagged when cut, null when empty", () => {
   assert.equal(FALSIFICATION_BYTES, 1500);
-  assert.deepEqual(falsificationOf("# t\n\n## Falsification\n不是见涨就算修复。\n\n## Next\n别的。\n"), { text: "不是见涨就算修复。", truncated: false });
-  assert.equal(falsificationOf("# t\n\n## Rules\n- x\n"), null);
+  assert.deepEqual(falsificationOf("\n不是见涨就算修复。\n\n"), { text: "不是见涨就算修复。", truncated: false });
+  assert.deepEqual(falsificationOf("第一行\n# 井号开头的一行\n## Next\n末行"), { text: "第一行\n# 井号开头的一行\n## Next\n末行", truncated: false },
+    "a line opening with # cuts nothing: it is not parsed for headings");
+  assert.equal(falsificationOf(""), null);
+  assert.equal(falsificationOf("  \n"), null);
   assert.equal(falsificationOf(null), null);
-  const long = falsificationOf(`## Falsification\n${"证".repeat(3000)}\n`)!;
+  assert.equal(falsificationOf(undefined), null);
+  const long = falsificationOf("证".repeat(3000))!;
   assert.equal(long.truncated, true);
   assert.equal(long.text, "证".repeat(500), "cut on a character: 500 three-byte characters, 1,500 bytes");
-  const exact = falsificationOf(`## Falsification\n${"a".repeat(1500)}\n`)!;
-  assert.deepEqual([exact.text.length, exact.truncated], [1500, false], "a section of exactly 1,500 bytes is shown whole");
-  // The two theses' sections (the fixtures, as the tree held them) are shown whole.
-  for (const name of [S01, S02]) assert.equal(falsificationOf(readFileSync(THESIS(name), "utf8"))!.truncated, false, name);
+  const exact = falsificationOf("a".repeat(1500))!;
+  assert.deepEqual([exact.text.length, exact.truncated], [1500, false], "a falsification of exactly 1,500 bytes is shown whole");
+  // The two moved theses' falsifications (the fixtures split as the move split them) are shown whole.
+  for (const name of [S01, S02]) assert.equal(falsificationOf(splitThesis(readFileSync(THESIS(name), "utf8"), name).wrongIf)!.truncated, false, name);
+});
+
+test("mode: the context's falsification is the reader's wrongIf - a thesis with its own Falsification heading does not shadow it, a line opening # does not cut it", async (t) => {
+  const mounted = await setup(t);
+  const run = await strategyRun(mounted, S01);
+  const { read, market, service, root } = mounted;
+  const wrongIf = "真正的证伪：连续三日跌出涨停池。\n# 这一行以井号开头，仍是证伪的一部分\n末行。";
+  const folders = folderReader(root);
+  service.wire({ strategy: async (name: string) => name !== S01 ? folders(name) : {
+    dir: join(root, S01),
+    thesis: "# S01\n\n## Falsification\n\n论点自己写的旧证伪，不是记忆的 wrong_if。\n",
+    wrongIf,
+  } });
+  const context = JSON.parse(await read.execute({ strategy: S01, run, market_run: market }, exec(ROLE)));
+  assert.equal(context.falsification, wrongIf);
+  assert.ok(!("falsification_truncated" in context));
 });
 
 test("mode: a context over an S01 run's quotes citing the day's market run - OK expected, the five artifacts read, the strategy and its falsification, no previous card, at most 30 KiB - whose WAIT example is accepted", async (t) => {

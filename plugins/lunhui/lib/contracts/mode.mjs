@@ -429,21 +429,17 @@ function example(digest) {
 export const FALSIFICATION_BYTES = 1500;
 
 /**
- * The Falsification section of a thesis text - the service's `readThesis`, the memory's thesis with
- * its falsification appended as that section: the lines after its `## Falsification` heading up
- * to the next heading, trimmed, cut to at most `FALSIFICATION_BYTES` of UTF-8 on a character, with
- * `truncated` when the cut left some out; null when there is no text or no such section.
- * @param {string | null} thesis
+ * The falsification a context shows: the memory's `wrong_if` itself (the service's `readThesis`
+ * gives it apart from the thesis), never a section parsed out of text - a thesis holding its own
+ * `## Falsification` heading, or a falsification line opening with `# `, changes nothing - trimmed,
+ * cut to at most `FALSIFICATION_BYTES` of UTF-8 on a character, with `truncated` when the cut left
+ * some out; null when it is empty or not text.
+ * @param {string | null | undefined} wrongIf
  * @returns {{ text: string, truncated: boolean } | null}
  */
-export function falsificationOf(thesis) {
-  if (typeof thesis !== "string") return null;
-  const lines = thesis.split(/\r?\n/u);
-  const start = lines.findIndex((line) => /^##\s+Falsification\s*$/u.test(line));
-  if (start < 0) return null;
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => /^#{1,2}\s/u.test(line));
-  const section = (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
+export function falsificationOf(wrongIf) {
+  if (typeof wrongIf !== "string") return null;
+  const section = wrongIf.trim();
   if (!section) return null;
   let cut = "";
   let size = 0;
@@ -494,8 +490,9 @@ function holdsCard(artifact) {
  * strategy's name; its previous card - the card of the newest accepted `mode.json` of an earlier
  * session, null when that artifact holds none (a WAIT: nothing to grade); and its falsification
  * from the memory (`readThesis`), cut to `FALSIFICATION_BYTES` with `falsification_truncated` when
- * cut. `falsification_unreadable` is kept for a null thesis, which `readThesis` no longer returns:
- * a strategy the memory cannot give is refused, `NOT_A_STRATEGY`, before any of this.
+ * cut. `falsification_unreadable` is kept for a null reading, which `readThesis` no longer returns:
+ * a strategy the memory cannot give is refused before any of this - `NOT_A_STRATEGY`, or
+ * `MEMORY_NOT_READY`, `MEMORY_LATE` or `MEMORY_FAULT` for a memory that could not answer.
  * @param {import("../../runs-row.mjs").LunhuiRuns} runs
  * @param {{ strategy: string, run: string }} located
  * @param {{ artifacts: Record<string, Record<string, any>>, market: { run: string } | null }} read
@@ -504,15 +501,15 @@ async function extra(runs, { strategy, run }, { artifacts, market }) {
   const leader = artifacts.leader;
   if (leader !== undefined && leader.market_run !== market?.run) throw refuse.marketRunDiffers(typeof leader.market_run === "string" ? leader.market_run : null);
   const previous = await runs.previousArtifact(strategy, run, "mode");
-  const thesis = await runs.readThesis(strategy);
-  const falsification = falsificationOf(thesis);
+  const reading = await runs.readThesis(strategy);
+  const falsification = falsificationOf(reading?.wrongIf);
   return {
     strategy,
     previous: previous === null || !holdsCard(previous.artifact) ? null
       : { run: previous.run, snapshot_id: previous.snapshot_id, session: previous.session, ...previousCard(previous.artifact.expectation) },
     falsification: falsification?.text ?? null,
     ...(falsification?.truncated ? { falsification_truncated: true } : {}),
-    ...(thesis === null ? { falsification_unreadable: true } : {}),
+    ...(reading === null ? { falsification_unreadable: true } : {}),
   };
 }
 

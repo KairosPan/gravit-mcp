@@ -19,7 +19,7 @@ import { COUNTS_HINT, DERIVED_HINT, countsRow, derivedRow, exampleOf, ownClaims 
 
 const STATES = ["UNKNOWN", "CHAOS", "IGNITION", "EXPANSION", "CLIMAX", "RETREAT", "REPAIR"];
 
-/** Hypothesis 2 of strategies/cn-market/THESIS.md, in the tree's own words, paragraph ids only. */
+/** Hypothesis 2 of the Lunhui market thesis, in the tree's own words, paragraph ids only: this constant is its text. */
 export const HYPOTHESES =
   "H2 情绪周期（二 P0156–P0163，P0020–P0056）：短线情绪由涨停、连板、炸板与昨日涨停股的次日表现共同刻画，由本运行冻结的涨停池、炸板池、昨日涨停与宿主算出的派生量读出。" +
   `情绪在若干状态间轮转，状态取 ${STATES.join("、")} 七个之一。` +

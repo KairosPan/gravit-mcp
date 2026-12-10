@@ -303,6 +303,9 @@ test("not connected is an answer; a slow memory is 504, a failing one 502", asyn
       assert.doesNotMatch(JSON.stringify(answer.body), /Users|gravit-memory\/|jsonl/, "no library message served");
     }
     assert.equal(failing.lines.length, 2, "one log line a path");
+    assert.deepEqual(failing.lines.map((line) => line.split(" - ")[0]), ["strategies: /data/memory/strategies", "strategies: /data/memory/strategy"],
+      "the strategy routes' own prefix, never the memory screen's");
+    assert.ok(slow.lines.every((line) => line.startsWith("strategies: ")), "a late read too");
 
     const noHome = Object.assign(new Error("no home at /Users/someone/.gravit-memory"), { code: "E_NO_HOME" });
     const unmade = routes(root, connected(stubMemory({}, { reject: noHome }).memory));

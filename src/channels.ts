@@ -16,7 +16,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { RouteRegistrar } from "./static.ts";
 import { FORBIDDEN, isTrustedDataRequest } from "./http.ts";
 import { NAME_RE } from "./channel-name.ts";
-import { StrategyFolderError, strategyFolder, strategyOfCwd, type strategyNames } from "./strategy-memory.ts";
+import { STRATEGY_NAME, StrategyFolderError, strategyFolder, strategyOfCwd, type strategyNames } from "./strategy-memory.ts";
 
 /** The repo root's channel name — it is not under `strategies/`, so every
  * listing adds it by hand. */
@@ -576,7 +576,8 @@ export function presetHintsOf(heads: readonly SessionHeadLike[]): Record<string,
 
 /**
  * sessionId → the strategy its cwd names, for every head whose cwd is exactly `<root>/strategies/<name>`
- * ({@link strategyOfCwd}): the `strategies` field of `/data/channels.json`, by which History and search label a
+ * ({@link strategyOfCwd}) and whose name is a strategy's ({@link STRATEGY_NAME}, so `_template` or `市场情绪` is no
+ * label): the `strategies` field of `/data/channels.json`, by which History and search label a
  * session since a strategy is no channel. A name only - never the folder's path. Built as {@link presetHintsOf}
  * builds `presets`, so a session id is an own key, never the object's prototype.
  * @param root - the workbench root the face serves.
@@ -585,7 +586,7 @@ export function presetHintsOf(heads: readonly SessionHeadLike[]): Record<string,
 export function strategyHintsOf(root: string, heads: readonly SessionHeadLike[]): Record<string, string> {
   return Object.fromEntries(heads.flatMap((head) => {
     const name = strategyOfCwd(root, head.cwd);
-    return name === undefined ? [] : [[head.sessionId, name] as const];
+    return name === undefined || !STRATEGY_NAME.test(name) ? [] : [[head.sessionId, name] as const];
   }));
 }
 

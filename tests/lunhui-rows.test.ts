@@ -857,24 +857,25 @@ test("lunhui-runs: previousArtifact returns the newest earlier run of an earlier
   await assert.rejects(service.previousArtifact("alpha", current.run, "nope"), TypeError);
 });
 
-test("lunhui-runs: readThesis is the memory's thesis with its falsification as a section the mode reads", async (t) => {
+test("lunhui-runs: readThesis is the memory's thesis and its falsification, kept apart for the mode", async (t) => {
   const root = await strategiesRoot(t);
   const service = createLunhuiRuns(root);
-  service.wire({ strategy: async () => ({ dir: join(root, "alpha"), thesis: "# t\n\nbody", wrongIf: "不是见涨就算修复。" }) });
-  const text = await service.readThesis("alpha");
-  assert.equal(text, "# t\n\nbody\n\n## Falsification\n\n不是见涨就算修复。\n");
-  assert.deepEqual(falsificationOf(text), { text: "不是见涨就算修复。", truncated: false });
+  service.wire({ strategy: async () => ({ dir: join(root, "alpha"), thesis: "# t\n\n## Falsification\n\nold", wrongIf: "不是见涨就算修复。\n# 仍是证伪" }) });
+  const reading = await service.readThesis("alpha");
+  assert.deepEqual(reading, { thesis: "# t\n\n## Falsification\n\nold", wrongIf: "不是见涨就算修复。\n# 仍是证伪" });
+  assert.deepEqual(falsificationOf(reading.wrongIf), { text: "不是见涨就算修复。\n# 仍是证伪", truncated: false },
+    "the thesis's own heading shadows nothing; a line opening # cuts nothing");
   // The memory allows 1,500 characters: past 1,500 bytes the mode shows the first 1,500, flagged, as before.
   service.wire({ strategy: async () => ({ dir: join(root, "alpha"), thesis: "# t", wrongIf: "证".repeat(1500) }) });
-  assert.deepEqual(falsificationOf(await service.readThesis("alpha")), { text: "证".repeat(500), truncated: true });
+  assert.deepEqual(falsificationOf((await service.readThesis("alpha")).wrongIf), { text: "证".repeat(500), truncated: true });
 });
 
-test("lunhui-runs: an empty falsification adds no section", async (t) => {
+test("lunhui-runs: an empty falsification reads null", async (t) => {
   const root = await strategiesRoot(t);
   const service = createLunhuiRuns(root);
   service.wire({ strategy: async () => ({ dir: join(root, "alpha"), thesis: "# t\n\nbody", wrongIf: "" }) });
-  assert.equal(await service.readThesis("alpha"), "# t\n\nbody");
-  assert.equal(falsificationOf(await service.readThesis("alpha")), null);
+  assert.deepEqual(await service.readThesis("alpha"), { thesis: "# t\n\nbody", wrongIf: "" });
+  assert.equal(falsificationOf((await service.readThesis("alpha")).wrongIf), null);
 });
 
 test("lunhui-runs: an unwired service refuses; a second wire replaces the first", async (t) => {
@@ -887,7 +888,7 @@ test("lunhui-runs: an unwired service refuses; a second wire replaces the first"
   assert.equal(refused.message, "NOT_A_STRATEGY: 策略只存在记忆里，这里读不到它：the memory has no strategy named alpha");
   await rejectsWith(service.openRun("alpha", "market"), "NOT_A_STRATEGY");
   service.wire({ strategy: folderReader(root) });
-  assert.equal(await service.readThesis("alpha"), "# alpha\n");
+  assert.deepEqual(await service.readThesis("alpha"), { thesis: "# alpha", wrongIf: "" });
   assert.equal((await service.resolveStrategy("alpha")).name, "alpha");
   await rejectsWith(service.readThesis("gamma"), "NOT_A_STRATEGY");
   assert.throws(() => service.wire({ strategy: "folders" as any }), TypeError);

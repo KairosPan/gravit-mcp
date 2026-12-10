@@ -19,7 +19,7 @@ import {
 const FACE = join(dirname(fileURLToPath(import.meta.url)), "..");
 const FIXTURES = join(FACE, "tests", "fixtures", "lunhui-strategies");
 const TODAY = "2026-12-10";
-const FINISH = "finish it by hand with gravit-memory or ask gravit";
+const FINISH = "restore the memory's home from its backup and run the move again, or ask gravit to write the missing lines";
 const DRY_LAST = "dry run: nothing written; run again with --yes to write";
 const removal = (today: string): string =>
   `The market read (strategies/cn-market/) was removed on ${today}: no Lunhui strategy run can cite a market run, so this strategy cannot run one.`;
@@ -248,7 +248,7 @@ test("an incomplete record is reported, not called moved, and exits 1", async (t
   assert.deepEqual(await memory.strategyRecord("lunhui-s01-repair"), before);
   const dry = await move({ root, home, yes: false });
   assert.equal(dry.code, 1);
-  assert.match(dry.lines[0]!, /^lunhui-s01-repair: in the memory but incomplete: .*0 of 3 notes; not touched: finish it by hand/);
+  assert.match(dry.lines[0]!, /^lunhui-s01-repair: in the memory but incomplete: .*0 of 3 notes; not touched: restore the memory.s home from its backup/);
 });
 
 test("the working tree's text moves, uncommitted lines too", async (t) => {

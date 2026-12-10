@@ -303,6 +303,12 @@ test("strategyNames: the memory's strategies by name, in its order", async () =>
   assert.equal(opens(), 1);
 });
 
+test("strategyNames: keeps only entries whose name is a string of a strategy's shape", async () => {
+  const items = [{ name: "s2" }, { name: 7 }, {}, null, { name: "_template" }, { name: "市场情绪" }, { name: "room-drill" }];
+  const { open } = listingMemory(async () => ({ items }) as never);
+  assert.deepEqual(await strategyNames(open)(), { connected: true, names: ["s2", "room-drill"] });
+});
+
 test("strategyNames: not connected and never made as lookupStrategy words them, no home path", async () => {
   const notConnected = async (): Promise<MemoryStanding> => ({ connected: false, why: "no home named", say: "the standing's own words" });
   assert.deepEqual(await strategyNames(notConnected)(), { connected: false, why: "not connected", say: MEMORY_NO_HOME_NOTICE });

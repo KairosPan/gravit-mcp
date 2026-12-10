@@ -860,7 +860,8 @@ notes and the decisions under it — lives in the memory alone; gravit opens and
 `memory_strategy`, and nothing in the face falls back to a folder. `strategies/<name>/` is the
 strategy's working folder, out of git (only `strategies/.gitkeep` is tracked): a worker's cwd and
 the Lunhui runs' `analysis/`, made 0o700 on demand when the memory knows the name
-(`src/strategy-memory.ts` `strategyFolder`, never made or entered through a link). Every read the
+(`src/strategy-memory.ts` `strategyFolder`, never entered through a link; a strategies/ swapped for
+a link mid-make may leave an empty folder in its target before the refusal). Every read the
 face makes of a strategy is bounded at `SCREEN_READ_MS`, 5,000 ms. An unknown name is refused
 `the memory has no strategy named <name>`; a memory not connected, or a home never made, means
 there are no strategies: a strategy task (`task_start`'s `strategy`), Lunhui's strategy tools, the
@@ -4812,7 +4813,8 @@ authentication (the one roster's routes are below); no route serves a channel's 
 | `GET /data/modules.json` | Discover's module cards' listing ("Discover"): the memory's strategies by name, each with its working folder's Lunhui runs (a folder missing or refused lists none, never made); a memory not connected answers 200 with no channels and `memory: {connected: false, why, say}` |
 
 An old `#/channel/<workspaceId>` address lands on Messages once the channels are read (the root,
-or an id no row has); a row elsewhere lands on the record its folder's name names.
+or an id no row has); a row elsewhere lands on the Desk's Memory: on the record its folder's name
+names when that name is a strategy's (`STRATEGY_NAME`), else on the Strategies list.
 
 **The roster** (since one entry's plan 4 one roster for the whole face),
 `$DSH_HOME/face/channels.json` (`src/roster.ts`, `src/roster-routes.ts`). It
@@ -6122,7 +6124,7 @@ every refusal before a child starts, and an abort disposing the child at once;
 `fixture-root.test.ts` pins `assertOutsideTempRoots`. Also offline, `search-index`, `search-text`, `search` and `files` (`tests/*.test.ts`) hold the search and file-listing routes of the next section to their contracts without a boot.
 Strategies in the memory are held offline too, on temporary roots, a stub memory or a home the
 package's `initHome` makes under the temporary directory, never the operator's `strategies/` or
-home: `strategy-memory.test.ts` (the name, the working folder made 0700 and never through a link,
+home: `strategy-memory.test.ts` (the name, the working folder made 0700 and never entered through a link,
 the cwd rule, the lookup and its words, which name no path), `strategy-routes.test.ts` (the two
 routes: cards and a record, 404, 400, not connected, 504, 502, a linked folder read as none),
 `strategy-move.test.ts` (`npm run strategies -- move`: the dry run, the write, the caps checked

@@ -58,7 +58,9 @@ async function lstatOf(path: string, label: string) {
 /** `<root>/strategies/<name>`: made (mkdir, mode 0o700, never recursive) when `make` is not false and it is
  *  missing; refused when the name is off {@link STRATEGY_NAME}, when strategies/ or the folder is not a real
  *  directory (lstat: a link, a file), with make false when it is missing, and, last, when the folder's real path is
- *  not `<real root>/strategies/<name>` (a strategies/ swapped for a link between its check and the mkdir). */
+ *  not `<real root>/strategies/<name>` (a strategies/ swapped for a link between its check and the mkdir). That last
+ *  check comes after the mkdir, so in such a swap an empty folder may already have been made in the link's target
+ *  before the refusal; nothing is written into it and no path is handed out. */
 export async function strategyFolder(root: string, name: string, opts: { make?: boolean } = {}): Promise<string> {
   if (!STRATEGY_NAME.test(name)) throw new StrategyFolderError(BAD_NAME);
   const top = join(root, "strategies");
@@ -180,7 +182,9 @@ export function strategyNames(open: () => Promise<MemoryStanding>, timers: Timer
         throw error;
       }
       if (!Array.isArray(items)) throw new Error("the strategies are not a list");
-      return { connected: true, names: items.map((view: { name: string }) => view.name) };
+      const names = items.map((view: { name?: unknown } | null) => view?.name)
+        .filter((name): name is string => typeof name === "string" && STRATEGY_NAME.test(name));
+      return { connected: true, names };
     },
     { connected: false, why: "late", say: LATE },
     (error) => ({ connected: false, why: "fault", say: briefFaultWords(error) }),

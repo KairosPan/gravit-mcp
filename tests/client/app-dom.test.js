@@ -2386,9 +2386,11 @@ test('a session deleted elsewhere reads Not found on its page at the next list, 
 // the Desk's Memory record (strategies-in-memory plan 1 Task 6): an old link lands on the new address in place; a record's
 // route reads the memory's record route once (plan 4 Task 9), no folder; a name no strategy has, or one off the name's shape,
 // is not found
-test("an old #/memory/<tab>, #/strategy/<name> or #/channel/<id> link lands on the Desk's Memory, the bar replaced", async () => {
+test("an old #/memory/<tab>, #/strategy/<name> or #/channel/<id> link lands on the Desk's Memory, the bar replaced; a channel whose name is no strategy's on the list", async () => {
   const f = fakeWindow({ hash: '#/memory/health', storage: memoryStorage() });
-  const h = host({ rows: [row('s1')], channels: [alphaRow] });
+  const moodRow = { workspaceId: 'w3', name: '市场情绪', title: '市场情绪', isRoot: false, sessionIds: [] };
+  const templateRow = { workspaceId: 'w4', name: '_template', title: '_template', isRoot: false, sessionIds: [] };
+  const h = host({ rows: [row('s1')], channels: [alphaRow, moodRow, templateRow] });
   const store = started(f, h);
   assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'health' });
   assert.equal(f.win.location.hash, '#/desk/memory/health', "follow()'s settle replaced the address");
@@ -2405,6 +2407,14 @@ test("an old #/memory/<tab>, #/strategy/<name> or #/channel/<id> link lands on t
   await settle();
   assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'alpha' });
   assert.equal(f.win.location.hash, '#/desk/memory/strategy/alpha');
+  for (const ws of ['w3', 'w4']) {
+    f.win.location.hash = '#/channel/w1';
+    await settle();
+    f.win.location.hash = `#/channel/${ws}`;
+    await settle();
+    assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies' }, `${ws}: a folder name that is no strategy's name opens the list, no record`);
+    assert.equal(f.win.location.hash, '#/desk/memory');
+  }
   f.win.location.hash = '#/channel/w0';
   await settle();
   assert.deepEqual(store.get().route, { screen: 'messages', id: null }, 'the root is the conversation');

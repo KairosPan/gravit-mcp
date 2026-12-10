@@ -296,6 +296,15 @@ test("the report's status is the memory's: statusFrom memory, the fields clipped
   assert.deepEqual(bare.r.status, { status: "idea", numbers: {} }, "a null one_line and next are left out");
 });
 
+test("a retired strategy reads as the memory holds it: statusFrom memory, status retired", async () => {
+  const retired: StrategyStatusRead = { from: "memory", status: "retired", one_line: "retired after the falsification hit", next: null, numbers: {} };
+  const { r, out } = await report({ quotes: fakeSource(TABLE), root: ROOT, now: NOW, strategy: memoryStatus({ demo: retired }).read });
+  assert.equal(out.ok, true);
+  assert.equal(r.statusFrom, "memory");
+  assert.equal("statusWhy" in r, false);
+  assert.deepEqual(r.status, { status: "retired", one_line: "retired after the falsification hit", numbers: {} });
+});
+
 test("the block's keys, in order", async () => {
   const { r } = await report({ quotes: fakeSource(TABLE), root: ROOT, now: NOW, strategy: memoryStatus().read });
   assert.deepEqual(Object.keys(r), ["strategy", "market", "date", "takenAt", "session", "screen", "statusFrom", "status", "quotes", "levels"]);

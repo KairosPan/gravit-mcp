@@ -358,7 +358,7 @@ test("an approval inherits the strategy of gravit's linked call when the cwd nam
   }
 });
 
-test("a record refusing the strategy is retried without it: registered, one log line", async () => {
+test("a record refusing the strategy is retried without it: registered, one log line, logged only once the retry is recorded", async () => {
   const refusal = Object.assign(new Error("E_NOT_FOUND: no strategy s1 in /home/someone/.gravit-memory"), { code: "E_NOT_FOUND" });
   const r = rig({
     strategyOf: async () => "s1",
@@ -379,7 +379,9 @@ test("a record refusing the strategy is retried without it: registered, one log 
   await twice.idle();
   assert.equal(twice.asked.records.length, 2, "recorded once more, no more");
   assert.deepEqual(twice.registered(), [`not registered: ${memoryFaultWords(refusal)}`]);
-  assert.equal(twice.asked.logs.length, 2);
+  assert.equal(twice.asked.logs.length, 1, "the second refusal's line only");
+  assert.equal(twice.asked.logs.some((l) => l.includes("registered without its strategy")), false,
+    "no 'registered without its strategy' line when the second record is refused too");
   const bare = rig({ record: async () => { throw refusal; } });
   await bare.check();
   bare.gate.answered("c-1", "rejected", "s-1");

@@ -12,7 +12,7 @@
  * remembers in this process which module read which run, the submit's `READ_FIRST` (§5.7). And it
  * reads a sealed run whole for a module citing it (A5, A27), `readSealedRun`, taking no lock; and,
  * for the mode (A11, A12), the strategy's newest earlier accepted artifact of a module,
- * `previousArtifact`, and its thesis with its falsification, `readThesis`, both lockless.
+ * `previousArtifact`, and its thesis and its falsification apart, `readThesis`, both lockless.
  *
  * The service takes strategy names and run ids, never paths, and returns none: every method
  * resolves its arguments under `config.strategiesRoot` through `runs.mjs` (D4′), whose refusals it
@@ -67,7 +67,7 @@ export const EVIDENCE_CACHE_RUNS = 8;
  *   readSealedRun(strategyName: unknown, run: unknown): Promise<SealedRun>,
  *   view(strategyName: unknown, run: unknown, options?: { modules?: string[] }): Promise<import("./lib/view.mjs").View>,
  *   previousArtifact(strategyName: unknown, run: unknown, module: string): Promise<PreviousArtifact | null>,
- *   readThesis(strategyName: unknown): Promise<string>,
+ *   readThesis(strategyName: unknown): Promise<{ thesis: string, wrongIf: string }>,
  *   withRun<T>(strategyName: unknown, run: unknown, fn: (located: { strategy: string, run: string, dir: string }) => Promise<T>): Promise<T>,
  *   countFreeze(strategyName: unknown, run: unknown): Promise<number>,
  *   recordRefusal(strategyName: unknown, run: unknown, source: string, code: string): Promise<void>,
@@ -294,13 +294,15 @@ export function createLunhuiRuns(strategiesRoot, { marketRemoved = false } = {})
       return artifact === null ? null : { run: at.run, snapshot_id: manifest.snapshot_id ?? null, session: manifest.session ?? null, artifact };
     },
     /**
-     * The strategy's thesis as the reader answers it, then - when its falsification is not empty -
-     * that falsification as a `## Falsification` section, the text the mode's `falsificationOf`
-     * parses (cut there to 1,500 bytes and flagged). `NOT_A_STRATEGY` as `resolveStrategy`.
+     * The strategy's thesis and its falsification (the memory's `wrong_if`) as the reader answers
+     * them, kept apart: the mode's `falsificationOf` takes `wrongIf` itself, never a section parsed
+     * out of text, so a thesis with its own `## Falsification` heading cannot stand in for it. A
+     * refusal as `resolveStrategy`: `NOT_A_STRATEGY`, or `MEMORY_NOT_READY`, `MEMORY_LATE` or
+     * `MEMORY_FAULT` for a memory that could not answer.
      */
     async readThesis(strategyName) {
       const { thesis, wrongIf } = await resolve(strategyName);
-      return wrongIf === "" ? thesis : `${thesis}\n\n## Falsification\n\n${wrongIf}\n`;
+      return { thesis, wrongIf };
     },
     /**
      * Run `fn` alone on the run: one in-process mutex per `<strategy>/<run>`, keyed by the on-disk
@@ -494,8 +496,8 @@ const RECENT_RUNS = 5;
  * - `artifacts` the modules `run.json` names accepted. Of the last `PREVIOUS_RUNS` run ids only,
  * each resolved and read as one run is (`resolveRun`, `readRun`); a run that is missing, a link or
  * unusable, or still open, is passed over. No lock is taken - a sealed run's `run.json` changes only
- * by an artifact landing whole - and nothing is counted or written. `NOT_A_STRATEGY` as
- * `resolveStrategy`.
+ * by an artifact landing whole - and nothing is counted or written. A refusal as
+ * `resolveStrategy`: `NOT_A_STRATEGY`, or `MEMORY_NOT_READY`, `MEMORY_LATE` or `MEMORY_FAULT`.
  * @param {(strategyName: unknown) => ReturnType<typeof runs.resolveStrategy>} resolve the service's resolve, through its wired reader
  * @param {unknown} strategyName
  */

@@ -19,11 +19,14 @@ export const closeOverlays = s => ({
 const upd = (state, id, fn) => ({ ...state, conversations: state.conversations.map(c => (c.id === id ? fn(c) : c)) });
 
 const MESSAGES = { screen: 'messages', id: null };
+// a strategy's name (src/strategy-memory.ts STRATEGY_NAME): an old channel's folder name that is not one opens no record
+const STRATEGY_NAME = /^[a-z0-9][a-z0-9-]{1,39}$/;
 // where a route lands (plan 2 of one entry). Messages is the conversation and carries no id. An old #/messages/<id> link lands
 // on Messages (the conversation's id), the task's page (a task's) or history (any other id) once the tasks are read, and
 // waits while they load or while a failed first read has named no conversation; new (New message's, retired) is Messages. An
-// old #/channel/<workspaceId> link lands on its strategy's record on the Desk's Memory once the channels are read, the root or
-// an id no channel has on Messages. A task page for a session the list knows that is no task is history; a history or task
+// old #/channel/<workspaceId> link lands, once the channels are read, on its strategy's record on the Desk's Memory when the
+// channel's name is a strategy's name, else on the Desk's Memory list (as the old #/strategy/ and #/memory/ links land there);
+// the root or an id no channel has on Messages. A task page for a session the list knows that is no task is history; a history or task
 // page for the conversation's id is Messages, and a history page for a task's id is the task's page — each once a read says
 // so; a task page with no id is Messages. Every other route is as it was asked
 export function landingOf(state, route) {
@@ -35,7 +38,8 @@ export function landingOf(state, route) {
     const channels = state.channels ?? [];
     if (channels.length === 0 && state.channelsRead !== true) return route;
     const ch = channels.find(c => c.workspaceId === route.channel);
-    return ch && !ch.isRoot && ch.name ? { screen: 'desk', id: 'memory', tab: 'strategies', strategy: ch.name } : MESSAGES;
+    if (!ch || ch.isRoot) return MESSAGES;
+    return STRATEGY_NAME.test(ch.name ?? '') ? { screen: 'desk', id: 'memory', tab: 'strategies', strategy: ch.name } : { screen: 'desk', id: 'memory', tab: 'strategies' };
   }
   if (route.screen === 'messages' && route.id) {
     if (route.id === 'new') return MESSAGES;

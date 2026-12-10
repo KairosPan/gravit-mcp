@@ -574,7 +574,7 @@ export function createMemoryGate(deps: MemoryGateDeps): MemoryGate {
   /** Writes `input` for `line` as FACE_MEMORY_NAME, through the face's own handle, under the strategy the session
    * works under - else, for an approval, the strategy of gravit's own call, which is looked for first. A memory not
    * connected, or a write that fails, leaves the line not registered with why; a write refused before any write
-   * (E_NOT_FOUND, E_INPUT) while it named a strategy is made once more without it, with one log line. A cwd strategy
+   * (E_NOT_FOUND, E_INPUT) while it named a strategy is made once more without it, with one log line once that write succeeds. A cwd strategy
    * other than the linked call's - or the linked call naming none - leaves the pair under different strategies, so it
    * is counted twice (pre-flight F16, accepted). */
   async function write(entry: Entry, line: LineEntry, input: Record<string, unknown>, approval: boolean): Promise<void> {
@@ -602,8 +602,8 @@ export function createMemoryGate(deps: MemoryGateDeps): MemoryGate {
         await standing.memory.record(FACE_MEMORY_NAME, strategy === undefined ? input : { ...input, strategy });
       } catch (error) {
         if (strategy === undefined || disposed || !refusedBeforeWrite(error)) throw error;
-        say(`${entry.call.callId}: ${line.view.order}: registered without its strategy: ${memoryFaultWords(error)}`);
         await standing.memory.record(FACE_MEMORY_NAME, input);
+        say(`${entry.call.callId}: ${line.view.order}: registered without its strategy: ${memoryFaultWords(error)}`);
       }
     } catch (error) {
       notRegistered(entry, line, memoryFaultWords(error));
