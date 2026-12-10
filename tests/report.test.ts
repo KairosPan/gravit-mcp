@@ -1,7 +1,8 @@
 // face/tests/report.test.ts
-/** The pre-market report (src/report.ts): `builtin:report`'s block - the strategy's status as the memory holds it, its verified levels and one snapshot per market, each print judged on its own market's date - and
- * the report example order, desk/STANDING.report.example.md. Offline: a fake quote source priced from one table per
- * market, and fixtures under tests/tmp/report-<pid>/, removed afterwards. */
+/** The pre-market report (src/report.ts): `builtin:report`'s block - the strategy's status as the memory holds it, its
+ * verified levels and one snapshot per market, each print judged on its own market's date - and the report example
+ * order, desk/STANDING.report.example.md. Offline: a fake quote source priced from one table per market, and fixtures
+ * under tests/tmp/report-<pid>/, removed afterwards. */
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

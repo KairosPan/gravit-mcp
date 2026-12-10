@@ -1,5 +1,5 @@
 /** gravit's protocols - prose files under `dsh/profile/` that tell gravit how to drive a set of
- * tools, each mounted as a section of its own (modules spec A9, §5.10). One ships: `memory.md`,
+ * tools, each mounted as a section of its own. One ships: `memory.md`,
  * mounted as `gravit:memory`, says what only this host knows about the memory's tools; it is gated
  * on {@link MEMORY_PROBE}, the recall tool, and held to {@link MEMORY_MAX_BYTES} by its reader.
  * {@link readProtocols} reads it where `composeFace` renders gravit's default preset (src/boot.ts),
@@ -12,7 +12,7 @@
  * Read as `readCycle` reads `cycle.md` (src/cycle.ts): trimmed, capped at
  * {@link PROTOCOL_MAX_BYTES} raw bytes inclusive, and refused path-first when missing, unreadable,
  * empty or oversized. One refusal more: the section does not interpolate, but a protocol carries
- * no `{{` (spec §5.10), so the text never reads as a template to a later editor.
+ * no `{{`, so the text never reads as a template to a later editor.
  * @module
  */
 import { readFileSync } from "node:fs";
@@ -32,7 +32,7 @@ export const MEMORY_SECTION = "gravit:memory";
 export const MEMORY_PROBE = "mcp__memory__memory_recall";
 export const MEMORY_MAX_BYTES = 1000;
 
-/** The largest protocol file, in bytes as `wc -c` counts them (spec §5.10). A whole number of
+/** The largest protocol file, in bytes as `wc -c` counts them. A whole number of
  * three-byte characters, for tests/protocols.test.ts. */
 export const PROTOCOL_MAX_BYTES = 3000;
 

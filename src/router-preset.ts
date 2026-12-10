@@ -7,7 +7,7 @@
  * - the face's `gravit` plugin carrying the conversation's contract, `{ router: { text, root }, protocols }` -
  *   `dsh/profile/router.md` (src/cycle.ts `readRouter`) and the repository's root, which plugins/gravit.js puts
  *   in place of the text's `<REPO>` placeholder in the `gravit:router` section - and, as its `protocols`, the
- *   memory's section alone (`gravit:memory`, src/protocols.ts `readMemoryProtocol`), never the Lunhui protocols.
+ *   memory's section alone (`gravit:memory`, src/protocols.ts `readMemoryProtocol`).
  *   No roles, no cycle, no desk: plugins/gravit.js refuses a row that carries the router beside either contract.
  * - `plugins/bot.js` in its MASK-ONLY mode, `{ maskOnly: true, allow: ROUTER_ALLOW }`, so gravit's persona
  *   stays and the conversation sees {@link ROUTER_ALLOW} ∩ the tree.

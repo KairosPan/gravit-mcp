@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { StrategyRecord } from "gravit-memory";
 import { MEMORY_NO_HOME_NOTICE, type MemoryStanding } from "../src/memory.ts";
 import {
-  STRATEGY_NAME, StrategyFolderError, callStrategy, lookupStrategy, reportStatusReader, strategyFolder, strategyNames, strategyOfCwd, workerStrategy,
+  STRATEGY_NAME, StrategyFolderError, callStrategy, lookupStrategy, reportStatusReader, strategyFolder, strategyOfCwd, workerStrategy,
 } from "../src/strategy-memory.ts";
 
 /** A temporary directory, removed after the test. */
@@ -284,58 +284,4 @@ test("callStrategy names only a strategy the memory knows", async () => {
   assert.equal(await throwing("s1"), undefined, "a cwd that cannot be read names none");
   const faulty = callStrategy({ open: async () => { throw new Error("E_IO /home/x"); }, root, cwdOf: async () => cwds.s1 });
   assert.equal(await faulty("s1"), undefined, "a memory fault names none");
-});
-
-/** A connected memory whose strategies() answers `list`. */
-function listingMemory(list: () => Promise<{ items: Array<{ name: string }> }>) {
-  let opens = 0;
-  const open = async (): Promise<MemoryStanding> => {
-    opens += 1;
-    return { connected: true, home: "/h", memory: { strategies: list } } as unknown as MemoryStanding;
-  };
-  return { open, opens: () => opens };
-}
-
-test("strategyNames: the memory's strategies by name, in its order", async () => {
-  const { open, opens } = listingMemory(async () => ({ items: [{ name: "s2" }, { name: "s1" }] }));
-  assert.deepEqual(await strategyNames(open)(), { connected: true, names: ["s2", "s1"] });
-  assert.deepEqual(await strategyNames(listingMemory(async () => ({ items: [] })).open)(), { connected: true, names: [] });
-  assert.equal(opens(), 1);
-});
-
-test("strategyNames: keeps only entries whose name is a string of a strategy's shape", async () => {
-  const items = [{ name: "s2" }, { name: 7 }, {}, null, { name: "_template" }, { name: "市场情绪" }, { name: "room-drill" }];
-  const { open } = listingMemory(async () => ({ items }) as never);
-  assert.deepEqual(await strategyNames(open)(), { connected: true, names: ["s2", "room-drill"] });
-});
-
-test("strategyNames: not connected and never made as lookupStrategy words them, no home path", async () => {
-  const notConnected = async (): Promise<MemoryStanding> => ({ connected: false, why: "no home named", say: "the standing's own words" });
-  assert.deepEqual(await strategyNames(notConnected)(), { connected: false, why: "not connected", say: MEMORY_NO_HOME_NOTICE });
-  const disabled = async (): Promise<MemoryStanding> => ({ connected: false, why: "disabled", say: "the row is off" });
-  assert.deepEqual(await strategyNames(disabled)(), { connected: false, why: "not connected", say: "the row is off" });
-  const never = listingMemory(() => Promise.reject(Object.assign(new Error("x /h"), { code: "E_NO_HOME" })));
-  const answer = await strategyNames(never.open)();
-  assert.deepEqual(answer, { connected: false, why: "no home", say: "no memory here: run gravit-memory init (npx --no gravit-memory init)" });
-  assert.ok(!JSON.stringify(answer).includes("/h"), "no home path");
-});
-
-test("strategyNames: a read past its bound is late, a throw a fault in lookupStrategy's words; it never rejects", async () => {
-  const bounds: number[] = [];
-  const atOnce = { setTimer: (run: () => void, ms: number) => { bounds.push(ms); run(); return 0; }, clearTimer: () => {} };
-  const never = { setTimer: () => 0, clearTimer: () => {} };
-  const hanging = listingMemory(() => new Promise(() => {}));
-  assert.deepEqual(await strategyNames(hanging.open, atOnce)(), { connected: false, why: "late", say: "the memory did not answer in time" });
-  assert.deepEqual(bounds, [5_000]);
-  const home = join(tmpdir(), "a-home", ".gravit-memory");
-  const leaking = listingMemory(() => Promise.reject(Object.assign(new Error(`EACCES: open '${home}/strategies.jsonl'`), { code: "EACCES" })));
-  const answer = await strategyNames(leaking.open, never)();
-  assert.deepEqual(answer, { connected: false, why: "fault", say: "the memory could not be read" });
-  assert.ok(!JSON.stringify(answer).includes(home), "no home path");
-  const coded = listingMemory(() => Promise.reject(Object.assign(new Error("bad line"), { code: "E_LEDGER" })));
-  assert.deepEqual(await strategyNames(coded.open, never)(), { connected: false, why: "fault", say: "the memory could not be read (E_LEDGER)" });
-  const openFails = async (): Promise<MemoryStanding> => { throw new Error("open failed"); };
-  assert.deepEqual(await strategyNames(openFails, never)(), { connected: false, why: "fault", say: "the memory could not be read" });
-  const odd = listingMemory(async () => ({ items: "x" }) as never);
-  assert.equal((await strategyNames(odd.open, never)()).connected, false, "an answer off its shape is a fault");
 });

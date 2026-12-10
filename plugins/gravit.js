@@ -7,11 +7,11 @@
  * the list of its roles (`gravit:roles`, from the `roles` config key, which
  * `gravitRows` fills from `roles/`), the research-cycle contract
  * (`gravit:cycle`, from the `cycle` config key, which `composeFace` fills from
- * `dsh/profile/cycle.md` through src/cycle.ts), the protocols (one
- * section per entry of the `protocols` config key, which `composeFace` fills
- * from `dsh/profile/` through src/protocols.ts: `gravit:memory`), the desk's contract (`gravit:desk`, from the `desk`
- * config key; THE DESK, below) and the conversation's (`gravit:router`, THE
- * CONVERSATION, below).
+ * `dsh/profile/cycle.md` through src/cycle.ts), the protocols (one section per
+ * entry of the `protocols` config key, which `composeFace` fills from
+ * `dsh/profile/` through src/protocols.ts: `gravit:memory`), the desk's
+ * contract (`gravit:desk`, from the `desk` config key; THE DESK, below) and
+ * the conversation's (`gravit:router`, THE CONVERSATION, below).
  *
  * WHY A DATE. The 2026-10-10 prompt trace found no date anywhere in the
  * assembled prompt, so gravit could not tell a fresh bar from a stale one or

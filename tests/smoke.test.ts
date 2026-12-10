@@ -38,10 +38,9 @@ import { setupFaceProfile } from "../src/setup.ts";
 import { bootFace } from "../src/boot.ts";
 import { registerStatic, type IndexAuth } from "../src/static.ts";
 import { installDesk } from "../src/desk.ts";
-import { registerLunhuiViewRoute, type LunhuiViewService } from "../src/lunhui-view.ts";
+import { registerAnalogViewRoute, type AnalogViewService } from "../src/analog-view.ts";
 import { isTrustedDataRequest } from "../src/http.ts";
 import { hasApprovalGrant, type ApprovalEventLike } from "../src/orders.ts";
-import { LUNHUI_ROW_IDS, LUNHUI_TOOL_NAMES } from "../src/lunhui.ts";
 import { ANALOG_ROW_IDS, ANALOG_TOOL_NAMES } from "../src/analog.ts";
 import { panelDeps, pluginListing } from "../src/panels.ts";
 import { boundPort, remote, signIn } from "./remote.ts";
@@ -250,26 +249,14 @@ test("boot smoke: sign-in gates /api and the mux, the pages and /data answer, gr
     for (const withheld of ["web_fetch", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource", "working_directory"]) {
       assert.equal(toolNames.includes(withheld), false, `${withheld} must not be registered (policy D6/D7/D19)`);
     }
-    /* The Lunhui rows (src/lunhui.ts), live: composed is not registered, so
-     * the running registry must carry all eighteen tools, and the listing
+    /* The analog rows (src/analog.ts), live: composed is not registered, so
+     * the running registry must carry `analog_events`, and the listing
      * `/data/plugins.json` serves (pluginListing over the booted tree, called
      * directly: main.ts, not bootFace, mounts the panel routes) must show the
-     * twelve rows enabled and ACTIVE - the six module rows and the present
-     * row mount only once the backbone has provided `lunhuiRuns`. */
-    for (const name of LUNHUI_TOOL_NAMES) {
-      assert.ok(toolNames.includes(name), `${name} must be registered; saw ${toolNames.join(", ")}`);
-    }
+     * two rows enabled and ACTIVE - the tool row mounts only once the backbone
+     * has provided `analogViews`. The listing carries the Loader's id, the row
+     * id under its include path. */
     const listedRows = pluginListing(panelDeps(ctx, process.cwd(), home)).rows;
-    for (const id of LUNHUI_ROW_IDS) {
-      // The listing carries the Loader's id, the row id under its include path.
-      const row = listedRows.find((r) => r.id.endsWith(`:${id}`));
-      assert.ok(row, `${id} must be listed; saw ${listedRows.map((r) => r.id).join(", ")}`);
-      assert.equal(row.phase, "active", id);
-      assert.equal(row.enabled, true, id);
-    }
-    /* The analog rows (src/analog.ts), live the same way: `analog_events`
-     * registered, and the two rows enabled and ACTIVE - the tool row mounts
-     * only once the backbone has provided `analogViews`. */
     assert.deepEqual([...ANALOG_ROW_IDS], ["analog-views", "analog-events"]);
     for (const name of ANALOG_TOOL_NAMES) {
       assert.ok(toolNames.includes(name), `${name} must be registered; saw ${toolNames.join(", ")}`);
@@ -430,23 +417,36 @@ test("boot smoke: sign-in gates /api and the mux, the pages and /data answer, gr
       await page.body?.cancel();
     }
 
-    /* 8. The face's own `/data` wire, end to end: the run view's route
-     * (src/lunhui-view.ts), wired as main.ts wires it: through
-     * `ctx.get("lunhuiRuns")`. `/data` is unchanged by 0.2.0: still
-     * fence-only, no cookie (PLAN D8). A run that does not exist answers 404
-     * (NO_SUCH_RUN, or NOT_A_STRATEGY where the root has no cn-market), not
-     * 503 - the booted tree provides the service the route reaches.
+    /* 8. The face's own `/data` wire, end to end: the analog view's route
+     * (src/analog-view.ts), wired as main.ts wires it: through
+     * `ctx.get("analogViews")`. `/data` is unchanged by 0.2.0: still
+     * fence-only, no cookie (PLAN D8). A view that does not exist answers 404
+     * (NO_SUCH_VIEW), not 503 - the booted tree provides the service the
+     * route reaches.
      *
      * Registered HERE and nowhere else in this file: the webserver throws on a
      * duplicate (kind, path), which is the guard, so the smoke must claim the
      * path exactly once. */
-    registerLunhuiViewRoute(ctx.webServer, {
+    registerAnalogViewRoute(ctx.webServer, {
       isTrusted: isTrustedDataRequest,
-      runs: () => ctx.get("lunhuiRuns") as LunhuiViewService | undefined,
+      views: () => ctx.get("analogViews") as AnalogViewService | undefined,
     });
-    const viewRes = await fetch(`${base}/data/lunhui/view?strategy=cn-market&run=20990101T000000Z-00000000`);
+    const viewRes = await fetch(`${base}/data/analog/view?id=an-20990101-00000000`);
     assert.equal(viewRes.status, 404);
     assert.equal(((await viewRes.json()) as { ok: boolean }).ok, false);
+
+    /* Lunhui's data routes left with it (the removal spec §4.4): each answers
+     * exactly what an unknown `/data` path answers, status and body, never a
+     * 500 - nothing in the booted face mounts them any more. */
+    const unknownData = async (path: string): Promise<{ status: number; body: string }> => {
+      const res = await fetch(`${base}${path}`);
+      return { status: res.status, body: await res.text() };
+    };
+    const noSuchThing = await unknownData("/data/no-such-thing");
+    assert.notEqual(noSuchThing.status, 500);
+    for (const path of ["/data/modules.json", "/data/lunhui/view?strategy=a&run=b", "/data/lunhui-view?strategy=a&run=b", "/data/memory/lunhui?strategy=a&run=b"]) {
+      assert.deepEqual(await unknownData(path), noSuchThing, path);
+    }
 
     // The face's own producers and `/data/bars` left with stage 3 of the
     // graft: their old addresses answer the ordinary 404.
@@ -466,7 +466,7 @@ test("boot smoke: sign-in gates /api and the mux, the pages and /data answer, gr
     // (http.ts's own `isLoopbackHost`, not dsh-client-connection's) guarding
     // every `/data` route, so it is drilled separately rather than assumed to
     // ride along with the `/api` one above.
-    const forgedData = await sendWithHost(port, "/data/lunhui/view?strategy=cn-market&run=20990101T000000Z-00000000", "evil.example.com");
+    const forgedData = await sendWithHost(port, "/data/analog/view?id=an-20990101-00000000", "evil.example.com");
     assert.equal(forgedData, 403);
 
     /* 9. The desk (src/desk.ts) on the real webserver: `installDesk` mounts

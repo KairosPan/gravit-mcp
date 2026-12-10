@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 
 /* China is the market's (market/src/live/cn-*.ts), reached through the Account: the face reads
  * it through the proxy and reaches no market host of its own, with no
- * direct-to-upstream fallback. Scoped to face/src and face/client on purpose:
- * face/plugins/ is Lunhui's, whose fetching moves in plan 2. */
+ * direct-to-upstream fallback. face/plugins/ is walked too: its rows reach the
+ * market at its loopback origin (plugins/lib/market-origin.mjs), never upstream. */
 const FACE = join(dirname(fileURLToPath(import.meta.url)), "..");
 const MARKET_HOST = /gtimg\.cn|finance\.qq\.com|eastmoney\.com|51ifind\.com|naver\.com|twse\.com\.tw|sinajs\.cn/;
 
@@ -35,7 +35,7 @@ function withoutDenyList(file: string, text: string): string {
 }
 
 test("the face's own source names no market host", async () => {
-  const files = [...sources(join(FACE, "src")), ...sources(join(FACE, "client"))];
+  const files = [...sources(join(FACE, "src")), ...sources(join(FACE, "client")), ...sources(join(FACE, "plugins"))];
   assert.ok(files.length > 100, `walked ${files.length} files`);
   assert.ok(files.some(([file]) => file === join("src", "link-preview.ts")), "the picture reader is walked");
   for (const [file, text] of files) assert.doesNotMatch(withoutDenyList(file, text), MARKET_HOST, file);

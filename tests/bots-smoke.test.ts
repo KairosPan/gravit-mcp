@@ -16,11 +16,12 @@
  *     the declaration is admitted when the allow list names it.
  * S3: `gravit` is rendered from `roles/` (src/roles.ts) and `dsh/profile/cycle.md`
  *     (src/cycle.ts): the face's gravit plugin (the date section, the role
- *     summaries, the research-cycle contract) and one
- *     `plugins/role.mjs` row per role, none of which masks a tool. gravit's
- *     sessions join it: their tool set is the host's global view plus the
- *     `role_*` tools (here `role_pdf_page_reader` and `role_source_reader`, the two roles `roles/` ships), their prompt
- *     carries the date and the cycle contract, and a bot's carries neither (nor does it see a role tool).
+ *     summaries, the research-cycle contract) and one `plugins/role.mjs` row
+ *     per role, none of which masks a tool. gravit's sessions join it: their
+ *     tool set is the host's global view plus the `role_*` tools (here
+ *     `role_pdf_page_reader` and `role_source_reader`, the two roles `roles/`
+ *     ships), their prompt carries the date and the cycle contract, and a
+ *     bot's carries neither (nor does it see a role tool).
  * Also: the roster lists a broken fixture with its reason and never `_template`;
  * a session created through the session controller with `agentPreset` carries
  * it on its header; and Gate 2 is tree-wide, refusing an order tool the bot's

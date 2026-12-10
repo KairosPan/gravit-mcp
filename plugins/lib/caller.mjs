@@ -1,7 +1,7 @@
 // face/plugins/lib/caller.mjs
 /**
- * The caller gate the in-process plugins share: whether a tool's caller is a delegated child. The event analog, the
- * read-through and Lunhui refuse such a caller.
+ * The caller gate the in-process plugins share: whether a tool's caller is a delegated child. The event analog and
+ * the read-through refuse such a caller.
  */
 
 /**

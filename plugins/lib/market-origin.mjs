@@ -1,7 +1,7 @@
 // face/plugins/lib/market-origin.mjs
 /**
  * Where the in-process plugins reach the market (the service in the repo's `market/`, 127.0.0.1:4821): its default
- * address and the check that a configured address is an origin alone. The event analog and Lunhui read through it.
+ * address and the check that a configured address is an origin alone. The event analog reads through it.
  */
 
 export const DEFAULT_MARKET_URL = "http://127.0.0.1:4821";

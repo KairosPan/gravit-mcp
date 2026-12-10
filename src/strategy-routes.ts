@@ -1,5 +1,5 @@
-/** The Desk Memory panel's strategies, read from the memory (strategies-in-memory interfaces §B), each a GET behind the
- * `/data` fence answering `{ ok: true, ...wire }`:
+/** The Desk Memory panel's strategies, read from the memory (strategies-in-memory interfaces §B), each a GET behind
+ * the `/data` fence answering `{ ok: true, ...wire }`:
  *
  * - `GET /data/memory/strategies` - every strategy's card ({@link StrategiesWire}), in the memory's order (the newest
  *   `last` first);
@@ -7,8 +7,8 @@
  *   {@link STRATEGY_NAME}'s shape.
  *
  * The memory is the only source of a strategy: its views, versions, statuses, notes and decisions. The working folder
- * `strategies/<name>/` adds only its top-level files, and is never made here
- * (`strategyFolder(..., { make: false })`): a folder missing, a link or otherwise refused reads as no files. Each read, the memory's calls, the folder's
+ * `strategies/<name>/` adds only its top-level files, and is never made here (`strategyFolder(..., { make: false })`):
+ * a folder missing, a link or otherwise refused reads as no files. Each read, the memory's calls, the folder's
  * reads and the task listing together, is bounded as the memory screen's are (src/memory-screen.ts
  * `boundedMemoryReads`, kinds `strategies` and `strategy <name>`), and answers as its routes do
  * (src/memory-screen-routes.ts `memoryReadRoutes`): not connected an answer, a 400 for parameters that do not fit, a

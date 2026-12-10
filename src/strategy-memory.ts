@@ -1,8 +1,7 @@
 /** A strategy as the face meets it: its name ({@link STRATEGY_NAME}), the session's working folder
  * `strategies/<name>` under the repository ({@link strategyFolder}: made 0700, never made or entered through a
  * link), the strategy a session's cwd names ({@link strategyOfCwd}), and the memory's answer for one name
- * ({@link lookupStrategy}): its record, or why not in the face's words; and every name the memory holds
- * ({@link strategyNames}). The memory is the strategy's only source:
+ * ({@link lookupStrategy}): its record, or why not in the face's words. The memory is the strategy's only source:
  * nothing here falls back to the folder. No word here carries an absolute path: a refusal names the strategy and
  * the cause, a repository-relative path at most.
  * @module
@@ -161,37 +160,6 @@ export async function lookupStrategy(
   return bounded<StrategyLookup>(read, { ok: false, why: "late", say: LATE }, (error) => ({ ok: false, why: "fault", say: briefFaultWords(error) }), timers);
 }
 
-/** The memory's strategies by name, or why not in {@link lookupStrategy}'s words. */
-export type StrategyNames =
-  | { connected: true; names: string[] }
-  | { connected: false; why: "not connected" | "no home" | "late" | "fault"; say: string };
-
-/** Discover's modules listing's names (src/channels.ts `ChannelRouteDeps.strategyNames`): memory.strategies()' names
- *  through `open`, in its order, bounded at {@link SCREEN_READ_MS}; not connected, never made, a late read or a fault
- *  each `connected: false` with {@link lookupStrategy}'s words, which name no path. Never rejects. `timers`, for tests. */
-export function strategyNames(open: () => Promise<MemoryStanding>, timers: Timers = {}): () => Promise<StrategyNames> {
-  return () => bounded<StrategyNames>(
-    async () => {
-      const standing = await open();
-      if (standing.connected !== true) return { connected: false, why: "not connected", say: notConnectedSay(standing.why, standing.say) };
-      let items: unknown;
-      try {
-        ({ items } = await standing.memory.strategies());
-      } catch (error) {
-        if (noHome(error)) return { connected: false, why: "no home", say: NO_HOME_SAY };
-        throw error;
-      }
-      if (!Array.isArray(items)) throw new Error("the strategies are not a list");
-      const names = items.map((view: { name?: unknown } | null) => view?.name)
-        .filter((name): name is string => typeof name === "string" && STRATEGY_NAME.test(name));
-      return { connected: true, names };
-    },
-    { connected: false, why: "late", say: LATE },
-    (error) => ({ connected: false, why: "fault", say: briefFaultWords(error) }),
-    timers,
-  );
-}
-
 /** The pre-market report's reader of a strategy's status (src/report.ts `ReportDeps.strategy`): one
  *  {@link lookupStrategy} through `open`, bounded as it is - the record's view (status, one_line, next, numbers)
  *  from the memory; an unknown name or one off {@link STRATEGY_NAME} `missing`; a memory not connected or never made
@@ -249,8 +217,7 @@ export type OpenedStrategy =
 
 /** {@link lookupStrategy} through `open`, any status (a retired strategy is a known one), then {@link strategyFolder}
  *  under `root`, made on demand: the record and the folder, or the lookup's words or the
- *  {@link StrategyFolderError}'s. What the workers ({@link workerStrategy}) and the Lunhui rows
- *  (src/lunhui.ts `lunhuiStrategyReader`) both start from. */
+ *  {@link StrategyFolderError}'s. What the workers ({@link workerStrategy}) start from. */
 export async function openStrategy(open: () => Promise<MemoryStanding>, root: string, name: string): Promise<OpenedStrategy> {
   const lookup = await lookupStrategy(open, name);
   if (!lookup.ok) return { refused: lookup.say, why: lookup.why };
