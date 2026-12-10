@@ -95,8 +95,6 @@ test('aside: a drawer, a ticket', () => {
 });
 
 // ---- Task 4: the compact thread and what waits on you
-const RUN = '20261027T201627Z-6937d208';
-const composedMessage = () => m('p7', { seq: 7, kind: 'composed', text: 'Weak day.', data: { callId: '7', strategy: 'cn-market', run: RUN, summary: 'Weak day.', blocks: [{ kind: 'ladder' }], choices: [], modules: ['environment'] } });
 const VIEW_ID = 'an-20261112-0a1b2c3d';
 const reportWithView = () => m('e70', { seq: 70, from: 'system', kind: 'task', text: '', data: { form: 'report', task: 't1', status: 'ready', title: 'Read the tape', body: `see ${VIEW_ID}`, views: [VIEW_ID] } });
 const convWith = messages => conv('conv', { messages, loaded: true });
@@ -108,17 +106,16 @@ const waitingWith = (screen, id, specs) => {
   return s;
 };
 
-test('compact: a composed answer and an event table are one line to Messages', () => {
-  const h = renderThread(convWith([composedMessage(), reportWithView()]), state, NOW, { compact: true });
-  assert.equal((h.match(/class="gbox-stub"/g) ?? []).length, 2);
-  assert.doesNotMatch(h, /class="lh-answer|class="et-/);
-  assert.match(h, /<div class="gbox-stub"><span>Composed answer<\/span><a href="#\/messages">Open in Messages ›<\/a><\/div>/);
+test('compact: an event table is one line to Messages', () => {
+  const h = renderThread(convWith([reportWithView()]), state, NOW, { compact: true });
+  assert.equal((h.match(/class="gbox-stub"/g) ?? []).length, 1);
+  assert.doesNotMatch(h, /class="et-/);
   assert.match(h, /<div class="gbox-stub"><span>Event table<\/span><a href="#\/messages">Open in Messages ›<\/a><\/div>/);
   assert.match(h, /id="relay-conv-e70"/, 'the report line itself stays');
 });
 
 test('not compact: the blocks as before', () => {
-  const h = renderThread(convWith([composedMessage(), reportWithView()]), state, NOW, {});
+  const h = renderThread(convWith([reportWithView()]), state, NOW, {});
   assert.doesNotMatch(h, /gbox-stub/);
   assert.match(h, /class="et-list"/);
 });

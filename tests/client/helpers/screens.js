@@ -20,14 +20,10 @@ import { renderDiscover, renderPlugin } from '../../../client/js/render/discover
 import { renderDeskScreen } from '../../../client/js/render/desk-page.js';
 import { renderFeed } from '../../../client/js/render/desk-feed.js';
 import { deskFeed, feedAlert, feedRow, feedReason, FEED_ITEMS } from './desk-feed.js';
-import { renderModule } from '../../../client/js/render/modules.js';
-import { renderRunSheet } from '../../../client/js/render/run-sheet.js';
 import { renderMemoryAct } from '../../../client/js/render/memory-act.js';
 import { renderBox } from '../../../client/js/render/box.js';
-import { newSheet } from '../../../client/js/host/run-sheet-view.js';
-import { MODULES } from '../../../client/js/host/modules-view.js';
 import { t, said } from '../../../client/js/i18n/words.js';
-import { listings, modulesListing } from './inventory.js';
+import { listings } from './inventory.js';
 import { setMarkdown } from '../../../client/js/render/thread.js';
 import { reducers as R } from '../../../client/js/reducers/index.js';
 import { exploreQueryOf, rankQueryOf, chainQueryOf } from '../../../client/js/host/market-view.js';
@@ -38,9 +34,7 @@ import { computeQuoteOf } from '../../../client/js/wire/compute.js';
 import { computeSpot, computeAll, h100Quote, deepseekQuote, h100History } from './compute.js';
 import { emptyState } from '../../../client/js/data/empty.js';
 import { MIN } from '../../../client/js/time.js';
-import { VIEW_1027 } from './lunhui-view.js';
 import { EVENT_VIEW, EVENT_VIEW_ID, EVENT_VIEW_WITH_B, EVENT_VIEW_V2, EVENT_VIEW_V2_ID, EVENT_VIEW_V2_RAW } from './event-view.js';
-import { stockDrawerHtml } from '../../../client/js/render/lunhui/stock.js';
 import { deskStatus, DESK_NOW } from './desk-status.js';
 import { deskPageStatus, deskRoutines } from './desk-page.js';
 import {
@@ -61,7 +55,7 @@ import { positionsOf, openOrdersOf } from '../../../client/js/host/account-view.
 import { receiveRowsOf } from '../../../client/js/host/money-view.js';
 import { earnPage, earnBody } from './earn-fixture.js';
 import { createStore } from '../../../client/js/store.js';
-import { startRunSheet } from '../../../client/js/host/run-sheet.js';
+import { startDiscover } from '../../../client/js/host/discover.js';
 import { boot } from '../../../client/js/app.js';
 import { fakeWindow } from './fake-dom.js';
 import { valueEditor } from './value-editor.js';
@@ -80,16 +74,7 @@ const KINDS = [
   m('rc1', { kind: 'receipt', text: 'Order accepted', data: {} }), m('rc2', { kind: 'refusal', text: 'no', data: { code: 'E1' } }),
   m('e9', { from: 'buffett', text: '买', data: { name: '巴菲特型' } }),
   m('e10', { from: 'system', text: 'runtime snapshot', data: { source: 'runtime' } }),
-  // gravit's composed answers (Lunhui run view plan 2), their views loading, loaded, failed and loaded without breadth (lunhuiStates); the first folds e2
-  ...['loading', 'loaded', 'failed', 'bare'].map((run, i) => m(`p${i}`, { kind: 'composed', text: '弱势日', data: { callId: String(i), strategy: 'cn-market', run, summary: '弱势日', blocks: [{ kind: 'verdicts' }, { kind: 'breadth', title: '涨跌' }, { kind: 'indices', focus: { from: '14:00', to: '15:00' } }, { kind: 'sources' }, { kind: 'ladder' }, { kind: 'yesterday' }, { kind: 'signals' }], choices: [{ label: 'Next', stock: 'sh600001' }], modules: [] } })),
 ];
-// the composed answers' views by state (host/lunhui.js viewKey)
-// (ui: the loaded answer s1-p1 with no picks, then with a tile open and its breadth by change)
-// the stock drawer open on the loaded answer's view (plan 3, task 4): a limit-up with its line, a first board without, a name the
-// view does not hold, and the drawer over a view loading and failed
-const stockStates = s => [['loaded', '600011'], ['loaded', '600001'], ['loaded', '002001'], ['loaded', '999999'], ['loading', '600001'], ['failed', '600001']]
-  .map(([run, code]) => { const l = lunhuiStates(s); return { ...l, lunhui: { ...l.lunhui, stock: { key: `cn-market/${run}/`, code } } }; });
-const lunhuiStates = (s, ui = {}) => ({ ...s, lunhui: { views: { 'cn-market/loading/': { status: 'loading' }, 'cn-market/loaded/': { status: 'loaded', view: VIEW_1027 }, 'cn-market/failed/': { status: 'failed', error: 'HTTP 404' }, 'cn-market/bare/': { status: 'loaded', view: { ...VIEW_1027, breadth: null } } }, ui } });
 
 const asset = (id, over = {}) => ({ id, market: id.slice(0, id.indexOf(':')), symbol: id.slice(id.indexOf(':') + 1), name: id.slice(id.indexOf(':') + 1), exchange: 'NASDAQ', currency: id.startsWith('cn:') ? 'CNY' : 'USD', ...over });
 const quote = (id, over = {}) => ({ id, market: id.slice(0, id.indexOf(':')), symbol: id.slice(id.indexOf(':') + 1), price: 10, prev_close: 9, change: 1, change_pct: 1.5, volume: 1000, as_of: '2026-10-19T14:30:00Z', received_at: null, volume_as_of: null, source: 'Alpaca', feed: 'iex', basis: 'previous_close', quote_status: 'live', market_status: 'closed', message: '', ...over });
@@ -268,9 +253,9 @@ export const onConv = (s, id) => R.nav(R.tasksLoaded(s, { conversation: id, task
 
 // a strategy on the Desk's Memory (strategies-in-memory plan 1 Task 8, in the place the strategy page's 13 states held): S01's
 // record at its first thesis version; a record loading, unavailable, stale after a failed re-read and not found; the list not connected, of two
-// cards (S01's with a conclusion, numbers and runs, S02's led by its thesis with no run) and of none; the memory's record
+// cards (S01's with a conclusion and numbers, S02's led by its thesis) and of none; the memory's record
 // (decisions, two earlier versions, who set it, its changes), again while the page signs; the list loading and unavailable;
-// a retired record with no thesis, notes, runs, files or tasks
+// a retired record with no thesis, notes, files or tasks
 const S01 = 'lunhui-s01-repair';
 const memoryOn = (st, tab = 'strategies') => R.nav(st, { screen: 'desk', id: 'memory', tab });
 const recordOn = (st, name = S01) => R.nav(st, { screen: 'desk', id: 'memory', tab: 'strategies', strategy: name });
@@ -280,8 +265,8 @@ function strategyStates() {
   const list = data => R.strategiesLoaded(memoryOn(emptyState()), { data, at: NOW });
   const memory = R.strategyLoaded(on, { name: S01, data: recordWire(), at: NOW });
   const retired = recordWire({
-    card: cardWire({ status: 'retired', oneLine: null, next: null, numbers: [], thesisFirstLine: null, notes: 0, versions: 0, runs: { count: 0, newest: null } }),
-    thesis: { version: 0, text: null, wrongIf: null, earlier: [] }, notes: [], analysis: { runs: [], runsOmitted: 0, latestRun: null }, files: [], tasks: [],
+    card: cardWire({ status: 'retired', oneLine: null, next: null, numbers: [], thesisFirstLine: null, notes: 0, versions: 0 }),
+    thesis: { version: 0, text: null, wrongIf: null, earlier: [] }, notes: [], files: [], tasks: [],
   });
   return [
     loaded, R.strategyLoading(on, { name: S01 }), R.strategyFailed(on, { name: S01, at: NOW, message: 'the face did not answer' }),
@@ -297,23 +282,16 @@ function strategyStates() {
 }
 
 // Discover: the shelves, a failed shelf, a query, a shelf's grid, every kind of page, its own line
-// the task gravit started for a Run of Theme, as GET /data/tasks shows it
-const runTask = { id: 't-run', title: 'Theme · 10-19', origin: 'web', state: 'running', group: 'running', steps: [], startedAt: NOW, lastEventAt: NOW, lastSeq: 1 };
-
 export function discoverStates() {
   let all = emptyState();
   for (const [shelf, v] of Object.entries(listings())) all = R.shelfLoaded(all, { shelf, data: v.data, at: 1 });
-  all = R.shelfLoaded(all, { shelf: 'modules', data: modulesListing(), at: 1 });
   const at = route => R.nav(all, route);
   const page = id => at({ screen: 'plugin', id });
-  const unmounted = R.shelfLoaded(at({ screen: 'discover', id: null }), { shelf: 'modules', data: { ...modulesListing(), mounted: false }, at: 2 });
   return [
-    unmounted, at({ screen: 'discover', id: 'research' }),
-    // a card whose Run was sent to gravit (one-entry plan 2): before its task shows, Sent linking to Messages; once gravit
-    // started the task of the Run's title, Running linking to the task
-    R.moduleRunStarted(at({ screen: 'discover', id: 'research' }), { module: 'theme', title: 'Theme · 10-19', startedAt: NOW }),
-    R.tasksLoaded(R.moduleRunStarted(at({ screen: 'discover', id: 'research' }), { module: 'theme', title: 'Theme · 10-19', startedAt: NOW }), { conversation: 'c-gravit', tasks: [runTask], at: NOW }),
-    R.tasksLoaded(R.moduleRunStarted(at({ screen: 'module', id: 'theme' }), { module: 'theme', title: 'Theme · 10-19', startedAt: NOW }), { conversation: 'c-gravit', tasks: [runTask], at: NOW }),
+    // (where the Research shelf, its Runs and a module's page stood: the removal of Lunhui drew them away, spec 2026-12-10 C10)
+    // the other shelves' grids, and a query that finds nothing
+    at({ screen: 'discover', id: 'abilities' }), at({ screen: 'discover', id: 'data' }), at({ screen: 'discover', id: 'bots' }),
+    at({ screen: 'discover', id: 'skills' }), R.setDiscoverQuery(at({ screen: 'discover', id: null }), 'zz'),
     at({ screen: 'discover', id: null }), R.shelfFailed(at({ screen: 'discover', id: null }), { shelf: 'bots', at: 1 }), R.nav(emptyState(), { screen: 'discover', id: null }),
     R.setDiscoverQuery(at({ screen: 'discover', id: null }), 'rules'), at({ screen: 'discover', id: 'agents' }),
     page('mcp:alpaca-kit'), page('bot:buffett'), page('agent:codex'), page('agent:claude'), page('agent:gravit'), page('bot:nobody'),
@@ -323,7 +301,21 @@ export function discoverStates() {
     R.modelsLoaded(R.startEdit(page('bot:buffett'), { kind: 'bot', id: 'buffett' }), { choices: [{ value: 'deepseek/deepseek-chat', label: 'DeepSeek · Chat' }] }),
     R.modelsLoaded(at({ screen: 'discover', id: 'create' }), { choices: [] }),
     R.shelfLoaded(page('bot:buffett'), { shelf: 'bots', data: { ok: true, bots: [{ ...listings().bots.data.bots[1], broken: 'cannot mount' }] }, at: 2 }),
-    ...moduleStates(all),
+    ...discoverStandIns(all),
+  ];
+}
+
+// the ten slots a module's page and the Run sheet held at the end of discoverStates, each a Discover state: the shelves while
+// each listing is read, a listing that failed, the skills' grid before its listing, a skill's page and an ability's page
+function discoverStandIns(all) {
+  const at = route => R.nav(all, route);
+  const front = at({ screen: 'discover', id: null });
+  return [
+    R.shelfLoading(R.nav(emptyState(), { screen: 'discover', id: null }), { shelf: 'abilities' }), R.shelfFailed(front, { shelf: 'plugins', at: 1 }),
+    R.shelfFailed(front, { shelf: 'agents', at: 1 }), R.shelfFailed(front, { shelf: 'memory', at: 1 }),
+    R.nav(emptyState(), { screen: 'discover', id: 'skills' }), at({ screen: 'plugin', id: 'skill:rules' }),
+    at({ screen: 'plugin', id: 'ability:event-analogs' }), at({ screen: 'plugin', id: 'ability:read-through' }),
+    R.setDiscoverQuery(at({ screen: 'discover', id: 'bots' }), 'buffett'), R.nav(emptyState(), { screen: 'plugin', id: 'skill:rules' }),
   ];
 }
 
@@ -334,7 +326,7 @@ function abilityStates() {
   const base = listings => {
     let s = emptyState();
     for (const [shelf, v] of Object.entries(listings)) s = R.shelfLoaded(s, { shelf, data: v.data, at: 1 });
-    return R.shelfLoaded(s, { shelf: 'modules', data: modulesListing(), at: 1 });
+    return s;
   };
   const conversing = s => R.tasksLoaded(s, { conversation: 'c-gravit', tasks: [], at: NOW });
   const off = listings();
@@ -344,29 +336,6 @@ function abilityStates() {
     ['discover-ability-page-no-conversation', R.nav(base(listings()), { screen: 'plugin', id: 'ability:event-analogs' })],
     ['discover-ability-page-off', conversing(R.nav(base(off), { screen: 'plugin', id: 'ability:read-through' }))],
     ['discover-abilities-grid', conversing(R.nav(base(off), { screen: 'discover', id: 'abilities' }))],
-  ];
-}
-
-// a Lunhui module's page: its latest artifact read, loading, failed; one with no run; before the listing; an unknown name
-function moduleStates(all) {
-  const at = id => R.nav(all, { screen: 'module', id });
-  const ready = R.moduleArtifactLoaded(at('sentiment'), { module: 'sentiment', run: '20261028T020953Z-f3b89ce6', json: { module: 'sentiment' } });
-  return [
-    ready, R.moduleArtifactLoading(at('theme'), { module: 'theme' }), R.moduleArtifactFailed(at('counterevidence'), { module: 'counterevidence' }),
-    R.shelfLoaded(at('mode'), { shelf: 'modules', data: { ok: true, mounted: true, channels: [] }, at: 2 }),
-    R.nav(emptyState(), { screen: 'module', id: 'leader' }), at('nope'),
-    ...runSheetStates(all),
-  ];
-}
-
-// a module card's Run sheet: a market card with its source line, a Leader with a bad code and what was said, a strategy's
-// review with its cite read-only, a Mode that cannot run
-function runSheetStates(all) {
-  const listing = modulesListing();
-  const open = (module, over = {}) => R.runSheetOpen(R.nav(all, { screen: 'discover', id: null }), { ...newSheet(listing, module), ...over });
-  return [
-    open('theme'), open('leader', { stocks: 'sz300750', said: "Couldn't send — the conversation may exist untitled in the channel" }),
-    open('counterevidence'), open('mode'),
   ];
 }
 
@@ -380,13 +349,23 @@ export function searchStates(s) {
   ];
 }
 
+// the eight slots Lunhui's states held in everyState (2 to 9), each a Messages state over the shared conversation
+const lunhuiStandIns = (base, open) => [
+  R.toggleDetails(open), R.openSettings(open), R.toggleRail(R.toggleDetails(open)), R.hostStatus(R.toggleDetails(open), { line: 'Reconnecting…', bad: true }),
+  R.tasksOff(R.toggleDetails(open), { at: NOW }), R.toggleDetails(onConv(base, 'g')), R.askConfirm(open, { action: 'stopGravit', id: 's1' }), R.toggleRail(R.openSettings(open)),
+];
+
 // the states stage 1 can show: loading, a conversation with every kind, a group thinking, Details, the task kinds, Settings, the
 // conversation off and loading, a bad status, the rail folded
 export function everyState() {
   const base = R.hostList(emptyState(), { conversations: [conv('s1', { messages: KINDS, running: true, usage: { tokenUsage: { outputTokens: 1 }, contextPressure: 0.5 }, stats: { turns: 1, steps: 2, llmMs: 900, toolMs: 0, ttftMs: 300, ttftSteps: 2, decodeMs: 500, decodeTokens: 20 }, created: NOW }), conv('g', { kind: 'group', members: ['gravit', 'buffett'], thinking: 'text', messages: [m('g1', { from: 'buffett', text: 'hold', data: { name: 'Buffett Type', markdown: true, memberSessionId: 'm1', memberTurn: 2 } })] })], channels: [{ workspaceId: 'w0', name: 'workbench', isRoot: true }, { workspaceId: 'w-cn', name: 'cn-market', isRoot: false, status: 'researching' }], bots: [{ id: 'buffett', name: 'Buffett Type' }] });
   const open = onConv(base, 's1');
   return [
-    emptyState(), open, lunhuiStates(open), ...stockStates(open), lunhuiStates(open, { 's1-p1': { tile: 'environment', breadth: 'dist' } }), onConv(base, 'g'), R.toggleDetails(open), R.askConfirm(R.toggleDetails(open), { action: 'stopGravit', id: 's1' }),
+    emptyState(), open,
+    // (where Lunhui's composed answers and the stock drawer stood, states 2 to 9: the removal of Lunhui drew them away, spec
+    // 2026-12-10 C10) the conversation under a drawer or a line of its own: Details, Settings, the rail folded beside Details,
+    // the status line, the conversation off and the group's Details over it, a confirm, and Settings with the rail folded
+    ...lunhuiStandIns(base, open), onConv(base, 'g'), R.toggleDetails(open), R.askConfirm(R.toggleDetails(open), { action: 'stopGravit', id: 's1' }),
     // (where the rename editor, New message and its New channel… stood: one-entry plan 2 Task 5 drew them away) the task kinds,
     // the conversation off, and its tasks loading
     taskKindStates(base), R.openSettings(open), R.tasksOff(open, { at: NOW }),
@@ -480,15 +459,16 @@ export function namedStates() {
     // override form over a batch of two lines; an untold lesson beside a position not read; a memory not connected and a
     // line's fault; an answered card with what was registered; and the rail's line pointing at the task
     ...memoryGateStates(),
-    // the owner's lessons on a Lunhui run's leaders (memory alert and Lunhui Task 5): under the ladder, a leader's caveat and
-    // another's untold lesson; a run not checked; a memory not connected; and the drawer of a leader with a lesson
-    ...memoryLunhuiStates(),
+    // (where the owner's lessons on a Lunhui run's leaders stood: the removal of Lunhui drew them away, spec 2026-12-10 C10)
+    // the order card's lessons in Messages: a caveat beside an untold lesson; a check not made; a memory not connected; and
+    // the card with its caveat under Details
+    ...memoryLunhuiStandIns(),
     // the gravit box (plan 1 of the box, Task 2): the ball on the Desk with two waiting and working; on Markets with a new
     // reply; the panel open on Markets with three messages and earlier ones; open on Account beside the Statement; open on Trade
     // beside a ticket; open on Discover with the conversation not listed yet
     ...boxStates(),
     // the gravit box (plan 1 of the box, Task 4): the panel open on the Desk with four tasks waiting on you (three lines and the
-    // count) and, in the compact thread, a composed answer and an event table each one line to Messages
+    // count) and, in the compact thread, an event table one line to Messages
     ['box-panel-waiting', boxWaitingState()],
     // the page chip (plan 2 of the box, Task 2): the panel open on Markets with × taken, the ghost key that puts the page back
     ['box-panel-detached', R.boxDetach(R.boxOpen(R.nav(R.tasksLoaded(R.hostList(emptyState(), { conversations: [conv('bx')], channels: [], bots: [] }), { conversation: 'bx', tasks: [], at: NOW }), { screen: 'markets', id: null })))],
@@ -704,7 +684,18 @@ function memoryPageStates() {
     // What you sign; waiting for the words of a retire; a void refused, its words kept and its command under them; an edit
     // done, with the file it wrote; an arm whose prepare the Account did not answer; an accept whose card has a source
     ...memoryActStates(on, loaded),
+    // an A share's 1D history, the session minute by minute (render/intraday.js): pinned when Lunhui left (spec 2026-12-10), whose
+    // run view had drawn the same chart in the corpus until then
+    ['markets-cn-day', cnDayState()],
   ];
+}
+
+// Moutai's page on 1D: one whole session of 242 minutes, its price wandering about the previous close, its amount by the minute
+function cnDayState() {
+  const id = 'cn:600519';
+  const page = R.nav(R.quotesUpdated(emptyState(), { quotes: { [id]: quote(id, { price: 1392.05, prev_close: 1354, change_pct: 2.81 }) }, providers: [], status: 'streaming' }), { screen: 'markets', id });
+  const session = { date: '2026-10-30', prec: 1354, price: Array.from({ length: 242 }, (_, i) => 1354 + ((i * 7) % 41) - 12), amount: Array.from({ length: 242 }, (_, i) => 1e6 + (i % 5) * 2e5) };
+  return R.candlesLoaded(page, { id, range: '1D', at: NOW, data: { ok: true, range: '1D', sessions: [session] } });
 }
 
 // the owner's acts on the Desk's Memory, each over a page that signs but the one that says it does not
@@ -753,22 +744,20 @@ function memoryActStates(on, loaded) {
   ];
 }
 
-// a composed answer with a ladder on the sealed 10-27 run's view, and the face's answer for that run's lessons
-function memoryLunhuiStates() {
-  const run = VIEW_1027.run;
-  const answer = m('lp1', { kind: 'composed', text: '弱势日', data: { callId: 'lp', strategy: 'cn-market', run, summary: '弱势日', blocks: [{ kind: 'ladder' }], choices: [], modules: [] } });
-  const key = `cn-market/${run}/`;
-  const thread = R.lunhuiViewLoaded(onConv(R.hostList(emptyState(), { conversations: [conv('lm', { messages: [answer], loaded: true })], channels: [], bots: [] }), 'lm'), { key, view: VIEW_1027 });
-  const caveat = { id: 'L-1', strength: 'caveat', says: 'careful', words: 'Do not chase a third board after a weak open', fired: 3, followed: 2, overridden: 1 };
-  const leader = (code, boards, over = {}) => ({ code, boards, lessons: [], lessonsMore: 0, untold: [], untoldMore: 0, ...over });
-  const checked = { state: 'checked', strategy: 'cn-market', run, askedAt: '2026-10-27T08:00:00Z', leaders: [
-    leader('600001', 5, { recall: 'R-1', lessons: [caveat], lessonsMore: 1 }), leader('600011', 4, { recall: 'R-2', untold: [{ id: 'L-3', needs: ['industry'] }] }), leader('600012', 4, { recall: 'R-3' })] };
-  const kept = lessons => R.memoryLunhuiLoaded(thread, { runKey: `cn-market/${run}`, lessons });
+// the four names the owner's lessons on a Lunhui run's leaders held, each an order card in gravit's conversation on Messages
+// with the gate the face kept for its call
+function memoryLunhuiStandIns() {
+  const card = m('lm1', { seq: 2, kind: 'card', text: 'Your call: buy 2 NVDA · limit 120 · paper-us', data: { eventId: 'lm1', sessionId: 'lm', toolName: 'mcp__account__portfolio_place_order', callId: 'lm1', venue: 'paper-us', line: 'Account seat - mcp__account__portfolio_place_order: side=buy qty=2 symbol=NVDA type=limit limit=120 venue=paper-us' } });
+  const thread = onConv(R.hostList(emptyState(), { conversations: [conv('lm', { messages: [m('lm0', { text: 'Placing the order' }), card], loaded: true })], channels: [], bots: [] }), 'lm');
+  const caveat = { id: 'L-1', strength: 'caveat', says: 'careful', words: 'Do not chase a gap up on the open', fired: 3, followed: 2, overridden: 1 };
+  const line = { order: 'buy 2 NVDA limit 120', considering: ['add'], positionRead: true, market: 'US', lessons: [caveat], lessonsMore: 1, untold: [{ id: 'L-3', needs: ['industry'] }], untoldMore: 0 };
+  const kept = gate => R.memoryGateLoaded(thread, { callId: 'lm1', gate: { callId: 'lm1', redLine: false, overridden: false, ...gate } });
+  const checked = { state: 'checked', lines: [line] };
   return [
     ['lunhui-memory-ladder', kept(checked)],
-    ['lunhui-memory-not-checked', kept({ state: 'not checked', why: 'old', words: 'lessons were not checked for this run' })],
-    ['lunhui-memory-not-connected', kept({ state: 'not connected', words: 'no memory here' })],
-    ['lunhui-memory-drawer', R.lunhuiStockOpen(kept(checked), { key, code: '600001' })],
+    ['lunhui-memory-not-checked', kept({ state: 'not checked', words: 'lessons were not checked for this order', lines: [] })],
+    ['lunhui-memory-not-connected', kept({ state: 'not connected', words: 'no memory here', lines: [] })],
+    ['lunhui-memory-drawer', R.toggleDetails(kept(checked))],
   ];
 }
 
@@ -802,7 +791,6 @@ function boxWaitingState() {
   const gated = ['bq1', 'bq2', 'bq3', 'bq4'];
   const asks = gated.map(id => ({ id, title: 'Check ' + id, origin: 'web', state: 'waiting', group: 'you', waitingFor: { kind: 'approval', id: 'c', tool: 'x' }, steps: [], startedAt: NOW, lastEventAt: NOW, lastSeq: 1 }));
   const said = [m('bq0', { from: 'you', text: 'How was the A-share market?' }),
-    m('bqc', { seq: 2, kind: 'composed', text: 'A weak day.', data: { callId: '2', strategy: 'cn-market', run: '20261027T201627Z-6937d208', summary: 'A weak day.', blocks: [{ kind: 'ladder' }], choices: [], modules: ['environment'] } }),
     m('bqr', { seq: 3, from: 'system', kind: 'task', text: '[task · CEO analogs · ready]', data: { form: 'report', task: 'bq1', status: 'ready', title: 'CEO analogs', body: `Read ${EVENT_VIEW_ID}`, views: [EVENT_VIEW_ID] } })];
   let s = R.nav(R.tasksLoaded(R.hostList(emptyState(), { conversations: [conv('bx', { messages: said, loaded: true }), ...gated.map(id => conv(id))], channels: [], bots: [] }), { conversation: 'bx', tasks: asks, at: NOW }), { screen: 'desk', id: null });
   for (const id of gated) s = R.hostGate(s, { convId: id, message: m('g' + id, { kind: 'card', text: 'Buy 1 NVDA', seq: 1.5, data: { eventId: 'g' + id, sessionId: id, title: 'Buy 1 NVDA', venue: 'paper' } }) });
@@ -1031,24 +1019,22 @@ function deskFoldState(base) {
   return R.tasksLoaded(R.nav(R.hostList(base, { conversations: [...base.conversations, conv('dk', { messages, loaded: true })] }), { screen: 'messages', id: null }), { conversation: 'dk', tasks: [], at: NOW });
 }
 
-// a task's full process (one-entry plan 2 Task 8): a running worker with its strategy, a brief, an answer with follow-ups and
-// an approval still open (answerable here), the stock drawer open over it; one stalled with Stop and Continue busy and Details
+// a task's full process (one-entry plan 2 Task 8): a running worker with its strategy, a brief and an approval still open
+// (answerable here); one stalled with Stop and Continue busy and Details
 // on its jobs; one done (no keys); one whose transcript the list does not carry yet
 function taskPageStates(base) {
   const task = (id, over = {}) => ({ id, title: `Task ${id}`, origin: 'web', state: 'running', group: 'running', steps: [], startedAt: NOW - 12 * MIN, lastEventAt: NOW - MIN, lastSeq: 1, ...over });
   const messages = [
     m('wb', { from: 'system', kind: 'task', text: 'Read the tape\n\nPrice the leaders', seq: 1, data: { form: 'brief' } }),
-    m('wp', { kind: 'composed', text: '弱势日', seq: 2, data: { callId: 'w', strategy: 'cn-market', run: 'loaded', summary: '弱势日', blocks: [{ kind: 'ladder' }], choices: [{ label: 'Look again at the leaders' }], modules: [] } }),
     m('wa', { kind: 'approval', text: 'run it', seq: 3, data: { eventId: 'wa', sessionId: 'wk', toolName: 'bash', reason: 'reads the tape' } }),
   ];
   const workers = [conv('wk', { title: 'Read the tape', messages, loaded: true, live: true }), conv('ws', { title: 'Scan filings', loaded: true, messages: [m('ws1', { text: 'Opened EDGAR' })] }), conv('wd', { title: 'Morning read', loaded: true })];
   const tasks = [task('wk', { title: 'Read the tape', strategy: 'cn-market', steps: ['Read quotes'] }), task('ws', { title: 'Scan filings', state: 'stalled', group: 'you' }), task('wd', { title: 'Morning read', state: 'done', group: 'done' }), task('wn', { title: 'Fresh one' })];
   const on = R.tasksLoaded(R.hostList(base, { conversations: [...base.conversations, ...workers] }), { conversation: 's1', tasks, at: NOW });
   const opened = R.nav(on, { screen: 'task', id: 'wk' });
-  const read = { ...opened, lunhui: { ...opened.lunhui, views: { 'cn-market/loaded/': { status: 'loaded', view: VIEW_1027 } }, ui: {}, stock: { key: 'cn-market/loaded/', code: '600001' } } };
   const job = { id: 'wj', kind: 'bash', label: 'fetch filings', owner: 'ws', status: 'running', startedAt: NOW - 64_000, output: { total: 6, earliest: 0 } };
   const stalled = R.toggleDetails(R.taskBusy(R.hostJobs(R.watchJobs(R.nav(on, { screen: 'task', id: 'ws' }), 'ws'), { convId: 'ws', jobs: [job] }), { id: 'ws', on: true }));
-  return [read, stalled, R.nav(on, { screen: 'task', id: 'wd' }), R.nav(on, { screen: 'task', id: 'wn' })];
+  return [opened, stalled, R.nav(on, { screen: 'task', id: 'wd' }), R.nav(on, { screen: 'task', id: 'wn' })];
 }
 
 // History (one-entry plan 2 Task 7): rows naming a strategy (the one its cwd names, plan 4 Task 11), with a preview and
@@ -1399,7 +1385,7 @@ export const screenOf = (st, now) => (st.route.screen === 'markets' ? renderMark
   : st.route.screen === 'trade' ? renderTradeScreen(st, now) : st.route.screen === 'discover' ? renderDiscover(st, now)
   : st.route.screen === 'history' ? renderHistoryScreen(st, now)
   : st.route.screen === 'task' ? renderTaskScreen(st, now)
-  : st.route.screen === 'plugin' ? renderPlugin(st, now) : st.route.screen === 'module' ? renderModule(st, now) : renderMessagesScreen(st, now));
+  : st.route.screen === 'plugin' ? renderPlugin(st, now) : renderMessagesScreen(st, now));
 
 // a Desk picture open at full size, as app.js lays it over the page
 function feedLightboxOf(st) {
@@ -1412,31 +1398,23 @@ function feedLightboxOf(st) {
 // a state's page as css.test.js draws it: the nav, the screen, the right column beside it (on Messages, a task and History),
 // then every drawer and sheet that may stand over it
 export function pageHtml(st, { mac = true } = {}) {
-  return renderNav(st) + screenOf(st, NOW) + renderColumn(st, NOW, { mac }) + renderBox(st, NOW, {}, { mac }) + (st.settingsOpen ? renderSettings(st, { mac }) : '') + stockDrawerHtml(st) + renderSellMany(st) +
-    renderSheet(st, NOW) + renderConnectDrawer(st) + renderRunSheet(st, NOW) + (isMemoryRoute(st.route) ? renderMemoryAct(st, NOW) : '') + renderShortcuts(st, { mac }) + feedLightboxOf(st);
+  return renderNav(st) + screenOf(st, NOW) + renderColumn(st, NOW, { mac }) + renderBox(st, NOW, {}, { mac }) + (st.settingsOpen ? renderSettings(st, { mac }) : '') + renderSellMany(st) +
+    renderSheet(st, NOW) + renderConnectDrawer(st) + (isMemoryRoute(st.route) ? renderMemoryAct(st, NOW) : '') + renderShortcuts(st, { mac }) + feedLightboxOf(st);
 }
 
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setTimeout(r, 0)); };
 
-// lines a host writes into the store from its own source, drawn as the page would: a module card's Run that could not send,
-// or found gravit's conversation not known (host/run-sheet.js); an Answer pressed with a question unanswered (app.js). The states come from running the host, so a
+// lines a host writes into the store from its own source, drawn as the page would: an agent's connect and a rescan that
+// failed (host/discover.js, in the slots of a module card's Run, spec 2026-12-10 C10); an Answer pressed with a question
+// unanswered (app.js). The states come from running the host, so a
 // word moved there shows here
 export async function hostCorpus() {
   const entries = [];
-  {
-    const known = R.tasksLoaded(R.nav(emptyState(), { screen: 'discover', id: null }), { conversation: 'c-gravit', tasks: [], at: NOW });
-    const store = createStore({ initial: known, reducers: R });
-    const sheet = startRunSheet({ store, actions: { send: async () => null }, readListing: async () => modulesListing(), go: () => {}, now: () => NOW });
-    await sheet.open('theme');
-    await sheet.run();
-    entries.push(['host-run-sheet-failed', renderRunSheet(store.get(), NOW)]);
-  }
-  {
+  for (const [name, write] of [['host-run-sheet-failed', d => d.connect('codex')], ['host-run-sheet-no-conversation', d => d.rescan()]]) {
     const store = createStore({ initial: R.nav(emptyState(), { screen: 'discover', id: null }), reducers: R });
-    const sheet = startRunSheet({ store, actions: { send: async () => null }, readListing: async () => modulesListing(), go: () => {}, now: () => NOW });
-    await sheet.open('theme');
-    await sheet.run();
-    entries.push(['host-run-sheet-no-conversation', renderRunSheet(store.get(), NOW)]);
+    const refused = async () => { throw new Error('the face did not answer'); };
+    await write(startDiscover({ store, getJson: refused, postJson: refused, call: refused, now: () => NOW }));
+    entries.push([name, renderDiscover(store.get())]);
   }
   {
     const f = fakeWindow({ hash: '' });
@@ -1520,7 +1498,7 @@ const CONTENT_FIELDS = new Set([
   'proven', 'lands', 'guard', 'beast', 'door', 'request', 'plan', 'soul', 'legs', 'line', 'broken', 'setupIssues', 'freezes',
   'placeholder', 'rate', 'whose', 'by', 'sub', 'subtitle', 'frontLine', 'category', 'age', 'steps', 'body',
   // names: a venue's, a product's, an agent's, an account's, a market's, a network's
-  'productName', 'protocol', 'quoteFrom', 'sourceWord', 'venueName', 'accountName', 'agentName', 'byName', 'toName', 'unitWord',
+  'productName', 'protocol', 'quoteFrom', 'quote_from', 'sourceWord', 'venueName', 'accountName', 'agentName', 'byName', 'toName', 'unitWord',
   'network', 'networks', 'chain', 'chains', 'bridgeChains', 'funded', 'exchange', 'feed', 'source', 'model', 'route', 'runtime',
   'server', 'bin', 'bot', 'handle', 'speaksAs', 'talksOnlyWith', 'username', 'tile', 'tools', 'toolName', 'headline', 'channelWords',
   'strategy', 'where', 'roleId', 'zone', 'clock', 'code', 'workspace',
@@ -1540,25 +1518,22 @@ const CONTENT_FIELDS = new Set([
 // the Desk's strategies (strategies-in-memory plan 1 Task 8) as their source answered them: of the list's and the record's
 // read not connected, the memory's words; of a card, gravit's conclusion, next step, the thesis' first line and each number's
 // name and value; of the record, who set its status, the thesis' falsification now and in each earlier version, the runs and
-// decisions a note cites, its decisions as the Decisions tab's read holds them and its research runs whole (Lunhui's
-// output). Never the record or a card whole: a status, a task's state and a ref's kind are codes
+// decisions a note cites and its decisions as the Decisions tab's read holds them. Never the record or a card whole: a status, a task's state and a ref's kind are codes
 const CARD_PROSE = [['oneLine'], ['next'], ['thesisFirstLine'], ['numbers', 'k'], ['numbers', 'v']];
 const STRATEGIES_CONTENT = [
   ['strategies', 'list', 'data', 'say'], ['strategies', 'record', 'data', 'say'],
   ...CARD_PROSE.map(f => ['strategies', 'list', 'data', 'strategies', ...f]), ...CARD_PROSE.map(f => ['strategies', 'record', 'data', 'strategy', 'card', ...f]),
-  ...[['setBy'], ['thesis', 'wrongIf'], ['thesis', 'earlier', 'wrongIf'], ['notes', 'refs', 'runs'], ['notes', 'refs', 'decisions'], ['decisions', 'view', 'line', '*'], ['decisions', 'command'], ['analysis']]
+  ...[['setBy'], ['thesis', 'wrongIf'], ['thesis', 'earlier', 'wrongIf'], ['notes', 'refs', 'runs'], ['notes', 'refs', 'decisions'], ['decisions', 'view', 'line', '*'], ['decisions', 'command']]
     .map(f => ['strategies', 'record', 'data', 'strategy', ...f]),
 ];
 // the parts of a state that are an upstream's content as a whole, drawn as they come, every string in them and its keys too
-// (a metric's name): a run's view and its artifacts (Lunhui's output), the Desk's strategies' prose (STRATEGIES_CONTENT,
-// above), What you sign's lines
+// (a metric's name): the Desk's strategies' prose (STRATEGIES_CONTENT, above), What you sign's lines
 // (the Account's: every `shown`), and the two rows the face draws in the Account's own grammar, codes and all — an open
 // order (venue · side size · type · status · who) and an agent's limit (scope · status · allow); an event analog view and its
 // task as the face read them (the worker's and web pages' words); the desk's news as the face answered it (its ledgers' and
 // gravit's words), and a routine's when line and instruction (the face's line, the operator's words), a routine card's too
 // (gravit's call and the face's when line) and a proposal's the read holds; the gate the face kept for an order card's call
-// (the face's order words and sentences, the memory's lessons), and of a Lunhui run's leaders the memory's words: a lesson's
-// words, what an untold lesson needs, a leader's fault; and of a Memory screen's read not connected the face's words and the
+// (the face's order words and sentences, the memory's lessons); and of a Memory screen's read not connected the face's words and the
 // command that makes the home, and of a failed read the memory's own why; of its lessons read the memory's texts - each card's
 // id, fault, texts and their faults, a card's words and codes and scope, what it checks (each fact, operator and value) and how
 // each fact is defined, by the card and by the face, the face's commands and the reseal command, and
@@ -1567,8 +1542,7 @@ const STRATEGIES_CONTENT = [
 // name, the price source's address and when it last ran, the face's facts and its commands; of the owner's act open in its
 // drawer its subject, the owner's words, the refusal's words, what the face showed it acts on and what the done act
 // answered (an edit's file); `*` is any one key
-const CONTENT = [['memoryGate', '*', 'gate'], ['memoryLunhui', '*', 'lessons', 'leaders', 'lessons', 'words'], ['memoryLunhui', '*', 'lessons', 'leaders', 'untold', 'needs'],
-  ['memoryLunhui', '*', 'lessons', 'leaders', 'fault'],['lunhui', 'views', '*', 'view'], ['discover', 'shelves', 'modules', 'data'], ...STRATEGIES_CONTENT, ['**', 'shown'],
+const CONTENT = [['memoryGate', '*', 'gate'], ...STRATEGIES_CONTENT, ['**', 'shown'],
   ['account', 'data', 'orders'], ['account', 'agents', 'data', 'agents', 'limits'], ['analog', 'views', '*', 'view'], ['analog', 'tasks', '*', 'task'],
   ['deskPage', 'feed', 'items'], ['deskPage', 'feed', 'arrived'], ['desk', 'data', 'watch', 'markets', 'us', 'lastError'],
   ['deskPage', 'routines', 'data', 'routines', 'when'], ['deskPage', 'routines', 'data', 'routines', 'instruction'],
@@ -1596,8 +1570,7 @@ const isValuesOnly = at => VALUES_ONLY.some(c => c.length === at.length && c.eve
 const DECLARED = [['discover', 'shelves', 'abilities', 'data', 'abilities', 'tools', 'name'], ['discover', 'shelves', 'abilities', 'data', 'abilities', 'skills', 'name']];
 const isDeclared = at => DECLARED.some(c => c.length === at.length && c.every((p, i) => p === at[i]));
 
-// every string, as { text, key }, the corpus' own states, the composer pieces' inputs and the module catalog (its sub-titles,
-// roles, codes and rulings' citations: content, spec §5.10) hold in a content field, or anywhere inside an upstream's content:
+// every string, as { text, key }, the corpus' own states and the composer pieces' inputs hold in a content field, or anywhere inside an upstream's content:
 // the words a screen may draw that are not the face's (words-probe.test.js). An object met again is walked again when it is
 // met in another mode (inside content or not), never twice in the same one
 export function corpusStrings() {
@@ -1622,7 +1595,6 @@ export function corpusStrings() {
   walk(composerBuild().inputs, null, [], false);
   walk(feedBuild().inputs, null, [], false);
   walk(feedBuild().content, null, [], 'values'); // the ledgers' and gravit's own texts, a page's outlet and title
-  walk(MODULES, null, [], 'values'); // every value, its keys not
   // iMessage's region list: each region's name as the browser gives it (Intl.DisplayNames), content as a venue's name is
   for (const lang of ['en', 'zh-CN']) for (const o of regionOptions(lang)) out.push({ text: o.name, key: null });
   return out;

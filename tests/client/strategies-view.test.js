@@ -1,10 +1,10 @@
 // The Desk's Memory strategies' view model (strategies-in-memory plan 1 Task 3, interfaces §B): a card and a record shaped
 // from the wire for the renderers - the lead, the numbers as words, the local days, the Rules taken out of a thesis, notes
-// clamped past NOTE_CLAMP, the research runs through runsView as the strategy page drew them, anything off its type empty.
+// clamped past NOTE_CLAMP, anything off its type empty; no research runs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { plainLine,
-  STATUS_TONE, NOTE_CLAMP, EMPTY_ANALYSIS, recordHref, dayMsOf, splitRules, numberWord, bytesWord, cardViewOf, recordViewOf,
+  STATUS_TONE, NOTE_CLAMP, recordHref, dayMsOf, splitRules, numberWord, bytesWord, cardViewOf, recordViewOf,
 } from '../../client/js/host/strategies-view.js';
 import { cardWire, recordWire } from './helpers/strategies.js';
 
@@ -21,7 +21,7 @@ test('cardViewOf: Conclusion leads, else Thesis; numbers as words; the record li
   assert.equal(v.text, cardWire().oneLine);
   assert.equal(v.href, '#/desk/memory/strategy/lunhui-s01-repair');
   assert.equal(v.tone, 'live');
-  assert.equal(v.runs, 3);
+  assert.equal('runs' in v, false, 'no runs count');
   assert.deepEqual(v.decisions, { count: 0, measured: 0 });
   assert.equal(new Date(v.journalMs).getDate(), 28);
   const thesis = cardViewOf(cardWire({ oneLine: null }));
@@ -39,8 +39,8 @@ test('cardViewOf: Conclusion leads, else Thesis; numbers as words; the record li
 });
 
 test('cardViewOf: anything off its type reads as its field\'s empty value', () => {
-  const v = cardViewOf(cardWire({ title: 3, status: 'bogus', next: {}, numbers: [{ k: 'x', v: '1' }, { k: 'y', v: Number.NaN }, null, { k: 'z', v: 2 }], last: 'nope', journalLast: '27 Oct', decisions: null, runs: 'x' }));
-  assert.deepEqual([v.title, v.status, v.tone, v.next, v.lastMs, v.journalMs, v.runs], [null, null, null, null, null, null, 0]);
+  const v = cardViewOf(cardWire({ title: 3, status: 'bogus', next: {}, numbers: [{ k: 'x', v: '1' }, { k: 'y', v: Number.NaN }, null, { k: 'z', v: 2 }], last: 'nope', journalLast: '27 Oct', decisions: null }));
+  assert.deepEqual([v.title, v.status, v.tone, v.next, v.lastMs, v.journalMs], [null, null, null, null, null, null]);
   assert.deepEqual(v.numbers, [{ k: 'z', v: '2' }]);
   assert.deepEqual(v.decisions, { count: 0, measured: 0 });
 });
@@ -68,7 +68,7 @@ test('numberWord and bytesWord', () => {
   assert.equal(recordHref('a b'), '#/desk/memory/strategy/a%20b');
 });
 
-test('recordViewOf: notes clamp past NOTE_CLAMP, the runs through runsView with the latest run\'s chips, earlier versions split as the current', () => {
+test('recordViewOf: notes clamp past NOTE_CLAMP, no research runs, earlier versions split as the current', () => {
   const v = recordViewOf(recordWire().strategy);
   assert.deepEqual(v.notes.map(n => n.id), ['e-20261028-4c1d9e07', 'e-20261027-b82f6a10', 'e-20261019-0d5e3a92'], "keyed by each note's id");
   assert.equal(v.notesMore, false);
@@ -77,11 +77,8 @@ test('recordViewOf: notes clamp past NOTE_CLAMP, the runs through runsView with 
   assert.equal(v.notes[1].long, false);
   assert.deepEqual(v.notes[0].runs, ['20261028T012958Z-3f9a1c2e', '20261028T012455Z-5a6b7c8d']);
   assert.equal(new Date(v.notes[0].ms).getDate(), 28, 'a note with its day is that local day');
-  assert.deepEqual(v.analysis.latest.chips.map(c => c.text), ['leader', 'mode: WAIT', 'counterevidence: 5 items']);
-  assert.equal(v.analysis.rows.length, 3);
-  assert.equal(v.analysis.rows.filter(r => !r.sealed).length, 1);
-  const none = recordViewOf(recordWire({ analysis: undefined }).strategy).analysis;
-  assert.deepEqual([none.latest, none.rows, none.omitted, none.empty], [null, [], 0, 'no runs yet'], 'no analysis/: the empty words');
+  assert.equal('analysis' in v, false);
+  assert.equal('analysis' in recordViewOf({ ...recordWire().strategy, analysis: { runs: [], runsOmitted: 0, latestRun: null } }), false, 'an analysis an old face sends is not read');
   assert.ok(v.thesis.rules.startsWith('## Rules'));
   assert.equal(v.thesis.version, 3);
   assert.equal(v.thesis.body.includes('## Rules'), false);
@@ -96,7 +93,7 @@ test('recordViewOf: notes clamp past NOTE_CLAMP, the runs through runsView with 
 });
 
 test('recordViewOf: a note without its day is its instant; off-type fields read empty', () => {
-  const w = recordWire({ notes: [{ t: '2026-10-28T01:40:12.000Z', on: null, by: 5, text: 'x', refs: null }, 'junk'], notesMore: 'yes', thesis: null, files: 'x', tasks: [{ id: 't9' }], decisions: {}, setBy: 1, statusChanges: 'x', folder: null, analysis: 'x' }).strategy;
+  const w = recordWire({ notes: [{ t: '2026-10-28T01:40:12.000Z', on: null, by: 5, text: 'x', refs: null }, 'junk'], notesMore: 'yes', thesis: null, files: 'x', tasks: [{ id: 't9' }], decisions: {}, setBy: 1, statusChanges: 'x', folder: null }).strategy;
   const v = recordViewOf(w);
   assert.deepEqual(v.notes, [{ id: 'n0', ms: Date.parse('2026-10-28T01:40:12.000Z'), by: '', text: 'x', long: false, runs: [], decisions: [], views: [] }]);
   assert.deepEqual(v.thesis, { version: 0, body: null, rules: null, wrongIf: null, earlier: [] });
@@ -105,8 +102,6 @@ test('recordViewOf: a note without its day is its instant; off-type fields read 
   assert.equal(v.notesMore, false, 'notesMore off its type: none left out');
   const ids = recordViewOf(recordWire({ notes: [{ id: '', text: 'a' }, { id: 7, text: 'b' }, { id: 'e-1', text: 'c' }] }).strategy).notes.map(n => n.id);
   assert.deepEqual(ids, ['n0', 'n1', 'e-1'], 'a note without an id of its own keeps its place');
-  assert.equal(v.analysis.empty, 'no runs yet');
-  assert.deepEqual(EMPTY_ANALYSIS, { runs: [], runsOmitted: 0, latestRun: null });
   assert.equal(recordViewOf(null).card.name, '');
 });
 

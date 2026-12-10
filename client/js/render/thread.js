@@ -1,6 +1,5 @@
 // face/client/js/render/thread.js — the conversation body on host-shaped messages (spec 2026-10-19 §6):
-// bubbles, the three gate cards, receipts and refusals, gravit's composed answers with their working notes folded,
-// icon-only keys, centred dividers; no tool call is drawn.
+// bubbles, the three gate cards, receipts and refusals, icon-only keys, centred dividers; no tool call is drawn.
 import { esc, attrs, cls } from '../html.js';
 import { setMarkdown, markdownHtml } from './markdown.js';
 import { t, th, thn, wordsEpoch, sayOf } from '../i18n/words.js';
@@ -9,9 +8,6 @@ import { divider } from '../time.js';
 import { levelOf, needsAnswer } from '../messages.js';
 import { avatar } from './avatars.js';
 import { senderName } from './rail.js';
-import { composedHtml, composedId } from './lunhui/composed.js';
-import { foldNotes, notesHtml } from './lunhui/notes.js';
-import { viewOf } from '../host/lunhui.js';
 import { sessionRefRuns } from '../composer/draft.js';
 import { chipInner, fileCard } from '../composer/view.js';
 import { metaText, sizeText, isImageSrc } from '../composer/files.js';
@@ -25,7 +21,6 @@ import { tagWords } from '../host/page-tag.js';
 import { gateOf } from '../host/memory-gate.js';
 import { visible } from '../visible.js';
 import { lessonHtml, lessonCount, isRedLine } from './lesson-line.js';
-import { lessonsFor } from '../host/memory-lunhui.js';
 
 export const chip = (text, tone = 'grey') => `<span class="${cls('chip', tone)}">${esc(text)}</span>`;
 
@@ -178,19 +173,11 @@ function routineCard(m, state) {
 // a block that needs Messages' width, in the box's compact thread (box spec §6.5): its name and a link to Messages
 const stub = name => `<div class="gbox-stub"><span>${esc(name)}</span><a href="#/messages">${th('gbox.open')} ›</a></div>`;
 
-// `rail`: a gate drawn on a task line in the right column (gateHtml); `compact`: the box's compact thread (renderMessage's page) — two
-// options, not the page itself, whose own `rail` on Messages is the turn rail's state
-function body(m, conv, state, { rail = false, compact = false } = {}) {
+// `rail`: a gate drawn on a task line in the right column (gateHtml) — an option, not the page itself, whose own `rail` on
+// Messages is the turn rail's state
+function body(m, conv, state, { rail = false } = {}) {
   const d = m.data ?? {};
   switch (m.kind) {
-    // gravit's composed answer, drawn from its run's view as the lunhui slice holds it; in the box, one line to Messages
-    case 'composed': {
-      if (compact) return stub(t('gbox.stub.composed'));
-      // (a history page reads its answers and sends nothing: their follow-ups are not drawn); the owner's lessons on the run's
-      // leaders, once the face answered them (host/memory-lunhui.js)
-      const entry = state?.lunhui?.views?.[viewOf(m).key];
-      return composedHtml(m, entry, state?.lunhui?.ui?.[composedId(m, conv)], conv, state?.channels, { asks: state?.route?.screen !== 'history', lessons: lessonsFor(state, entry?.view) });
-    }
     case 'card': {
       // no gate kept for its call: the card as it has always been drawn
       const g = gateOf(state, m);
@@ -382,9 +369,9 @@ export function renderMessage(m, conv, state, page = {}) {
   }
   if (m.from === 'you') return youMessage(m, conv, state, page);
   const name = conv.kind === 'group' && m.from !== 'gravit' ? `<div class="sender-name">${esc(m.data?.name ?? senderName(m.from, state))}</div>` : '';
-  // plain talk keeps a bubble's width; every card and green bubble runs wider (spec §16), a composed answer wider still
-  const width = m.kind === 'composed' && !page.compact ? 'composed' : m.kind !== 'text' && 'wide';
-  return `<div class="msg left">${name}<div class="msg-row">${avatar(m.from, 28, state)}<div class="${cls('msg-body', width)}">${body(m, conv, state, { compact: Boolean(page.compact) })}${trace(m, conv, state)}</div></div></div>`;
+  // plain talk keeps a bubble's width; every card and green bubble runs wider (spec §16)
+  const width = m.kind !== 'text' && 'wide';
+  return `<div class="msg left">${name}<div class="msg-row">${avatar(m.from, 28, state)}<div class="${cls('msg-body', width)}">${body(m, conv, state)}${trace(m, conv, state)}</div></div></div>`;
 }
 
 // the three-dot row while the host streams a turn
@@ -404,16 +391,13 @@ function railOf(conv) {
 }
 
 // a tool call leaves nothing in the thread, not even the time it held: a divider reads the gap between the rows drawn;
-// the words a composed answer folds are drawn inside its Working notes, just above it, and nowhere else; the closing words of
-// a turn that ends on a routine card are not drawn (host/kinds.js routineClosings: the reply is the card alone). Before the first
+// the closing words of a turn that ends on a routine card are not drawn (host/kinds.js routineClosings: the reply is the card alone). Before the first
 // message drawn past a turn's start, that turn's mark: a loaded turn's, or one whose turn/start lies before the window
 // while this message is of its turn (a page cuts at a message group, not at turn/start); the loaded turns left at the end
 export function renderThread(conv, state, now, page = {}) {
   let prev = null;
   const out = [];
-  const notes = foldNotes(conv.messages);
-  const folded = new Set([...[...notes.values()].flat(), ...routineClosings(conv.messages)]);
-  const byId = new Map(conv.messages.map(m => [m.id, m]));
+  const folded = new Set(routineClosings(conv.messages));
   const ticks = Array.isArray(conv.outline) ? railOf(conv).ticks : [];
   let next = 0;
   const marksBefore = seq => {
@@ -422,8 +406,8 @@ export function renderThread(conv, state, now, page = {}) {
       if (tick.loaded || seq < (ticks[next + 1]?.seq ?? Infinity)) out.push(turnMark(conv, tick));
     }
   };
-  // the scroll keep's anchor (app.js render): the first message drawn at or past page.anchor carries data-anchor (its
-  // folded notes first, when it has them: they are drawn above it) — an attribute of its own, never in place of an id
+  // the scroll keep's anchor (app.js render): the first message drawn at or past page.anchor carries data-anchor — an
+  // attribute of its own, never in place of an id
   let anchor = typeof page.anchor === 'number' ? page.anchor : null;
   const anchored = html => {
     if (anchor === null) return html;
@@ -436,10 +420,7 @@ export function renderThread(conv, state, now, page = {}) {
     const d = divider(m.at, prev, now);
     if (d) out.push(`<div class="divider">${esc(d)}</div>`);
     const at = anchor !== null && typeof m.seq === 'number' && m.seq >= anchor;
-    const ids = m.kind === 'composed' ? notes.get(m.id) ?? [] : [];
-    const keep = at ? anchored : html => html;
-    if (ids.length) out.push(keep(notesHtml(conv, m, ids.length, ids.map(id => renderMessage(byId.get(id), conv, state, page)).join(''))));
-    out.push(keep(renderMessage(m, conv, state, page)));
+    out.push(at ? anchored(renderMessage(m, conv, state, page)) : renderMessage(m, conv, state, page));
     prev = m.at;
   }
   for (; next < ticks.length; next++) if (ticks[next].loaded) out.push(turnMark(conv, ticks[next]));

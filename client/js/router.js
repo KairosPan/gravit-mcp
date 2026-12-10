@@ -1,11 +1,11 @@
 // face/client/js/router.js — hash routes: #/messages · #/task/<id> · #/history[/<id>] · #/desk[/routines] · #/desk/memory[/<tab>] ·
-// #/desk/memory/strategy/<name> · #/markets[/<id>] · #/trade[/<id>] · #/account/<tab> · #/discover[/<shelf>] · #/plugin/<id> ·
-// #/module/<name>. A market id is the Account's key
-// (coin:BTC, event:predict:…) or the face's (us:AAPL, crypto:BTC/USD, cn:600519): everything after #/markets/, so a coin keeps
-// its slash, written back raw; Trade's market to open (an Account key), a plugin's id, a module's name, a task's or a history
-// session's id and a strategy's name read the same way. Old forms still parse, for settle to place (app.js): #/messages/<id>
-// (Messages with the id it named), #/channel/<workspaceId> (Messages carrying the workspace), #/memory[/<tab>] (the Desk's
-// Memory on that tab) and #/strategy/<name> (that strategy's record on the Desk's Memory). A stock's page at an event
+// #/desk/memory/strategy/<name> · #/markets[/<id>] · #/trade[/<id>] · #/account/<tab> · #/discover[/<shelf>] · #/plugin/<id>.
+// A market id is the Account's key (coin:BTC, event:predict:…) or the face's (us:AAPL, crypto:BTC/USD, cn:600519): everything
+// after #/markets/, so a coin keeps its slash, written back raw; Trade's market to open (an Account key), a plugin's id, a
+// task's or a history session's id and a strategy's name read the same way. Old forms still parse, for settle to place
+// (app.js): #/messages/<id> (Messages with the id it named), #/channel/<workspaceId> (Messages carrying the workspace),
+// #/memory[/<tab>] (the Desk's Memory on that tab), #/strategy/<name> (that strategy's record on the Desk's Memory) and a
+// retired module page's #/module/<name> (Discover). A stock's page at an event
 // (spec 2026-11-12 §4.3) is #/markets/stock:<SYM>?at=<YYYY-MM-DD>&view=<view id>&case=<case id>: the id is what comes before
 // the `?`, and the query its `event` when the id is a stock's and `at` a real day — any other market's query is dropped. Its
 // `after` (event analog redesign §4.5), the sessions drawn after day 0, is kept only from 61 to 250: 60 is the page's own.
@@ -78,7 +78,7 @@ export function parseHash(hash) {
     case 'desk': return a === 'memory' ? memoryOf(after(path, 'desk', 'memory')) : { screen: 'desk', id: a === 'routines' ? 'routines' : null };
     case 'discover': return { screen: 'discover', id: a ?? null };
     case 'plugin': return { screen: 'plugin', id: restOf(path) };
-    case 'module': return { screen: 'module', id: restOf(path) };
+    case 'module': return { screen: 'discover', id: null };
     case 'task': return { screen: 'task', id: restOf(path) };
     case 'history': return { screen: 'history', id: restOf(path) };
     case 'strategy': return memoryOf(`strategy/${after(path, 'strategy')}`);

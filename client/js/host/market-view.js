@@ -504,8 +504,7 @@ export function isAccountKey(id) {
 /** The China tab's id: the Account's china tab (explore?tab=china, its ranking by a sort), drawn after its other tabs. */
 export const CHINA_TAB = 'china';
 
-/** An A share's board from its code: STAR (688, 689), ChiNext (300–302), SH, SZ or BJ, in the table's words (STAR's and
- *  ChiNext's shared with a run's, host/lunhui.js boardOf); '' for none. */
+/** An A share's board from its code: STAR (688, 689), ChiNext (300–302), SH, SZ or BJ, in the table's words; '' for none. */
 export function cnBoardOf(symbol) {
   const s = String(symbol ?? '');
   if (/^68[89]/.test(s)) return t('markets.board.star');

@@ -411,8 +411,7 @@ export function startLive({ store, openMux, call, mapFrame, getJson, timers, now
     void previews();
   }
   // the last SPOKEN line of a row, read without activating it (projections cut + a one-message page): the kind table
-  // decides what counts, so an injected context row (a system message in the thread) never becomes a preview; a composed
-  // answer (an ok lunhui_present) previews its summary
+  // decides what counts, so an injected context row (a system message in the thread) never becomes a preview
   function lastText(records) {
     let out = '';
     const seen = new Map();
@@ -420,7 +419,7 @@ export function startLive({ store, openMux, call, mapFrame, getJson, timers, now
       const frame = { type: 'session/event', event: r?.event };
       rememberCall(seen, frame);
       for (const m of toMessages(mapFrame(frame), seen, 0)) {
-        if ((m.kind !== 'text' && m.kind !== 'composed') || m.from === 'system' || typeof m.text !== 'string') continue;
+        if (m.kind !== 'text' || m.from === 'system' || typeof m.text !== 'string') continue;
         // words, or with none the attachments' names (an image sent alone still previews)
         const line = m.text.trim() !== '' ? m.text : attachmentsLine(Array.isArray(m.data?.attachments) ? m.data.attachments : []);
         if (line !== '') out = line;

@@ -220,6 +220,6 @@ export function renderMessagesScreen(state, now, composer = {}, page = {}) {
   const conv = currentConversation(state);
   if (!conv) return emptyScreen(state, composer);
   const thread = `<div class="thread-box"><div class="thread" id="thread">${earlierKey(conv)}${renderThread(conv, state, now, page)}</div><nav class="turn-rail" id="turn-rail" aria-label="${th('thread.turns')}" role="toolbar" aria-orientation="vertical">${railHtml(conv, page.rail)}</nav></div>`;
-  return `<main class="${cls('main', (state.detailsOpen || state.lunhui?.stock) && 'with-drawer', state.lunhui?.stock && 'with-stock')}">${renderHead(conv, state)}` +
+  return `<main class="${cls('main', state.detailsOpen && 'with-drawer')}">${renderHead(conv, state)}` +
     columns(`${thread}${renderComposer(composerOf(composer))}${threadFoot(conv, state)}`) + `${state.detailsOpen ? renderDetails(conv, state, now) : ''}</main>`;
 }

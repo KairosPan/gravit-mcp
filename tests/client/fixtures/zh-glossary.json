@@ -1,13 +1,12 @@
 {
   "register": "Concise product copy in simplified Chinese: no pronoun where a sentence stands without one, 你 where one is needed, never 您. Full-width Chinese punctuation (，：；。？！（）) after a Chinese character, never ASCII , : ; ? ! ( ) or ...; ASCII punctuation only after Latin, a number or a {param} (Telegram: 正常); … is kept. One space between a Chinese character and a Latin word, a number, a {param} or any other ASCII run such as a path or a command (gravit 正在运行, {n} 个任务, 打开 ~/.dsh 目录), none between two Chinese characters, none beside a full-width mark (已连接，Telegram). No full stop (。) on a value whose English ends in none: a label, a key. A name in keep is written as in keep, case-sensitive; a term's zh is written as in terms wherever its en is in an English value, unless the term's except names the key.",
   "notes": [
-    "Account → 账户 and Lunhui → 轮回 are terms, not names (operator, 2026-11-05); only gravit is kept of the product names. A term's zh is never in keep.",
+    "Account → 账户 is a term, not a name (operator, 2026-11-05); only gravit is kept of the product names. A term's zh is never in keep.",
     "token is kept in Latin (dsh Desktop writes it so) and is not a term: Telegram bot token, 令牌 is not used.",
-    "runSheet.writes carries ASCII quotes inside its title param: ZH must not add “” around {title} there.",
     "sheet.guard.stop is the full stop a Guard line puts after words that end none (\".\" in EN): in ZH it is 。, and a ZH sentence that ends in 。 ！ or ？ needs none (sheet-view.js stopAfter reads the end).",
     "A kept entry of more than one word or with punctuation (Noto Sans SC, npm run desk, xoxb-) stands as one string; the check removes kept strings, longest first, case-sensitive, before it reads the Latin that is left.",
-    "Not kept, so written in Chinese: Beijing, China, New York, URL, QR code, SEC, IPO, Pelosi, Beast (the Account's other mode), Gate 2, id, and the Lunhui contract words (REFERENCE, CLIMAX). No key name (Enter, Esc) and no English word (Delete, End, Home) is allowed in Latin: a ZH value writes them in Chinese.",
-    "Close, limit, Theme, Trade and sign have senses of their own (a position's close, a closing price, a limit order, a limit-up, a Lunhui theme, a tape of trades, a sign-out): the terms' except lists the keys that read otherwise, each with why; where one Chinese word is right it is named (`{ why, zh }`) and the held check requires it there."
+    "Not kept, so written in Chinese: Beijing, China, New York, URL, QR code, SEC, IPO, Pelosi, Beast (the Account's other mode), Gate 2 and id. No key name (Enter, Esc) and no English word (Delete, End, Home) is allowed in Latin: a ZH value writes them in Chinese.",
+    "Close, limit, Trade and sign have senses of their own (a position's close, a closing price, a limit order, a limit-up, a tape of trades, a sign-out): the terms' except lists the keys that read otherwise, each with why; where one Chinese word is right it is named (`{ why, zh }`) and the held check requires it there."
   ],
   "terms": [
     {"en":"Messages","zh":"消息","note":"the first nav tab and the list title; also a message in a thread or a bot's inbox"},
@@ -20,7 +19,6 @@
     {"en":"Discover","zh":"发现","note":"the nav tab and its screen"},
     {"en":"Settings","zh":"设置","note":"the nav tab and its screen"},
     {"en":"Account","zh":"账户","note":"the service and its screen, in sentences, the nav tab and the screen title; also an account at a venue (the operator: a term, not kept)"},
-    {"en":"Lunhui","zh":"轮回","note":"the A-share research product (the operator: a term, not kept)"},
     {"en":"conversation","zh":"对话","note":"a session with gravit or a bot"},
     {"en":"channel","zh":"频道","note":"a strategy's channel of conversations"},
     {"en":"room","zh":"群聊","note":"a channel session with bots rostered"},
@@ -37,19 +35,11 @@
     {"en":"Usage","zh":"用量","note":"the Usage drawer"},
     {"en":"search","zh":"搜索","note":"a search box, a search verb"},
     {"en":"attach","zh":"附件","note":"Attach files: 添加附件"},
-    {"en":"reference","zh":"引用","note":"the composer's @ references; Lunhui's REFERENCE state reads 引用 too"},
+    {"en":"reference","zh":"引用","note":"the composer's @ references"},
     {"en":"secret","zh":"密钥","note":"a hidden secret in a thread"},
-    {"en":"Run","zh":"运行","note":"a Lunhui run (a noun) and to run; the Run key"},
-    {"en":"module","zh":"模块","note":"a Lunhui module"},
+    {"en":"Run","zh":"运行","note":"a run (a noun) and to run; the Run key"},
     {"en":"Research","zh":"研究","note":"the Research shelf and research runs"},
-    {"en":"Theme","zh":"主题","note":"the appearance setting", "except": {
-      "modules.theme.title": {"why":"the Lunhui module \"Theme\" is 题材 (the market's theme), not the appearance","zh":"题材"},
-      "modules.leader.artifacts": {"why":"the Lunhui theme artifact is 题材","zh":"题材"},
-      "modules.mode.themeClass": {"why":"the Lunhui theme artifact is 题材","zh":"题材"},
-      "modules.mode.oldTheme": {"why":"the Lunhui theme artifact is 题材","zh":"题材"},
-      "runSheet.cite": {"why":"the cited run's theme is 题材","zh":"题材"},
-      "runSheet.themeNotEvaluable": {"why":"the Lunhui theme module is 题材","zh":"题材"}
-    }},
+    {"en":"Theme","zh":"主题","note":"the appearance setting"},
     {"en":"Cream","zh":"奶油","note":"a theme choice (the board's term)"},
     {"en":"Black","zh":"黑","note":"a theme choice; 黑色 holds it"},
     {"en":"System","zh":"跟随系统","note":"the theme that follows the system"},
@@ -77,17 +67,10 @@
       "trade.field.limit": {"why":"the ticket's order type \"Limit\" reads 限价","zh":"限价"},
       "trade.field.limitCents": {"why":"the ticket's limit price field reads 限价","zh":"限价"},
       "trade.field.limitPrice": {"why":"the ticket's limit price field reads 限价","zh":"限价"},
-      "trade.missing.limit": {"why":"the ticket's limit price reads 限价","zh":"限价"},
-      "lunhui.stock.touchedBroke": {"why":"the limit-up line a stock touched reads 涨停","zh":"涨停"},
-      "lunhui.stock.touchedOpen": {"why":"the limit-up line a stock touched reads 涨停","zh":"涨停"},
-      "lunhui.stock.insideMinute": {"why":"the limit-up line a stock touched reads 涨停","zh":"涨停"},
-      "lunhui.stock.touchedNone": {"why":"the limit-up line a stock touched reads 涨停","zh":"涨停"},
-      "lunhui.stock.limitPrice": {"why":"the limit-up price reads 涨停价","zh":"涨停价"}
+      "trade.missing.limit": {"why":"the ticket's limit price reads 限价","zh":"限价"}
     }},
-    {"en":"limit-up","zh":"涨停","note":"an A-share limit-up (a longer term masks \"limit\")"},
-    {"en":"limit up","zh":"涨停","note":"an A-share limit-up, spaced"},
-    {"en":"limit-down","zh":"跌停","note":"an A-share limit-down"},
-    {"en":"limit down","zh":"跌停","note":"an A-share limit-down, spaced"},
+    {"en":"limit up","zh":"涨停","note":"an A-share limit-up (a longer term masks \"limit\")"},
+    {"en":"limit down","zh":"跌停","note":"an A-share limit-down"},
     {"en":"order","zh":"订单","note":"an order; Open orders, Order book; the order type word \"market\" and \"limit\" are not this term"},
     {"en":"position","zh":"持仓","note":"an open position; to close a position is 平仓"},
     {"en":"holdings","zh":"持仓","note":"what you hold; also a holding"},
@@ -146,9 +129,6 @@
       "markets.closes": {"why":"a prediction market's close is its deadline, as markets.sort.closing reads it","zh":"截止"},
       "markets.chart.closesOver": {"why":"a session's close (the closing price or time) reads 收盘","zh":"收盘"},
       "markets.chart.closes": {"why":"a session's close (the closing price or time) reads 收盘","zh":"收盘"},
-      "lunhui.stock.sealedHeld": {"why":"a session's close (the closing price or time) reads 收盘","zh":"收盘"},
-      "lunhui.stock.sealedHeldFrom": {"why":"a session's close (the closing price or time) reads 收盘","zh":"收盘"},
-      "lunhui.stock.touchedOpen": {"why":"a session's close (the closing price or time) reads 收盘","zh":"收盘"},
       "analog.basis.priorClose": {"why":"a session's close (the closing price or time) reads 收盘","zh":"收盘"},
       "analog.basis.day0Close": {"why":"a session's close (the closing price or time) reads 收盘","zh":"收盘"},
       "strategy.record.decisionsSub": {"why":"a session's close (the closing price or time) reads 收盘","zh":"收盘"}

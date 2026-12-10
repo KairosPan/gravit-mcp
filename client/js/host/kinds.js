@@ -137,33 +137,7 @@ export function seatLift(name, args, text, isError, callId) {
   return null;
 }
 
-// gravit's composed answer (plan 2 of the Lunhui run view, task 4): an ok `lunhui_present` result is the face's own catalog
-// drawn from the run's view — the summary as gravit wrote it, the blocks in the order the check confirmed them (each with
-// the call's title and focus), the choices, the view modules the answer reads. A refusal (a tool error: the turn goes on,
-// and a later ok call answers it) or any other tool lifts nothing, so only the ok call is drawn.
-export const PRESENT_TOOL = 'lunhui_present';
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
-export function presentLift(name, args, text, isError, callId) {
-  if (name !== PRESENT_TOOL || isError) return null;
-  const v = parseArgs(text);
-  if (v.ok !== true) return null;
-  const a = isObj(args) ? args : {};
-  const asked = Array.isArray(a.blocks) ? a.blocks.filter(isObj) : [];
-  const kinds = Array.isArray(v.blocks) ? v.blocks.filter(k => typeof k === 'string') : asked.map(b => b.kind);
-  const blocks = kinds.map(kind => {
-    const b = asked.find(x => x.kind === kind) ?? {};
-    return { kind, ...(typeof b.title === 'string' ? { title: b.title } : {}), ...(b.focus !== undefined ? { focus: b.focus } : {}) };
-  });
-  const summary = typeof a.summary === 'string' ? a.summary : '';
-  return {
-    kind: 'composed', text: summary,
-    data: {
-      callId, strategy: a.strategy, run: a.run, module: a.module, summary, blocks,
-      choices: Array.isArray(a.choices) ? a.choices.filter(isObj) : [],
-      modules: Array.isArray(v.modules) ? v.modules.filter(m => typeof m === 'string') : [],
-    },
-  };
-}
 // gravit's proposed routine (desk-page plan 3 Task 3, spec 2026-11-14 §6.5): an ok `routine_propose` result is the routine
 // card - its name, instruction, note and the routine it replaces as the call gave them, the proposal's id and the face's when
 // line from the result - so a card always shows what that call proposed, a later change notwithstanding; its state is the
@@ -185,10 +159,10 @@ export function routineLift(name, args, text, isError, callId) {
     },
   };
 }
-// the tool results that lift a message of their own: a seat write's receipt or refusal, gravit's composed answer, the routine card
+// the tool results that lift a message of their own: a seat write's receipt or refusal, the routine card
 function liftOf(name, args, text, isError, callId) {
   const [prefix, lift] = isSeatWriteTool(name) ? ['r', seatLift(name, args, text, isError, callId)]
-    : isProposeTool(name) ? ['u', routineLift(name, args, text, isError, callId)] : ['p', presentLift(name, args, text, isError, callId)];
+    : isProposeTool(name) ? ['u', routineLift(name, args, text, isError, callId)] : ['', null];
   return lift && { id: `${prefix}${callId}`, ...lift };
 }
 

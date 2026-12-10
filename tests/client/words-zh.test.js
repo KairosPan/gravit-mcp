@@ -221,7 +221,7 @@ test('the glossary is well formed: a register, notes, terms with a zh and a note
   assert.equal(new Set(GLOSSARY.terms.map(t => t.en)).size, GLOSSARY.terms.length, 'one term per en');
   assert.ok(GLOSSARY.keep.every(k => typeof k === 'string' && k) && new Set(GLOSSARY.keep).size === GLOSSARY.keep.length);
   for (const name of ['gravit', 'token']) assert.ok(GLOSSARY.keep.includes(name), name);
-  for (const name of ['Account', 'Lunhui']) assert.ok(!GLOSSARY.keep.includes(name) && GLOSSARY.terms.some(t => t.en === name), `${name} is a term, not a kept name`);
+  for (const name of ['Account']) assert.ok(!GLOSSARY.keep.includes(name) && GLOSSARY.terms.some(t => t.en === name), `${name} is a term, not a kept name`);
 });
 
 test('ZH follows the grammar: frozen, keys in EN, values non-empty strings', () => {

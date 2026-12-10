@@ -260,7 +260,7 @@ test("fencedBytes: the fence, GET only, the bytes with their type, length and he
  * registers `/data/modules.json`, the run view or the run's lessons, so the booted
  * face answers them as it answers any unknown `/data` path - drilled live, status
  * and body, against `/data/no-such-thing` in smoke.test.ts (FACE_SMOKE=1). */
-test("the retired routes answer as unknown data paths", () => {
+test("no source under src/ names a retired route", () => {
   const src = join(FACE, "src");
   const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((file) => /\.(ts|mjs|js)$/.test(file));
   assert.ok(files.length > 0);

@@ -48,12 +48,12 @@ export function emptyState() {
     lastSeen: {},
     // the Desk Feed's seen mark (saved with the prefs): the latest updatedAt shown when the Feed was left, null before a first visit
     feedSeen: null,
-    // Discover from the face (host/discover.js): the six listings, the gravit item, the skills read, its own line; a module
-    // page's latest artifact by module (host/modules.js); the one roster its switches draw from (one-entry plan 4)
+    // Discover from the face (host/discover.js): the five listings, the gravit item, the skills read, its own line; the one
+    // roster its switches draw from (one-entry plan 4)
     discover: {
       query: '',
-      shelves: Object.fromEntries(['abilities', 'plugins', 'modules', 'bots', 'agents', 'memory'].map(k => [k, { status: 'idle', data: null, at: null }])),
-      gravit: { host: null, model: null, keys: null }, skills: {}, status: null, models: null, artifacts: {},
+      shelves: Object.fromEntries(['abilities', 'plugins', 'bots', 'agents', 'memory'].map(k => [k, { status: 'idle', data: null, at: null }])),
+      gravit: { host: null, model: null, keys: null }, skills: {}, status: null, models: null,
       roster: { status: 'idle', agents: [], bots: [] },
     },
     // the host's markets (host/markets.js) and the screen's own tab, region, form, source, open popover, sort and query (spec
@@ -165,12 +165,6 @@ export function emptyState() {
     // Trade (host/trade.js): the kind it is on, the query, the kinds' picks reads by kind and the trade search's, the ticket
     // open (its market, side, venue, outcome), the last thing said
     trade: { kind: TRADE_KIND_IDS[0], q: '', picks: {}, results: { status: 'idle', data: null, at: null }, ticket: null, said: null },
-    // a module card's Run sheet open (host/run-sheet.js), and the Runs this page sent by module: { sessionId, title, startedAt }
-    runSheet: null,
-    moduleRuns: {},
-    // gravit's composed answers (host/lunhui.js): each run view by its key, each answer's own picks by its id, the stock drawer
-    // open ({ key, code }: the opening answer's view key and the stock's code) or null
-    lunhui: { views: {}, ui: {}, stock: null },
     // the event analog tables (host/analog.js): each task read by its id and each event view by its id
     analog: { tasks: {}, views: {} },
     edit: null,

@@ -4,7 +4,6 @@
 import { boxShown } from './sessions.js';
 import { isAccountKey } from './market-view.js';
 import { itemById } from './discover-view.js';
-import { MODULE_NAMES } from './modules-view.js';
 import { isMemoryRoute } from '../router.js';
 import { t } from '../i18n/words.js';
 
@@ -13,7 +12,7 @@ export const TAG_ID = /^[A-Za-z0-9:._\/-]{1,64}$/;
 
 // Strategy is retired (no tag of it is written again) but kept so the tags of messages sent before still read back in words
 const PAGES = ['Desk', 'Markets', 'Trade', 'Discover', 'Account', 'Strategy']; // en-kept: the tag's page names, read by the router's contract
-const SCREEN_PAGE = { desk: PAGES[0], markets: PAGES[1], trade: PAGES[2], discover: PAGES[3], plugin: PAGES[3], module: PAGES[3], account: PAGES[4] };
+const SCREEN_PAGE = { desk: PAGES[0], markets: PAGES[1], trade: PAGES[2], discover: PAGES[3], plugin: PAGES[3], account: PAGES[4] };
 const MEMORY_ID = 'memory'; // the Desk's Memory position in a tag
 const RECORD_ID = 'strategy:'; // a record's id in a tag, before the strategy's name
 const SIDES = ['buy', 'sell'];
@@ -50,8 +49,6 @@ export function pageTagOf(state) {
     if (k && SIDES.includes(k.side) && isAccountKey(k.id) && idOk(k.id)) id = `${k.side} ${k.id}`;
   } else if (r.screen === 'plugin') {
     if (idOk(r.id) && itemById(state.discover, r.id)) id = r.id;
-  } else if (r.screen === 'module') {
-    if (idOk(r.id) && MODULE_NAMES.has(r.id)) id = r.id;
   } else if (r.screen === 'account') {
     if (idOk(r.tab)) id = r.tab;
   }

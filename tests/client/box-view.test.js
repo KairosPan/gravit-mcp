@@ -24,8 +24,8 @@ const waitingAt = screen => {
   return R.hostGate(s, { convId: 't1', message: { id: 'ev-1', seq: 1.5, at: NOW, from: 'gravit', kind: 'card', text: 'Buy 1 NVDA', data: { eventId: 'ev-1', sessionId: 't1', title: 'Buy 1 NVDA', venue: 'paper' } } });
 };
 
-test('the box stands on the seven screens that show no conversation, the Desk\'s Memory and a record among the Desk\'s', () => {
-  for (const screen of ['desk', 'markets', 'trade', 'discover', 'plugin', 'module', 'account']) assert.equal(boxShown(at(screen)), true, screen);
+test('the box stands on the six screens that show no conversation, the Desk\'s Memory and a record among the Desk\'s', () => {
+  for (const screen of ['desk', 'markets', 'trade', 'discover', 'plugin', 'account']) assert.equal(boxShown(at(screen)), true, screen);
   assert.equal(boxShown(R.nav(at('desk'), { screen: 'desk', id: 'memory', tab: 'lessons' })), true, 'a Memory tab');
   assert.equal(boxShown(R.nav(at('desk'), { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'cn-market' })), true, 'a record');
   for (const screen of ['messages', 'task', 'history']) assert.equal(boxShown(at(screen, 'x')), false, screen);

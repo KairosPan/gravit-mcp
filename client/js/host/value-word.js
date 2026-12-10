@@ -1,5 +1,5 @@
-// face/client/js/host/value-word.js — a value as a word, as the strategy card and record (host/strategies-view.js) and a
-// run's chips (host/runs-view.js) draw it. Pure.
+// face/client/js/host/value-word.js — a value as a word, as the strategy card and record (host/strategies-view.js) draw it.
+// Pure.
 import { t, tn } from '../i18n/words.js';
 
 const scalar = v => v === null || ['number', 'string', 'boolean'].includes(typeof v);

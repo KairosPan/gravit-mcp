@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { renderColumn } from '../../client/js/render/column.js';
-import { renderRunSheet } from '../../client/js/render/run-sheet.js';
 import { renderSettings } from '../../client/js/render/account.js';
 import { renderShortcuts } from '../../client/js/render/shortcuts.js';
 import { setMarkdown } from '../../client/js/render/thread.js';
@@ -12,7 +11,7 @@ import { reducers as R } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
 import { renderMarkdown } from '../../client/js/wire/markdown.js';
 import { withMiniDocument } from './helpers/mini-dom.js';
-import { NOW, conv, corpus, composerPieces, discoverStates, searchStates, screenOf } from './helpers/screens.js';
+import { NOW, conv, corpus, composerPieces, searchStates } from './helpers/screens.js';
 
 const css = await readFile(new URL('../../client/css/app.css', import.meta.url), 'utf8');
 // every state's page and the composer's pieces, as one string (helpers/screens.js)
@@ -23,7 +22,7 @@ test('every class the screens emit has a rule in app.css, and app.css names no c
   assert.doesNotMatch(css, /#[0-9a-fA-F]{3,6}\b/, 'colours come from tokens.css');
   setMarkdown(null);
   const html = corpusHtml();
-  for (const c of ['composer-menu', 'composer-box', 'cmenu', 'cmenu-group', 'cmenu-crumb', 'cmenu-row', 'active', 'cmenu-icon', 'cmenu-title', 'cmenu-name', 'cmenu-desc', 'cmenu-foot', 'ref-chip', 'ref-chip-label', 'secret', 'revealed', 'secret-raw', 'secret-mask', 'secret-eye', 'thread-box', 'turn-rail', 'turn-mark', 'turn-row', 'turn-tick', 'loaded', 'pulse', 'turn-card', 'turn-card-head', 'turn-card-prompt', 'turn-card-reply', 'earlier-key', 'thread-foot', 'stats-pill', 'jobs-chip', 'jobs-dot', 'live', 'job', 'job-details', 'job-dot', 'job-cmd', 'job-meta', 'job-out', 'job-note', 'job-end', 'job-copy', 'jobs-finished', 'mkts', 'mk-tab', 'mk-star', 'mk-name', 'mk-tag', 'mk-q', 'mk-clear', 'mk-note', 'mk-empty', 'mk-st', 'page-back', 'mk-chart', 'mk-axis', 'mk-facts', 'mk-big', 'mk-basis', 'mk-asof', 'mk-d-acts', 'mk-line', 'mk-h3', 'mk-book', 'mk-on', 'mk-outs', 'mk-out', 'acct', 'networth', 'acct-figures', 'acct-second', 'acct-t', 'acct-shown', 'order-row', 'acct-note', 'activity-row', 'venue', 'account-line', 'pair-box', 'sheet', 'sheet-quote', 'sheet-left', 'sheet-check', 'stale', 'trade', 'tp-head', 'tk-seg', 'tk-pick', 'tk-row', 'tk-open', 'tk-said', 'tk-panel', 'tk-picked', 'tk-out', 'mk-yes', 'mk-no', 'tk-at', 'tk-side', 'tk-quote', 'tk-left', 'tk-msg', 'tk-go', 'tk-hand', 'research', 'pcard-meta', 'pcard-foot', 'pcard-link', 'mod-tags', 'mod-boxes', 'mod-runs-wrap', 'mod-runs', 'mod-legend', 'composed', 'notes', 'notes-body', 'lh-answer', 'lh-summary', 'lh-block', 'lh-skel', 'lh-title', 'lh-error', 'lh-label', 'lh-readout', 'lh-tiles', 'lh-tile', 'lh-tile-chal', 'lh-lines', 'lh-line', 'stress', 'lh-id', 'lh-split', 'lh-split-up', 'lh-split-down', 'lh-stats', 'lh-dist', 'lh-bucket', 'lh-bucket-bar', 'lh-srcs', 'lh-src', 'lh-src-miss', 'lh-foot', 'lh-choices', 'lh-choice', 'lh-open-run', 'lh-ix-rows', 'lh-ix', 'lh-ix-name', 'lh-ix-last', 'lh-ix-pct', 'lh-spark', 'lh-spark-mid', 'lh-spark-line', 'lh-chart', 'lh-band', 'lh-tick', 'lh-grid', 'lh-mid', 'lh-axis', 'lh-bar', 'lh-path', 'lh-mark-dot', 'lh-mark', 'lh-cur', 'lh-dot', 'lh-minute', 'lh-stock', 'stock', 'with-stock', 'lh-stk-head', 'lh-stk-sub', 'lh-stk-pool', 'lh-stk-price', 'lh-stk-tag', 'lh-stk-from', 'lh-stk-note', 'lh-stk-cite', 'lh-limit', 'lh-seal']) assert.match(html, new RegExp(`class="[^"]*\\b${c}\\b`), `a screen emits ${c}`);
+  for (const c of ['composer-menu', 'composer-box', 'cmenu', 'cmenu-group', 'cmenu-crumb', 'cmenu-row', 'active', 'cmenu-icon', 'cmenu-title', 'cmenu-name', 'cmenu-desc', 'cmenu-foot', 'ref-chip', 'ref-chip-label', 'secret', 'revealed', 'secret-raw', 'secret-mask', 'secret-eye', 'thread-box', 'turn-rail', 'turn-mark', 'turn-row', 'turn-tick', 'loaded', 'pulse', 'turn-card', 'turn-card-head', 'turn-card-prompt', 'turn-card-reply', 'earlier-key', 'thread-foot', 'stats-pill', 'jobs-chip', 'jobs-dot', 'live', 'job', 'job-details', 'job-dot', 'job-cmd', 'job-meta', 'job-out', 'job-note', 'job-end', 'job-copy', 'jobs-finished', 'mkts', 'mk-tab', 'mk-star', 'mk-name', 'mk-tag', 'mk-q', 'mk-clear', 'mk-note', 'mk-empty', 'mk-st', 'page-back', 'mk-chart', 'mk-axis', 'mk-facts', 'mk-big', 'mk-basis', 'mk-asof', 'mk-d-acts', 'mk-line', 'mk-h3', 'mk-book', 'mk-on', 'mk-outs', 'mk-out', 'acct', 'networth', 'acct-figures', 'acct-second', 'acct-t', 'acct-shown', 'order-row', 'acct-note', 'activity-row', 'venue', 'account-line', 'pair-box', 'sheet', 'sheet-quote', 'sheet-left', 'sheet-check', 'stale', 'trade', 'tp-head', 'tk-seg', 'tk-pick', 'tk-row', 'tk-open', 'tk-said', 'tk-panel', 'tk-picked', 'tk-out', 'mk-yes', 'mk-no', 'tk-at', 'tk-side', 'tk-quote', 'tk-left', 'tk-msg', 'tk-go', 'tk-hand', 'lh-chart', 'lh-tick', 'lh-grid', 'lh-mid', 'lh-axis', 'lh-bar', 'lh-path', 'lh-mark-dot', 'lh-mark', 'lh-cur', 'lh-dot']) assert.match(html, new RegExp(`class="[^"]*\\b${c}\\b`), `a screen emits ${c}`);
   const classes = new Set(html.match(/class="([^"]+)"/g).flatMap(x => x.slice(7, -1).split(/\s+/)));
   const missing = [...classes].filter(c => c && !new RegExp(`\\.${c.replace(/[-]/g, '\\-')}(?![\\w-])`).test(css));
   assert.deepEqual(missing, [], 'classes without a rule');
@@ -41,13 +40,9 @@ test("the right column's search: the box a pill, the results' lines, the match i
   assert.match(css, /\.conv-hit\.archived\s*\{[^}]*opacity/);
 });
 
-test("the Research shelf's cards: a column, the meta and the foot, the chip tones, a dim card", () => {
-  const html = discoverStates().map(st => screenOf(st, NOW)).join('');
-  for (const c of ['pcard research', 'pcard-meta', 'pcard-foot', 'chip ok', 'chip warn', 'chip grey', 'chip live']) assert.ok(html.includes(`class="${c}`), c);
+test("Discover's chip tones and a dim card", () => {
+  assert.match(corpusHtml(), /class="pcard in-grid dim"/);
   assert.match(css, /\.chip\.live\s*\{[^}]*background: var\(--surface-2\)[^}]*color: var\(--text\)/);
-  assert.match(css, /\.pcard\.research\s*\{[^}]*flex-direction: column[^}]*gap: 12px/);
-  assert.match(css, /\.pcard-meta\s*\{[^}]*font-size: calc\(12px \* var\(--fs\)\)/);
-  assert.match(css, /\.pcard-foot\s*\{[^}]*display: flex/);
   assert.match(css, /\.chip\.ok\s*\{\s*background: var\(--up-fill\); color: var\(--up\)/);
   assert.match(css, /\.chip\.warn\s*\{\s*background: var\(--warn-fill\); color: var\(--warn-text\)/);
   assert.match(css, /\.pcard\.dim\s*\{\s*opacity: \.55/);
@@ -77,14 +72,6 @@ test('the shortcut sheet: its classes have rules; 440 px wide, centred over the 
   // over the drawers, under the drop overlay and the lightbox
   const z = sel => Number(rule(sel).match(/z-index: (\d+)/)?.[1]);
   assert.ok(z('.scrim') > z('.drawer') && z('.shortcuts') > z('.scrim') && z('.shortcuts') < z('.drop-overlay') && z('.drop-overlay') < z('.lightbox'));
-});
-
-test("a module card's Run sheet: the drawer, the On options open and greyed", () => {
-  const html = discoverStates().map(st => renderRunSheet(st, NOW)).join('');
-  for (const c of ['drawer sheet run-sheet', 'opt on', 'opt off', 'field-error']) assert.ok(html.includes(`class="${c}"`), c);
-  assert.match(css, /\.run-sheet [^{]*\{[^}]*border-top/);
-  assert.match(css, /\.opt\s*\{[^}]*display: grid/);
-  assert.match(css, /\.opt\.off\s*\{[^}]*color: var\(--dim\)/);
 });
 
 test('every class app.css styles is emitted by some screen: no rule outlives the screen it styled', () => {
@@ -149,7 +136,6 @@ test('the narrow layout: one dynamic viewport, a scrollable thread, the column s
 
 test('Details never covers the conversation: it makes room, and takes the right column\'s side from 861 px', () => {
   assert.match(css, /\.main\.with-drawer > \.head, \.main\.with-drawer > \.conv-cols \{ margin-right: 400px; \}/);
-  assert.match(css, /\.main\.with-drawer\.with-stock > \.head, \.main\.with-drawer\.with-stock > \.conv-cols \{ margin-right: 460px; \}/);
   const wide = css.match(/@media \(min-width: 861px\) \{\n([\s\S]*?)\n\}/)?.[1] ?? '';
   assert.match(wide, /\.main\.with-drawer ~ \.conv-side \{ display: none; \}/);
   assert.doesNotMatch(css, /\.list:has\(/);

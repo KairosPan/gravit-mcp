@@ -39,9 +39,6 @@ import { accountDownWord } from '../../client/js/host/markets.js';
 import { notAnsweringWord } from '../../client/js/host/market-view.js';
 import { tradeDraftOf, fillWords } from '../../client/js/host/trade-view.js';
 import { startDiscover } from '../../client/js/host/discover.js';
-import { startRunSheet } from '../../client/js/host/run-sheet.js';
-import { ensureViews } from '../../client/js/host/lunhui.js';
-import { modulesListing } from './helpers/inventory.js';
 import { exploreHalves } from '../../client/js/host/explore-halves.js';
 import { said } from '../../client/js/i18n/words.js';
 import { sayOf, withTable } from '../../client/js/i18n/words.js';
@@ -409,7 +406,7 @@ test("Markets', Trade's and the desk's host lines as the store holds them: the d
   follows(fillWords({ data: { side: 'sell', kind: 'event', symbol: 'X' } }), 'Sold contracts · X');
 });
 
-test("Discover's, the Run sheet's and the run view's host lines as the store or the editor holds them", async () => {
+test("Discover's host lines as the store or the editor holds them", async () => {
   const odd = Object.assign(new Error("<no> & won't"), {});
   // Discover's line (host/discover.js): an agent write refused, in its words or none; a save refused; a new bot's refusals
   const ds = createStore({ initial: emptyState(), reducers });
@@ -428,28 +425,6 @@ test("Discover's, the Run sheet's and the run view's host lines as the store or 
   follows(ds.get().discover.status, { line: 'save: failed', bad: true });
   follows(await discover.createBot({ name: ' ', id: '' }), { error: 'Give it a name' });
   follows(await discover.createBot({ name: 'Bot', id: '' }), { error: 'Created, not listed yet' });
-  // the Run sheet's lines (host/run-sheet.js): no such module, the listing unread
-  const rs = createStore({ initial: emptyState(), reducers });
-  const unread = startRunSheet({ store: rs, actions: { send: async () => null }, readListing: async () => null, go: () => {}, now: () => 0 });
-  await unread.open('nope');
-  follows(rs.get().discover.status, { line: 'Not a module', bad: true });
-  await unread.open('theme');
-  follows(rs.get().runSheet.said, 'the modules listing could not be read');
-  const listed = startRunSheet({ store: rs, actions: { send: async () => null }, readListing: async () => modulesListing(), go: () => {}, now: () => 0 });
-  await listed.open('theme');
-  await listed.run();
-  follows(rs.get().runSheet.said, "gravit's conversation is not known yet — open Messages");
-  rs.dispatch('tasksLoaded', { conversation: 'c-gravit', tasks: [], at: 0 });
-  await listed.run();
-  follows(rs.get().runSheet.said, "Couldn't send to gravit's conversation");
-  // the run view's failure words (host/lunhui.js), as the slice holds them: an answer with no view, a read failed in no words
-  const RUN = '20261027T201627Z-6937d208';
-  const msg = id => ({ id, seq: 1, at: 1, from: 'gravit', kind: 'composed', text: 's', data: { strategy: 'cn-market', run: RUN, blocks: [], choices: [], modules: [id] } });
-  const conv = { id: 'c1', title: 'c1', kind: 'gravit', members: ['gravit'], memberSessions: [], channel: null, preset: 'gravit', running: false, live: true, updatedAt: 5, created: null, messages: [msg('a'), msg('b'), msg('c')], loaded: true, preview: null, usage: null, thinking: null, lastSeen: 0 };
-  const ls = createStore({ initial: { ...emptyState(), tasks: { ...emptyState().tasks, status: 'ready', conversation: 'c1' }, conversations: [conv] }, reducers });
-  await ensureViews(ls, async path => { if (path.endsWith('=a')) return { ok: true }; if (path.endsWith('=b')) throw undefined; throw odd; });
-  const errors = Object.values(ls.get().lunhui.views).map(v => v.error);
-  follows(errors, ['the answer held no view', 'the view could not be read', "<no> & won't"]);
 });
 
 // the lines the last pending files (Task 10) write, as they leave the wire modules: plain text, each param as it came

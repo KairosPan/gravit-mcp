@@ -4,39 +4,19 @@
 // of it are kept); Decisions under it, the Decisions tab's cards under their symbols' heads (render/memory-decisions.js
 // grouped), Void… while this page signs; Thesis (its version, the text, the Rules fold, the falsification, the earlier
 // versions, each with the reason that replaced it); Journal (each note's day, writer and refs, clamped to three lines with
-// More while it is long). Right: Numbers; Research runs as the strategy page drew them (runsLinesHtml, moved here from the
-// page it retired); Worked on, the tasks as links only; Working folder; and one line pointing to Account › Portfolio. No
+// More while it is long). Right: Numbers; Worked on, the tasks as links only; Working folder; and one line pointing to
+// Account › Portfolio. No
 // positions table, no backtests, no Stop or Continue. A record is drawn only for the name the route shows. Every string
 // from the wire is made visible and escaped; a thesis or a falsification goes through the thread's DOM-built markdown.
 import { esc } from '../html.js';
 import { t, th, tn, rawHtml } from '../i18n/words.js';
 import { visible } from '../visible.js';
-import { chip } from './thread.js';
 import { kv } from './controls.js';
 import { markdownHtml } from './markdown.js';
 import { bytesWord, recordViewOf } from '../host/strategies-view.js';
 import { dim, dayOf, isOn } from './memory-lessons.js';
 import { grouped } from './memory-decisions.js';
 import { shownLines, statusChip, statusWord, ledHtml, retryHtml, staleHtml, notConnectedHtml } from './desk-strategies.js';
-
-const none = word => `<div class="dsec-line dim">${esc(word)}</div>`;
-
-/** The research runs' lines for `v`, runsView's answer (host/runs-view.js), the caller choosing the source: the latest sealed
- *  run with an artifact - its line, a chip per module, the expectation card, the previous card's review, each artifact whole
- *  in a collapsed details -, the view's empty line when it has one, then a dim line per run and the omitted count. */
-export function runsLinesHtml(v) {
-  const l = v.latest;
-  const head = l ? `<div class="chan-row"><span class="chan-row-name mono">${esc([l.run, t('channel.run.asOf', { asOf: l.asOf ?? '—' }), l.session && t('channel.run.session', { session: l.session }), l.snapshotId && t('channel.run.snapshot', { id: l.snapshotId }), l.marketRun && t('channel.run.marketRun', { run: l.marketRun })].filter(Boolean).join(' · '))}</span></div>` + // words-order: a run's facts under the visual separator
-    (l.chips.length ? `<div class="btn-row">${l.chips.map(c => chip(c.text)).join('')}</div>` : '') +
-    (l.expectation ? kv(l.expectation.map(([k, w]) => [k, esc(w)])) : '') +
-    (l.review ? `<div class="dsec-line">${esc(l.review)}</div>` : '') +
-    l.details.map(d => `<details class="acct-shown"><summary>${esc(d.module)}</summary><div class="dsec-line mono">${esc(d.json)}</div></details>`).join('') : '';
-  const runLines = v.rows.map(r => {
-    const arts = r.artifacts.length ? tn('channel.count.artifactsNamed', r.artifacts.length, { names: r.artifacts.join(t('common.list.sep')) }) : tn('channel.count.artifacts', 0);
-    return `<div class="chan-row dim"><span class="chan-row-name mono">${esc(r.run)}</span><span class="chan-row-meta">${esc([t('channel.run.asOf', { asOf: r.asOf ?? '—' }), arts, bytesWord(r.bytes), !r.sealed && t('channel.run.unsealed')].filter(Boolean).join(' · '))}</span></div>`; // words-order: a run's facts under the visual separator
-  }).join('');
-  return head + (v.empty ? none(v.empty) : '') + runLines + (v.omitted > 0 ? none(t('channel.run.omitted', { n: v.omitted })) : '');
-}
 
 // a section of the record: its h2, what stands beside it, its body
 const section = (label, body, aside = '') =>
@@ -98,12 +78,6 @@ function numbers(view) {
   return section(t('strategy.record.numbers'), rows.length ? kv(rows.map(n => [visible(n.k), esc(n.v)])) : dim(t('strategy.record.noNumbers')));
 }
 
-function runs(view) {
-  const a = view.analysis;
-  const n = a.rows.length + a.omitted;
-  return section(t('channel.researchRuns'), runsLinesHtml(a), n > 0 ? tn('strategy.record.runsCount', n) : '');
-}
-
 function tasks(view) {
   return section(t('strategy.record.workedOn'), view.tasks.length
     ? `<ul class="sr-tasks">${view.tasks.map(k => `<li><a href="${esc(k.href)}">${shownLines(k.title || k.id)}</a></li>`).join('')}</ul>`
@@ -124,7 +98,7 @@ function page(state, view, now) {
   const open = state.strategies?.open;
   const signs = state.owner?.role === 'signs';
   return `<div class="sr-grid"><div class="sr-left">${stands(view)}${decisions(view, now, signs)}${thesis(view, now)}${journal(view, open, now)}</div>` +
-    `<div class="sr-right">${numbers(view)}${runs(view)}${tasks(view)}${folder(view)}${positions()}</div></div>`;
+    `<div class="sr-right">${numbers(view)}${tasks(view)}${folder(view)}${positions()}</div></div>`;
 }
 
 const back = () => `<a id="page-back" class="back-link page-back" href="#/desk/memory">${esc(t('strategy.record.back'))}</a>`;

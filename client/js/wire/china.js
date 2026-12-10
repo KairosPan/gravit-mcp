@@ -12,7 +12,7 @@ const CN_KEY = /^cn:\d{6}$/;
 
 /** @param {unknown} id */
 export const isCnKey = id => typeof id === "string" && CN_KEY.test(id);
-/** An A share's code on ChiNext (300, 301, 302): the one test host/market-view.js cnBoardOf and host/lunhui.js boardOf share. */
+/** An A share's code on ChiNext (300, 301, 302), as host/market-view.js cnBoardOf reads it. */
 export const isChiNext = code => /^30[0-2]/.test(String(code ?? ""));
 
 /** The Account's pair for a cn key (`china|600519`), else null. @param {unknown} id */

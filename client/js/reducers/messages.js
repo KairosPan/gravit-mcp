@@ -9,12 +9,9 @@ import { sizeOf, cleanFont } from '../prefs.js';
 import { toHash, isMemoryRoute } from '../router.js';
 
 // one drawer at a time: an opener first closes whatever else was open, with any editor or confirm in it
-// the stock drawer closed, on a state that has the composed answers' slice
-const stockClosed = s => (s.lunhui?.stock ? { lunhui: { ...s.lunhui, stock: null } } : {});
 export const closeOverlays = s => ({
-  ...s, detailsOpen: false, settingsOpen: false, edit: null, confirm: null, runSheet: null, lightbox: null, shortcuts: null,
+  ...s, detailsOpen: false, settingsOpen: false, edit: null, confirm: null, lightbox: null, shortcuts: null,
   account: { ...s.account, statementOpen: false, detailsVenue: null },
-  ...stockClosed(s),
 });
 const upd = (state, id, fn) => ({ ...state, conversations: state.conversations.map(c => (c.id === id ? fn(c) : c)) });
 
@@ -64,9 +61,9 @@ export const reducers = {
       const id = !String(route.id).startsWith('cn:') && (isAccountKey(route.id) || isLocalKey(route.id) || isOptionKey(route.id) || isComputeKey(route.id)) ? route.id : canonicalId(route.id);
       route = { screen: 'markets', id, ...(route.event && String(id).startsWith('stock:') ? { event: route.event } : {}) };
     }
-    // any move closes Details, Settings, an edit, a confirm, the stock drawer, the lightbox (an image belongs to the
-    // conversation it was opened in) and the shortcut sheet
-    let s = { ...state, route, detailsOpen: false, settingsOpen: false, edit: null, confirm: null, lightbox: null, shortcuts: null, ...stockClosed(state) };
+    // any move closes Details, Settings, an edit, a confirm, the lightbox (an image belongs to the conversation it was opened
+    // in) and the shortcut sheet
+    let s = { ...state, route, detailsOpen: false, settingsOpen: false, edit: null, confirm: null, lightbox: null, shortcuts: null };
     // the box's page tag dropped on a page (× on its chip) comes back on any other page, and on returning to that one
     if (s.boxDetached != null && toHash(route) !== toHash(state.route)) s.boxDetached = null;
     // the quote stands only on the Desk's Feed and Routines: leaving the Desk, or entering its Memory position (a tab or a
@@ -77,10 +74,9 @@ export const reducers = {
     // a Receive address read on the Money tab is drawn only while the tab stays on screen: leaving it forgets every one
     const onMoney = r => r?.screen === 'account' && r.tab === 'money';
     if (onMoney(state.route) && !onMoney(route) && s.account.receive && Object.keys(s.account.receive).length) s.account = { ...s.account, receive: {} };
-    // a plugin or module page goes back to the Discover view it was opened from; opened from outside Discover, to Discover itself
-    const page = r => r === 'plugin' || r === 'module';
+    // a plugin page goes back to the Discover view it was opened from; opened from outside Discover, to Discover itself
     if (route.screen === 'discover') s.lastDiscover = route;
-    else if (page(route.screen) && state.route.screen !== 'discover' && !page(state.route.screen)) s.lastDiscover = { screen: 'discover', id: null };
+    else if (route.screen === 'plugin' && state.route.screen !== 'discover' && state.route.screen !== 'plugin') s.lastDiscover = { screen: 'discover', id: null };
     // opening a conversation reads it: the dot goes until the host moves it again
     const seen = onScreenId(s);
     if (seen) {
