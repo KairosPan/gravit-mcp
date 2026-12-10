@@ -20,59 +20,30 @@ test("toolNameFor: role_ plus the id with dashes as underscores", () => {
   assert.equal(toolNameFor("data-check"), "role_data_check");
 });
 
-/* The repository ships five roles. Three are Lunhui's (modules spec A8, §5.9): `cn-market-analyst`, the
- * three market module pairs plus `skill`; `cn-reviewer`, the counterevidence pair plus `skill`; and
- * `cn-stock-analyst`, the leader and mode pairs plus `skill` - no freeze, file or AKShare tool. The
- * reviewer shares only `skill` with each analyst (A23: the reviewer is not the writer). The fourth is
- * `pdf-page-reader` (dsh UI port spec §5.6, O8), `read_image` alone; those four are on deepseek-flash.
- * The fifth is `source-reader` (analogs spec §6.5), `web_search` alone, with no route of its own.
- * gravit's preset is the gravit row, whose summary list names all five, then one one-shot row each - and
- * the committed mirror says so. */
-const MARKET_ANALYST_ALLOW = ["skill", "lunhui_read_environment_context", "lunhui_submit_environment",
-  "lunhui_read_sentiment_context", "lunhui_submit_sentiment", "lunhui_read_theme_context", "lunhui_submit_theme"];
-const STOCK_ANALYST_ALLOW = ["skill", "lunhui_read_leader_context", "lunhui_submit_leader", "lunhui_read_mode_context", "lunhui_submit_mode"];
-const REVIEWER_ALLOW = ["skill", "lunhui_read_counterevidence_context", "lunhui_submit_counterevidence"];
-
-test("gravit's preset has five role rows: the shipped library is cn-market-analyst, cn-reviewer, cn-stock-analyst, pdf-page-reader and source-reader", () => {
+/* The repository ships two roles: `pdf-page-reader` (dsh UI port spec §5.6, O8), `read_image` alone, on
+ * deepseek-flash, and `source-reader` (analogs spec §6.5), `web_search` alone, with no route of its own.
+ * gravit's preset is the gravit row, whose summary list names both, then one one-shot row each - and the
+ * committed mirror says so. */
+test("the role library is pdf-page-reader and source-reader", () => {
   const roles = readRoles(ROLES_ROOT);
-  assert.deepEqual(roles.map((role) => role.id), ["cn-market-analyst", "cn-reviewer", "cn-stock-analyst", "pdf-page-reader", "source-reader"], "roles/ holds _template, the two analysts, the reviewer, the PDF page reader and the source reader");
-  const [market, reviewer, stock, pdf, source] = roles;
-  assert.equal(market.tool, "role_cn_market_analyst");
-  assert.equal(market.name, "CN market analyst");
-  assert.deepEqual(market.allow, MARKET_ANALYST_ALLOW, "skill and the environment, sentiment and theme pairs, in module order");
-  assert.equal(reviewer.tool, "role_cn_reviewer");
-  assert.equal(reviewer.name, "CN reviewer");
-  assert.deepEqual(reviewer.allow, REVIEWER_ALLOW, "skill and the counterevidence pair");
-  assert.equal(stock.tool, "role_cn_stock_analyst");
-  assert.equal(stock.name, "CN stock analyst");
-  assert.deepEqual(stock.allow, STOCK_ANALYST_ALLOW, "skill and the leader and mode pairs, in module order");
+  assert.deepEqual(roles.map((role) => role.id), ["pdf-page-reader", "source-reader"], "roles/ holds _template, the PDF page reader and the source reader");
+  const [pdf, source] = roles;
   assert.equal(pdf.tool, "role_pdf_page_reader");
   assert.equal(pdf.name, "PDF page reader");
   assert.deepEqual(pdf.allow, ["read_image"], "page images in, their text out");
+  assert.equal(pdf.model, "deepseek-official/deepseek-flash");
   assert.equal(source.tool, "role_source_reader");
   assert.equal(source.name, "Source reader");
-  for (const role of [market, reviewer, stock, pdf]) assert.equal(role.model, "deepseek-official/deepseek-flash", role.id);
-  for (const role of [market, reviewer, stock]) {
-    assert.ok(!role.allow.some((name) => name.startsWith("lunhui_freeze_")), `${role.id} carries no freeze`);
-    assert.ok(!role.allow.includes("lunhui_present"), `${role.id} cannot present: the composed answer is gravit's`);
-  }
-  assert.deepEqual(market.allow.filter((name) => stock.allow.includes(name)), ["skill"], "the two analysts share no module tool");
-  for (const analyst of [market, stock]) {
-    assert.deepEqual(reviewer.allow.filter((name) => analyst.allow.includes(name)), ["skill"], `the reviewer shares only skill with ${analyst.id}`);
-  }
   const rows = gravitRows(roles, { plugin: GRAVIT_PLUGIN_URL, rolePlugin: ROLE_PLUGIN_URL, cycle: readCycle(CYCLE_PATH) }) as Array<{ id: string; name: string; config: Record<string, unknown> }>;
-  assert.deepEqual(rows.map((row) => row.id), [GRAVIT_ROW_ID, roleRowId("cn-market-analyst"), roleRowId("cn-reviewer"), roleRowId("cn-stock-analyst"), roleRowId("pdf-page-reader"), roleRowId("source-reader")]);
+  assert.deepEqual(rows.map((row) => row.id), [GRAVIT_ROW_ID, roleRowId("pdf-page-reader"), roleRowId("source-reader")]);
+  assert.deepEqual(rows.slice(1).map((row) => row.config.agentPreset), ["role-pdf-page-reader", "role-source-reader"], "the rendered presets are these two alone");
   assert.deepEqual(rows[0].config.roles, roles.map((role) => ({ tool: role.tool, summary: role.description })));
-  for (const row of rows.slice(1, 5)) assert.equal(row.config.model, "deepseek-official/deepseek-flash");
-  assert.equal("model" in rows[5].config, false, "the source reader's row carries no route");
+  assert.equal(rows[1].config.model, "deepseek-official/deepseek-flash");
+  assert.equal("model" in rows[2].config, false, "the source reader's row carries no route");
   const mirror = readFileSync(new URL("../../bots/gravit/agent.cordis.yml", import.meta.url), "utf8");
-  assert.equal(mirror.match(/^- id: role-/gm)?.length, 5, "the mirror carries five role rows");
-  assert.match(mirror, /^ {4}tool: role_cn_market_analyst$/m);
-  assert.match(mirror, /^ {4}tool: role_cn_reviewer$/m);
-  assert.match(mirror, /^ {4}tool: role_cn_stock_analyst$/m);
-  assert.match(mirror, /^ {4}tool: role_pdf_page_reader$/m);
-  assert.match(mirror, /^ {4}tool: role_source_reader$/m);
-  assert.equal(mirror.match(/^ {4}model: deepseek-official\/deepseek-flash$/gm)?.length, 4, "four on their role's route");
+  assert.deepEqual(mirror.match(/^ {4}agentPreset: .+$/gm), ["    agentPreset: role-pdf-page-reader", "    agentPreset: role-source-reader"], "the mirror carries these two role rows alone");
+  assert.equal(/cn[-_]/.test(mirror), false, "and names no cn role");
+  assert.equal(mirror.match(/^ {4}model: deepseek-official\/deepseek-flash$/gm)?.length, 1, "one on its role's route");
 });
 
 /* The source reader (analogs spec §6.5; charter D29): `web_search` alone in its mask (the face gives its children
@@ -96,7 +67,7 @@ test("source-reader: web_search alone, no model, the report's thirteen lines", (
   }
 });
 
-/* The PDF page reader's persona is English (it is not a Lunhui module): it reads each image once with
+/* The PDF page reader's persona is English: it reads each image once with
  * read_image, transcribes only what the images print, writes [unreadable] for a cell it cannot read, and
  * reports under the four headings. */
 test("pdf-page-reader's ROLE.md: English, within 2,000 bytes, read_image once, [unreadable] for what it cannot read, the four headings", () => {
@@ -110,81 +81,6 @@ test("pdf-page-reader's ROLE.md: English, within 2,000 bytes, read_image once, [
   assert.ok(persona.includes("`[unreadable]`"), "[unreadable] for what it cannot read");
   assert.ok(persona.includes("Never estimate"), "no estimated values");
   for (const heading of ["**status**", "**pages**", "**transcription**", "**limits**"]) assert.ok(persona.includes(heading), heading);
-});
-
-/* The persona is the tree's own Chinese (D14′): the job, the module order, the artifact only in
- * `analysis`, NOT_EVALUABLE submitted as such, the blocked exit, the four report headings and the
- * paths it names. Each sentence is the role's protocol, so each is pinned by a word it must carry. */
-test("cn-market-analyst's ROLE.md: Chinese, within 2,000 bytes, the order, the analysis-only artifact, the blocked exit, the four headings", () => {
-  const file = new URL("../../roles/cn-market-analyst/ROLE.md", import.meta.url);
-  assert.ok(readFileSync(file).length <= 2000, "ROLE.md is at most 2,000 bytes");
-  const persona = readRoles(ROLES_ROOT).find((role) => role.id === "cn-market-analyst")!.persona;
-  assert.ok(persona.includes("市场与题材分析员"), "the role's name");
-  assert.ok(persona.includes("cn-market"), "the channel the brief's run id belongs to");
-  const at = (name: string) => persona.indexOf(name);
-  for (const name of MARKET_ANALYST_ALLOW.slice(1)) assert.ok(at(name) >= 0, `names ${name}`);
-  assert.ok(at("lunhui_read_environment_context") < at("lunhui_read_sentiment_context")
-    && at("lunhui_read_sentiment_context") < at("lunhui_read_theme_context"), "environment, then sentiment, then theme");
-  assert.ok(persona.includes("`analysis`") && persona.includes("不写进消息"), "the artifact goes only into analysis");
-  assert.ok(persona.includes("NOT_EVALUABLE"), "a NOT_EVALUABLE context is submitted as such");
-  assert.ok(persona.includes("读取失败") && persona.includes("第三次") && persona.includes("blocked"), "the blocked exit");
-  assert.ok(persona.includes("只停止该模块，接着做下一个模块") && persona.includes("每个受阻的模块"), "a third rejection stops that module only, each blocked module reported");
-  for (const heading of ["**status**", "**what was measured**", "**paths**", "**limits**"]) assert.ok(persona.includes(heading), heading);
-  assert.ok(persona.includes("analysis/<run>/<module>.json"), "the paths it reports");
-  assert.ok(persona.includes("点名只写") && persona.includes("只做那一个模块") && persona.includes("没有点名"), "a brief that names one module gets that module alone; an unnamed brief the three (spec 2026-10-28 F6)");
-  assert.ok(at("按顺序做三个模块") >= 0, "the order sentence is there");
-  assert.ok(at("按顺序做三个模块") < at("点名只写"), "the order first, the exception after it");
-  const role = readRoles(ROLES_ROOT).find((r) => r.id === "cn-market-analyst")!;
-  assert.ok(role.description.includes("or the one module the brief names"), "the summary gravit reads says so too");
-});
-
-/* The stock analyst's persona, the tree's own Chinese (D14′, spec §5.9, E4): the brief names the strategy,
- * the run, the market run and the one artifact to write, so gravit calls the role twice; the module's own
- * read then submit, the artifact only in `analysis`; a mode conclusion is a daily registration - S01 only
- * for lunhui-s01-repair, S02 refused while its catalyst has no source, else WAIT - and WAIT and
- * NOT_EVALUABLE are results; the blocked exits; the four headings. */
-test("cn-stock-analyst's ROLE.md: Chinese, within 2,000 bytes, the brief's ids, one artifact a call, the daily registration, the blocked exits, the four headings", () => {
-  const file = new URL("../../roles/cn-stock-analyst/ROLE.md", import.meta.url);
-  assert.ok(readFileSync(file).length <= 2000, "ROLE.md is at most 2,000 bytes");
-  const persona = readRoles(ROLES_ROOT).find((role) => role.id === "cn-stock-analyst")!.persona;
-  assert.ok(persona.includes("个股与预期分析员"), "the role's name");
-  assert.ok(!persona.includes("{{"), "no template braces");
-  for (const word of ["strategy", "run", "market_run", "leader", "mode"]) assert.ok(persona.includes(word), `the brief names ${word}`);
-  assert.ok(persona.includes("cn-market"), "the market run is a cn-market run");
-  for (const name of STOCK_ANALYST_ALLOW.slice(1)) assert.ok(persona.includes(name), `names ${name}`);
-  assert.ok(persona.includes("`analysis`") && persona.includes("不写进消息"), "the artifact goes only into analysis");
-  assert.ok(/leader 被接受后[^。]*mode/.test(persona), "the mode is read only once the leader is accepted");
-  assert.ok(persona.includes("每日登记"), "a mode conclusion is a daily registration");
-  assert.ok(persona.includes("lunhui-s01-repair") && persona.includes("S01"), "S01 only for lunhui-s01-repair");
-  assert.ok(persona.includes("S02") && persona.includes("催化"), "S02 refused while its catalyst has no source");
-  assert.ok(persona.includes("WAIT") && persona.includes("NOT_EVALUABLE") && persona.includes("结果"), "WAIT and NOT_EVALUABLE are results");
-  assert.ok(persona.includes("第三次") && persona.includes("读取失败") && persona.includes("blocked"), "the blocked exits");
-  for (const heading of ["**status**", "**what was measured**", "**paths**", "**limits**"]) assert.ok(persona.includes(heading), heading);
-  assert.ok(persona.includes("analysis/<run>/<module>.json"), "the paths it reports");
-});
-
-/* The reviewer's persona, the tree's own Chinese (D14′, spec §5.9, A23): the brief names the strategy, the
- * run and - outside cn-market - the market run; one read, one submit through the submit tool, the artifact
- * only in `analysis`; each item names the module it is against (a shown module, never mode) and cites
- * evidence of its own; an empty item list and NOT_EVALUABLE are results; a third rejection stops the role
- * (it has one module), a failed read stops it; the four headings. */
-test("cn-reviewer's ROLE.md: Chinese, within 2,000 bytes, the brief's ids, one read and one submit, items against shown modules, empty is a result, the blocked exits, the four headings", () => {
-  const file = new URL("../../roles/cn-reviewer/ROLE.md", import.meta.url);
-  assert.ok(readFileSync(file).length <= 2000, "ROLE.md is at most 2,000 bytes");
-  const persona = readRoles(ROLES_ROOT).find((role) => role.id === "cn-reviewer")!.persona;
-  assert.ok(persona.includes("反证审查员"), "the role's name");
-  assert.ok(!persona.includes("{{"), "no template braces");
-  for (const word of ["strategy", "run", "market_run"]) assert.ok(persona.includes(word), `the brief names ${word}`);
-  assert.ok(persona.includes("cn-market") && persona.includes("不传 market_run"), "no market_run in cn-market");
-  for (const name of REVIEWER_ALLOW.slice(1)) assert.ok(persona.includes(name), `names ${name}`);
-  assert.ok(persona.includes("读一次") && persona.includes("提交一次"), "read once, submit once");
-  assert.ok(persona.includes("`analysis`") && persona.includes("不写进消息"), "the artifact goes only into analysis");
-  assert.ok(persona.includes("against") && persona.includes("mode"), "each item names the module it is against, never mode");
-  assert.ok(persona.includes("evidence_ids") && persona.includes("ev_") && persona.includes("不能只引工件编号"), "each item cites at least one evidence id, not only artifact ids");
-  assert.ok(persona.includes("空的 items") && persona.includes("NOT_EVALUABLE") && persona.includes("结果"), "an empty list and NOT_EVALUABLE are results");
-  assert.ok(persona.includes("第三次") && persona.includes("读取失败") && persona.includes("blocked"), "the blocked exits");
-  for (const heading of ["**status**", "**what was measured**", "**paths**", "**limits**"]) assert.ok(persona.includes(heading), heading);
-  assert.ok(persona.includes("analysis/<run>/counterevidence.json"), "the path it reports");
 });
 
 test("over a roles/ holding only _template the preset has no role_* row; the fixture role renders exactly one", async () => {
@@ -205,8 +101,7 @@ test("over a roles/ holding only _template the preset has no role_* row; the fix
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-/* The rules every role the repository ships obeys (the two analysts, the reviewer, the PDF page reader and the
- * source reader today); a role the operator adds is held to them. `web_search` is forbidden to every role but one in
+/* The rules every role the repository ships obeys (the PDF page reader and the source reader today); a role the operator adds is held to them. `web_search` is forbidden to every role but one in
  * WEB_ROLE_IDS, whose allow is web_search and nothing beside it; `web_fetch` is forbidden to all. */
 test("every shipped role: exact names only, nothing forbidden, jobs only beside bash", () => {
   assert.deepEqual([...WEB_ROLE_IDS], ["source-reader"]);
@@ -385,13 +280,12 @@ test("gravitRows: a role.yml model rides on the row as its route; without one th
 test("the committed mirror bots/gravit/agent.cordis.yml is exactly the render of roles/ (drift fails here)", () => {
   const mirror = readFileSync(new URL("../../bots/gravit/agent.cordis.yml", import.meta.url), "utf8");
   assert.equal(mirror, renderGravitComposition(readRoles(ROLES_ROOT), { cycle: readCycle(CYCLE_PATH), protocols: readProtocols() }), "run: cd face && npm run render:roles");
-  assert.match(mirror, /^ {4}protocols:\n {6}- name: lunhui:run\n {8}probe: lunhui_read_run\n/m, "the mirror carries the run protocol");
-  assert.match(mirror, /^ {6}- name: lunhui:module\n {8}probe: lunhui_read_run\n/m, "and the module protocol");
-  assert.ok(mirror.includes("lunhui-run.md"), "and its header names the file it came from");
-  assert.ok(mirror.includes("lunhui-module.md"), "and the module protocol's file");
+  assert.match(mirror, /^ {4}protocols:\n {6}- name: gravit:memory\n {8}probe: mcp__memory__memory_recall\n/m, "the mirror carries the memory's protocol");
+  assert.equal(mirror.match(/^ {6}- name: [a-z]+:[a-z-]+$/gm)?.length, 1, "and no other");
+  assert.ok(mirror.includes("dsh/profile/memory.md"), "and its header names the file it came from");
   assert.ok(mirror.includes(`name: ${GRAVIT_PLUGIN_RELATIVE}`), "the mirror names the plugin by the shipped relative path");
   assert.equal(ROLE_PLUGIN_RELATIVE, "../../face/plugins/role.mjs");
-  assert.equal(mirror.split(`name: ${ROLE_PLUGIN_RELATIVE}\n`).length - 1, 5, "and each role row the role tool's plugin the same way");
+  assert.equal(mirror.split(`name: ${ROLE_PLUGIN_RELATIVE}\n`).length - 1, 2, "and each role row the role tool's plugin the same way");
   assert.equal(mirror.includes("dsh-tool-subagent"), false, "no role row is dsh's own subagent tool any more");
   assert.equal(mirror.includes("file:"), false, "and never by a machine-specific URL");
 });

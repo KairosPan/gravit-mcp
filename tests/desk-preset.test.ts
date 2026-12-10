@@ -110,7 +110,7 @@ test("no bot and no role names a memory tool", () => {
     ...dirs(BOTS_ROOT).map((dir) => join(dir, "agent.cordis.yml")),
     ...dirs(ROLES_ROOT).map((dir) => join(dir, "role.yml")),
   ].filter((file) => existsSync(file));
-  assert.ok(files.length >= 10, `the shipped bots and roles: ${files.length}`);
+  assert.ok(files.length >= 8, `the shipped bots and roles: ${files.length}`);
   let named = 0;
   for (const file of files) {
     const allow = allowsIn(load(readFileSync(file, "utf8")));

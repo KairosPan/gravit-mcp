@@ -1,11 +1,10 @@
 /** Regenerates `bots/gravit/agent.cordis.yml`, the mirror of gravit's composition, from
- * `roles/`, `dsh/profile/cycle.md` and the run protocols (`dsh/profile/lunhui-run.md` and `lunhui-module.md`): the one way that file is written (a hand edit fails
- * tests/roles.test.ts).
+ * `roles/`, `dsh/profile/cycle.md` and the memory's protocol (`dsh/profile/memory.md`): the one way that file is
+ * written (a hand edit fails tests/roles.test.ts).
  *
  *     cd face && npm run render:roles
  *
- * Run it after any edit under `roles/`, to `dsh/profile/cycle.md`, `dsh/profile/lunhui-run.md` or `dsh/profile/lunhui-module.md`,
- * then commit both.
+ * Run it after any edit under `roles/`, to `dsh/profile/cycle.md` or `dsh/profile/memory.md`, then commit both.
  * Prints the path it wrote.
  */
 import { writeFileSync } from "node:fs";

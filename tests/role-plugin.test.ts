@@ -5,13 +5,13 @@ import assert from "node:assert/strict";
 import { apply, inject, name, validateRoleConfig } from "../plugins/role.mjs";
 import { MODEL_ROUTE_RE } from "../src/bots.ts";
 
-/** The shape `gravitRows` (src/roles.ts) hands a role row. */
+/** The shape `gravitRows` (src/roles.ts) hands a role row: a fixture role with three tools. */
 const SHIPPED = {
-  tool: "role_cn_reviewer",
-  name: "CN reviewer",
-  summary: "Reviews one run's counterevidence.",
-  agentPreset: "role-cn-reviewer",
-  allow: ["skill", "lunhui_read_counterevidence_context", "lunhui_submit_counterevidence"],
+  tool: "role_filing_reader",
+  name: "Filing reader",
+  summary: "Reads one filing's tables.",
+  agentPreset: "role-filing-reader",
+  allow: ["skill", "read", "grep"],
   model: "deepseek-official/deepseek-flash",
 };
 
@@ -81,10 +81,10 @@ test("validateRoleConfig: the shipped shape passes; a missing or malformed field
   assert.match(validateRoleConfig(null)!, /object/);
   const { tool: _tool, ...noTool } = SHIPPED;
   assert.match(validateRoleConfig(noTool)!, /^tool /);
-  for (const tool of ["subagent", "role_", "role_Cn", "role-cn", "mcp__x__role_y"]) assert.match(validateRoleConfig({ ...SHIPPED, tool })!, /^tool /, tool);
+  for (const tool of ["subagent", "role_", "role_Filing", "role-filing", "mcp__x__role_y"]) assert.match(validateRoleConfig({ ...SHIPPED, tool })!, /^tool /, tool);
   assert.match(validateRoleConfig({ ...SHIPPED, name: " " })!, /^name /);
   assert.match(validateRoleConfig({ ...SHIPPED, summary: "" })!, /^summary /);
-  assert.match(validateRoleConfig({ ...SHIPPED, agentPreset: "gravit" })!, /^agentPreset /, "a role child joins a role- preset, which the Lunhui role gate reads");
+  assert.match(validateRoleConfig({ ...SHIPPED, agentPreset: "gravit" })!, /^agentPreset /, "a role child joins a role- preset");
   assert.match(validateRoleConfig({ ...SHIPPED, allow: [] })!, /^allow /);
   assert.match(validateRoleConfig({ ...SHIPPED, allow: ["read", ""] })!, /^allow /);
   assert.match(validateRoleConfig({ ...SHIPPED, allow: "read" })!, /^allow /);
@@ -108,8 +108,8 @@ test("apply registers one tool: the role's name, the summary plus the call's con
   apply(tree.ctx, SHIPPED);
   assert.equal(tree.registered.length, 1);
   const [tool] = tree.registered;
-  assert.equal(tool.name, "role_cn_reviewer");
-  assert.equal(tool.description, "Reviews one run's counterevidence. Hands a self-contained brief to the CN reviewer role, a one-shot child with its own persona and tools; the call returns the role's report. Never send_message a role child.");
+  assert.equal(tool.name, "role_filing_reader");
+  assert.equal(tool.description, "Reads one filing's tables. Hands a self-contained brief to the Filing reader role, a one-shot child with its own persona and tools; the call returns the role's report. Never send_message a role child.");
   assert.equal(tool.isConcurrencySafe(), false, "role calls are serialized");
   assert.equal(tool.timeoutMs, undefined, "a role runs as long as it runs; Stop cancels it");
   assert.deepEqual(tool.parameters.required, ["prompt"]);
@@ -132,7 +132,7 @@ test("execute (a): a completed child's text is the tool's report; the activation
     request: {
       prompt: [{ type: "text", text: "REVIEW the run" }],
       parent: caller.agent,
-      agentPreset: "role-cn-reviewer",
+      agentPreset: "role-filing-reader",
       agentOptions: { provider: "deepseek-official", model: "deepseek-flash" },
       maxDepth: 1,
     },
@@ -146,7 +146,7 @@ test("execute (a): a completed child's text is the tool's report; the activation
   assert.deepEqual(tool.output.render({}, value), [{ type: "text", text: "status: OK\nlimits: none" }]);
   assert.equal(tree.disposals(), 1, "disposed once, in finally");
   assert.deepEqual(tree.calls, [
-    "get skill", "get lunhui_read_counterevidence_context", "get lunhui_submit_counterevidence",
+    "get skill", "get read", "get grep",
     "getProvider spawn", "resolveCallConfig deepseek-official/deepseek-flash", "resolveMaxDepth undefined", "startActivation", "dispose",
   ], "the checks run before the child starts");
 });
@@ -158,7 +158,7 @@ test("execute: without a model there is no preflight and no agentOptions; the la
   const running = tree.registered[0].execute({ prompt: "brief" }, exec());
   await tick();
   assert.equal("agentOptions" in tree.specs[0].request, false);
-  assert.equal(tree.specs[0].label, "CN reviewer");
+  assert.equal(tree.specs[0].label, "Filing reader");
   assert.equal(tree.calls.some((call) => call.startsWith("resolveCallConfig")), false);
   tree.settle({ output: [], stopReason: "completed" });
   assert.deepEqual(await running, { kind: "report", text: "It left no closing message." });
@@ -167,7 +167,7 @@ test("execute: without a model there is no preflight and no agentOptions; the la
     apply(blank.ctx, SHIPPED);
     const call = blank.registered[0].execute({ prompt: "brief", description }, exec());
     await tick();
-    assert.equal(blank.specs[0].label, "CN reviewer", `a description of ${JSON.stringify(description)} is no label`);
+    assert.equal(blank.specs[0].label, "Filing reader", `a description of ${JSON.stringify(description)} is no label`);
     blank.settle({ output: [], stopReason: "completed" });
     await call;
   }
@@ -175,8 +175,8 @@ test("execute: without a model there is no preflight and no agentOptions; the la
 
 test("execute (b): a child that ends other than completed is an error naming the stop reason and the diagnostic", async () => {
   for (const [result, message] of [
-    [{ output: [], stopReason: "error", diagnostic: "the model call failed" }, "role role_cn_reviewer error: the model call failed"],
-    [{ output: [{ type: "text", text: "partial" }], stopReason: "max-tokens" }, "role role_cn_reviewer max-tokens: no detail"],
+    [{ output: [], stopReason: "error", diagnostic: "the model call failed" }, "role role_filing_reader error: the model call failed"],
+    [{ output: [{ type: "text", text: "partial" }], stopReason: "max-tokens" }, "role role_filing_reader max-tokens: no detail"],
   ] as const) {
     const tree = fakeTree();
     apply(tree.ctx, SHIPPED);
@@ -192,21 +192,21 @@ test("execute (c): an allow name the tree lacks refuses before any child starts,
   const tree = fakeTree({ names: ["skill"] });
   apply(tree.ctx, SHIPPED);
   await assert.rejects(tree.registered[0].execute({ prompt: "brief" }, exec()), (error: Error) =>
-    error.message === "role role_cn_reviewer: the tree has no tool lunhui_read_counterevidence_context, lunhui_submit_counterevidence; no child was created");
+    error.message === "role role_filing_reader: the tree has no tool read, grep; no child was created");
   assert.equal(tree.specs.length, 0);
 });
 
 test("execute: no calling agent, no spawn provider, or a route the tree does not serve refuses before any child starts", async () => {
   const noAgent = fakeTree();
   apply(noAgent.ctx, SHIPPED);
-  await assert.rejects(noAgent.registered[0].execute({ prompt: "brief" }, { signal: new AbortController().signal }), /^Error: role role_cn_reviewer: no calling agent/);
+  await assert.rejects(noAgent.registered[0].execute({ prompt: "brief" }, { signal: new AbortController().signal }), /^Error: role role_filing_reader: no calling agent/);
   const noProvider = fakeTree({ provider: false });
   apply(noProvider.ctx, SHIPPED);
-  await assert.rejects(noProvider.registered[0].execute({ prompt: "brief" }, exec()), /^Error: role role_cn_reviewer: the spawn subagent provider is not registered; no child was created$/);
+  await assert.rejects(noProvider.registered[0].execute({ prompt: "brief" }, exec()), /^Error: role role_filing_reader: the spawn subagent provider is not registered; no child was created$/);
   const unserved = fakeTree({ served: [] });
   apply(unserved.ctx, SHIPPED);
   await assert.rejects(unserved.registered[0].execute({ prompt: "brief" }, exec()),
-    /^Error: role role_cn_reviewer: the route deepseek-official\/deepseek-flash is not served: model deepseek-flash is not registered; no child was created$/);
+    /^Error: role role_filing_reader: the route deepseek-official\/deepseek-flash is not served: model deepseek-flash is not registered; no child was created$/);
   for (const tree of [noAgent, noProvider, unserved]) assert.equal(tree.specs.length, 0);
 });
 
@@ -220,6 +220,6 @@ test("execute (d): an abort after the child started disposes the activation at o
   controller.abort();
   assert.equal(tree.disposals(), 1, "the abort disposes the activation");
   tree.settle({ output: [], stopReason: "aborted" });
-  await assert.rejects(running, (error: Error) => error.message === "role role_cn_reviewer aborted: no detail");
+  await assert.rejects(running, (error: Error) => error.message === "role role_filing_reader aborted: no detail");
   assert.equal(tree.disposals(), 1, "finally awaits the abort's disposal: one dispose, so a teardown failure is warned once");
 });

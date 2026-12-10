@@ -7,10 +7,9 @@
  * the list of its roles (`gravit:roles`, from the `roles` config key, which
  * `gravitRows` fills from `roles/`), the research-cycle contract
  * (`gravit:cycle`, from the `cycle` config key, which `composeFace` fills from
- * `dsh/profile/cycle.md` through src/cycle.ts), the run protocols (one
+ * `dsh/profile/cycle.md` through src/cycle.ts), the protocols (one
  * section per entry of the `protocols` config key, which `composeFace` fills
- * from `dsh/profile/` through src/protocols.ts: `lunhui:run`, `lunhui:module`
- * and `gravit:memory`), the desk's contract (`gravit:desk`, from the `desk`
+ * from `dsh/profile/` through src/protocols.ts: `gravit:memory`), the desk's contract (`gravit:desk`, from the `desk`
  * config key; THE DESK, below) and the conversation's (`gravit:router`, THE
  * CONVERSATION, below).
  *
@@ -119,17 +118,14 @@
  * THE PROTOCOLS. Each entry of `protocols` - `{ name, probe, text }` - is a
  * section named `name` at `DEPLOYMENT_PERSONA_SUFFIX - 60 + index` (its index
  * in the list), just before the cycle, gated as the cycle is but on its own
- * probe: `isRootOrFork(context) && canCall(ctx, context, probe)`. Three ship:
- * `lunhui:run` (`dsh/profile/lunhui-run.md`, modules spec A9, §5.10) and, one
- * step after it, `lunhui:module` (`dsh/profile/lunhui-module.md`, modules-cards
- * spec G4), both probed on `lunhui_read_run`, then `gravit:memory`
- * (`dsh/profile/memory.md`), probed on `mcp__memory__memory_recall` - the name
- * the `mcp-memory` row's MCP client registers the recall tool under
- * (`mcp__<server>__<raw>`). The Lunhui tools are registered tree-wide, so the probe
- * only says the Lunhui rows mounted: the preset scope keeps the section from a
- * bot, the header from a spawn child, and the allow list (no `lunhui_read_run`)
- * with the header from a role child. The memory's probe reads the same way, and
- * a mask without the recall tool (the conversation's names it) blanks it too.
+ * probe: `isRootOrFork(context) && canCall(ctx, context, probe)`. One ships:
+ * `gravit:memory` (`dsh/profile/memory.md`), probed on
+ * `mcp__memory__memory_recall` - the name the `mcp-memory` row's MCP client
+ * registers the recall tool under (`mcp__<server>__<raw>`). The probe says the
+ * row mounted: the preset scope keeps the section from a bot, the header from a
+ * spawn child, and the allow list (no recall tool) with the header from a role
+ * child; a mask without the recall tool (the conversation's names it) blanks it
+ * too.
  *
  * `interpolate: false` on every section because their text is prose, not a
  * template: the dsh system prompt is a strict `{{...}}` template with no
@@ -158,14 +154,6 @@ export const DESK_SECTION = "gravit:desk";
 /** The conversation's contract. Registered only when the config carries `router`; its own
  *  name, like the date's. */
 export const ROUTER_SECTION = "gravit:router";
-/** The run protocol's section name. src/protocols.ts `LUNHUI_RUN_SECTION` hands it in the config;
- *  this file imports nothing, so it is spelled here too, and tests/protocols.test.ts pins the two
- *  equal. */
-export const LUNHUI_RUN_SECTION = "lunhui:run";
-
-/** The module protocol's section name, spelled here as the run protocol's is; src/protocols.ts
- *  `LUNHUI_MODULE_SECTION` hands it in the config and tests/protocols.test.ts pins the two equal. */
-export const LUNHUI_MODULE_SECTION = "lunhui:module";
 
 /** A protocol's section name: a namespace, a colon, a dashed name. */
 const PROTOCOL_NAME = /^[a-z]+:[a-z-]+$/;
