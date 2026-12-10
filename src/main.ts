@@ -51,7 +51,7 @@ import { resolveDeskRoute } from "./desk-session.ts";
 import { conversationDir, conversationFence, installConversation, type ConversationCtxLike, type ConversationHandle } from "./conversation.ts";
 import { installRouter, installTasks, phoneConversation, routerEnabled, type TasksCtxLike, type TasksHandle } from "./tasks.ts";
 import { rosterBots } from "./task-worker.ts";
-import { reportStatusReader, workerStrategy } from "./strategy-memory.ts";
+import { callStrategy, reportStatusReader, workerStrategy } from "./strategy-memory.ts";
 import { lunhuiStrategyReader, wireLunhui } from "./lunhui.ts";
 import { createPhoneClient, type PhoneClient } from "./phone.ts";
 import { announceCard } from "./card-notice.ts";
@@ -323,6 +323,10 @@ const gate = createMemoryGate({
   facts: (symbol, market, opts) => priceFacts(gateFactReads, symbol, market, opts),
   account: gateAccount({ reader: proxy.reader, positions: proxy.positions, market: proxy.market, overview: proxy.overview }),
   log: (line) => { console.error(`${BIN}: ${line}`); },
+  /* the owner's answer carries the strategy the session works under: its cwd's, when the memory has opened it. The
+   * live session's header first, else the persisted one; both listings are declared below and read only when an
+   * answer is written, after the boot. */
+  strategyOf: callStrategy({ open: openMemory, root: process.cwd(), cwdOf: sessionCwd }),
 });
 memoryGate = gate;
 booted.bindOrderRecall(gate);
@@ -392,6 +396,13 @@ const sessionPersistence = booted.ctx.get("sessionPersistence") as {
     [Symbol.asyncDispose](): Promise<void>;
   }>;
 };
+/** The working folder of session `id`: the live session's header, else the persisted header's; undefined when
+ *  neither lists it. Read by the memory gate's `strategyOf` above. */
+async function sessionCwd(id: string): Promise<string | undefined> {
+  const live = sessions.list().find((s) => String(s.id) === id);
+  if (live !== undefined) return live.header.cwd;
+  return (await sessionPersistence.list()).find((s) => String(s.header.id) === id)?.header.cwd;
+}
 /* Bots: the preset roster's view comes from the live service the overlay
  * mounted (boot.ts asserts it is there); the directories are read from disk. */
 const agentPresets = booted.ctx.get("agentPresets") as { list(): Promise<{ id: string; broken?: string }[]> };

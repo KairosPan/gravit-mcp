@@ -96,6 +96,7 @@ interface Over {
   decisions?: (filter: unknown) => Promise<unknown>;
   kind?: string;
   open?: () => Promise<MemoryStanding>;
+  strategyOf?: (sessionId: string) => Promise<string | undefined>;
 }
 
 /** The rig: `state.position` is the Account's position now, `state.approval` each Account card now (undefined: the
@@ -146,6 +147,7 @@ function rig(over: Over = {}) {
     account,
     log: (line) => { asked.logs.push(line); },
     now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer,
+    ...(over.strategyOf === undefined ? {} : { strategyOf: over.strategyOf }),
   });
   const check = (args: unknown = BUY, callId = "c-1", name = ORDER, sessionId = "s-1") =>
     clock.run(gate.check({ callId, name, args, sessionId }));
@@ -303,6 +305,116 @@ test("gravit's own call: an item whose line is null, or that throws as it is rea
   nulls.gate.settled("c-1", PLACED, "s-1");
   await nulls.idle();
   assert.deepEqual(nulls.asked.records[0]?.input.evidence, EVIDENCE);
+});
+
+/* The strategy the answer was taken under. */
+
+const DECLINED_BUY = {
+  action: "pass", whose: "owner", thesis: "Declined gravit's order card: buy 10 NVDA · limit 183 · paper-1.",
+  symbol: "NVDA", market: "US", recall: "r-1", evidence: EVIDENCE,
+};
+
+test("a decline in a strategy's folder registers the owner's answer under that strategy", async () => {
+  const sessions: string[] = [];
+  const r = rig({ strategyOf: async (id) => { sessions.push(id); return id === "s-1" ? "s1" : undefined; } });
+  await r.check();
+  r.gate.answered("c-1", "rejected", "s-1");
+  await r.idle();
+  assert.deepEqual(r.asked.records, [{ by: "gravit-face", input: { ...DECLINED_BUY, strategy: "s1" } }]);
+  assert.deepEqual(sessions, ["s-1"], "asked for the session the card was checked for");
+  assert.deepEqual(r.registered(), ["registered: pass"]);
+});
+
+test("an approval inherits the strategy of gravit's linked call when the cwd names none", async () => {
+  const linked = async () => ({ items: [decisionItem({ ...GRAVITS, strategy: "s1" })], more: false });
+  const r = rig({ strategyOf: async () => undefined, decisions: linked });
+  await r.check();
+  r.gate.answered("c-1", "allowed-once", "s-1");
+  r.gate.settled("c-1", PLACED, "s-1");
+  await r.idle();
+  assert.deepEqual(r.asked.records, [{
+    by: "gravit-face", input: { ...APPROVED_BUY, evidence: [...EVIDENCE, "decision d-20260302-0f3a9c21"], strategy: "s1" },
+  }]);
+  const none = rig({ decisions: linked });
+  await none.check();
+  none.gate.answered("c-1", "allowed-once", "s-1");
+  none.gate.settled("c-1", PLACED, "s-1");
+  await none.idle();
+  assert.equal(none.asked.records[0].input.strategy, "s1", "with no strategyOf at all, the linked call's");
+  const cwd = rig({ strategyOf: async () => "s2", decisions: linked });
+  await cwd.check();
+  cwd.gate.answered("c-1", "allowed-once", "s-1");
+  cwd.gate.settled("c-1", PLACED, "s-1");
+  await cwd.idle();
+  assert.equal(cwd.asked.records[0].input.strategy, "s2", "the cwd's strategy comes first");
+  for (const strategy of ["Not A Name", 7, ""]) {
+    const off = rig({ decisions: async () => ({ items: [decisionItem({ ...GRAVITS, strategy })], more: false }) });
+    await off.check();
+    off.gate.answered("c-1", "allowed-once", "s-1");
+    off.gate.settled("c-1", PLACED, "s-1");
+    await off.idle();
+    assert.equal("strategy" in off.asked.records[0].input, false, `a linked strategy ${String(strategy)} off the name's shape is none`);
+    assert.deepEqual(off.asked.records[0].input.evidence, [...EVIDENCE, "decision d-20260302-0f3a9c21"], "the link itself stands");
+  }
+});
+
+test("a record refusing the strategy is retried without it: registered, one log line", async () => {
+  const refusal = Object.assign(new Error("E_NOT_FOUND: no strategy s1 in /home/someone/.gravit-memory"), { code: "E_NOT_FOUND" });
+  const r = rig({
+    strategyOf: async () => "s1",
+    record: async (input) => { if ((input as Record<string, unknown>).strategy !== undefined) throw refusal; return {}; },
+  });
+  await r.check();
+  r.gate.answered("c-1", "rejected", "s-1");
+  await r.idle();
+  assert.deepEqual(r.asked.records, [
+    { by: "gravit-face", input: { ...DECLINED_BUY, strategy: "s1" } },
+    { by: "gravit-face", input: DECLINED_BUY },
+  ]);
+  assert.deepEqual(r.registered(), ["registered: pass"]);
+  assert.deepEqual(r.asked.logs, [`memory gate: c-1: buy 10 NVDA · limit 183 · paper-1: registered without its strategy: ${memoryFaultWords(refusal)}`]);
+  const twice = rig({ strategyOf: async () => "s1", record: async () => { throw refusal; } });
+  await twice.check();
+  twice.gate.answered("c-1", "rejected", "s-1");
+  await twice.idle();
+  assert.equal(twice.asked.records.length, 2, "recorded once more, no more");
+  assert.deepEqual(twice.registered(), [`not registered: ${memoryFaultWords(refusal)}`]);
+  assert.equal(twice.asked.logs.length, 2);
+  const bare = rig({ record: async () => { throw refusal; } });
+  await bare.check();
+  bare.gate.answered("c-1", "rejected", "s-1");
+  await bare.idle();
+  assert.equal(bare.asked.records.length, 1, "with no strategy, a refusal is not retried");
+});
+
+test("with no strategyOf and no linked strategy the input is today's", async () => {
+  const declined = rig();
+  await declined.check();
+  declined.gate.answered("c-1", "rejected", "s-1");
+  await declined.idle();
+  assert.deepEqual(declined.asked.records, [{ by: "gravit-face", input: DECLINED_BUY }]);
+  const approved = rig({ decisions: async () => ({ items: [decisionItem(GRAVITS)], more: false }) });
+  await approved.check();
+  approved.gate.answered("c-1", "allowed-once", "s-1");
+  approved.gate.settled("c-1", PLACED, "s-1");
+  await approved.idle();
+  assert.deepEqual(approved.asked.records, [{ by: "gravit-face", input: { ...APPROVED_BUY, evidence: [...EVIDENCE, "decision d-20260302-0f3a9c21"] } }]);
+});
+
+test("a strategyOf that never answers, throws or names off the shape costs the decision nothing but its strategy", async () => {
+  const cases: Array<(id: string) => Promise<string | undefined>> = [
+    () => never(), async () => { throw new Error("E_IO"); }, () => { throw new Error("sync"); },
+    async () => "Not A Name", async () => 7 as unknown as string,
+  ];
+  for (const strategyOf of cases) {
+    const r = rig({ strategyOf });
+    await r.check();
+    r.gate.answered("c-1", "rejected", "s-1");
+    await r.idle();
+    assert.deepEqual(r.asked.records, [{ by: "gravit-face", input: DECLINED_BUY }]);
+    assert.deepEqual(r.registered(), ["registered: pass"]);
+    assert.equal(r.clock.live(), 0, "no timer left");
+  }
 });
 
 /** A position read that answers when the test says. */

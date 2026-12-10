@@ -174,6 +174,29 @@ export function reportStatusReader(open: () => Promise<MemoryStanding>, timers: 
   };
 }
 
+/** The order gate's strategy of a session (src/memory-gate.ts `MemoryGateDeps.strategyOf`): the strategy the session's
+ *  cwd names ({@link strategyOfCwd} under `root`, the cwd from `cwdOf`), kept only when {@link lookupStrategy} through
+ *  `open` finds it, any status (a retired strategy is a known one): a folder the memory never opened, a memory not
+ *  connected, late or at fault, and a cwd that cannot be read name none. The lookup is bounded at {@link SCREEN_READ_MS};
+ *  `cwdOf` is not, so the caller bounds the whole (the gate, under its own clock). Never rejects. */
+export function callStrategy(deps: {
+  open: () => Promise<MemoryStanding>;
+  root: string;
+  cwdOf: (sessionId: string) => Promise<string | undefined>;
+}): (sessionId: string) => Promise<string | undefined> {
+  return async (sessionId) => {
+    let name: string | undefined;
+    try {
+      name = strategyOfCwd(deps.root, await deps.cwdOf(sessionId));
+    } catch {
+      return undefined;
+    }
+    if (name === undefined) return undefined;
+    const lookup = await lookupStrategy(deps.open, name);
+    return lookup.ok ? name : undefined;
+  };
+}
+
 /** A strategy the memory knows with its working folder, or why not: the lookup's `why`, or "folder" when the
  *  folder was refused, with words naming no absolute path. */
 export type OpenedStrategy =

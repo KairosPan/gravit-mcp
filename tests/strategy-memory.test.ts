@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { StrategyRecord } from "gravit-memory";
 import { MEMORY_NO_HOME_NOTICE, type MemoryStanding } from "../src/memory.ts";
 import {
-  STRATEGY_NAME, StrategyFolderError, lookupStrategy, reportStatusReader, strategyFolder, strategyOfCwd, workerStrategy,
+  STRATEGY_NAME, StrategyFolderError, callStrategy, lookupStrategy, reportStatusReader, strategyFolder, strategyOfCwd, workerStrategy,
 } from "../src/strategy-memory.ts";
 
 /** A temporary directory, removed after the test. */
@@ -261,4 +261,27 @@ test("workerStrategy refuses a linked folder of a known strategy, creating nothi
   await symlink(elsewhere, join(linkedRoot, "strategies"));
   assert.deepEqual(await workerStrategy(knowing({ alpha: "active" }).open, linkedRoot)("alpha"), { refused: "strategies/ is a link" });
   assert.deepEqual(await readdir(elsewhere), []);
+});
+
+test("callStrategy names only a strategy the memory knows", async () => {
+  const root = join(tmpdir(), "repo");
+  const cwds: Record<string, string> = {
+    made: join(root, "strategies", "hand-made"), s1: join(root, "strategies", "s1"), old: join(root, "strategies", "old"),
+    desk: join(root, "desk", "journal"), deep: join(root, "strategies", "s1", "analysis"),
+  };
+  const memory = knowing({ s1: "active", old: "retired" });
+  const strategyOf = callStrategy({ open: memory.open, root, cwdOf: async (id) => cwds[id] });
+  assert.equal(await strategyOf("made"), undefined, "a folder the memory never opened is no strategy");
+  assert.equal(await strategyOf("s1"), "s1");
+  assert.equal(await strategyOf("old"), "old", "a retired strategy is a known one");
+  assert.equal(await strategyOf("desk"), undefined);
+  assert.equal(await strategyOf("deep"), undefined);
+  assert.equal(await strategyOf("gone"), undefined, "a session with no cwd");
+  assert.deepEqual(memory.asks.map(([name]) => name), ["hand-made", "s1", "old"], "only a strategy's folder asks the memory");
+  const notConnected = async (): Promise<MemoryStanding> => ({ connected: false, why: "no home named", say: "x" });
+  assert.equal(await callStrategy({ open: notConnected, root, cwdOf: async () => cwds.s1 })("x"), undefined);
+  const throwing = callStrategy({ open: memory.open, root, cwdOf: async () => { throw new Error("listing failed"); } });
+  assert.equal(await throwing("s1"), undefined, "a cwd that cannot be read names none");
+  const faulty = callStrategy({ open: async () => { throw new Error("E_IO /home/x"); }, root, cwdOf: async () => cwds.s1 });
+  assert.equal(await faulty("s1"), undefined, "a memory fault names none");
 });
