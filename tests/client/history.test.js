@@ -31,16 +31,19 @@ test('rows exclude the conversation and today\'s tasks', () => {
   assert.match(none, /Nothing in history yet/);
 });
 
-test('a row names its strategy when it has one', () => {
-  const s = listed([conv('c'), conv('h1', { title: 'Lunhui read', channel: { workspaceId: 'w1', name: 'cn-market' }, preview: 'Held the line\nsold half' }), conv('h2', { channel: { workspaceId: 'w0', name: 'workbench' } })]);
+test('History labels a session by its strategy, none for the workbench', () => {
+  const s = listed([conv('c'), conv('h1', { title: 'Lunhui read', strategy: 's1', preview: 'Held the line\nsold half' }), conv('h2', { strategy: null, channel: { workspaceId: 'w0', name: 'workbench' }, updatedAt: NOW - 6 * MIN }), conv('h3', { channel: { workspaceId: 'w1', name: 'cn-market' }, updatedAt: NOW - 7 * MIN })]);
   const h = renderHistoryScreen(s, NOW);
-  const [first, second] = h.split('<a class="hist-row"').slice(1);
+  const [first, second, third] = h.split('<a class="hist-row"').slice(1);
   assert.match(first, /<span class="hist-title">Lunhui read<\/span>/);
-  assert.match(first, /<span class="hist-strategy">CN market<\/span>/, "its channel's strategy, by its title");
+  assert.match(first, /<span class="hist-strategy">s1<\/span>/, 'the strategy its cwd names');
   assert.ok(first.includes(`<span class="hist-when">${rowTime(NOW - 5 * MIN, NOW)}</span>`), 'when');
   assert.match(first, /<span class="hist-preview">Held the line sold half<\/span>/, 'one line');
-  assert.doesNotMatch(second, /hist-strategy/, 'the root names no strategy');
+  assert.doesNotMatch(second, /hist-strategy/, 'the workbench names no strategy');
   assert.doesNotMatch(second, /hist-preview/, 'no preview read yet: none drawn');
+  assert.doesNotMatch(third, /hist-strategy/, 'a channel is no strategy: only the cwd names one');
+  const masked = renderHistoryScreen(listed([conv('c'), conv('h4', { strategy: '<b>x</b>' })]), NOW);
+  assert.match(masked, /<span class="hist-strategy">&lt;b&gt;x&lt;\/b&gt;<\/span>/, 'escaped');
 });
 
 test('an open history session draws no composer and no answer keys', () => {

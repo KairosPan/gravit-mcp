@@ -1051,8 +1051,9 @@ function taskPageStates(base) {
   return [read, stalled, R.nav(on, { screen: 'task', id: 'wd' }), R.nav(on, { screen: 'task', id: 'wn' })];
 }
 
-// History (one-entry plan 2 Task 7): rows naming a strategy, with a preview and without; one session opened read-only, an
-// approval and a question still open in its record drawn closed, an answered card, earlier pages to load, one loading them
+// History (one-entry plan 2 Task 7): rows naming a strategy (the one its cwd names, plan 4 Task 11), with a preview and
+// without; one session opened read-only, an approval and a question still open in its record drawn closed, an answered card,
+// earlier pages to load, one loading them
 function historyStates(base) {
   const gates = [
     m('h1', { from: 'you', text: 'Price the basket', seq: 1, at: NOW - 9 * MIN }),
@@ -1060,7 +1061,7 @@ function historyStates(base) {
     m('h3', { kind: 'question', text: '', seq: 3, data: { eventId: 'h3', sessionId: 'old', questions: [{ id: 'q1', header: 'Venue', question: 'Which paper venue?', options: [{ label: 'Paper US' }] }] } }),
     m('h4', { kind: 'card', text: 'Buy 2 NVDA', seq: 4, answer: 'approved', data: { eventId: 'h4', sessionId: 'old', title: 'Buy 2 NVDA', venue: 'paper', line: 'limit 120' } }),
   ];
-  const old = conv('old', { title: 'Last week', channel: { workspaceId: 'w-cn', name: 'cn-market' }, preview: 'Held the line\nsold half', updatedAt: NOW - 2 * MIN, messages: gates, loaded: true, window: { start: 1, through: 4, hasMore: true } });
+  const old = conv('old', { title: 'Last week', strategy: 'cn-market', preview: 'Held the line\nsold half', updatedAt: NOW - 2 * MIN, messages: gates, loaded: true, window: { start: 1, through: 4, hasMore: true } });
   const quiet = conv('quiet', { title: 'A quiet one', channel: { workspaceId: 'w0', name: 'workbench' }, updatedAt: NOW - 3 * 24 * 60 * MIN });
   const listed = R.tasksLoaded(R.hostList(base, { conversations: [...base.conversations, old, quiet] }), { conversation: 's1', tasks: [], at: NOW });
   const loading = R.hostEarlierLoading(R.nav(listed, { screen: 'history', id: 'old' }), { convId: 'old', on: true });

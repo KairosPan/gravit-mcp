@@ -19,6 +19,7 @@ export const spokenLine = m => (m.text !== '' ? m.text : attachmentsLine(attachm
 
 const labelFor = (conv, channels) => {
   if (isDeskPreset(conv.preset)) return t('list.desk');
+  if (typeof conv.strategy === 'string' && conv.strategy !== '') return conv.strategy; // the strategy its cwd names
   if (!conv.channel) return t('list.noChannel');
   const known = (channels ?? []).find(ch => ch.workspaceId === conv.channel.workspaceId);
   return known ? channelLabel(known) : conv.channel.name;

@@ -4709,7 +4709,7 @@ with plan 4; the one roster's routes are below):
 
 | Route | What |
 |---|---|
-| `GET /data/channels.json` | the reconciled list, the `ungrouped` bucket, the archive set |
+| `GET /data/channels.json` | the reconciled list, the `ungrouped` bucket, the archive set, `presets` (sessionId → header preset) and `strategies` (sessionId → the strategy its cwd names, exactly `strategies/<name>`: History's and search's label) |
 | `POST /data/channels/overview` | one channel's page payload — `{workspaceId}` in |
 
 **A strategy's record** (since strategies-in-memory plan 1; `client/js/render/strategy-record.js`,

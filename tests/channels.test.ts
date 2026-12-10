@@ -860,6 +860,33 @@ test("routes: the listing's presets come from the same merged heads the reconcil
   assert.deepEqual(payload.channels.find((c) => c.isRoot)!.sessionIds, ["cold-bot", "re-pointed", "live-host"]);
 });
 
+test("channels.json names each session's strategy from its cwd", async () => {
+  const root = await makeRoot();
+  const { registry } = fakeRegistry();
+  const routes: WebRoute[] = [];
+  registerChannelRoutes({ register: (route) => routes.push(route) }, {
+    registry, root,
+    listSessions: async () => [
+      { sessionId: "id1", cwd: join(root, "strategies", "s1") },
+      { sessionId: "deep", cwd: join(root, "strategies", "a", "b") },
+      { sessionId: "home", cwd: root },
+      { sessionId: "none" },
+      { sessionId: "__proto__", cwd: join(root, "strategies", "s2") },
+    ],
+    lunhuiMounted: () => false,
+    strategyNames: named(),
+  });
+  const out = fakeRes();
+  await routes.find((r) => r.path === "/data/channels.json")!.handler(getReq("127.0.0.1:3090"), out.res);
+  assert.equal(out.out.status, 200);
+  const payload = JSON.parse(out.out.body) as { strategies: Record<string, string> };
+  assert.equal(Object.getPrototypeOf(payload.strategies), Object.prototype);
+  assert.equal(Object.hasOwn(payload.strategies, "__proto__"), true, "a session id is a plain key");
+  const { ["__proto__"]: proto, ...rest } = payload.strategies;
+  assert.equal(proto, "s2");
+  assert.deepEqual(rest, { id1: "s1" }, "only a cwd that is exactly strategies/<name>; the root, a deeper folder and no cwd name none");
+});
+
 test("routes: a body that cannot be serialized answers one clean 500 with fixed text, never a head and then a throw", async () => {
   const root = await makeRoot();
   const { registry } = fakeRegistry();

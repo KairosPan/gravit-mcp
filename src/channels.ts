@@ -16,7 +16,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { RouteRegistrar } from "./static.ts";
 import { FORBIDDEN, isTrustedDataRequest } from "./http.ts";
 import { NAME_RE } from "./channel-name.ts";
-import { StrategyFolderError, strategyFolder, type strategyNames } from "./strategy-memory.ts";
+import { StrategyFolderError, strategyFolder, strategyOfCwd, type strategyNames } from "./strategy-memory.ts";
 
 /** The repo root's channel name — it is not under `strategies/`, so every
  * listing adds it by hand. */
@@ -574,6 +574,21 @@ export function presetHintsOf(heads: readonly SessionHeadLike[]): Record<string,
     .map((head) => [head.sessionId, head.agentPreset]));
 }
 
+/**
+ * sessionId → the strategy its cwd names, for every head whose cwd is exactly `<root>/strategies/<name>`
+ * ({@link strategyOfCwd}): the `strategies` field of `/data/channels.json`, by which History and search label a
+ * session since a strategy is no channel. A name only - never the folder's path. Built as {@link presetHintsOf}
+ * builds `presets`, so a session id is an own key, never the object's prototype.
+ * @param root - the workbench root the face serves.
+ * @param heads - the merged persisted + live heads the reconcile already read.
+ */
+export function strategyHintsOf(root: string, heads: readonly SessionHeadLike[]): Record<string, string> {
+  return Object.fromEntries(heads.flatMap((head) => {
+    const name = strategyOfCwd(root, head.cwd);
+    return name === undefined ? [] : [[head.sessionId, name] as const];
+  }));
+}
+
 /** One channel as the sidebar and the picker see it. */
 export interface ChannelRow {
   workspaceId: string;
@@ -832,6 +847,8 @@ export function registerChannelRoutes(webServer: RouteRegistrar, deps: ChannelRo
           // sessionId → header preset: the client's fallback where a 0.2 list
           // row's projection block does not name one (presetHintsOf).
           presets: presetHintsOf(heads),
+          // sessionId → the strategy its cwd names: History's and search's label (strategyHintsOf).
+          strategies: strategyHintsOf(deps.root, heads),
         });
       } catch {
         /* nothing from the filesystem error reaches the body */
