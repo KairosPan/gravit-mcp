@@ -1,12 +1,12 @@
 // face/tests/report.test.ts
 /** The pre-market report (src/report.ts): `builtin:report`'s block - the screen line from the strategy's Lunhui runs,
- * its status.yaml, its verified levels and one snapshot per market, each print judged on its own market's date - and
+ * its status as the memory holds it, its verified levels and one snapshot per market, each print judged on its own market's date - and
  * the strategy template's STANDING.md and levels.example.yml. Offline: a fake quote source priced from one table per
  * market, and fixtures under tests/tmp/report-<pid>/, removed afterwards. */
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import fsPromises, { link, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import fsPromises, { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +16,7 @@ import type { MarketQuote, MarketQuoteIdentity, MarketQuotePayload } from "../sr
 import type { ProducerInput } from "../src/producer.ts";
 import {
   NO_SCREEN, SCREEN_RUNS_MAX, STATUS_NUMBERS_MAX, STATUS_TEXT_MAX, buildReport, previousSessionDate, readScreen, reportProducer,
-  type Report, type Screen,
+  type Report, type Screen, type StrategyStatusRead,
 } from "../src/report.ts";
 import { sha256Hex, STANDING_TEXT_MAX_BYTES } from "../src/standing.ts";
 import type { Market } from "../src/symbols.ts";
@@ -27,12 +27,23 @@ const ROOT = join(HERE, "tmp", `report-${process.pid}`);
 const DEMO = join(ROOT, "strategies", "demo");
 
 const ONE_LINE = "NVDA's breakout holds while the semis lead";
-const STATUS = `status: researching\none_line: ${ONE_LINE}\nnext: re-test the stop after the earnings\nnumbers:\n  hit_rate: 0.54\n`;
+/** demo's status as the memory holds it. */
+const DEMO_STATUS: StrategyStatusRead = { from: "memory", status: "researching", one_line: ONE_LINE, next: "re-test the stop after the earnings", numbers: { hit_rate: 0.54 } };
+
+/** A reader of the memory answering each strategy from `table`, a name it does not hold `missing`; `asked` records
+ * each name it was asked for. */
+function memoryStatus(table: Record<string, StrategyStatusRead> = { demo: DEMO_STATUS }) {
+  const asked: string[] = [];
+  const read = async (name: string): Promise<StrategyStatusRead> => {
+    asked.push(name);
+    return table[name] ?? { from: "missing", why: `the memory has no strategy named ${name}` };
+  };
+  return { read, asked };
+}
 
 before(async () => {
   await rm(ROOT, { recursive: true, force: true });
   await mkdir(DEMO, { recursive: true });
-  await writeFile(join(DEMO, "status.yaml"), STATUS);
 });
 after(() => rm(ROOT, { recursive: true, force: true }));
 
@@ -99,8 +110,9 @@ async function report(deps: Parameters<typeof buildReport>[0], input: ProducerIn
 /* ---------- the block ---------- */
 
 test("buildReport quotes both markets from one snapshot each, each print on its own market's date", async () => {
+  const memory = memoryStatus();
   const source = fakeSource(TABLE);
-  const { out, r, text } = await report({ quotes: source, root: ROOT, now: NOW });
+  const { out, r, text } = await report({ quotes: source, root: ROOT, now: NOW, strategy: memory.read });
   assert.equal(out.ok, true);
   assert.deepEqual(source.calls.map((c) => c.map((a) => a.id)).sort(), [["cn:600519"], ["us:NVDA", "us:AAPL", "us:IBM"]]);
   assert.deepEqual(r.quotes, [
@@ -121,8 +133,10 @@ test("buildReport quotes both markets from one snapshot each, each print on its 
   assert.equal(r.market, "us");
   assert.equal(r.strategy, "strategies/demo");
   assert.equal(r.date, "2026-11-27");
-  assert.equal(r.statusFile, "read");
-  assert.equal(r.status.one_line, ONE_LINE);
+  assert.equal(r.statusFrom, "memory");
+  assert.equal(r.statusWhy, undefined);
+  assert.deepEqual(r.status, { status: "researching", one_line: ONE_LINE, next: "re-test the stop after the earnings", numbers: { hit_rate: "0.54" } });
+  assert.deepEqual(memory.asked, ["demo"], "the strategy is the firing's folder's name");
   assert.deepEqual(r.screen, { wired: false, ran: null, line: NO_SCREEN });
   assert.equal(r.quotesError, undefined);
   assert.doesNotMatch(text, /Account/);
@@ -260,15 +274,44 @@ test("previousSessionDate walks back over weekends and holidays, and refuses pas
   assert.deepEqual(previousSessionDate("cn", "2026-01-01"), { error: "the A-share calendar does not cover 2025-12-31" });
 });
 
+/** A status the memory holds with a 5,000-character one_line and next and 25 numbers. */
+const FULL_STATUS: StrategyStatusRead = {
+  from: "memory", status: "researching", one_line: "o".repeat(5_000), next: "n".repeat(5_000),
+  numbers: Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`k${i}`, i])),
+};
+
+test("the report's status is the memory's: statusFrom memory, the fields clipped as before", async () => {
+  const { r, out } = await report({ quotes: fakeSource(TABLE), root: ROOT, now: NOW, strategy: memoryStatus({ demo: FULL_STATUS }).read });
+  assert.equal(out.ok, true);
+  assert.equal(r.statusFrom, "memory");
+  assert.equal(r.status.status, "researching");
+  assert.equal([...(r.status.one_line ?? "")].length, STATUS_TEXT_MAX);
+  assert.equal(r.status.one_line, `${"o".repeat(STATUS_TEXT_MAX - 1)}…`);
+  assert.equal(r.status.next, `${"n".repeat(STATUS_TEXT_MAX - 1)}…`);
+  assert.equal(Object.keys(r.status.numbers ?? {}).length, STATUS_NUMBERS_MAX + 1);
+  assert.equal(r.status.numbers?.["…"], "5 more");
+  assert.equal(r.status.numbers?.k19, "19");
+  assert.equal(r.status.numbers?.k20, undefined);
+
+  const bare = await report({ quotes: fakeSource(TABLE), root: ROOT, now: NOW, strategy: memoryStatus({ demo: { from: "memory", status: "idea", one_line: null, next: null, numbers: {} } }).read });
+  assert.deepEqual(bare.r.status, { status: "idea", numbers: {} }, "a null one_line and next are left out");
+});
+
+test("the block's keys, in order", async () => {
+  const { r } = await report({ quotes: fakeSource(TABLE), root: ROOT, now: NOW, strategy: memoryStatus().read });
+  assert.deepEqual(Object.keys(r), ["strategy", "market", "date", "takenAt", "session", "screen", "statusFrom", "status", "quotes", "levels"]);
+  const missing = await report({ quotes: fakeSource(TABLE), root: ROOT, now: NOW, strategy: memoryStatus({}).read });
+  assert.deepEqual(Object.keys(missing.r), ["strategy", "market", "date", "takenAt", "session", "screen", "statusFrom", "statusWhy", "status", "quotes", "levels"]);
+});
+
 test("the screen leads the block, and a full levels file with a 5,000-character next keeps it inside the cap", async () => {
   const dir = "strategies/full";
   await mkdir(join(ROOT, dir), { recursive: true });
-  const numbers = Array.from({ length: 25 }, (_, i) => `  k${i}: ${i}`).join("\n");
-  await writeFile(join(ROOT, dir, "status.yaml"), `status: researching\nnext: ${"n".repeat(5_000)}\nnumbers:\n${numbers}\n`);
   const levels = Array.from({ length: 40 }, (_, i) =>
     `- symbol: NVDA\n  kind: watch\n  price: ${100 + i}\n  when: cross_up\n  plan: ${"p".repeat(300)}\n  source: ${"s".repeat(200)}\n  expires: 2026-12-31\n`).join("");
-  const { r, text } = await report({ quotes: fakeSource(TABLE), root: ROOT, now: NOW }, { ...INPUT, dir, levels: { ...levelsOf(levels), file: `${dir}/levels.yml` } });
-  assert.deepEqual(Object.keys(r), ["strategy", "market", "date", "takenAt", "session", "screen", "statusFile", "status", "quotes", "levels"]);
+  const { r, text } = await report({ quotes: fakeSource(TABLE), root: ROOT, now: NOW, strategy: memoryStatus({ full: FULL_STATUS }).read },
+    { ...INPUT, dir, levels: { ...levelsOf(levels), file: `${dir}/levels.yml` } });
+  assert.deepEqual(Object.keys(r), ["strategy", "market", "date", "takenAt", "session", "screen", "statusFrom", "status", "quotes", "levels"]);
   assert.ok(text.slice(0, 32_768).includes('"screen":{"wired":'));
   assert.equal(r.status.next?.length, STATUS_TEXT_MAX);
   assert.ok(r.status.next?.endsWith("…"));
@@ -317,33 +360,27 @@ test("an unavailable source says so; a rejected market stands alone; a strategy 
   assert.deepEqual(none.r.levels, { file: "strategies/demo/levels.yml", rows: [], refusals: [], missing: true });
 });
 
-test("a malformed, a missing and an unreadable status.yaml are named, not invented", async () => {
-  const statusOf = async (name: string, content?: string): Promise<Pick<Report, "statusFile" | "status">> => {
-    const dir = join(ROOT, "strategies", name);
-    await mkdir(dir, { recursive: true });
-    if (content === "dir") await mkdir(join(dir, "status.yaml"));
-    else if (content === "link") await symlink(join(DEMO, "status.yaml"), join(dir, "status.yaml"));
-    else if (content === "hardlink") {
-      await writeFile(join(dir, "elsewhere.yaml"), STATUS);
-      await link(join(dir, "elsewhere.yaml"), join(dir, "status.yaml"));
-    }
-    else if (content !== undefined) await writeFile(join(dir, "status.yaml"), content);
-    const { r } = await report({ quotes: fakeSource(TABLE), root: ROOT, now: NOW }, { ...INPUT, dir: `strategies/${name}`, levels: levelsOf(null) });
-    return { statusFile: r.statusFile, status: r.status };
-  };
-  assert.deepEqual(await statusOf("st-torn", "status: researching\none_line: [unclosed\n"), { statusFile: "malformed", status: { status: "researching" } });
-  assert.deepEqual(await statusOf("st-list", "- a\n- b\n"), { statusFile: "malformed", status: {} });
-  assert.deepEqual(await statusOf("st-scalar", "just words\n"), { statusFile: "malformed", status: {} });
-  assert.deepEqual(await statusOf("st-empty", ""), { statusFile: "read", status: {} });
-  assert.deepEqual(await statusOf("st-comment", "# x\n"), { statusFile: "read", status: {} });
-  assert.deepEqual(await statusOf("st-none"), { statusFile: "missing", status: {} });
-  assert.deepEqual(await statusOf("st-dir", "dir"), { statusFile: "unreadable", status: {} });
-  assert.deepEqual(await statusOf("st-link", "link"), { statusFile: "unreadable", status: {} }, "a link is never followed, so readChannelStatus never reads its target");
-  assert.deepEqual(await statusOf("st-hard", "hardlink"), { statusFile: "unreadable", status: {} }, "a second name is refused");
-  assert.deepEqual(await statusOf("st-template", readFileSync(join(REPO, "strategies", "_template", "status.yaml"), "utf8")), { statusFile: "read", status: { status: "idea" } });
+test("a strategy the memory does not know is missing; no reader is not connected; a failed read is unreadable", async () => {
+  const cases: Array<[string, Parameters<typeof buildReport>[0]["strategy"], string, string]> = [
+    ["missing", memoryStatus({}).read, "missing", "the memory has no strategy named demo"],
+    ["no reader", undefined, "not connected", "the report has no handle on the memory"],
+    ["not connected", async () => ({ from: "not connected", why: "the memory is off" }), "not connected", "the memory is off"],
+    ["late", async () => ({ from: "unreadable", why: "the memory did not answer in time" }), "unreadable", "the memory did not answer in time"],
+    ["a reader that throws", async () => { throw new Error("EACCES: permission denied, open '/somewhere/.gravit-memory/ledger.jsonl'"); }, "unreadable", "the memory could not be read"],
+  ];
+  for (const [label, strategy, from, why] of cases) {
+    const { out, r, text } = await report({ quotes: fakeSource(TABLE), root: ROOT, now: NOW, ...(strategy === undefined ? {} : { strategy }) });
+    assert.equal(out.ok, true, `${label}: the report stands`);
+    assert.deepEqual([r.statusFrom, r.statusWhy, r.status], [from, why, {}], label);
+    assert.equal(r.quotes[0].last, 181.5, `${label}: the quotes are read all the same`);
+    assert.doesNotMatch(text, /somewhere|EACCES/, `${label}: no library message, no path`);
+  }
 });
 
-test("status.yaml is opened once, by the guarded read: nothing re-reads its path", async (t) => {
+test("status.yaml is no longer read: a file in the folder changes nothing", async (t) => {
+  const dir = join(ROOT, "strategies", "st-file");
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "status.yaml"), "status: validated\none_line: from the file\n");
   const original = fsPromises.readFile;
   const read: string[] = [];
   t.mock.method(fsPromises, "readFile", async (...args: unknown[]) => {
@@ -352,9 +389,10 @@ test("status.yaml is opened once, by the guarded read: nothing re-reads its path
   });
   syncBuiltinESMExports();
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
-  const { r } = await report({ quotes: fakeSource(TABLE), root: ROOT, now: NOW });
-  assert.equal(r.statusFile, "read");
-  assert.equal(r.status.one_line, ONE_LINE, "the values come from the guarded bytes");
+  const memory = memoryStatus();
+  const { r } = await report({ quotes: fakeSource(TABLE), root: ROOT, now: NOW, strategy: memory.read }, { ...INPUT, dir: "strategies/st-file", levels: levelsOf(null) });
+  assert.deepEqual([r.statusFrom, r.statusWhy, r.status], ["missing", "the memory has no strategy named st-file", {}]);
+  assert.deepEqual(memory.asked, ["st-file"]);
   assert.deepEqual(read.filter((path) => path.endsWith("status.yaml")), []);
 });
 

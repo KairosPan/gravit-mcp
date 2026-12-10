@@ -78,6 +78,7 @@ import { bjDate } from "../src/et.ts";
 import type { MarketSession } from "../src/market-clock.ts";
 import type { MarketQuote, MarketQuoteIdentity, MarketQuotePayload, MarketQuoteSource } from "../src/market-quotes.ts";
 import { defaultProducerRunner } from "../src/producer.ts";
+import type { StrategyStatusRead } from "../src/report.ts";
 import { ROUTINE_TICK_MS } from "../src/routine-clock.ts";
 import { setupFaceProfile } from "../src/setup.ts";
 import { parseStanding, rehashOrder, renderOrder, STANDING_FILE, writeStanding, type ArmEntry } from "../src/standing.ts";
@@ -216,10 +217,9 @@ const CN_DAYS: Readonly<Record<string, MarketSession>> = {
   "2026-12-01": { date: "2026-12-01", open: "2026-12-01T01:30:00Z", close: "2026-12-01T07:00:00Z", early: false },
 };
 
-/** The repository's strategy template: each strategy's `STANDING.md`, and demo-b's `status.yaml`. */
+/** The repository's strategy template: each strategy's `STANDING.md`. */
 const TEMPLATE_DIR = join(HERE, "..", "..", "strategies", "_template");
 const TEMPLATE = readFileSync(join(TEMPLATE_DIR, "STANDING.md"), "utf8");
-const TEMPLATE_STATUS = readFileSync(join(TEMPLATE_DIR, "status.yaml"), "utf8");
 
 /** demo-a, a US strategy: an NVDA target, a filled status, no analysis/. */
 const LEVELS_A = [
@@ -232,8 +232,12 @@ const LEVELS_A = [
   "  expires: 2026-12-31",
   "",
 ].join("\n");
-const STATUS_A = "status: researching\none_line: NVDA holds its base into the earnings\nnext: re-test the target after the earnings\nnumbers:\n  hit_rate: 0.54\n";
-/** demo-b, an A-share strategy: a 600519 stop, the template's status, one sealed Lunhui run for the previous session. */
+/** The strategies' statuses as the stand-in memory answers them: demo-a researching, demo-b an idea. */
+const STATUSES: Readonly<Record<string, StrategyStatusRead>> = {
+  "demo-a": { from: "memory", status: "researching", one_line: "NVDA holds its base into the earnings", next: "re-test the target after the earnings", numbers: { hit_rate: 0.54 } },
+  "demo-b": { from: "memory", status: "idea", one_line: null, next: null, numbers: {} },
+};
+/** demo-b, an A-share strategy: a 600519 stop, an idea's status, one sealed Lunhui run for the previous session. */
 const LEVELS_B = [
   '- symbol: "600519"',
   "  kind: stop",
@@ -442,15 +446,15 @@ test("schedule smoke: a real firing end to end, its deadline, refusals, missed a
     await writeFile(join(BASE, "package.json"), '{ "type": "commonjs" }\n');
     await writeFile(join(ROOT, "scripts", "p.py"), P_SCRIPT);
     for (const o of ORDERS) await writeFile(join(ROOT, "desk", o.file), o.text);
-    /* the strategies, before the boot: each on the template's text, its levels, its status; demo-b's one sealed run */
+    /* the strategies, before the boot: each on the template's text and its levels (its status is the stand-in
+     * memory's, STATUSES); demo-b's one sealed run */
     const demoA = join(ROOT, "strategies", "demo-a");
     const demoB = join(ROOT, "strategies", "demo-b");
     await mkdir(demoA, { recursive: true });
     await mkdir(join(demoB, "analysis", RUN_B), { recursive: true });
-    for (const [dir, levels, status] of [[demoA, LEVELS_A, STATUS_A], [demoB, LEVELS_B, TEMPLATE_STATUS]] as const) {
+    for (const [dir, levels] of [[demoA, LEVELS_A], [demoB, LEVELS_B]] as const) {
       await writeFile(join(dir, "STANDING.md"), TEMPLATE);
       await writeFile(join(dir, "levels.yml"), levels);
-      await writeFile(join(dir, "status.yaml"), status);
     }
     await writeFile(join(demoB, "analysis", RUN_B, "run.json"), JSON.stringify(RUN_B_MANIFEST));
     await writeFile(join(ROOT, "scripts", "capture_fixture.py"), CAPTURE_SCRIPT);
@@ -564,6 +568,7 @@ test("schedule smoke: a real firing end to end, its deadline, refusals, missed a
     desk = installDesk(ctx.webServer, {
       home: HOME, enabled: true, root: ROOT, route: STUB, sessionCtx, installModelSelection: install, ctx,
       quotes,
+      strategyStatus: async (name) => STATUSES[name] ?? { from: "missing", why: `the memory has no strategy named ${name}` },
       python: process.execPath,
       schedule: {
         clock, calendar, calendars: { cn }, tickMs: TICK_MS, runScript: defaultProducerRunner(process.execPath, []),
@@ -961,7 +966,7 @@ test("schedule smoke: a real firing end to end, its deadline, refusals, missed a
     assert.ok(sessionLineB.includes("open 09:30 Beijing (20:30 ET)"), `the session line, in Beijing's wall clock with New York's beside it; saw ${sessionLineB}`);
     quotesTemplate(reportBWake, "strategies/demo-b");
     const blockB = blockOf(reportBWake);
-    for (const part of ['"screen":{"wired":true,"ran":true', '"market":"cn"', '"print":"close"', "TENCENT 2026-11-27 15:00:03 Beijing"]) {
+    for (const part of ['"screen":{"wired":true,"ran":true', '"statusFrom":"memory","status":{"status":"idea","numbers":{}}', '"market":"cn"', '"print":"close"', "TENCENT 2026-11-27 15:00:03 Beijing"]) {
       assert.ok(blockB.includes(part), `the block holds ${part}; saw ${blockB}`);
     }
     assert.equal(/Account/.test(reportBWake.text), false, "and nowhere in the wake message the word Account");
@@ -1058,7 +1063,7 @@ test("schedule smoke: a real firing end to end, its deadline, refusals, missed a
     const blockA = blockOf(reportAWake);
     for (const part of [
       '"screen":{"wired":false', "no screen is wired for this strategy", '"print":"pre-market"', "ROBINHOOD 07:58:03 ET",
-      '"strategy":"strategies/demo-a"', '"crossedSinceClose":true', '"statusFile":"read"',
+      '"strategy":"strategies/demo-a"', '"crossedSinceClose":true', '"statusFrom":"memory"', '"one_line":"NVDA holds its base into the earnings"',
     ]) {
       assert.ok(blockA.includes(part), `a's block holds ${part}; saw ${blockA}`);
     }

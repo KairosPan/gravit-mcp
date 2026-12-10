@@ -12,6 +12,7 @@ import type { StrategyRecord } from "gravit-memory";
 import { NO_MEMORY_HERE, type MemoryStanding } from "./memory.ts";
 import { briefFaultWords } from "./memory-brief.ts";
 import { SCREEN_READ_MS, commandOf, notConnectedSay } from "./memory-screen.ts";
+import type { StrategyStatusRead } from "./report.ts";
 import type { WorkerDeps } from "./task-worker.ts";
 
 /** A strategy's name: 2 to 40 lower-case letters, digits and -, a letter or digit first. */
@@ -142,6 +143,35 @@ export async function lookupStrategy(
       fault(error);
     }
   });
+}
+
+/** The timer seams {@link lookupStrategy} takes. */
+type LookupTimers = NonNullable<Parameters<typeof lookupStrategy>[2]>;
+
+/** The pre-market report's reader of a strategy's status (src/report.ts `ReportDeps.strategy`): one
+ *  {@link lookupStrategy} through `open`, bounded as it is - the record's view (status, one_line, next, numbers)
+ *  from the memory; an unknown name or one off {@link STRATEGY_NAME} `missing`; a memory not connected or never made
+ *  `not connected`; a late read or a fault `unreadable`; each `why` the lookup's words, which name no path. Never
+ *  rejects. `timers`, for tests. */
+export function reportStatusReader(open: () => Promise<MemoryStanding>, timers: LookupTimers = {}): (name: string) => Promise<StrategyStatusRead> {
+  return async (name) => {
+    const lookup = await lookupStrategy(open, name, timers);
+    if (lookup.ok) {
+      const { status, one_line, next, numbers } = lookup.record.view;
+      return { from: "memory", status, one_line, next, numbers };
+    }
+    switch (lookup.why) {
+      case "unknown":
+      case "bad name":
+        return { from: "missing", why: lookup.say };
+      case "not connected":
+      case "no home":
+        return { from: "not connected", why: lookup.say };
+      case "late":
+      case "fault":
+        return { from: "unreadable", why: lookup.say };
+    }
+  };
 }
 
 /** A strategy the memory knows with its working folder, or why not: the lookup's `why`, or "folder" when the

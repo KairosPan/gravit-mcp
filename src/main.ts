@@ -51,7 +51,7 @@ import { resolveDeskRoute } from "./desk-session.ts";
 import { conversationDir, conversationFence, installConversation, type ConversationCtxLike, type ConversationHandle } from "./conversation.ts";
 import { installRouter, installTasks, phoneConversation, routerEnabled, type TasksCtxLike, type TasksHandle } from "./tasks.ts";
 import { rosterBots } from "./task-worker.ts";
-import { workerStrategy } from "./strategy-memory.ts";
+import { reportStatusReader, workerStrategy } from "./strategy-memory.ts";
 import { lunhuiStrategyReader, wireLunhui } from "./lunhui.ts";
 import { createPhoneClient, type PhoneClient } from "./phone.ts";
 import { announceCard } from "./card-notice.ts";
@@ -586,6 +586,7 @@ desk = installDesk(booted.ctx.webServer, {
   ctx: booted.ctx,
   quotes,
   memory: () => readBriefMemory(openMemory),
+  strategyStatus: reportStatusReader(openMemory),
   root: process.cwd(),
   route: deskRoute,
   sessionCtx: booted.ctx as unknown as DeskConversationCtxLike,

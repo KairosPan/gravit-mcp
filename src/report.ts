@@ -3,13 +3,14 @@
  *
  * WHAT IT GIVES. A strategy's standing order runs this producer before its turn, and the firing quotes its text in the
  * wake message beside the order's own (the template's `strategies/_template/STANDING.md`). The text is a
- * {@link Report} as JSON: the strategy's screen line, its `status.yaml`, the last print of each symbol its levels name
- * and each level against it - the block the model writes the operator's pre-market message from.
+ * {@link Report} as JSON: the strategy's screen line, its status as the memory holds it, the last print of each
+ * symbol its levels name and each level against it - the block the model writes the operator's pre-market message
+ * from.
  *
  * WHAT IT READS (P4-1). Nothing but:
  * - the strategy's Lunhui runs, `<dir>/analysis/<run>/run.json`, through channels.ts `readRunManifests` - the screen;
- * - `<dir>/status.yaml`, through desk-book.ts `readDeskFile` (no link followed, no FIFO waited on, capped) and then
- *   channels.ts `statusOfText` on the bytes that read gave - the file is opened and parsed once;
+ * - the strategy's status from the memory, through `deps.strategy` (src/strategy-memory.ts `reportStatusReader`), the
+ *   strategy being the firing's folder's name; no file under the folder is read for it - `status.yaml` is no source;
  * - the firing's verified `levels.yml` bytes, `input.levels` - never the file, which a research session can write
  *   between the firing's check and this read;
  * - the Market's quote source: ONE snapshot per market that has symbols, the two in parallel.
@@ -33,17 +34,19 @@
  * FAILURES ARE DATA. The report fails - `{ ok: false }` - for a firing that is not its own (not `strategies/<name>`, no
  * verified levels, a date it cannot read), and when no symbol it asked for is priced, and it then still carries
  * itself. `quotesError` is the Global Constraints' "Quote texts", word for word. A file that is missing, malformed,
- * unreadable or refused is named in its block and never fails it. {@link reportProducer} never rejects. Informs only
- * (B2): it measures distances to the operator's own levels and proposes nothing.
+ * unreadable or refused is named in its block and never fails it; so is a status the memory does not hold, cannot
+ * be reached for or could not read (`statusFrom`, with `statusWhy` the reader's words, never a library's message).
+ * {@link reportProducer} never rejects. Informs only (B2): it measures distances to the operator's own levels and
+ * proposes nothing.
  *
  * MODULE WEIGHT. It brings desk-book.ts, channels.ts and js-yaml, so only a firing loads it - through the schedule,
  * itself loaded on first use - and the pause switch never does.
  * @module
  */
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { priceStamp } from "./alert-text.ts";
-import { readRunManifests, statusOfText, type ChannelStatus } from "./channels.ts";
-import { levelDistancePct, parseLevels, readDeskFile, type Level, type LevelKind, type LoadRefusal } from "./desk-book.ts";
+import { readRunManifests } from "./channels.ts";
+import { levelDistancePct, parseLevels, type Level, type LevelKind, type LoadRefusal } from "./desk-book.ts";
 import { deskTime } from "./desk.ts";
 import { cut, escaped } from "./echo.ts";
 import { bjDate, bjSessionTime, dateOf, etClock, etDate, etTime } from "./et.ts";
@@ -64,6 +67,10 @@ export const SCREEN_RUNS_MAX = 200;
 export const STATUS_TEXT_MAX = 300;
 /** The most `numbers` keys a status keeps; the rest are one `"…": "<k> more"`. */
 export const STATUS_NUMBERS_MAX = 20;
+/** The status's why when the report was handed no reader of the memory. */
+export const NO_STATUS_READER = "the report has no handle on the memory";
+/** The status's why when the reader itself failed: a fixed sentence, never the thrown message, which may hold a path. */
+const STATUS_READ_FAILED = "the memory could not be read";
 /** The screen line of a strategy with no `analysis/`. */
 export const NO_SCREEN = "no screen is wired for this strategy";
 
@@ -126,6 +133,21 @@ export interface ReportLevel {
   crossedSinceClose: boolean | null;
 }
 
+/** A strategy's status as the memory answers it (src/strategy-memory.ts `reportStatusReader`): its fields, or where
+ * it could not come from and why, in words that name no absolute path. */
+export type StrategyStatusRead =
+  | { from: "memory"; status: string; one_line: string | null; next: string | null; numbers: Record<string, number> }
+  | { from: "missing" | "not connected" | "unreadable"; why: string };
+
+/** The status as the block carries it: each text clipped, `numbers` written as strings and past
+ * {@link STATUS_NUMBERS_MAX} keys counted. */
+export interface ReportStatus {
+  status?: string;
+  one_line?: string;
+  next?: string;
+  numbers?: Record<string, string>;
+}
+
 /** The block, in the key order its text is written in: the screen near the front, so a cut keeps it. */
 export interface Report {
   strategy: string;
@@ -134,18 +156,21 @@ export interface Report {
   takenAt: string;
   session: { open: string; close: string; early: boolean };
   screen: Screen;
-  statusFile: "read" | "missing" | "unreadable" | "malformed";
-  status: ChannelStatus;
+  statusFrom: StrategyStatusRead["from"];
+  statusWhy?: string;
+  status: ReportStatus;
   quotes: ReportQuote[];
   quotesError?: string;
   levels: { file: string; rows: ReportLevel[]; refusals: LoadRefusal[]; missing?: true; error?: string };
 }
 
-/** What the report closes over: the Market's quote source, the repository root, and `now` (default `Date.now`). */
+/** What the report closes over: the Market's quote source, the repository root, `now` (default `Date.now`), and
+ * `strategy`, the reader of a strategy's status from the memory - none, and the status is `not connected`. */
 export interface ReportDeps {
   quotes: Pick<MarketQuoteSource, "snapshot" | "unavailable">;
   root: string;
   now?: () => number;
+  strategy?: (name: string) => Promise<StrategyStatusRead>;
 }
 
 /* ---------- small helpers ---------- */
@@ -292,30 +317,33 @@ function clip(text: string): string {
   return cut(text, STATUS_TEXT_MAX);
 }
 
-/** The status as the block carries it: each text clipped, `numbers` past {@link STATUS_NUMBERS_MAX} keys counted. */
-function boundedStatus(status: ChannelStatus): ChannelStatus {
-  const out: ChannelStatus = {};
-  if (status.status !== undefined) out.status = clip(status.status);
-  if (status.one_line !== undefined) out.one_line = clip(status.one_line);
-  if (status.next !== undefined) out.next = clip(status.next);
-  if (status.numbers !== undefined) {
-    const entries = Object.entries(status.numbers);
-    const numbers: Record<string, string> = {};
-    for (const [key, value] of entries.slice(0, STATUS_NUMBERS_MAX)) numbers[clip(key)] = clip(value);
-    if (entries.length > STATUS_NUMBERS_MAX) numbers["…"] = `${entries.length - STATUS_NUMBERS_MAX} more`;
-    out.numbers = numbers;
-  }
+/** The memory's status as the block carries it: each text clipped, a null one left out, `numbers` written as
+ * strings, past {@link STATUS_NUMBERS_MAX} keys counted. */
+function boundedStatus(read: Extract<StrategyStatusRead, { from: "memory" }>): ReportStatus {
+  const out: ReportStatus = { status: clip(read.status) };
+  if (read.one_line !== null) out.one_line = clip(read.one_line);
+  if (read.next !== null) out.next = clip(read.next);
+  const entries = Object.entries(read.numbers);
+  const numbers: Record<string, string> = {};
+  for (const [key, value] of entries.slice(0, STATUS_NUMBERS_MAX)) numbers[clip(key)] = clip(String(value));
+  if (entries.length > STATUS_NUMBERS_MAX) numbers["…"] = `${entries.length - STATUS_NUMBERS_MAX} more`;
+  out.numbers = numbers;
   return out;
 }
 
-/** `<dir>/status.yaml`: how its read went, and its values - {@link statusOfText} of the text the guarded read
- * gave, so the file is opened once, and only as a regular file with one name. */
-async function readStatus(root: string, dir: string): Promise<Pick<Report, "statusFile" | "status">> {
-  const file = await readDeskFile(join(root, dir, "status.yaml"));
-  if (file.state === "absent") return { statusFile: "missing", status: {} };
-  if (file.state !== "ok") return { statusFile: "unreadable", status: {} };
-  const { status, malformed } = statusOfText(file.text);
-  return { statusFile: malformed ? "malformed" : "read", status: boundedStatus(status) };
+/** The strategy's status from the memory: `deps.strategy` asked for `name`, the firing folder's last part. No reader
+ * is `not connected`; a reader that throws is `unreadable` in a fixed sentence; any answer but `memory` carries its
+ * `why` and an empty status. */
+async function readStatus(deps: ReportDeps, name: string): Promise<Pick<Report, "statusFrom" | "statusWhy" | "status">> {
+  if (deps.strategy === undefined) return { statusFrom: "not connected", statusWhy: NO_STATUS_READER, status: {} };
+  let read: StrategyStatusRead;
+  try {
+    read = await deps.strategy(name);
+  } catch {
+    return { statusFrom: "unreadable", statusWhy: STATUS_READ_FAILED, status: {} };
+  }
+  if (read.from === "memory") return { statusFrom: "memory", status: boundedStatus(read) };
+  return { statusFrom: read.from, statusWhy: read.why, status: {} };
 }
 
 /* ---------- the quotes ---------- */
@@ -467,7 +495,7 @@ export async function buildReport(deps: ReportDeps, input: ProducerInput): Promi
   const market: Market = input.market ?? "us";
   /* the screen first, before any quote is asked */
   const screen = await readScreen(deps.root, input.dir, market, input.date, clock());
-  const status = await readStatus(deps.root, input.dir);
+  const status = await readStatus(deps, basename(input.dir));
 
   const verified = input.levels;
   const parsed = verified.text === null ? undefined : parseLevels(verified.text, verified.file, input.date, verified.sha256);
@@ -493,7 +521,8 @@ export async function buildReport(deps: ReportDeps, input: ProducerInput): Promi
     takenAt: `${etClock(new Date(now))} ET`,
     session: { open: sessionTime(market, input.session.open), close: sessionTime(market, input.session.close), early: input.session.early },
     screen,
-    statusFile: status.statusFile,
+    statusFrom: status.statusFrom,
+    ...(status.statusWhy === undefined ? {} : { statusWhy: status.statusWhy }),
     status: status.status,
     quotes,
     ...(quotesError === undefined ? {} : { quotesError }),

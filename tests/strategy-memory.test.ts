@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { StrategyRecord } from "gravit-memory";
 import { MEMORY_NO_HOME_NOTICE, type MemoryStanding } from "../src/memory.ts";
 import {
-  STRATEGY_NAME, StrategyFolderError, lookupStrategy, strategyFolder, strategyOfCwd, workerStrategy,
+  STRATEGY_NAME, StrategyFolderError, lookupStrategy, reportStatusReader, strategyFolder, strategyOfCwd, workerStrategy,
 } from "../src/strategy-memory.ts";
 
 /** A temporary directory, removed after the test. */
@@ -170,6 +170,34 @@ test("lookupStrategy: a fault never passes on the library's message, which may h
   const answer = await lookupStrategy(leaking.open, "s1", never);
   assert.deepEqual(answer, { ok: false, why: "fault", say: "the memory could not be read" });
   assert.ok(!JSON.stringify(answer).includes(home), "no home path");
+});
+
+test("reportStatusReader maps the lookup", async () => {
+  const view = { name: "s1", status: "researching", one_line: "holds its base", next: null, numbers: { hit_rate: 0.54 } };
+  const known = { ...RECORD, view } as unknown as StrategyRecord;
+  const { open } = fakeMemory((name) => Promise.resolve(name === "s1" ? known : null));
+  const read = reportStatusReader(open);
+  assert.deepEqual(await read("s1"), { from: "memory", status: "researching", one_line: "holds its base", next: null, numbers: { hit_rate: 0.54 } });
+  assert.deepEqual(await read("zz"), { from: "missing", why: "the memory has no strategy named zz" });
+  assert.deepEqual(await read("_template"), {
+    from: "missing", why: "a strategy's name is 2 to 40 lower-case letters, digits and -, a letter or digit first",
+  });
+
+  const notConnected = async (): Promise<MemoryStanding> => ({ connected: false, why: "no home named", say: "the standing's own words" });
+  assert.deepEqual(await reportStatusReader(notConnected)("s1"), { from: "not connected", why: MEMORY_NO_HOME_NOTICE });
+  const noHome = fakeMemory(() => Promise.reject(Object.assign(new Error("x"), { code: "E_NO_HOME" })));
+  assert.deepEqual(await reportStatusReader(noHome.open)("s1"),
+    { from: "not connected", why: "no memory here: run gravit-memory init (npx --no gravit-memory init)" });
+
+  const atOnce = { setTimer: (run: () => void) => { run(); return 0; }, clearTimer: () => {} };
+  const never = { setTimer: () => 0, clearTimer: () => {} };
+  const hanging = fakeMemory(() => new Promise<StrategyRecord | null>(() => {}));
+  assert.deepEqual(await reportStatusReader(hanging.open, atOnce)("s1"), { from: "unreadable", why: "the memory did not answer in time" });
+  const home = join(tmpdir(), "a-home", ".gravit-memory");
+  const leaking = fakeMemory(() => Promise.reject(new Error(`EACCES: permission denied, open '${home}/ledger.jsonl'`)));
+  const fault = await reportStatusReader(leaking.open, never)("s1");
+  assert.deepEqual(fault, { from: "unreadable", why: "the memory could not be read" });
+  assert.ok(!JSON.stringify(fault).includes(home), "no home path");
 });
 
 test("strategyFolder refuses a strategies/ root swapped for a link between its check and the mkdir", async (t) => {
