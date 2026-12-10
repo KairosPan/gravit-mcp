@@ -10,6 +10,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apply as applyRuns } from "../plugins/lunhui/runs-row.mjs";
+import { folderReader } from "./helpers/lunhui-folders.ts";
 import { defineModule, moduleDeps } from "../plugins/lunhui/lib/module-tool.mjs";
 import { MAX_CONTEXT_BYTES, hypothesesVersion } from "../plugins/lunhui/lib/contract-core.mjs";
 import { LunhuiError } from "../plugins/lunhui/lib/runs.mjs";
@@ -60,11 +61,13 @@ function fakeScope(extra: Record<string, unknown> = {}) {
   return { ctx, provided, tools };
 }
 
-/** The backbone's service over `root`. */
+/** The backbone's service over `root`, wired to the folder reader over it. */
 function backbone(root: string) {
   const scope = fakeScope();
   applyRuns(scope.ctx, { strategiesRoot: root });
-  return scope.provided[0][1];
+  const service = scope.provided[0][1];
+  service.wire({ strategy: folderReader(root) });
+  return service;
 }
 
 /** A module's two tools over `service`, as a module row builds them. */

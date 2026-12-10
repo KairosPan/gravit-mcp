@@ -52,6 +52,7 @@ import { conversationDir, conversationFence, installConversation, type Conversat
 import { installRouter, installTasks, phoneConversation, routerEnabled, type TasksCtxLike, type TasksHandle } from "./tasks.ts";
 import { rosterBots } from "./task-worker.ts";
 import { workerStrategy } from "./strategy-memory.ts";
+import { lunhuiStrategyReader, wireLunhui } from "./lunhui.ts";
 import { createPhoneClient, type PhoneClient } from "./phone.ts";
 import { announceCard } from "./card-notice.ts";
 import { marketQuotes } from "./market-quotes.ts";
@@ -558,6 +559,9 @@ const deskRoute = deskEnabled
  * desk's own symbols and the XNYS clock whether the desk is on or off, so a task's `read_through` works either way. */
 const quotes = marketQuotes({ explore: marketProxy.explore, quotes: marketProxy.quotes });
 wireReadThrough(booted.ctx, { quotes, root: process.cwd() });
+/* The Lunhui rows' strategies (src/lunhui.ts): each read from the memory, its working folder made under strategies/;
+ * until this wiring the rows refuse every strategy. */
+wireLunhui(booted.ctx, lunhuiStrategyReader({ open: openMemory, root: process.cwd() }));
 /* The owner's lessons on a price alert (src/memory-alert.ts), asked by the watch as `gravit-face` once the alert is
  * sent, over the memory and the Market's bars; handed to the desk whether it is on or off. */
 const lessons = createAlertLessons({ open: openMemory, candles: marketProxy.candles, log: (line) => { console.error(`${BIN}: ${line}`); } });

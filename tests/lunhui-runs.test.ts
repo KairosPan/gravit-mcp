@@ -1,7 +1,7 @@
 /**
  * The Lunhui run-directory contract, `plugins/lunhui/lib/runs.mjs` (graft spec D4, D5, §5.1
  * "Anchoring"): stage 0's six cases - the strategy grammar is the face's channel grammar; a
- * strategy is refused without a readable THESIS.md, as a symbolic link and as an escape;
+ * strategy is refused when its reader refuses it, when no reader is wired, as a symbolic link and as an escape;
  * `analysis/` is made once and a run is created once; a run is refused by a bad id, as unknown and
  * as a link; a new file is never overwritten and the analysis lands by rename; the run id has its
  * documented form - then six on the same rule, that a link, symbolic or hard, is refused and never
@@ -24,8 +24,17 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import {
   LunhuiError, RUN_ID_RE, STRATEGY_NAME_RE, addEvidence, createRun, evidenceId, newRunId, openRun, readEvidence, readRun, readText,
-  resolveRun, resolveStrategy, sealRun, writeAnalysis, writeArtifact, writeMetrics, writeNew,
+  resolveRun, resolveStrategy as resolveWith, sealRun, writeAnalysis, writeArtifact, writeMetrics, writeNew,
 } from "../plugins/lunhui/lib/runs.mjs";
+import { createLunhuiRuns } from "../plugins/lunhui/runs-row.mjs";
+import { folderReader } from "./helpers/lunhui-folders.ts";
+
+/** `resolveStrategy` through the folder reader the Lunhui tests wire (`<root>/<name>/THESIS.md` stands for the
+ *  memory), as the anchoring cases read it: the on-disk name and the directory's realpath. */
+async function resolveStrategy(root: string, name: unknown): Promise<{ name: string, dir: string }> {
+  const { name: found, dir } = await resolveWith(root, name, folderReader(root));
+  return { name: found, dir };
+}
 
 /** The case context, as far as these helpers use it. */
 type Cleanup = { after(fn: () => Promise<unknown>): unknown };
@@ -78,7 +87,7 @@ test("the strategy grammar is the channel grammar", async () => {
   );
 });
 
-test("resolveStrategy refuses a missing THESIS.md, a symlink and an escape", async (t) => {
+test("resolveStrategy through a folder reader refuses a missing THESIS.md, a symlink and an escape", async (t) => {
   const root = await tempDir(t);
   const away = await tempDir(t);
   await mkdir(join(root, "real"));
@@ -111,6 +120,58 @@ test("resolveStrategy refuses a missing THESIS.md, a symlink and an escape", asy
     await writeFile(join(root, "sealed", "THESIS.md"), "# sealed\n", { mode: 0o000 });
     await rejectsWith(resolveStrategy(root, "sealed"), "NOT_A_STRATEGY");
   }
+});
+
+test("resolveStrategy asks the reader: its refusal is NOT_A_STRATEGY in the memory's words", async (t) => {
+  const root = await tempDir(t);
+  await mkdir(join(root, "alpha"));
+  const asked: string[] = [];
+  const read = async (name: string) => {
+    asked.push(name);
+    return name === "alpha" ? { dir: join(root, "alpha"), thesis: "# alpha", wrongIf: "不是见涨就算修复。" } : { refused: `the memory has no strategy named ${name}` };
+  };
+  const refusal = await rejectsWith(resolveWith(root, "zz", read), "NOT_A_STRATEGY");
+  assert.equal(refusal.message, "NOT_A_STRATEGY: 策略只存在记忆里，这里读不到它：the memory has no strategy named zz");
+  assert.deepEqual(await resolveWith(root, "alpha", read), { name: "alpha", dir: join(await realpath(root), "alpha"), thesis: "# alpha", wrongIf: "不是见涨就算修复。" });
+  // A name off the grammar never reaches the reader.
+  await rejectsWith(resolveWith(root, "../alpha", read), "NOT_A_STRATEGY");
+  assert.deepEqual(asked, ["zz", "alpha"]);
+});
+
+test("resolveStrategy with no reader refuses every strategy as unwired", async (t) => {
+  const root = await tempDir(t);
+  await mkdir(join(root, "alpha"));
+  await writeFile(join(root, "alpha", "THESIS.md"), "# alpha\n");
+  for (const read of [undefined, null, "folders"]) {
+    const refusal = await rejectsWith(resolveWith(root, "alpha", read as any), "NOT_A_STRATEGY");
+    assert.equal(refusal.message, "NOT_A_STRATEGY: 策略只存在记忆里，而 Lunhui 还没有接上记忆。");
+  }
+  const service = createLunhuiRuns(root);
+  await rejectsWith(service.openRun("alpha", "market"), "NOT_A_STRATEGY");
+  assert.deepEqual(await readdir(join(root, "alpha")), ["THESIS.md"], "nothing is made for an unwired service");
+});
+
+test("a reader's folder that is a link, or outside the root, is refused and nothing is made through it", async (t) => {
+  const root = await tempDir(t);
+  const away = await tempDir(t);
+  await mkdir(join(away, "outside"));
+  await mkdir(join(away, "target"));
+  await symlink(join(away, "target"), join(root, "linked"));
+  await writeFile(join(root, "plain"), "a file, not a folder\n");
+  const folders: Record<string, string> = {
+    linked: join(root, "linked"), outside: join(away, "outside"), plain: join(root, "plain"), missing: join(root, "missing"), above: root,
+  };
+  const read = async (name: string) => ({ dir: folders[name]!, thesis: "# t", wrongIf: "" });
+  const service = createLunhuiRuns(root);
+  service.wire({ strategy: read });
+  for (const name of Object.keys(folders)) {
+    const refusal = await rejectsWith(resolveWith(root, name, read), "NOT_A_STRATEGY");
+    assert.ok(!refusal.message.includes(root) && !refusal.message.includes(away), "the refusal names no path");
+    await rejectsWith(service.openRun(name, "market"), "NOT_A_STRATEGY");
+  }
+  assert.deepEqual(await readdir(join(away, "outside")), [], "no analysis/ made outside the root");
+  assert.deepEqual(await readdir(join(away, "target")), [], "no analysis/ made through the link");
+  assert.deepEqual((await readdir(root)).sort(), ["linked", "plain"]);
 });
 
 test("createRun makes analysis/ once and refuses a second create of the same run", async (t) => {

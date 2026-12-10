@@ -1,7 +1,8 @@
 /**
  * The harness the Lunhui module contract tests share (environment, sentiment, theme): a module
  * row mounted on the stand-in scope of tests/lunhui-rows.test.ts beside a real `lunhui-runs`
- * service and the real index, quotes, limit-up and boards freeze rows over a temp copy of the
+ * service - wired to the folder reader over its temp root, a strategy's THESIS.md standing for the
+ * memory - and the real index, quotes, limit-up and boards freeze rows over a temp copy of the
  * Tencent and Eastmoney fixtures, so every evidence item a context carries is the shape a freeze
  * writes. Nothing reaches the network.
  */
@@ -16,6 +17,7 @@ import * as quotesRow from "../plugins/lunhui/freeze-quotes-row.mjs";
 import * as limitUpRow from "../plugins/lunhui/freeze-limit-up-row.mjs";
 import * as boardsRow from "../plugins/lunhui/freeze-boards-row.mjs";
 import { LunhuiError } from "../plugins/lunhui/lib/runs.mjs";
+import { folderReader } from "./helpers/lunhui-folders.ts";
 
 export type Cleanup = { after(fn: () => unknown): unknown };
 export type ToolDef = { name: string; description: string; parameters: any; execute(args: unknown, exec: unknown): Promise<string> };
@@ -74,6 +76,7 @@ export async function mount(t: Cleanup, row: ModuleRow, prepare?: (dir: string) 
   const backbone = fakeScope();
   applyRuns(backbone.ctx, { strategiesRoot: root });
   const service = backbone.provided[0][1];
+  service.wire({ strategy: folderReader(root) });
   const freeze: Record<string, ToolDef> = {};
   for (const [source, freezeRow] of [["index", indexRow], ["quotes", quotesRow], ["limit-up", limitUpRow], ["boards", boardsRow]] as const) {
     const scope = fakeScope({ lunhuiRuns: service });

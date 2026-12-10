@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { apply as applyRuns } from "../plugins/lunhui/runs-row.mjs";
+import { folderReader } from "./helpers/lunhui-folders.ts";
 import { hash } from "../plugins/lunhui/lib/contract-core.mjs";
 import * as quotesRow from "../plugins/lunhui/freeze-quotes-row.mjs";
 import * as limitUpRow from "../plugins/lunhui/freeze-limit-up-row.mjs";
@@ -77,6 +78,7 @@ function mount(root: string, dir: string | undefined, configs: Partial<Record<So
   const backbone = fakeScope();
   applyRuns(backbone.ctx, { strategiesRoot: root });
   const service = backbone.provided[0][1];
+  service.wire({ strategy: folderReader(root) });
   const tools = {} as Record<Source, ToolDef>;
   for (const [source, row] of Object.entries(ROWS) as Array<[Source, any]>) {
     const scope = fakeScope({ lunhuiRuns: service });

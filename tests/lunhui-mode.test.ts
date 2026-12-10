@@ -5,7 +5,8 @@
  * environment, sentiment, theme and leader rows over a temp copy of the Tencent and Eastmoney
  * fixtures, as the leader's tests do: a cn-market run is frozen and its three artifacts accepted -
  * the sentiment one hand-written at the state a case needs - then a run of `lunhui-s01-repair` or
- * `lunhui-s02-rotation` (their THESIS.md copied from the tree) freezes quotes, its leader artifact is
+ * `lunhui-s02-rotation` (their THESIS.md copied from tests/fixtures/lunhui-strategies, the theses as the tree
+ * held them before the memory, read through the folder reader the harness wires) freezes quotes, its leader artifact is
  * accepted, and the mode reads it citing that market run. The reviewer's counterevidence is plan
  * 4's module: a case that needs one writes a hand-made accepted artifact through the runs library's
  * writer, in the shape plan 4 builds to. Nothing reaches the network.
@@ -34,8 +35,8 @@ import {
 
 const S01 = "lunhui-s01-repair";
 const S02 = "lunhui-s02-rotation";
-/** The tree's two Lunhui strategies, whose THESIS.md the temp root copies. */
-const THESIS = (name: string) => fileURLToPath(new URL(`../../strategies/${name}/THESIS.md`, import.meta.url));
+/** The two Lunhui strategies' fixtures, whose THESIS.md the temp root copies. */
+const THESIS = (name: string) => fileURLToPath(new URL(`./fixtures/lunhui-strategies/${name}/THESIS.md`, import.meta.url));
 /** Monday 2026-10-26, 15:00 in China: the trading day after the harness's Friday. */
 const MONDAY = new Date("2026-10-26T07:00:00.000Z");
 /** Tuesday 2026-10-27, 15:00 in China: two trading days after the harness's Friday. */
@@ -298,7 +299,7 @@ test("mode: the Falsification section read from THESIS.md - to the next heading,
   assert.equal(long.text, "证".repeat(500), "cut on a character: 500 three-byte characters, 1,500 bytes");
   const exact = falsificationOf(`## Falsification\n${"a".repeat(1500)}\n`)!;
   assert.deepEqual([exact.text.length, exact.truncated], [1500, false], "a section of exactly 1,500 bytes is shown whole");
-  // The shipped theses' sections are shown whole.
+  // The two theses' sections (the fixtures, as the tree held them) are shown whole.
   for (const name of [S01, S02]) assert.equal(falsificationOf(readFileSync(THESIS(name), "utf8"))!.truncated, false, name);
 });
 
@@ -751,12 +752,8 @@ test("mode: a cn-market run is WRONG_CHANNEL; a market run two trading days befo
   const context = JSON.parse(await read.execute({ strategy: "alpha", run: alpha, market_run: market }, exec(ROLE)));
   assert.equal(context.falsification, null);
   assert.ok(!("falsification_unreadable" in context));
-  // A THESIS.md past the read's 64 KiB cap: unreadable, said so, not a refusal.
-  await mkdir(join(mounted.root, "gamma"));
-  await writeFile(join(mounted.root, "gamma", "THESIS.md"), `## Falsification\n${"证".repeat(23 * 1024)}\n`);
-  const gamma = await strategyRun(mounted, "gamma");
-  const unreadable = JSON.parse(await read.execute({ strategy: "gamma", run: gamma, market_run: market }, exec(ROLE)));
-  assert.deepEqual([unreadable.falsification, unreadable.falsification_unreadable], [null, true]);
+  // A strategy the reader cannot give is refused outright: no context, never one with an unreadable falsification.
+  await rejectsWith(read.execute({ strategy: "gamma", run: alpha, market_run: market }, exec(ROLE)), "NOT_A_STRATEGY");
   assert.equal(context.strategy, "alpha");
   assert.match(context.hints.strategy, /WAIT/);
 });

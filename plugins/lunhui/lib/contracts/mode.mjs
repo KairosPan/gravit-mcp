@@ -27,7 +27,7 @@
  * `research_only` labels, each its family's registered name; the label is carved out of the forbidden-word and scope rules
  * (`exemptPaths`), as are the precondition names, both bound by `rules`. The module owns no
  * assertion class (A21): it cites artifacts and evidence. The context shows the strategy, its
- * THESIS.md Falsification section and the previous card (`extra`), and of the cited run only what a
+ * falsification from the memory and the previous card (`extra`), and of the cited run only what a
  * precondition cites: the index and limit-up derived items, the mainline boards' board, member and
  * derived items, the candidates' pool rows. `lib/module-tool.mjs` consumes the `contract` object;
  * the shared rules are `contract-core.mjs`'s. Its context shows the run's own leader and
@@ -176,7 +176,7 @@ const HINTS = {
     "S01、S02 的预期卡：frozen_version 照抄 snapshot_id；candidates 为 leader 工件的候选代码；state 照抄引用的 sentiment 工件的 state；triggers、vetoes 各 1–5 条；字符串不超过 200 字，整张卡的紧凑 JSON 不超过 2,048 字节，写下一运行可对照冻结事实核对的条件，不写交易方向、价位目标或仓位；price_band 写观察区间，相对锚点（如锚点上下若干百分比）。WAIT 写 null。",
   expectation_review:
     "previous 非空时必填：previous_run 照抄 previous.run；grade 为 符合、强于、弱于 或 NOT_EVALUABLE，除 NOT_EVALUABLE 外引用至少一条本运行冻结、scope 为 CURRENT 的证据编号（如候选的报价）。previous 为 null 时写 null。",
-  previous: "previous 是本策略交易日早于本运行的运行中最新一份 mode 工件的预期卡，本运行只评它；那份工件为 WAIT（没有卡）时 previous 为 null，不用评；card_truncated 为 true 时卡片超过 2,048 字节，字符串被截短，原文仍在那份工件里。falsification 是 THESIS.md 的 Falsification 一节（至多 1,500 字节，falsification_truncated 为 true 时后面被截去，原文仍在文件里），写前提与卡片时对照它；null 即没有这一节，falsification_unreadable 为 true 时是 THESIS.md 读不出。",
+  previous: "previous 是本策略交易日早于本运行的运行中最新一份 mode 工件的预期卡，本运行只评它；那份工件为 WAIT（没有卡）时 previous 为 null，不用评；card_truncated 为 true 时卡片超过 2,048 字节，字符串被截短，原文仍在那份工件里。falsification 是记忆里本策略当前论点的证伪条件（至多 1,500 字节，falsification_truncated 为 true 时后面被截去，原文仍在记忆里），写前提与卡片时对照它；null 即记忆里没有写证伪条件。读不到策略时整次读取被拒绝，falsification_unreadable 不再出现。",
   parameters_used: "S01、S02 列出所用参数 { name, value, note }（1–12 条），都只是研究候选；WAIT 可为空。",
   addressed:
     "S01、S02 须本运行有已接受、status 为 OK、带 items 列表（可为空）且 market_run 与本运行引用的市场运行相同的 counterevidence 工件，并逐项回应 { item, response, evidence_ids? }，item 照抄 x 编号；漏一项即 UNADDRESSED_COUNTEREVIDENCE；没有这样的工件时结论写 WAIT。",
@@ -423,13 +423,14 @@ function example(digest) {
 
 /**
  * The bytes of the Falsification section a context shows at most: a fixed share of the 30 KiB
- * context, so an operator's longer THESIS.md never pushes a mainline board out. The file keeps all
- * of it.
+ * context, so a longer falsification (the memory allows 1,500 characters, up to 6,000 bytes) never
+ * pushes a mainline board out. The memory keeps all of it.
  */
 export const FALSIFICATION_BYTES = 1500;
 
 /**
- * The Falsification section of a THESIS.md text: the lines after its `## Falsification` heading up
+ * The Falsification section of a thesis text - the service's `readThesis`, the memory's thesis with
+ * its falsification appended as that section: the lines after its `## Falsification` heading up
  * to the next heading, trimmed, cut to at most `FALSIFICATION_BYTES` of UTF-8 on a character, with
  * `truncated` when the cut left some out; null when there is no text or no such section.
  * @param {string | null} thesis
@@ -491,9 +492,10 @@ function holdsCard(artifact) {
  * What the mode reads beside the run (A11), once the run's leader artifact is found to cite the
  * given market run (`MISSING_EVIDENCE` otherwise: leader and mode stand on one market run): the
  * strategy's name; its previous card - the card of the newest accepted `mode.json` of an earlier
- * session, null when that artifact holds none (a WAIT: nothing to grade); and its THESIS.md
- * Falsification section, cut to `FALSIFICATION_BYTES` with `falsification_truncated` when cut, and
- * `falsification_unreadable` when the file cannot be read.
+ * session, null when that artifact holds none (a WAIT: nothing to grade); and its falsification
+ * from the memory (`readThesis`), cut to `FALSIFICATION_BYTES` with `falsification_truncated` when
+ * cut. `falsification_unreadable` is kept for a null thesis, which `readThesis` no longer returns:
+ * a strategy the memory cannot give is refused, `NOT_A_STRATEGY`, before any of this.
  * @param {import("../../runs-row.mjs").LunhuiRuns} runs
  * @param {{ strategy: string, run: string }} located
  * @param {{ artifacts: Record<string, Record<string, any>>, market: { run: string } | null }} read

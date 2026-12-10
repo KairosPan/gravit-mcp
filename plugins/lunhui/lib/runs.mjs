@@ -7,8 +7,10 @@
  * one private run directory per process (spec D5).
  *
  * A strategy is a name in the face's channel grammar - `NAME_RE` in `face/src/channels.ts`,
- * compared in NFC as the face compares and creates channels - naming a real directory directly
- * under the strategies root that holds a readable, regular `THESIS.md`. A run is an id in
+ * compared in NFC as the face compares and creates channels - that the wired reader knows: the
+ * face's reader asks the memory, the strategy's only source, and answers its working folder, its
+ * thesis and its falsification (`resolveStrategy`), and that folder must be a real directory under
+ * the strategies root. No reader wired, nothing resolves. A run is an id in
  * `RUN_ID_RE` naming a real directory under the strategy's own real `analysis/` directory. Each
  * check `lstat`s the entry, so a symbolic link is refused, never followed, and containment compares
  * `realpath`s, so the temp directory's own link on macOS (`/var` -> `/private/var`) is neither an
@@ -25,7 +27,7 @@
  * `snapshot_id`, after which no evidence lands, and `readRun` reads both files back, `metrics.json`
  * fail-open (A7). For the modules, `readEvidence` reads one source's file back under its own cap,
  * and `writeArtifact` lands a module's artifact and names it in `run.json` (A10); for the mode,
- * `listRuns` names a strategy's runs and `readThesis` reads its THESIS.md (A11).
+ * `listRuns` names a strategy's runs (A11).
  *
  * A refusal is a `LunhuiError` whose message opens with its stable code - `NOT_A_STRATEGY`,
  * `BAD_RUN_ID`, `NO_SUCH_RUN`, `RUN_EXISTS`, and for the run's states `RUN_SEALED`,
@@ -54,7 +56,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { access, lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { hash } from "./contract.mjs";
 import { MODULE_NAMES } from "./modules.mjs";
@@ -95,7 +97,9 @@ const MAX_READ_BYTES = 256 * 1024;
 const NOT_A_STRATEGY = {
   grammar: "策略名须合频道名规则：首字是任一文字的字母或数字，其后是字母、数字、- 或 _，至多 41 个字符。",
   directory: "策略根目录下没有这个策略的真实目录（不存在、是符号链接，或解析到根目录之外）。",
-  thesis: "策略目录里没有可读的 THESIS.md。",
+  /** @param {string} refused the reader's words, naming no path */
+  memory: (refused) => `策略只存在记忆里，这里读不到它：${refused}`,
+  unwired: "策略只存在记忆里，而 Lunhui 还没有接上记忆。",
   analysis: "策略目录里的 analysis/ 不是真实目录（是文件或符号链接），不能存放运行。",
 };
 
@@ -168,20 +172,6 @@ async function stillResolved(dir) {
 }
 
 /**
- * Whether `lstat` finds a regular file at `path` - never a link - that this process may read.
- * @param {string} path
- */
-async function readableFile(path) {
-  try {
-    if (!(await lstat(path)).isFile()) return false;
-    await access(path, constants.R_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * What `lstat` finds at `path`: a regular file, nothing, or another entry (a link, a directory, a FIFO).
  * @param {string} path
  * @returns {Promise<"file" | "none" | "other">}
@@ -236,21 +226,35 @@ async function replaceFile(dir, name, staging, text) {
 }
 
 /**
- * Resolve a tool's `strategy` argument under the strategies root (spec D4). `NOT_A_STRATEGY` when
- * the name fails the grammar, or the directory is missing, is a symbolic link, resolves outside the
- * root, or holds no readable, regular `THESIS.md`.
+ * A strategy as the wired reader answers it: its working folder, its thesis and its falsification,
+ * or the reader's refusal in words that name no path.
+ * @typedef {{ dir: string, thesis: string, wrongIf: string } | { refused: string }} StrategyReading
+ */
+
+/**
+ * Resolve a tool's `strategy` argument (spec D4) through `read`, the reader the face wires.
+ * `NOT_A_STRATEGY` when the name fails the grammar (the reader is not asked), when no reader is
+ * wired, when the reader refuses - its words after the reason - or when the folder it answers is
+ * missing, is a symbolic link or resolves outside the root (or is the root itself).
  * @param {string} root the strategies root, the `lunhui-runs` row's `config.strategiesRoot`
  * @param {unknown} name the tool's `strategy` argument
- * @returns {Promise<{ name: string, dir: string }>} the on-disk name and the directory's realpath
+ * @param {((name: string) => Promise<StrategyReading>) | undefined} read the wired reader, or undefined
+ * @returns {Promise<{ name: string, dir: string, thesis: string, wrongIf: string }>} the on-disk
+ *   name, the directory's realpath, and the reader's thesis and falsification
  */
-export async function resolveStrategy(root, name) {
+export async function resolveStrategy(root, name, read) {
   const wanted = typeof name === "string" ? name.normalize("NFC") : "";
   if (!STRATEGY_NAME_RE.test(wanted)) throw new LunhuiError("NOT_A_STRATEGY", NOT_A_STRATEGY.grammar);
+  if (typeof read !== "function") throw new LunhuiError("NOT_A_STRATEGY", NOT_A_STRATEGY.unwired);
+  const reading = await read(wanted);
+  if (typeof reading?.refused === "string") throw new LunhuiError("NOT_A_STRATEGY", NOT_A_STRATEGY.memory(reading.refused));
+  if (typeof reading?.dir !== "string" || typeof reading.thesis !== "string" || typeof reading.wrongIf !== "string") {
+    throw new TypeError("lunhui: a strategy reading is { dir, thesis, wrongIf } or { refused }");
+  }
   const base = await realpath(resolve(root));
-  const dir = await directoryInside(join(base, wanted), base);
+  const dir = await directoryInside(resolve(reading.dir), base);
   if (!dir) throw new LunhuiError("NOT_A_STRATEGY", NOT_A_STRATEGY.directory);
-  if (!(await readableFile(join(dir, "THESIS.md")))) throw new LunhuiError("NOT_A_STRATEGY", NOT_A_STRATEGY.thesis);
-  return { name: basename(dir), dir };
+  return { name: basename(dir), dir, thesis: reading.thesis, wrongIf: reading.wrongIf };
 }
 
 /**
@@ -267,26 +271,6 @@ export async function listRuns(strategyDir) {
   const analysis = await directoryInside(join(strategyDir, "analysis"), strategyDir);
   if (!analysis) return [];
   return (await readdir(analysis)).filter((name) => RUN_ID_RE.test(name));
-}
-
-/** The largest THESIS.md `readThesis` reads. */
-const MAX_THESIS_BYTES = 64 * 1024;
-
-/**
- * The strategy's THESIS.md as UTF-8 text (A11: the mode reads its falsification terms), through
- * `readText`'s checks on the strategy directory - still itself, O_NOFOLLOW, a regular file with one
- * link - at most 64 KiB; null when the file is missing, unusable or larger, or the directory is no
- * longer the one `resolveStrategy` returned: a module shows no terms rather than refusing.
- * @param {string} strategyDir the directory `resolveStrategy` returned
- * @returns {Promise<string | null>}
- */
-export async function readThesis(strategyDir) {
-  try {
-    return await readBounded(strategyDir, "THESIS.md", MAX_THESIS_BYTES);
-  } catch (error) {
-    if (error instanceof LunhuiError) return null;
-    throw error;
-  }
 }
 
 /**

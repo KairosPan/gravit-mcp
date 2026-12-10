@@ -26,6 +26,7 @@ import assert from "node:assert/strict";
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
 import type { GenerateOptions } from "@deepseek-ai/dsh-llm";
 import { SessionId, type Session } from "@deepseek-ai/dsh-session";
@@ -33,6 +34,7 @@ import { assembleContextFor } from "@deepseek-ai/dsh-agent";
 import { renderPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { setupFaceProfile } from "../src/setup.ts";
 import { bootFace } from "../src/boot.ts";
+import { wireFolders } from "./helpers/lunhui-folders.ts";
 import { PERSONA_PATH, readPersona } from "../src/persona.ts";
 import { ROLE_TEMPLATE, ROLES_ROOT, readRoles } from "../src/roles.ts";
 import { LUNHUI_RUN_PATH, readProtocol } from "../src/protocols.ts";
@@ -334,6 +336,10 @@ test("roles smoke: cn-market-analyst reads and submits as a role, gravit's own s
     const booted = await bootFace({ profileName: "face", port: 0, dshHome: home, botsRoot: bots, rolesRoot: fixtureRoles });
     dispose = booted.dispose;
     const { ctx } = booted;
+    // The strategies are read from the scratch root's THESIS.md, where main.ts wires the memory's; the inject's
+    // callback runs once its fork applies, so the case waits a turn before its first read.
+    wireFolders(ctx, strategies);
+    await delay(0);
     const service = ctx.get("lunhuiRuns") as { strategiesRoot: string; openRun(s: string, k: "market"): Promise<{ run: string }>; readRun(s: string, r: string): Promise<{ manifest: { artifacts: string[] } }> };
     assert.equal(service.strategiesRoot, strategies, "the rows write under the temp strategies root");
     const { run } = await service.openRun("cn-market", "market");
@@ -474,6 +480,10 @@ test("roles smoke: cn-stock-analyst reads the leader context citing a sealed mar
     const booted = await bootFace({ profileName: "face", port: 0, dshHome: home, botsRoot: bots, rolesRoot: fixtureRoles });
     dispose = booted.dispose;
     const { ctx } = booted;
+    // The strategies are read from the scratch root's THESIS.md, where main.ts wires the memory's; the inject's
+    // callback runs once its fork applies, so the case waits a turn before its first read.
+    wireFolders(ctx, strategies);
+    await delay(0);
     type Meta = { received_at: string; session: string; host: string; delayed: boolean; truncated: boolean };
     const service = ctx.get("lunhuiRuns") as {
       strategiesRoot: string;
@@ -607,6 +617,10 @@ test("roles smoke: cn-reviewer reads the counterevidence context of a sealed cn-
     const booted = await bootFace({ profileName: "face", port: 0, dshHome: home, botsRoot: bots, rolesRoot: fixtureRoles });
     dispose = booted.dispose;
     const { ctx } = booted;
+    // The strategies are read from the scratch root's THESIS.md, where main.ts wires the memory's; the inject's
+    // callback runs once its fork applies, so the case waits a turn before its first read.
+    wireFolders(ctx, strategies);
+    await delay(0);
     type Meta = { received_at: string; session: string; host: string; delayed: boolean; truncated: boolean };
     const service = ctx.get("lunhuiRuns") as {
       strategiesRoot: string;
