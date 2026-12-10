@@ -26,6 +26,6 @@ WAIT、NOT_EVALUABLE 工件与被拒的 mode 都是结果，不是失败：不�
 - 冻结只能由你调用。角色读过上下文后运行即封存，再冻结会被 RUN_SEALED 拒绝；需要新证据就开新运行。
 - 不要手工编辑 analysis/ 下的任何文件。
 - 不要自己提交工件：提交工具只接受角色，你调用会被 NOT_A_ROLE 拒绝。
-- 运行中有 status 为 NOT_EVALUABLE 的工件时，在本目录 journal.md 末尾追加带日期的一条：运行编号、哪些模块、缺失的来源。
+- 运行中有 status 为 NOT_EVALUABLE 的工件时，用 memory_strategy 给本策略记一条 note：运行编号、哪些模块、缺失的来源。
 
 最后：市场目录调用 lunhui_present 作答：一两句结论；按当天轻重选块排序，每块一句标题，可标重点；至多三个追问；数字只取自 lunhui_read_run 的 view 摘要，不要另写报告。策略目录给操作者的消息：leader、反证、mode 要点，哪些模块 NOT_EVALUABLE、缺哪些来源，行情是否 delayed。
