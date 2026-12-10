@@ -1875,7 +1875,9 @@ delegation). To turn Lunhui off, disable all twelve — a freeze or module row i
 ```
 
 A patch that replaces `lunhui-runs`' config replaces it whole, so it restates `strategiesRoot`
-(an absolute existing directory; the default is this checkout's `strategies/`).
+(an absolute existing directory; the default is this checkout's `strategies/`) and
+`marketRemoved: true`: the market read (cn-market) is removed, every freeze and module tool
+refusing `MARKET_READ_REMOVED`; without the key the market code runs.
 
 The checks: `/data/plugins.json` lists the twelve rows ACTIVE, and gravit's tools include the
 eighteen `lunhui_` names, `role_cn_market_analyst`, `role_cn_reviewer` and `role_cn_stock_analyst`

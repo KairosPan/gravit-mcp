@@ -8,7 +8,8 @@
  * nowhere else, and its evidence says `via: "market"`. A row's `config.fetch` (a fixture directory)
  * and `config.market` (another address) are the tests' keys; there is no direct-to-upstream fetch.
  *
- * A freeze's `execute`, in order: `NOT_GRAVIT` for a delegated child; the strategy resolved by name;
+ * A freeze's `execute`, in order: `NOT_GRAVIT` for a delegated child; `MARKET_READ_REMOVED` when the
+ * backbone's `marketRemoved` is set, before anything else; the strategy resolved by name;
  * `WRONG_CHANNEL` for a market freeze outside `cn-market` (or a strategy freeze inside it); the
  * row's own check (`INVALID_SYMBOL`); `CALENDAR_UNCOVERED` when no calendar table covers today's
  * China date, or the latest session whose data can exist - `expectedQuoteDate`, the previous
@@ -135,6 +136,7 @@ export function defineFreeze({ name, description, parameters, source, kind, chec
     async execute(args, exec) {
       try {
         if (callerIsChild(exec)) throw refuse.notGravit();
+        if (runs.marketRemoved) throw refuse.marketReadRemoved();
         const { name: strategy } = await runs.resolveStrategy(args.strategy);
         const market = strategy === MARKET_CHANNEL;
         if ((kind === "market" && !market) || (kind === "strategy" && market)) throw refuse.wrongChannel(kind);

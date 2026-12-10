@@ -29,9 +29,9 @@ import { createFixtureFetch } from "../plugins/lunhui/lib/fixture-fetch.mjs";
 import { fetchLimitUpPools } from "../plugins/lunhui/lib/eastmoney.mjs";
 import { promotion } from "../plugins/lunhui/lib/derive.mjs";
 import { viewDigest } from "../plugins/lunhui/lib/view.mjs";
-import { LUNHUI_ROW_IDS, LUNHUI_TOOL_NAMES } from "../src/lunhui.ts";
+import { LUNHUI_ROW_IDS, LUNHUI_TOOL_NAMES, lunhuiPatches } from "../src/lunhui.ts";
 import { falsificationOf } from "../plugins/lunhui/lib/contracts/mode.mjs";
-import { folderReader } from "./helpers/lunhui-folders.ts";
+import { folderReader, wireFolders } from "./helpers/lunhui-folders.ts";
 
 type Cleanup = { after(fn: () => Promise<unknown>): unknown };
 
@@ -285,6 +285,7 @@ test("errors: the refusal table opens each message with its code word and names 
     readFirst: "READ_FIRST", alreadySubmitted: "ALREADY_SUBMITTED", moduleBudget: "TOOL_BUDGET", rejected: "INVALID_ANALYSIS",
     staleMarketRun: "STALE_MARKET_RUN", missingEvidence: "MISSING_EVIDENCE", marketRunDiffers: "MISSING_EVIDENCE",
     marketRunMissing: "MISSING_EVIDENCE", notMarketRun: "NOT_A_MARKET_RUN", invalidPresent: "INVALID_PRESENT",
+    marketReadRemoved: "MARKET_READ_REMOVED",
   };
   assert.deepEqual(Object.keys(refuse).sort(), Object.keys(codes).sort());
   // One text per code: the rows' BAD_RUN_ID is runs.mjs's own, naming the new tools.
@@ -1072,4 +1073,99 @@ test("lunhui-runs: the view's evidence cache keeps the last 8 runs viewed; a nin
   await service.view("cn-market", runsOpened[8]);
   assert.strictEqual((await service.view("cn-market", runsOpened[0])).indices, views[0].indices, "the recently viewed first run stays cached");
   assert.notStrictEqual((await service.view("cn-market", runsOpened[1])).indices, views[1].indices, "the second run was evicted");
+});
+
+// -------------------------------------------------------------------------------------------------
+// The market read is removed (strategies-in-memory plan 4 Task 5): `config.marketRemoved` is the
+// service's `marketRemoved`; with it the market channel is refused MARKET_READ_REMOVED before the
+// reader is asked, every module read and submit (after NOT_A_ROLE) refuses, and a strategy's runs
+// read as before.
+// -------------------------------------------------------------------------------------------------
+
+const REMOVED = "MARKET_READ_REMOVED: 大盘读数（cn-market）已移除：市场冻结与市场模块不再运行；策略运行须引用当日的市场运行，所以也不能再开或续写。已有的运行仍可用 lunhui_read_run 读取。";
+
+/** The row mounted over `root` with `marketRemoved: true`, wired through {@link wireFolders}, each name the reader is asked recorded. */
+function mountedRemoved(root: string) {
+  const scope = fakeScope();
+  apply(scope.ctx, { strategiesRoot: root, marketRemoved: true });
+  const [[, service]] = scope.provided;
+  const asked: string[] = [];
+  const recording = { wire: ({ strategy }: any) => service.wire({ strategy: async (name: string) => { asked.push(name); return strategy(name); } }) };
+  wireFolders({ inject: (_deps, cb) => cb({ lunhuiRuns: recording }) }, root);
+  const [tool] = scope.tools;
+  return { service, tool, asked };
+}
+
+test("lunhui-runs: config.marketRemoved is the service's marketRemoved, false when absent; anything but a boolean is refused", async (t) => {
+  const root = await strategiesRoot(t);
+  for (const [config, expected] of [[{ strategiesRoot: root }, false], [{ strategiesRoot: root, marketRemoved: false }, false], [{ strategiesRoot: root, marketRemoved: true }, true]] as const) {
+    const scope = fakeScope();
+    apply(scope.ctx, config);
+    assert.equal(scope.provided[0][1].marketRemoved, expected, JSON.stringify(config));
+  }
+  for (const marketRemoved of ["true", 1, null]) {
+    const scope = fakeScope();
+    assert.throws(() => apply(scope.ctx, { strategiesRoot: root, marketRemoved } as any), { message: "lunhui-runs: marketRemoved must be true or false" });
+    assert.equal(scope.provided.length + scope.tools.length, 0);
+  }
+});
+
+test("market removed: lunhui_read_run on cn-market is the removal; on a strategy it lists its runs", async (t) => {
+  const root = await strategiesRoot(t);
+  await mkdir(join(root, "cn-market"));
+  await writeFile(join(root, "cn-market", "THESIS.md"), "# cn-market\n");
+  // Runs made before the removal, by a service without it over the same root.
+  const { service: plain } = mounted(root);
+  const marketRun = await sealedRun(root, plain, "cn-market", "2026-10-23");
+  const alphaRun = await sealedRun(root, plain, "alpha", "2026-10-23", ["environment"]);
+
+  const { service, tool, asked } = mountedRemoved(root);
+  assert.equal(service.marketRemoved, true);
+  await assert.rejects(service.resolveStrategy("cn-market"), { code: "MARKET_READ_REMOVED", message: REMOVED });
+  await rejectsWith(tool.execute({ strategy: "cn-market" }, fakeExec()), "MARKET_READ_REMOVED");
+  await assert.rejects(tool.execute({ strategy: "cn-market", run: marketRun }, fakeExec()), { message: REMOVED });
+  await rejectsWith(service.view("cn-market", marketRun), "MARKET_READ_REMOVED");
+  await rejectsWith(service.openRun("cn-market", "market"), "MARKET_READ_REMOVED");
+  assert.deepEqual(asked, [], "cn-market is refused before the reader is asked");
+
+  // A strategy's runs: listed, read and viewed as before.
+  assert.deepEqual((await service.resolveStrategy("alpha")).name, "alpha");
+  const listed = JSON.parse(await tool.execute({ strategy: "alpha" }, fakeExec()));
+  assert.deepEqual(listed.runs.map((row: any) => [row.run, row.artifacts]), [[alphaRun, ["environment"]]]);
+  const read = JSON.parse(await tool.execute({ strategy: "alpha", run: alphaRun }, fakeExec()));
+  assert.equal(read.manifest.run, alphaRun);
+  assert.notEqual(read.view, null);
+  assert.ok(await service.view("alpha", alphaRun));
+  assert.ok(asked.every((name) => name === "alpha"));
+});
+
+test("market removed: each module read and submit refuses", async (t) => {
+  const root = await strategiesRoot(t);
+  const { service: plain } = mounted(root);
+  const { run } = await plain.openRun("alpha", "strategy");
+  await plain.addEvidence("alpha", run, "quotes", [{ kind: "quote", symbol: "sh600000", last: 10 }], META);
+  const metrics = () => readFile(join(root, "alpha", "analysis", run, "metrics.json"), "utf8");
+  const before = await metrics();
+  const { service, asked } = mountedRemoved(root);
+  const role = fakeExec({ origin: "subagent", agentPreset: "role-cn-market-analyst" });
+  for (const [row, module] of MODULE_ROWS) {
+    const scope = fakeScope();
+    row.apply(Object.assign(scope.ctx, { lunhuiRuns: service }), {});
+    const [read, submit] = scope.tools;
+    for (const strategy of ["cn-market", "alpha"]) {
+      await assert.rejects(read.execute({ strategy, run, market_run: run }, fakeExec()), { code: "MARKET_READ_REMOVED", message: REMOVED }, module);
+      await rejectsWith(read.execute({ strategy, run, market_run: run }, role), "MARKET_READ_REMOVED");
+      await rejectsWith(submit.execute({ strategy, run, analysis: "{}" }, fakeExec()), "NOT_A_ROLE");
+      await assert.rejects(submit.execute({ strategy, run, analysis: "{}" }, role), { code: "MARKET_READ_REMOVED", message: REMOVED }, module);
+    }
+  }
+  assert.deepEqual(asked, []);
+  assert.equal(await metrics(), before, "no module call was counted");
+});
+
+test("lunhuiPatches gives lunhui-runs strategiesRoot and marketRemoved", () => {
+  const [{ insert }] = lunhuiPatches("/r") as any;
+  assert.deepEqual(insert[0].id, "lunhui-runs");
+  assert.deepEqual(insert[0].config, { strategiesRoot: join("/r", "strategies"), marketRemoved: true });
+  for (const row of insert.slice(1)) assert.deepEqual(row.config, {}, row.id);
 });

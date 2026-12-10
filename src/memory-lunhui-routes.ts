@@ -22,6 +22,8 @@ const REFUSALS: Record<string, [number, string]> = {
   MEMORY_NOT_READY: [503, "the memory is not ready"],
   MEMORY_FAULT: [502, "the memory could not be read"],
   MEMORY_LATE: [504, "the memory did not answer in time"],
+  /* the market read is removed (plugins/lunhui/lib/errors.mjs marketReadRemoved): cn-market is no strategy now */
+  MARKET_READ_REMOVED: [404, "no such strategy"],
   NO_SUCH_RUN: [404, "no such run"],
   BAD_RUN_ID: [400, "bad run id"],
   MISSING_EVIDENCE: [409, "run not sealed"],

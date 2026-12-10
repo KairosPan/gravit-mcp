@@ -21,12 +21,19 @@
  * and until it does every strategy is refused. Both the service and the tool are registered inside
  * `ctx.effect`, so a reload of the row disposes them, as `gravit.js` registers its sections; the
  * face wires the new service again through `ctx.inject`.
+ *
+ * With `config.marketRemoved` true - the face's own row sets it (src/lunhui.ts `lunhuiPatches`) - the
+ * market read is removed: `service.marketRemoved` is true, the market channel `cn-market` is refused
+ * `MARKET_READ_REMOVED` before the reader is asked, and every freeze and module tool refuses the same
+ * (`lib/freeze-tool.mjs`, `lib/module-tool.mjs`). The market code stays; a row config without the key
+ * (the tests' rows, the smokes' patches) runs it as before.
  */
 import { statSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { FREEZE_BUDGET, MODULE_BUDGET, asToolError, refuse } from "./lib/errors.mjs";
+import { MARKET_CHANNEL } from "./lib/freeze-tool.mjs";
 import { MODULES, MODULE_NAMES } from "./lib/modules.mjs";
 import { repairFor } from "./lib/contract-core.mjs";
 import * as runs from "./lib/runs.mjs";
@@ -50,6 +57,7 @@ export const EVIDENCE_CACHE_RUNS = 8;
  * The `lunhuiRuns` service.
  * @typedef {{
  *   strategiesRoot: string,
+ *   marketRemoved: boolean,
  *   wire(wiring: { strategy: (name: string) => Promise<StrategyReading> }): void,
  *   resolveStrategy(name: unknown): Promise<{ name: string }>,
  *   openRun(strategyName: unknown, kind: "market" | "strategy"): Promise<{ strategy: string, run: string }>,
@@ -111,13 +119,20 @@ const RESOLVERS = new WeakMap();
 /**
  * The service over one strategies root.
  * @param {string} strategiesRoot an absolute path to an existing directory
+ * @param {{ marketRemoved?: boolean }} [options] `marketRemoved`: the market read is removed, `cn-market` refused
  * @returns {LunhuiRuns}
  */
-export function createLunhuiRuns(strategiesRoot) {
+export function createLunhuiRuns(strategiesRoot, { marketRemoved = false } = {}) {
   /** The reader the face wired, or undefined: every strategy is refused until it is wired. */
   let strategyReader;
-  /** `strategyName` resolved through the wired reader (`runs.mjs`'s `resolveStrategy`). */
-  const resolve = (strategyName) => runs.resolveStrategy(strategiesRoot, strategyName, strategyReader);
+  /**
+   * `strategyName` resolved through the wired reader (`runs.mjs`'s `resolveStrategy`); with the market
+   * read removed, the market channel is `MARKET_READ_REMOVED` before the reader is asked.
+   */
+  const resolve = async (strategyName) => {
+    if (marketRemoved && typeof strategyName === "string" && strategyName.normalize("NFC") === MARKET_CHANNEL) throw refuse.marketReadRemoved();
+    return runs.resolveStrategy(strategiesRoot, strategyName, strategyReader);
+  };
   /** The run directory of `strategyName`'s run `run`, with both on-disk names. */
   const locate = async (strategyName, run) => {
     const strategy = await resolve(strategyName);
@@ -161,6 +176,7 @@ export function createLunhuiRuns(strategiesRoot) {
   /** @type {LunhuiRuns} */
   const service = {
     strategiesRoot,
+    marketRemoved,
     /** Wire the face's strategy reader; a later wire replaces it. A reader that is no function is host code's bug. */
     wire({ strategy }) {
       if (typeof strategy !== "function") throw new TypeError("lunhui: wire({ strategy }) takes a reader function");
@@ -506,14 +522,16 @@ async function recentSealedRuns(resolve, strategyName) {
 
 /**
  * @param {any} ctx the row's context, injecting `tools`
- * @param {{ strategiesRoot?: unknown }} config
+ * @param {{ strategiesRoot?: unknown, marketRemoved?: unknown }} config `marketRemoved` absent is false
  */
 export function apply(ctx, config) {
   const strategiesRoot = config?.strategiesRoot;
   if (typeof strategiesRoot !== "string" || !isAbsolute(strategiesRoot) || !statSync(strategiesRoot, { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error("lunhui-runs: strategiesRoot must be an absolute path to an existing directory");
   }
-  const service = createLunhuiRuns(strategiesRoot);
+  const marketRemoved = config?.marketRemoved;
+  if (marketRemoved !== undefined && typeof marketRemoved !== "boolean") throw new Error("lunhui-runs: marketRemoved must be true or false");
+  const service = createLunhuiRuns(strategiesRoot, { marketRemoved: marketRemoved === true });
   /** `strategyName` resolved as the service resolves it, through the reader wired into it. */
   const resolve = RESOLVERS.get(service);
   ctx.effect(() => ctx.provide("lunhuiRuns", service));

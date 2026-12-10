@@ -5,6 +5,9 @@
  * and `defineModule` builds the module's pair, `lunhui_read_<module>_context` and
  * `lunhui_submit_<module>`, over the module's contract (`lib/contracts/<module>.mjs`).
  *
+ * With the backbone's `marketRemoved` set, the read refuses `MARKET_READ_REMOVED` first, and the
+ * submit right after `NOT_A_ROLE`: nothing is resolved, counted or sealed.
+ *
  * The read, open to any caller: the strategy resolved by name; `WRONG_CHANNEL` for a market
  * module outside `cn-market` (or a strategy module inside it); then `readContext`, which counts the
  * call, seals the run and hands the evidence to `buildContext`. The digest the build returns is kept
@@ -173,6 +176,7 @@ export function defineModule({ module, channel, contract, runs }) {
     output: OUTPUT,
     async execute(args, _exec) {
       try {
+        if (runs.marketRemoved) throw refuse.marketReadRemoved();
         const strategy = await strategyOf(args.strategy);
         const active = activeFor(strategy);
         const asked = marketRunOf(active, args.market_run);
@@ -208,6 +212,7 @@ export function defineModule({ module, channel, contract, runs }) {
     async execute(args, exec) {
       try {
         if (!callerIsRole(exec)) throw refuse.notARole();
+        if (runs.marketRemoved) throw refuse.marketReadRemoved();
         const strategy = await strategyOf(args.strategy);
         const active = activeFor(strategy);
         let key;

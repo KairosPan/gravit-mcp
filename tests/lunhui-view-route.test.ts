@@ -86,6 +86,8 @@ test("GET /data/lunhui/view: the service's refusals map to statuses", async () =
     ["MEMORY_NOT_READY", 503, "the memory is not ready"],
     ["MEMORY_FAULT", 502, "the memory could not be read"],
     ["MEMORY_LATE", 504, "the memory did not answer in time"],
+    // The market read is removed: cn-market's runs are no strategy's any more.
+    ["MARKET_READ_REMOVED", 404, "no such strategy"],
   ] as const) {
     const out = await call(routeFor(() => refusing(code)), url(`strategy=cn-market&run=${RUN}`));
     assert.deepEqual([out.status, out.body], [status, { ok: false, error }], code);

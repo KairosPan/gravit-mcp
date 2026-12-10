@@ -65,6 +65,13 @@ export const refuse = {
   rejected: (category, reason, repair) => new LunhuiError("INVALID_ANALYSIS", `[${category}] ${reason}\n修复：${repair}`),
   calendarUncovered: () =>
     new LunhuiError("CALENDAR_UNCOVERED", "交易日历未覆盖今天（中国时间）；本次未写入任何文件，请告知操作者补充日历表。"),
+  /**
+   * The market read is removed (the backbone's `marketRemoved`): every freeze and every module read
+   * and submit, and the market channel itself. A strategy run cites the day's market run, so none
+   * can be opened or continued either; an existing run is still read with `lunhui_read_run`.
+   */
+  marketReadRemoved: () =>
+    new LunhuiError("MARKET_READ_REMOVED", "大盘读数（cn-market）已移除：市场冻结与市场模块不再运行；策略运行须引用当日的市场运行，所以也不能再开或续写。已有的运行仍可用 lunhui_read_run 读取。"),
   internal: () => new LunhuiError("INTERNAL", "内部错误；细节只记入 face 的日志，不回传。可重试一次，仍失败请告知操作者。"),
   /**
    * A market freeze outside `cn-market`, a market module's tool outside it, a strategy-only tool

@@ -48,7 +48,7 @@ const PATCH_HEADER = `# face profile patch layer. The face's own host rows (webs
 # lunhui-environment, lunhui-sentiment, lunhui-theme, lunhui-leader,
 # lunhui-mode, lunhui-review, lunhui-present)
 # compose beside it the same way, and a patch replacing lunhui-runs' config
-# restates strategiesRoot.
+# restates strategiesRoot and marketRemoved: true (the market read is removed).
 #
 # Face-owned rows are applied AFTER this file and win over it, silently: a
 # patch here targeting webserver, connection, api-remotes, file-upload,

@@ -2,8 +2,8 @@
  * §5.12), the project layer's third member - boot.ts composes them right after
  * the Account seat's row, after dsh-base and the face's policy defaults and
  * before the profile and home patches, so an operator row with one of these
- * ids replaces that row's config (a replacement restates `strategiesRoot`) and
- * `disabled: true` removes it.
+ * ids replaces that row's config (a replacement restates `strategiesRoot` and
+ * `marketRemoved`) and `disabled: true` removes it.
  *
  * Twelve cordis file-plugin rows under `face/plugins/lunhui/`, in one insert:
  * `lunhui-runs`, the backbone that provides the `lunhuiRuns` service and
@@ -17,7 +17,15 @@
  * gravit's composed answer to a market run (run view spec §5.2). The tools are
  * registered tree-wide, as dsh's own are; no bot's allow list names one
  * (`tests/bots.test.ts`). A freeze or module row takes no config in
- * production: a freeze row's `fetch` and `now` keys are test-only. */
+ * production: a freeze row's `fetch` and `now` keys are test-only.
+ *
+ * The market read (cn-market) is removed: `lunhui-runs` takes
+ * `marketRemoved: true`, so every freeze and every module read and submit
+ * refuses `MARKET_READ_REMOVED` (a strategy run cites the day's market run, so
+ * none is opened or continued), and cn-market itself is refused; a strategy's
+ * existing runs still read through `lunhui_read_run` and the run view. The
+ * market code is not deleted, only switched off here: a row config without the
+ * key runs it, as the tests and smokes do. */
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { FacePatchList } from "./boot.ts";
@@ -55,7 +63,7 @@ export function lunhuiPatches(repoRoot = REPO_ROOT): FacePatchList {
     insert: LUNHUI_ROW_IDS.map((id) => ({
       id,
       name: pathToFileURL(join(PLUGIN_DIR, `${id.slice("lunhui-".length)}-row.mjs`)).href,
-      config: id === "lunhui-runs" ? { strategiesRoot: join(repoRoot, "strategies") } : {},
+      config: id === "lunhui-runs" ? { strategiesRoot: join(repoRoot, "strategies"), marketRemoved: true } : {},
     })),
   }];
 }

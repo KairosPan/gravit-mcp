@@ -73,6 +73,7 @@ test("the runs service's refusals: the view route's fixed texts", async () => {
     ["MEMORY_NOT_READY", 503, "the memory is not ready"],
     ["MEMORY_FAULT", 502, "the memory could not be read"],
     ["MEMORY_LATE", 504, "the memory did not answer in time"],
+    ["MARKET_READ_REMOVED", 404, "no such strategy"],
   ];
   for (const [code, status, error] of table) {
     const { call } = routeOf(refusing(code));

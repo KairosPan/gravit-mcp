@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { apply as applyRuns } from "../plugins/lunhui/runs-row.mjs";
-import { folderReader } from "./helpers/lunhui-folders.ts";
+import { folderReader, wireFolders } from "./helpers/lunhui-folders.ts";
 import { hash } from "../plugins/lunhui/lib/contract-core.mjs";
 import * as quotesRow from "../plugins/lunhui/freeze-quotes-row.mjs";
 import * as limitUpRow from "../plugins/lunhui/freeze-limit-up-row.mjs";
@@ -77,7 +77,11 @@ function fakeScope(extra: Record<string, unknown> = {}) {
 function mount(root: string, dir: string | undefined, configs: Partial<Record<Source, Record<string, unknown>>> = {}, now = FRIDAY) {
   const backbone = fakeScope();
   applyRuns(backbone.ctx, { strategiesRoot: root });
-  const service = backbone.provided[0][1];
+  return freezesOver(backbone.provided[0][1], root, dir, configs, now);
+}
+
+/** The four rows over `service`, wired to the folder reader over `root`, as {@link mount} mounts them. */
+function freezesOver(service: any, root: string, dir: string | undefined, configs: Partial<Record<Source, Record<string, unknown>>> = {}, now = FRIDAY) {
   service.wire({ strategy: folderReader(root) });
   const tools = {} as Record<Source, ToolDef>;
   for (const [source, row] of Object.entries(ROWS) as Array<[Source, any]>) {
@@ -1074,4 +1078,69 @@ test("freeze: a code repeated inside one pool reply keeps its first row and coun
   // A clean reply says so.
   const clean = JSON.parse(await mount(root, await fixtures(t)).tools["limit-up"].execute({ strategy: "cn-market" }, exec()));
   assert.equal(clean.duplicates, 0);
+});
+
+// -------------------------------------------------------------------------------------------------
+// The market read is removed (strategies-in-memory plan 4 Task 5): with the backbone's
+// `marketRemoved`, every freeze refuses MARKET_READ_REMOVED after NOT_GRAVIT, before anything is
+// resolved, counted or made.
+// -------------------------------------------------------------------------------------------------
+
+/** The removal, word for word. */
+const REMOVED = "MARKET_READ_REMOVED: 大盘读数（cn-market）已移除：市场冻结与市场模块不再运行；策略运行须引用当日的市场运行，所以也不能再开或续写。已有的运行仍可用 lunhui_read_run 读取。";
+
+/** The backbone over `root` with `marketRemoved: true`, wired through {@link wireFolders} with each name the reader is asked recorded, and the four rows over it. */
+function mountRemoved(root: string, dir: string) {
+  const backbone = fakeScope();
+  applyRuns(backbone.ctx, { strategiesRoot: root, marketRemoved: true });
+  const service = backbone.provided[0][1];
+  assert.equal(service.marketRemoved, true);
+  const tools = {} as Record<Source, ToolDef>;
+  for (const [source, row] of Object.entries(ROWS) as Array<[Source, any]>) {
+    const scope = fakeScope({ lunhuiRuns: service });
+    row.apply(scope.ctx, { fetch: dir, now: () => FRIDAY });
+    tools[source] = scope.tools[0];
+  }
+  const asked: string[] = [];
+  // wireFolders hands the folder reader to the service through this stand-in, which records each name asked.
+  const recording = { wire: ({ strategy }: any) => service.wire({ strategy: async (name: string) => { asked.push(name); return strategy(name); } }) };
+  wireFolders({ inject: (_deps, cb) => cb({ lunhuiRuns: recording }) }, root);
+  return { service, tools, asked };
+}
+
+test("market removed: lunhui_freeze_index refuses in plain words and opens no run", async (t) => {
+  const root = await strategiesRoot(t);
+  const { tools, asked } = mountRemoved(root, await fixtures(t));
+  const before = await readdir(join(root, "cn-market"));
+  await rejectsWith(tools.index.execute({ strategy: "cn-market" }, exec()), "MARKET_READ_REMOVED");
+  await assert.rejects(tools.index.execute({ strategy: "cn-market" }, exec()), { code: "MARKET_READ_REMOVED", message: REMOVED });
+  // Every freeze, with or without a run, even on a name the grammar refuses: nothing is resolved first.
+  for (const source of Object.keys(ROWS) as Source[]) {
+    // The quotes freeze's symbols are a required parameter, checked by the tool's schema before execute.
+    const own = source === "quotes" ? { symbols: ["sh600000"] } : {};
+    for (const args of [{ strategy: "cn-market" }, { strategy: "cn-market", run: "20261023T070000Z-00000000" }, { strategy: "../x" }]) {
+      await assert.rejects(tools[source].execute({ ...args, ...own }, exec()), { code: "MARKET_READ_REMOVED", message: REMOVED }, source);
+    }
+  }
+  // A delegated child is still NOT_GRAVIT first.
+  await rejectsWith(tools.index.execute({ strategy: "cn-market" }, exec({ origin: "subagent" })), "NOT_GRAVIT");
+  assert.deepEqual(await readdir(join(root, "cn-market")), before, "no analysis/ and no run");
+  assert.deepEqual(asked, [], "the reader was never asked");
+});
+
+test("market removed: lunhui_freeze_quotes on a strategy refuses and makes no analysis/", async (t) => {
+  const root = await strategiesRoot(t);
+  const { tools, asked } = mountRemoved(root, await fixtures(t));
+  await rejectsWith(tools.quotes.execute({ strategy: "alpha", symbols: ["sh600000"] }, exec()), "MARKET_READ_REMOVED");
+  await assert.rejects(tools.quotes.execute({ strategy: "alpha", symbols: ["sh600000"] }, exec()), { message: REMOVED });
+  assert.deepEqual(await readdir(join(root, "alpha")), ["THESIS.md"]);
+  assert.deepEqual(asked, []);
+});
+
+test("without marketRemoved the market read runs as before", async (t) => {
+  const root = await strategiesRoot(t);
+  const { service, tools } = mount(root, await fixtures(t));
+  assert.equal(service.marketRemoved, false);
+  const { run } = JSON.parse(await tools.index.execute({ strategy: "cn-market" }, exec()));
+  assert.equal((await readJson(runDir(root, "cn-market", run), "run.json")).kind, "market");
 });
