@@ -6,11 +6,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { appendFile, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { initHome, openMemory } from "gravit-memory";
+import { initHome, openMemory, type Memory } from "gravit-memory";
+import { openFaceMemory } from "../src/memory.ts";
 import {
   MOVE_NAMES, MoveRefusal, journalEntries, moveInputs, runMove, splitThesis, statusOf,
 } from "../src/strategy-move.ts";
@@ -18,6 +19,7 @@ import {
 const FACE = join(dirname(fileURLToPath(import.meta.url)), "..");
 const FIXTURES = join(FACE, "tests", "fixtures", "lunhui-strategies");
 const TODAY = "2026-12-10";
+const FINISH = "finish it by hand with gravit-memory or ask gravit";
 const DRY_LAST = "dry run: nothing written; run again with --yes to write";
 const removal = (today: string): string =>
   `The market read (strategies/cn-market/) was removed on ${today}: no Lunhui strategy run can cite a market run, so this strategy cannot run one.`;
@@ -62,11 +64,11 @@ async function tree(t: T, root?: string): Promise<string> {
   return at;
 }
 
-/** runMove with its lines collected. */
-async function move(opts: { root: string; home: string; yes: boolean; from?: string; today?: string }): Promise<{ code: number; lines: string[] }> {
-  const lines: string[] = [];
-  const code = await runMove({ ...opts, today: opts.today ?? TODAY, out: (line) => lines.push(line) });
-  return { code, lines };
+/** runMove with its lines collected: `head` its first two (the home and the folder it reads), `lines` the rest. */
+async function move(opts: { root: string; home: string; yes: boolean; from?: string; today?: string; open?: typeof openFaceMemory }): Promise<{ code: number; head: string[]; lines: string[] }> {
+  const all: string[] = [];
+  const code = await runMove({ ...opts, today: opts.today ?? TODAY, out: (line) => all.push(line) });
+  return { code, head: all.slice(0, 2), lines: all.slice(2) };
 }
 
 /** The line runMove prints for a name from its fixture texts, dry (`would open`) or not. */
@@ -165,17 +167,23 @@ test("moveInputs: the opening, the status, a note per entry, the removal note; a
 test("a dry run writes nothing and says what it would write", async (t) => {
   const home = await memoryHome(t);
   const root = await tree(t);
-  const { code, lines } = await move({ root, home, yes: false });
+  const listing = async (): Promise<string[]> => (await readdir(home, { recursive: true })).sort();
+  const before = await listing();
+  const { code, head, lines } = await move({ root, home, yes: false });
   assert.equal(code, 0);
+  assert.deepEqual(head, [`home: ${home}`, `from: ${join(root, "strategies")}`]);
   assert.deepEqual(lines, [lineFor("lunhui-s01-repair", true), lineFor("lunhui-s02-rotation", true), DRY_LAST]);
+  assert.deepEqual(await listing(), before, "no file and no lock made in the home");
+  assert.ok(!before.includes("lock"));
   assert.deepEqual((await openMemory(home).strategies()).items, []);
 });
 
 test("--yes moves both: opening, status, one note per entry with its date, the removal note", async (t) => {
   const home = await memoryHome(t);
   const root = await tree(t);
-  const { code, lines } = await move({ root, home, yes: true });
+  const { code, head, lines } = await move({ root, home, yes: true });
   assert.equal(code, 0, lines.join("\n"));
+  assert.deepEqual(head, [`home: ${home}`, `from: ${join(root, "strategies")}`]);
   assert.deepEqual(lines, [lineFor("lunhui-s01-repair", false), lineFor("lunhui-s02-rotation", false), "done"]);
   const memory = openMemory(home);
   for (const name of MOVE_NAMES) {
@@ -233,14 +241,14 @@ test("an incomplete record is reported, not called moved, and exits 1", async (t
   const { code, lines } = await move({ root, home, yes: true });
   assert.equal(code, 1);
   assert.deepEqual(lines, [
-    "lunhui-s01-repair: in the memory but incomplete: 0 of 3 notes; not touched",
+    `lunhui-s01-repair: in the memory but incomplete: the opening differs from THESIS.md; no status line from status.yaml; 0 of 3 notes; not touched: ${FINISH}`,
     lineFor("lunhui-s02-rotation", false),
     "done",
   ]);
   assert.deepEqual(await memory.strategyRecord("lunhui-s01-repair"), before);
   const dry = await move({ root, home, yes: false });
   assert.equal(dry.code, 1);
-  assert.equal(dry.lines[0], "lunhui-s01-repair: in the memory but incomplete: 0 of 3 notes; not touched");
+  assert.match(dry.lines[0]!, /^lunhui-s01-repair: in the memory but incomplete: .*0 of 3 notes; not touched: finish it by hand/);
 });
 
 test("the working tree's text moves, uncommitted lines too", async (t) => {
@@ -299,7 +307,8 @@ test("--from reads another strategies folder; a home nobody made says no memory 
   assert.equal(lines[0], lineFor("lunhui-s01-repair", true));
   const unmade = join(await tempDir(t, "strategy-move-unmade-"), "home");
   const none = await move({ root: copy, home: unmade, yes: true });
-  assert.deepEqual(none, { code: 1, lines: ["no memory here: run gravit-memory init (npx --no gravit-memory init)"] });
+  assert.deepEqual(none, { code: 1, head: [`home: ${unmade}`, `from: ${join(copy, "strategies")}`],
+    lines: ["no memory here: run gravit-memory init (npx --no gravit-memory init)"] });
   assert.equal(existsSync(unmade), false);
 });
 
@@ -323,12 +332,88 @@ test("the script: a dry run over a temporary home exits 0", async (t) => {
   const dry = await run(["move", "--from", join(root, "strategies"), "--home", home]);
   assert.equal(dry.code, 0, dry.stdout);
   const lines = dry.stdout.trimEnd().split("\n");
-  assert.equal(lines.length, 3);
-  assert.match(lines[0]!, /^lunhui-s01-repair: would open "S01 /);
-  assert.equal(lines[2], DRY_LAST);
+  assert.equal(lines.length, 5);
+  assert.deepEqual(lines.slice(0, 2), [`home: ${home}`, `from: ${join(root, "strategies")}`]);
+  assert.match(lines[2]!, /^lunhui-s01-repair: would open "S01 /);
+  assert.equal(lines[4], DRY_LAST);
   assert.deepEqual((await openMemory(home).strategies()).items, []);
   const usage = await run(["moev"]);
   assert.equal(usage.code, 2);
   assert.match(usage.stdout, /^usage: npm run strategies -- move/);
   assert.equal((await run(["move", "--yes", "--from"])).code, 2);
+});
+
+/** An opener over the real memory at the home whose strategy() throws on its `fail`-th call, the memory's own way. */
+function failingOn(fail: number): typeof openFaceMemory {
+  return async (opts) => {
+    const real = openMemory(opts!.home!);
+    let calls = 0;
+    const memory: Memory = Object.create(real);
+    memory.strategy = (by, input) => {
+      calls++;
+      if (calls === fail) return Promise.reject(Object.assign(new Error("the ledger is locked by another writer."), { code: "E_LOCKED" }));
+      return real.strategy(by, input);
+    };
+    return { connected: true, memory, home: opts!.home! };
+  };
+}
+
+test("a write refused part way is a partly moved line naming what was written, and a rerun leaves it alone", async (t) => {
+  const home = await memoryHome(t);
+  const root = await tree(t);
+  const first = await move({ root, home, yes: true, open: failingOn(3) });
+  assert.equal(first.code, 1);
+  assert.deepEqual(first.lines, [
+    "lunhui-s01-repair: partly moved: 2 of 5 lines written (opening, status); then the memory refused: the ledger is locked by another writer. "
+      + `A rerun leaves it alone; ${FINISH}.`,
+    lineFor("lunhui-s02-rotation", false),
+    "done",
+  ]);
+  const record = await openMemory(home).strategyRecord("lunhui-s01-repair");
+  assert.equal(record!.view.notes, 0);
+  const again = await move({ root, home, yes: true });
+  assert.equal(again.code, 1);
+  assert.deepEqual(again.lines, [
+    `lunhui-s01-repair: in the memory but incomplete: 0 of 3 notes; not touched: ${FINISH}`,
+    "lunhui-s02-rotation: already in the memory (2 notes), skipped",
+    "done",
+  ]);
+  const later = await move({ root, home, yes: true, open: failingOn(1) });
+  assert.match(later.lines[0]!, /^lunhui-s01-repair: in the memory but incomplete/);
+});
+
+test("a write refused at the first line is not moved", async (t) => {
+  const home = await memoryHome(t);
+  const root = await tree(t);
+  const { code, lines } = await move({ root, home, yes: true, open: failingOn(1) });
+  assert.equal(code, 1);
+  assert.equal(lines[0], "lunhui-s01-repair: not moved: the ledger is locked by another writer.");
+  assert.equal(await openMemory(home).strategyRecord("lunhui-s01-repair"), null);
+});
+
+test("a held strategy whose folder cannot be read is of unknown completeness, not skipped", async (t) => {
+  const home = await memoryHome(t);
+  const root = await tree(t);
+  assert.equal((await move({ root, home, yes: true })).code, 0);
+  await rm(join(root, "strategies", "lunhui-s01-repair"), { recursive: true });
+  for (const yes of [true, false]) {
+    const { code, lines } = await move({ root, home, yes });
+    assert.equal(code, 1);
+    assert.match(lines[0]!, /^lunhui-s01-repair: in the memory, completeness unknown: cannot read .*THESIS\.md: ENOENT; not touched: rerun with --from a copy of the folder, or check it with gravit-memory$/);
+    assert.equal(lines[1], "lunhui-s02-rotation: already in the memory (2 notes), skipped");
+  }
+});
+
+test("a held strategy lacking the move's status line is incomplete", async (t) => {
+  const home = await memoryHome(t);
+  const root = await tree(t);
+  const memory = openMemory(home);
+  const inputs = moveInputs("lunhui-s02-rotation", {
+    thesis: readFileSync(join(FIXTURES, "lunhui-s02-rotation", "THESIS.md"), "utf8"),
+    journal: JOURNAL["lunhui-s02-rotation"]!, status: STATUS["lunhui-s02-rotation"]!,
+  }, TODAY);
+  for (const input of inputs.filter((i) => i.what !== "status")) await memory.strategy("gravit", input);
+  const { code, lines } = await move({ root, home, yes: false });
+  assert.equal(code, 1);
+  assert.equal(lines[1], `lunhui-s02-rotation: in the memory but incomplete: no status line from status.yaml; not touched: ${FINISH}`);
 });

@@ -16,7 +16,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { load } from "js-yaml";
-import type { StrategyInput } from "gravit-memory";
+import type { StrategyInput, StrategyRecord } from "gravit-memory";
 import { AGENT_MEMORY_NAME, memoryFaultWords, openFaceMemory } from "./memory.ts";
 
 /** The strategies the move carries, in the order it carries them. */
@@ -34,6 +34,8 @@ const LINE_MAX_BYTES = 16_384;
 const LINE_ROOM_BYTES = 600;
 const STATUSES = ["idea", "researching", "validated", "paper", "retired"];
 type StatusWord = Extract<StrategyInput, { what: "status" }>["status"];
+/** The reason of the status line the move writes, by which a held record's is found. */
+const STATUS_REASON = "moved from status.yaml";
 const NUMBER_KEY = /^[a-z][a-z0-9_]{0,39}$/;
 /** What the memory refuses in a `wrong_if`: a control, format or separator character; the newline is kept apart. */
 const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
@@ -186,7 +188,7 @@ export function moveInputs(name: string, files: { thesis: string; journal: strin
   return [
     { what: "open", name, title, markets: ["CN"], thesis, wrong_if: wrongIf, source, ...(oldest === undefined ? {} : { on: oldest }) },
     /* statusOf took only the five words */
-    { what: "status", name, ...status, status: status.status as StatusWord, reason: "moved from status.yaml" },
+    { what: "status", name, ...status, status: status.status as StatusWord, reason: STATUS_REASON },
     ...entries.map((entry): StrategyInput => ({ what: "note", name, text: entry.text, on: entry.on })),
     {
       what: "note", name,
@@ -227,13 +229,54 @@ function unreadable(error: unknown): string {
   return words.startsWith("no memory here") ? "no memory here: run gravit-memory init (npx --no gravit-memory init)" : words;
 }
 
+/** What a held strategy lacks against its source, by what the move would have written: the opening (title, thesis
+ *  and falsification as THESIS.md gives them), the status line it writes (its reason), and the notes (the journal's
+ *  entries and the removal note). Empty when nothing is missing. */
+function missingOf(record: StrategyRecord, inputs: StrategyInput[]): string[] {
+  const open = inputs[0] as Extract<StrategyInput, { what: "open" }>;
+  const first = record.versions[0];
+  const missing: string[] = [];
+  if (!first || record.view.title !== open.title || first.thesis !== open.thesis || first.wrong_if !== (open.wrong_if ?? "")) {
+    missing.push("the opening differs from THESIS.md");
+  }
+  if (!record.statuses.some((s) => s.reason === STATUS_REASON)) missing.push("no status line from status.yaml");
+  const want = inputs.length - 2;
+  if (record.view.notes < want) missing.push(`${record.view.notes} of ${want} notes`);
+  return missing;
+}
+
+/** The three files of a strategy's folder, read from disk; a file that cannot be read is a {@link MoveRefusal}. */
+async function filesOf(dir: string): Promise<{ thesis: string; journal: string; status: string }> {
+  const files = { thesis: "", journal: "", status: "" };
+  for (const [key, file] of [["thesis", "THESIS.md"], ["journal", "journal.md"], ["status", "status.yaml"]] as const) {
+    const path = join(dir, file);
+    try {
+      files[key] = await readFile(path, "utf8");
+    } catch (error) {
+      throw new MoveRefusal(`cannot read ${path}: ${(error as NodeJS.ErrnoException).code ?? firstLine(error)}`);
+    }
+  }
+  return files;
+}
+
+/** What the lines written so far were: `opening, status, 2 notes`. */
+function writtenOf(count: number): string {
+  const parts = ["opening", "status"].slice(0, Math.min(count, 2));
+  if (count > 2) parts.push(notes(count - 2));
+  return parts.join(", ");
+}
+
+const FINISH = "finish it by hand with gravit-memory or ask gravit";
+
 /**
- * The move, over the memory at `home` and the folders in `from` (default `<root>/strategies`). For each of
- * {@link MOVE_NAMES}: a name the memory holds is skipped, or - when its journal gives more notes than the record holds
- * - reported incomplete and left alone; otherwise its three files are read and its inputs built, and printed (a dry
- * run) or written in order as {@link AGENT_MEMORY_NAME} (`yes`). A refusal, a missing file or a write the memory
- * refuses is that name's one line, nothing more written for it. The memory not connected, or refused by the test
- * process's guard, is one line. Returns the exit code: 0, or 1 when any name was not carried or left incomplete.
+ * The move, over the memory at `home` and the folders in `from` (default `<root>/strategies`); its first two lines
+ * name both. For each of {@link MOVE_NAMES}: a name the memory holds is checked against its folder - the opening, the
+ * status line and the note count ({@link missingOf}) - and skipped when complete, reported incomplete or of unknown
+ * completeness (its folder unreadable) otherwise, and never written; a name it does not hold has its three files read
+ * and its inputs built, and printed (a dry run) or written in order as {@link AGENT_MEMORY_NAME} (`yes`). A refusal or
+ * a missing file is that name's one line, nothing written for it; a write the memory refuses after some were written
+ * is a "partly moved" line naming what was written. The memory not connected, or refused by the test process's guard,
+ * is one line after the two. Returns the exit code: 0, or 1 when any name was not carried whole or not known complete.
  */
 export async function runMove(opts: {
   root: string; from?: string; home: string; yes: boolean; today: string;
@@ -241,6 +284,8 @@ export async function runMove(opts: {
 }): Promise<number> {
   const { home, yes, today, out } = opts;
   const from = opts.from ?? join(opts.root, "strategies");
+  out(`home: ${home}`);
+  out(`from: ${from}`);
   let standing: Awaited<ReturnType<typeof openFaceMemory>>;
   try {
     standing = await (opts.open ?? openFaceMemory)({ home });
@@ -253,9 +298,9 @@ export async function runMove(opts: {
     return 1;
   }
   const memory = standing.memory;
-  let held: Map<string, number>;
+  let held: Set<string>;
   try {
-    held = new Map((await memory.strategies()).items.map((view) => [view.name, view.notes]));
+    held = new Set((await memory.strategies()).items.map((view) => view.name));
   } catch (error) {
     out(unreadable(error));
     return 1;
@@ -263,47 +308,51 @@ export async function runMove(opts: {
   let code = 0;
   for (const name of MOVE_NAMES) {
     const dir = join(from, name);
-    const has = held.get(name);
-    if (has !== undefined) {
-      let want: number | undefined;
-      try {
-        want = journalEntries(await readFile(join(dir, "journal.md"), "utf8")).length + 1;
-      } catch {
-        want = undefined;
-      }
-      if (want !== undefined && want > has) {
-        out(`${name}: in the memory but incomplete: ${has} of ${want} notes; not touched`);
-        code = 1;
-      } else {
-        out(`${name}: already in the memory (${notes(has)}), skipped`);
-      }
-      continue;
-    }
     let inputs: StrategyInput[];
     try {
-      const files: Record<"thesis" | "journal" | "status", string> = { thesis: "", journal: "", status: "" };
-      for (const [key, file] of [["thesis", "THESIS.md"], ["journal", "journal.md"], ["status", "status.yaml"]] as const) {
-        const path = join(dir, file);
-        try {
-          files[key] = await readFile(path, "utf8");
-        } catch (error) {
-          throw new MoveRefusal(`cannot read ${path}: ${(error as NodeJS.ErrnoException).code ?? firstLine(error)}`);
-        }
-      }
-      inputs = moveInputs(name, files, today);
+      inputs = moveInputs(name, await filesOf(dir), today);
     } catch (error) {
-      out(`${name}: not moved: ${firstLine(error)}`);
+      if (held.has(name)) {
+        out(`${name}: in the memory, completeness unknown: ${firstLine(error)}; not touched: rerun with --from a copy of the folder, or check it with gravit-memory`);
+      } else {
+        out(`${name}: not moved: ${firstLine(error)}`);
+      }
       code = 1;
+      continue;
+    }
+    if (held.has(name)) {
+      let record: StrategyRecord | null;
+      try {
+        record = await memory.strategyRecord(name, { limit: 1 });
+      } catch (error) {
+        out(`${name}: in the memory, completeness unknown: ${unreadable(error)}; not touched: run the move again`);
+        code = 1;
+        continue;
+      }
+      const missing = record ? missingOf(record, inputs) : ["no record"];
+      if (missing.length > 0) {
+        out(`${name}: in the memory but incomplete: ${missing.join("; ")}; not touched: ${FINISH}`);
+        code = 1;
+      } else {
+        out(`${name}: already in the memory (${notes(record!.view.notes)}), skipped`);
+      }
       continue;
     }
     if (!yes) {
       out(plan(name, inputs, today, true));
       continue;
     }
+    let written = 0;
     try {
-      for (const input of inputs) await memory.strategy(AGENT_MEMORY_NAME, input);
+      for (const input of inputs) {
+        await memory.strategy(AGENT_MEMORY_NAME, input);
+        written++;
+      }
     } catch (error) {
-      out(`${name}: not moved: ${unreadable(error)}`);
+      out(written === 0
+        ? `${name}: not moved: ${unreadable(error)}`
+        : `${name}: partly moved: ${written} of ${inputs.length} lines written (${writtenOf(written)}); then the memory refused: `
+          + `${unreadable(error).replace(/\.$/, "")}. A rerun leaves it alone; ${FINISH}.`);
       code = 1;
       continue;
     }
