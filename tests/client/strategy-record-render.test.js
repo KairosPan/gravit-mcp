@@ -188,7 +188,7 @@ test('a record is drawn only for the name the route shows: another name ready or
 
 test('the record under ZH', () => {
   const html = withTable(ZH, () => renderStrategyRecord(recordState(recordWire()), NOW));
-  for (const word of ['现状', '名下的决策', '第 3 版', '工作文件夹', '做过的任务', '早先的版本', '‹ 记忆', '状态：研究中，由 gravit 设定。 保留了 3 次状态变更。', '它的战绩，按每日收盘衡量', '3 次运行'])
+  for (const word of ['现状', '名下的决策', '第 3 版', '工作文件夹', '做过的任务', '早先的版本', '‹ 记忆', '状态：研究中，由 gravit 设定。保留了 3 次状态变更。', '它的战绩，按每日收盘衡量', '3 次运行'])
     assert.ok(html.includes(word), word);
   const row = CHANNELS.channels[1];
   const folder = withTable(ZH, () => renderStrategyRecord(recordState({ connected: true, strategy: recordOfFolder(row, overviewOf(row.name), TASKS.tasks) }), NOW));

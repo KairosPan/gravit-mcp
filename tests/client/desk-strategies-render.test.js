@@ -31,7 +31,10 @@ test('a card: name link, status chip, date, title, Conclusion, Next, numbers, Re
   assert.match(html, />Record<\/span><span class="sg-record-v">No decisions under it yet</);
   assert.match(html, /<span class="sg-foot-line">Journal Oct 28 · 3 research runs<\/span>/);
   assert.match(html, /<a class="sg-open" href="#\/desk\/memory\/strategy\/lunhui-s01-repair">Open record ›<\/a>/);
-  assert.match(strategiesHtml(listOf([cardWire({ oneLine: null })]), NOW), />Thesis<\/span><p class="sg-text">\*\*假设\*\*/);
+  const lead = strategiesHtml(listOf([cardWire({ oneLine: null })]), NOW);
+  assert.match(lead, />Thesis<\/span><p class="sg-text">假设：主线分歧后/, 'the first line as plain text');
+  assert.doesNotMatch(lead, /\*\*/);
+  assert.match(strategiesHtml(listOf([cardWire({ oneLine: null, thesisFirstLine: '## The **gap** fades' })]), NOW), />Thesis<\/span><p class="sg-text">The gap fades<\/p>/, 'a heading line');
   assert.match(strategiesHtml(listOf([cardWire({ decisions: { count: 2, measured: 1 } })]), NOW), />2 decisions · 1 measured</);
   assert.match(strategiesHtml(listOf([cardWire({ decisions: { count: 1, measured: 0 } })]), NOW), />1 decision · 0 measured</);
 });

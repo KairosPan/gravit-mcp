@@ -47,7 +47,7 @@ const md = text => `<div class="sr-md">${markdownHtml(String(text ?? '').split('
 function stands(view) {
   const word = statusWord(view.card.status);
   const status = view.setBy !== null ? t('strategy.record.setBy', { status: word, by: visible(view.setBy) }) : t('strategy.record.status', { status: word });
-  const line = view.statusChanges > 0 ? `${status} ${tn('strategy.record.changes', view.statusChanges)}` : status; // words-order: two sentences, each a key
+  const line = view.statusChanges > 0 ? t('strategy.record.statusLine', { status, changes: tn('strategy.record.changes', view.statusChanges) }) : status; // words-order: two sentences, joined by their own key
   return section(t('strategy.record.stands'), `${ledHtml(view.card)}${dim(line)}`);
 }
 

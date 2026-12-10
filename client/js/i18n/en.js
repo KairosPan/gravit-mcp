@@ -1896,6 +1896,7 @@ export const EN = Object.freeze({
   'strategy.record.status': 'Status {status}.',
   'strategy.record.setBy': 'Status {status}, set by {by}.',
   'strategy.record.changes': { one: '{n} change of status kept.', other: '{n} changes of status kept.' },
+  'strategy.record.statusLine': '{status} {changes}',
   'strategy.record.decisions': 'Decisions under it',
   'strategy.record.decisionsSub': 'its record, measured from daily closes',
   'strategy.record.decisionsHow': "When gravit records a call under it, the memory measures what followed after 1, 5, 20 and 60 sessions; the calls and their figures are this strategy's record.",

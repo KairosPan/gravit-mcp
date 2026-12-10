@@ -58,6 +58,20 @@ export function bytesWord(n) {
   return t('channel.bytes.mb', { n: (n / 1024 / 1024).toFixed(1) });
 }
 
+// a thesis's line as plain text: a leading heading, quote or list marker dropped, and the code and emphasis marks paired
+// around words (`x`, **x**, __x__, *x*, _x_), never an underscore or a star inside a word; null for a line left empty
+export function plainLine(text) {
+  if (typeof text !== 'string') return null;
+  const s = text.trim()
+    .replace(/^(?:>\s*)+/, '').replace(/^#{1,6}\s+/, '').replace(/^(?:[-*+]|\d+[.)])\s+/, '')
+    .replace(/`+([^`]*)`+/g, '$1')
+    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
+    .replace(/(?<![\w*])\*(?=\S)([^*]*?\S)\*(?![\w*])/g, '$1')
+    .replace(/(?<!\w)_(?=\S)([^_]*?\S)_(?!\w)/g, '$1')
+    .replace(/\*\*/g, '').trim();
+  return s === '' ? null : s;
+}
+
 // the card's newest line: a folder's (its newest journal day at 00:00Z) as that local day, so New York never reads it a
 // day early; any other as its instant
 function lastMsOf(last, journalLast) {
@@ -71,7 +85,7 @@ export function cardViewOf(card) {
   const name = str(c.name) ?? '';
   const status = Object.hasOwn(STATUS_TONE, c.status) ? c.status : null;
   const oneLine = str(c.oneLine);
-  const first = str(c.thesisFirstLine);
+  const first = plainLine(c.thesisFirstLine);
   const lead = oneLine !== null ? 'conclusion' : first !== null ? 'thesis' : null;
   const decisions = plain(c.decisions) ? c.decisions : {};
   return {

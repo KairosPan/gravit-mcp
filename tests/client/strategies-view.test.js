@@ -3,7 +3,7 @@
 // clamped past NOTE_CLAMP, the research runs through runsView as the strategy page draws them, anything off its type empty.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
+import { plainLine,
   STATUS_TONE, NOTE_CLAMP, EMPTY_ANALYSIS, recordHref, dayMsOf, splitRules, numberWord, bytesWord, cardViewOf, recordViewOf,
 } from '../../client/js/host/strategies-view.js';
 import { cardWire, recordWire } from './helpers/strategies.js';
@@ -26,7 +26,10 @@ test('cardViewOf: Conclusion leads, else Thesis; numbers as words; the record li
   assert.equal(new Date(v.journalMs).getDate(), 28);
   const thesis = cardViewOf(cardWire({ oneLine: null }));
   assert.equal(thesis.lead, 'thesis');
-  assert.equal(thesis.text, cardWire().thesisFirstLine);
+  assert.equal(thesis.text, cardWire().thesisFirstLine.replaceAll('**', ''), 'the first line as plain text');
+  assert.match(thesis.text, /^假设：主线分歧后/);
+  assert.equal(cardViewOf(cardWire({ oneLine: null, thesisFirstLine: '## The **gap** fades' })).text, 'The gap fades', 'a heading line');
+  assert.equal(cardViewOf(cardWire({ oneLine: '**kept** as written' })).text, '**kept** as written', 'a conclusion is not reduced');
   const bare = cardViewOf(cardWire({ oneLine: null, thesisFirstLine: null }));
   assert.equal(bare.lead, null);
   assert.equal(bare.text, null);
@@ -100,4 +103,18 @@ test('recordViewOf: a note without its day is its instant; off-type fields read 
   assert.equal(v.analysis.empty, 'no runs yet');
   assert.deepEqual(EMPTY_ANALYSIS, { runs: [], runsOmitted: 0, latestRun: null });
   assert.equal(recordViewOf(null).card.name, '');
+});
+
+test('plainLine: a thesis line as plain text - no heading, list or quote marker, no emphasis or code marks; snake_case kept', () => {
+  assert.equal(plainLine('# Title'), 'Title');
+  assert.equal(plainLine('### **Bold** head'), 'Bold head');
+  assert.equal(plainLine('- an item'), 'an item');
+  assert.equal(plainLine('1. first'), 'first');
+  assert.equal(plainLine('> - quoted *item*'), 'quoted item');
+  assert.equal(plainLine('`seal_ratio` above __half__ and _soon_'), 'seal_ratio above half and soon');
+  assert.equal(plainLine('**假设**：一'), '假设：一');
+  assert.equal(plainLine('2*3 and a_b_c stay'), '2*3 and a_b_c stay');
+  assert.equal(plainLine('#hashtag'), '#hashtag', 'no space, no heading');
+  assert.equal(plainLine('  ** '), null);
+  assert.equal(plainLine(null), null);
 });

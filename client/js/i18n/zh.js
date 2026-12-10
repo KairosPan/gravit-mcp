@@ -1889,6 +1889,7 @@ export const ZH = Object.freeze({
   'strategy.record.status': '状态：{status}。',
   'strategy.record.setBy': '状态：{status}，由 {by} 设定。',
   'strategy.record.changes': '保留了 {n} 次状态变更。',
+  'strategy.record.statusLine': '{status}{changes}',
   'strategy.record.decisions': '名下的决策',
   'strategy.record.decisionsSub': '它的战绩，按每日收盘衡量',
   'strategy.record.decisionsHow': 'gravit 在它名下记下一个决策后，记忆会衡量之后 1、5、20、60 个交易日的走势；这些决策和数字就是这个策略的战绩。',
