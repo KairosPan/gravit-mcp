@@ -1217,7 +1217,7 @@ export function deskBuiltins(
   const quotes = opts.quotes ?? unwiredMarketQuotes();
   const builtins: Record<BuiltinName, BuiltinProducer> = {
     brief: briefProducer({ quotes, root: opts.root, home: opts.home, ...(opts.memory === undefined ? {} : { memory: opts.memory }) }),
-    report: reportProducer({ quotes, root: opts.root, now: opts.now, ...(opts.strategyStatus === undefined ? {} : { strategy: opts.strategyStatus }) }),
+    report: reportProducer({ quotes, now: opts.now, ...(opts.strategyStatus === undefined ? {} : { strategy: opts.strategyStatus }) }),
   };
   for (const name of Object.keys(builtins) as BuiltinName[]) {
     const seam = seams[name];

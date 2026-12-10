@@ -10,7 +10,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { WebRoute } from "@deepseek-ai/dsh-host-webserver";
 import {
   listChannelDirs, listSessionHeads, mergeSessionHeads,
-  ANALYSIS_RUN_RE, MODULE_HEADLINES, presetHintsOf, readAnalysisRuns, readRunManifests, reconcileChannels, registerChannelRoutes,
+  ANALYSIS_RUN_RE, MODULE_HEADLINES, countRuns, presetHintsOf, readAnalysisRuns, readRunManifests, reconcileChannels, registerChannelRoutes,
   type ChannelRouteDeps,
   RUN_MANIFEST_MAX_BYTES, WORKBENCH,
 } from "../src/channels.ts";
@@ -966,4 +966,15 @@ test("readRunManifests lists run directories by the id form, newest first, and s
   await symlink(join(dir, "analysis"), join(linked, "analysis"));
   await assert.rejects(readRunManifests(linked, 5), (err: NodeJS.ErrnoException) => err.code === "ENOTDIR");
   await assert.rejects(readRunManifests(join(dir, "nowhere"), 5), (err: NodeJS.ErrnoException) => err.code === "ENOENT");
+});
+
+test("countRuns: no folder or no analysis/ or a file there is none; else the run count and the newest id", async () => {
+  const dir = await strategyDir("face-count-runs-");
+  for (const run of ["20261026T234404Z-add77a02", "20261027T202103Z-2f2ca7ca"]) await mkdir(join(dir, "analysis", run), { recursive: true });
+  assert.deepEqual(await countRuns(dir), { count: 2, newest: "20261027T202103Z-2f2ca7ca" });
+  assert.deepEqual(await countRuns(join(dir, "missing")), { count: 0, newest: null });
+  const bare = await strategyDir("face-count-runs-bare-");
+  assert.deepEqual(await countRuns(bare), { count: 0, newest: null });
+  await writeFile(join(bare, "analysis"), "a file");
+  assert.deepEqual(await countRuns(bare), { count: 0, newest: null });
 });

@@ -1301,7 +1301,7 @@ const CN_DAYS: Record<string, MarketSession | "closed"> = { "2026-12-01": xshg("
 const cnCalendar = (days: Record<string, MarketSession | "closed"> = CN_DAYS): MarketCalendar => fakeCalendar(days, "fake XSHG", (n) => bjDate(new Date(n)));
 
 /** The A-share report: its open-90m is 00:00Z, 19:00 ET the evening before. */
-const CN_ENTRY: ArmEntry = { ...REPORT_ENTRY, id: "lunhui-report", market: "cn" };
+const CN_ENTRY: ArmEntry = { ...REPORT_ENTRY, id: "cn-report", market: "cn" };
 
 const standingText = async (home: string): Promise<string> => readFile(join(deskDir(home), STANDING_FILE), "utf8");
 
@@ -1418,14 +1418,14 @@ test("an A-share order fires on its Beijing session date at 08:00 Beijing, is cu
   await at(r, "2026-11-30T23:59:50Z");
   assert.equal(r.runs.length, 0, "18:59 ET: not yet");
   await at(r, "2026-12-01T00:00:10Z");
-  assert.deepEqual(r.runs.map((call) => [call.key, call.item.date]), [["lunhui-report:2026-12-01", "2026-12-01"]]);
+  assert.deepEqual(r.runs.map((call) => [call.key, call.item.date]), [["cn-report:2026-12-01", "2026-12-01"]]);
   assert.equal(cutoffOf(r.runs[0].item), Date.parse("2026-12-01T01:30:00Z"), "cut off at the Beijing open");
   assert.equal(r.runs[0].item.anchorMs, Date.parse("2026-12-01T00:00:00Z"));
   /* 2026-12-02 in Beijing, still 2026-12-01 in New York */
   await at(r, "2026-12-01T16:00:10Z");
   await at(r, "2026-12-01T16:00:40Z");
-  assert.deepEqual((await ofKind(fx.home, "expired")).map((x) => [x.key, x.date]), [["lunhui-report:2026-12-01", "2026-12-01"]]);
-  assert.deepEqual(r.out.texts, [LINES.expired("lunhui-report", "2026-12-01")], "its line once");
+  assert.deepEqual((await ofKind(fx.home, "expired")).map((x) => [x.key, x.date]), [["cn-report:2026-12-01", "2026-12-01"]]);
+  assert.deepEqual(r.out.texts, [LINES.expired("cn-report", "2026-12-01")], "its line once");
   assert.equal(r.schedule.status().orders[0].expired, true);
   await r.schedule.dispose();
 });
@@ -1440,9 +1440,9 @@ test("a budget spent on ET 2026-11-30 refuses the next Beijing morning's report"
   const r = rig(fx, "2026-11-30T23:00:00Z", { calendars: { cn: cnCalendar() } });
   await at(r, "2026-12-01T00:00:10Z");
   assert.deepEqual(r.out.texts, ["standing orders are refused for the rest of the day: the desk's token budget is spent (1,000 of 1,000 tokens since 00:00 ET)"]);
-  assert.deepEqual((await ofKind(fx.home, "refused")).map((x) => [x.key, x.reason]), [["lunhui-report:2026-12-01", "budget"]]);
+  assert.deepEqual((await ofKind(fx.home, "refused")).map((x) => [x.key, x.reason]), [["cn-report:2026-12-01", "budget"]]);
   await at(r, "2026-12-02T00:00:10Z");
-  assert.deepEqual(r.runs.map((call) => call.key), ["lunhui-report:2026-12-02"], "a new ET day, a new budget");
+  assert.deepEqual(r.runs.map((call) => call.key), ["cn-report:2026-12-02"], "a new ET day, a new budget");
   await r.schedule.dispose();
 });
 
@@ -1476,19 +1476,19 @@ test("a calendar failure is per market: a cn order stops, a us order fires", asy
   await b.schedule.dispose();
 });
 
-test("a rotation at 2026-12-01T00:30Z carries lunhui-report:2026-12-01's started; a restart then seeds the cn calendar-error for its Beijing date and phones it once", async () => { // R5
+test("a rotation at 2026-12-01T00:30Z carries cn-report:2026-12-01's started; a restart then seeds the cn calendar-error for its Beijing date and phones it once", async () => { // R5
   const fx = await strategyFixture();
-  await arm(fx.home, [CN_ENTRY, { ...CN_ENTRY, id: "lunhui-late", at: "open-60m" }]);
+  await arm(fx.home, [CN_ENTRY, { ...CN_ENTRY, id: "cn-late", at: "open-60m" }]);
   const started = JSON.stringify({
-    t: "2026-12-01T00:00:10.000Z", kind: "started", key: "lunhui-report:2026-12-01", order: "lunhui-report", date: "2026-12-01", dir: "strategies/demo",
+    t: "2026-12-01T00:00:10.000Z", kind: "started", key: "cn-report:2026-12-01", order: "cn-report", date: "2026-12-01", dir: "strategies/demo",
     cwd: "strategies/demo", at: "open-90m", anchor: "2026-12-01T00:00:00.000Z", standingSha: sha256Hex(STANDING), levelsSha: sha256Hex(LEVELS), wake: true, deadlineMs: 600_000,
   });
-  const finished = JSON.stringify({ t: "2026-12-01T00:04:00.000Z", kind: "finished", key: "lunhui-report:2026-12-01", order: "lunhui-report", date: "2026-12-01", wallMs: 1 });
+  const finished = JSON.stringify({ t: "2026-12-01T00:04:00.000Z", kind: "finished", key: "cn-report:2026-12-01", order: "cn-report", date: "2026-12-01", wallMs: 1 });
   const pad = JSON.stringify({ pad: "x".repeat(50 * 1024 * 1024) });
   await writeFile(ledgerPath(fx.home), [pad, started, finished, ""].join("\n"));
   const r = rig(fx, "2026-12-01T00:30:00Z", { calendars: { cn: cnCalendar() } });
   await at(r, "2026-12-01T00:30:10Z");
-  assert.deepEqual(r.runs.map((call) => call.key), ["lunhui-late:2026-12-01"], "the carried key is not run again");
+  assert.deepEqual(r.runs.map((call) => call.key), ["cn-late:2026-12-01"], "the carried key is not run again");
   const lines = (await readFile(ledgerPath(fx.home), "utf8")).split("\n").filter(Boolean);
   assert.deepEqual(lines.slice(0, 2), [started, finished], "the new file opens with the Beijing date's started and finished");
   await r.schedule.dispose();
@@ -1514,7 +1514,7 @@ test("status carries each order's market and levelsHash, and each market's calen
   const r = rig(fx, "2026-11-30T23:00:00Z", { calendars: { cn: cnCalendar() } });
   await at(r, "2026-11-30T23:00:00Z");
   const before = r.schedule.status();
-  assert.deepEqual(before.orders.map((o) => [o.id, o.market, o.levelsHash]), [["preclose", "us", undefined], ["demo-report", "us", "unknown"], ["lunhui-report", "cn", "unknown"]]);
+  assert.deepEqual(before.orders.map((o) => [o.id, o.market, o.levelsHash]), [["preclose", "us", undefined], ["demo-report", "us", "unknown"], ["cn-report", "cn", "unknown"]]);
   assert.equal(before.orders[2].nextAnchor, "2026-12-01T00:00:00.000Z", "the A-share order's next anchor, on its own calendar");
   await at(r, "2026-12-01T00:00:10Z");
   const s = r.schedule.status();

@@ -1,9 +1,9 @@
 /** src/strategy-routes.ts: the Desk Memory panel's two strategy reads - the cards and one strategy's record - served
- * from a stub memory and a temporary root through the route recorder: the cards in the memory's order with each
- * working folder's run count, no folder made; the record's versions, notes, decisions, the folder's runs as the
- * overview served them, its files and its tasks; an unknown name a 404, a name off the shape or a second parameter a
- * 400; not connected an answer, a slow memory a 504, a failing one a 502 naming no library message; a linked folder
- * read as none. Never the operator's strategies/ or memory home: the root is a temporary directory, the memory a stub. */
+ * from a stub memory and a temporary root through the route recorder: the cards in the memory's order, no folder
+ * made; the record's versions, notes, decisions, its folder's files and its tasks; an old analysis/ drawing nothing;
+ * an unknown name a 404, a name off the shape or a second parameter a 400; not connected an answer, a slow memory a
+ * 504, a failing one a 502 naming no library message; a linked folder read as none. Never the operator's strategies/
+ * or memory home: the root is a temporary directory, the memory a stub. */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readdir, rm, symlink, writeFile } from "node:fs/promises";
@@ -11,7 +11,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage } from "node:http";
 import type { DecisionView, Memory, StrategyRecord, StrategyView } from "gravit-memory";
-import { countRuns, readAnalysisRuns } from "../src/channels.ts";
 import type { MemoryStanding } from "../src/memory.ts";
 import { createStrategyReads, registerStrategyRoutes, type StrategyReads } from "../src/strategy-routes.ts";
 import type { TaskView } from "../src/task-view.ts";
@@ -95,7 +94,8 @@ const task = (id: string, strategy: string | undefined, startedAt: number, state
   steps: [], views: [], eventViews: [], namedViews: [], startedAt, lastEventAt: startedAt, lastSeq: 0,
 });
 
-/** A temporary root with strategies/s1 holding two runs, three files and a dot file; strategies/s2 absent. */
+/** A temporary root with strategies/s1 holding an old analysis/ of two runs, three files and a dot file; strategies/s2
+ * absent. */
 async function makeRoot(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "strategy-routes-"));
   const s1 = join(root, "strategies", "s1");
@@ -132,7 +132,7 @@ test("the two paths, in order", async () => {
   }
 });
 
-test("the cards: the memory's views with each folder's run count, newest last first, no folder made", async () => {
+test("the cards: the memory's views, newest last first, no folder made", async () => {
   const root = await makeRoot();
   try {
     const { memory, calls } = stubMemory({ s1: S1_RECORD, s2: S2_RECORD });
@@ -145,12 +145,10 @@ test("the cards: the memory's views with each folder's run count, newest last fi
         name: "s1", title: "S1 repair", status: "paper", oneLine: "repairs hold", next: "watch the close",
         numbers: [{ k: "hit_rate", v: 0.6 }, { k: "n", v: 12 }], thesisFirstLine: "current thesis line",
         last: "2026-12-08T02:00:00.000Z", journalLast: "2026-12-07", notes: 3, versions: 2, decisions: { count: 2, measured: 1 },
-        runs: { count: 2, newest: RUN_NEW },
       },
       {
         name: "s2", title: null, status: "idea", oneLine: null, next: null, numbers: [], thesisFirstLine: null,
         last: "2026-11-01T00:00:00.000Z", journalLast: null, notes: 0, versions: 1, decisions: { count: 0, measured: 0 },
-        runs: { count: 0, newest: null },
       },
     ]);
     assert.deepEqual(calls, [["strategies", []], ["strategyRecord", ["s1", { limit: 1 }]], ["strategyRecord", ["s2", { limit: 1 }]]]);
@@ -171,7 +169,7 @@ test("a card's journalLast falls back to the note's time's date when the note na
   }
 });
 
-test("the record: versions, notes, decisions, the folder's runs as the overview served them, files and tasks", async () => {
+test("the record: versions, notes, decisions, files and tasks", async () => {
   const root = await makeRoot();
   try {
     const { memory, calls } = stubMemory({ s1: S1_RECORD, s2: S2_RECORD });
@@ -183,7 +181,6 @@ test("the record: versions, notes, decisions, the folder's runs as the overview 
     const record = answer.body.strategy!;
     assert.deepEqual(calls, [["strategyRecord", ["s1", { limit: 50 }]]]);
     assert.equal((record.card as Record<string, unknown>).name, "s1");
-    assert.deepEqual((record.card as Record<string, unknown>).runs, { count: 2, newest: RUN_NEW });
     assert.equal(record.setBy, "owner");
     assert.equal(record.statusChanges, 2);
     assert.deepEqual(record.thesis, {
@@ -199,8 +196,6 @@ test("the record: versions, notes, decisions, the folder's runs as the overview 
     assert.equal(decisions[0]!.command, `npx --no gravit-memory void d-20261201-0f3a9c21 --reason "${ELLIPSIS}" --home /h`);
     assert.equal(decisions[1]!.command, undefined, "a void decision carries no void command");
     assert.equal((decisions[2]!.view.line as unknown as { after_retired?: boolean }).after_retired, true, "after_retired kept");
-    assert.deepEqual(record.analysis, JSON.parse(JSON.stringify(await readAnalysisRuns(join(root, "strategies", "s1")))));
-    assert.equal((record.analysis as { runs: unknown[] }).runs.length, 2);
     assert.deepEqual(record.files, [{ path: "a.csv", size: 4 }, { path: "notes.md", size: 3 }], "regular files only, dot names skipped, by name");
     assert.deepEqual(record.tasks, [{ id: "t4", title: "task t4", state: "running" }, { id: "t1", title: "task t1", state: "done" }]);
     assert.equal(record.folder, "strategies/s1/");
@@ -226,20 +221,34 @@ test("a record with one version has no earlier; a throwing task listing is no ta
   }
 });
 
-test("a record with no analysis/ serves the empty analysis", async () => {
+test("a working folder with an old analysis/ draws no runs", async () => {
+  const root = await makeRoot();
+  try {
+    const { call } = routes(root, connected(stubMemory({ s1: S1_RECORD }).memory));
+    const cards = await call("/data/memory/strategies");
+    assert.equal(cards.status, 200);
+    assert.equal("runs" in cards.body.strategies![0]!, false);
+    const record = await call("/data/memory/strategy?name=s1");
+    assert.equal(record.status, 200);
+    assert.equal("analysis" in record.body.strategy!, false);
+    assert.equal("runs" in (record.body.strategy!.card as Record<string, unknown>), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a record with no folder serves no files and makes none", async () => {
   const root = await makeRoot();
   try {
     const records = { s2: S2_RECORD };
     const none = await routes(root, connected(stubMemory(records).memory)).call("/data/memory/strategy?name=s2");
     assert.equal(none.status, 200);
-    assert.deepEqual(none.body.strategy!.analysis, { runs: [], runsOmitted: 0, latestRun: null }, "no folder");
     assert.deepEqual(none.body.strategy!.files, []);
     assert.deepEqual(await readdir(join(root, "strategies")), ["s1"], "the record makes no folder");
     await mkdir(join(root, "strategies", "s2"));
     await writeFile(join(root, "strategies", "s2", "THESIS.md"), "x");
-    const empty = await routes(root, connected(stubMemory(records).memory)).call("/data/memory/strategy?name=s2");
-    assert.deepEqual(empty.body.strategy!.analysis, { runs: [], runsOmitted: 0, latestRun: null }, "a folder without analysis/");
-    assert.deepEqual(empty.body.strategy!.files, [{ path: "THESIS.md", size: 1 }]);
+    const made = await routes(root, connected(stubMemory(records).memory)).call("/data/memory/strategy?name=s2");
+    assert.deepEqual(made.body.strategy!.files, [{ path: "THESIS.md", size: 1 }]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -318,37 +327,19 @@ test("not connected is an answer; a slow memory is 504, a failing one 502", asyn
   }
 });
 
-test("a linked folder of a known strategy shows no runs and no files", async () => {
+test("a linked folder of a known strategy shows no files", async () => {
   const root = await makeRoot();
   const elsewhere = await mkdtemp(join(tmpdir(), "strategy-routes-elsewhere-"));
   try {
-    await mkdir(join(elsewhere, "analysis", RUN_NEW), { recursive: true });
     await writeFile(join(elsewhere, "secret.txt"), "planted");
     await symlink(elsewhere, join(root, "strategies", "s2"));
     const { call } = routes(root, connected(stubMemory({ s2: S2_RECORD }).memory));
-    const cards = await call("/data/memory/strategies");
-    assert.deepEqual(cards.body.strategies?.[0]?.runs, { count: 0, newest: null });
     const record = await call("/data/memory/strategy?name=s2");
     assert.equal(record.status, 200);
-    assert.deepEqual(record.body.strategy!.analysis, { runs: [], runsOmitted: 0, latestRun: null });
     assert.deepEqual(record.body.strategy!.files, []);
     assert.doesNotMatch(JSON.stringify(record.body), /secret|planted/);
   } finally {
     await rm(root, { recursive: true, force: true });
     await rm(elsewhere, { recursive: true, force: true });
-  }
-});
-
-test("countRuns: no folder or no analysis/ or a file there is none; else the run count and the newest id", async () => {
-  const root = await makeRoot();
-  try {
-    assert.deepEqual(await countRuns(join(root, "strategies", "s1")), { count: 2, newest: RUN_NEW });
-    assert.deepEqual(await countRuns(join(root, "strategies", "missing")), { count: 0, newest: null });
-    await mkdir(join(root, "strategies", "bare"));
-    assert.deepEqual(await countRuns(join(root, "strategies", "bare")), { count: 0, newest: null });
-    await writeFile(join(root, "strategies", "bare", "analysis"), "a file");
-    assert.deepEqual(await countRuns(join(root, "strategies", "bare")), { count: 0, newest: null });
-  } finally {
-    await rm(root, { recursive: true, force: true });
   }
 });

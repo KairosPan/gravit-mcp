@@ -7,21 +7,20 @@
  *   {@link STRATEGY_NAME}'s shape.
  *
  * The memory is the only source of a strategy: its views, versions, statuses, notes and decisions. The working folder
- * `strategies/<name>/` adds only what lives there - its `analysis/` runs and its top-level files - and is never made
- * here (`strategyFolder(..., { make: false })`): a folder missing, a link or otherwise refused reads as no runs and no
- * files. Each read, the memory's calls, the folder's reads and the task listing together, is bounded as the memory
- * screen's are (src/memory-screen.ts `boundedMemoryReads`, kinds `strategies` and `strategy <name>`), and answers as
- * its routes do (src/memory-screen-routes.ts `memoryReadRoutes`): not connected an answer, a 400 for parameters that
- * do not fit, a 404 `no such strategy` for a name the memory never opened, a 503 with no reads bound, a 502 for a
- * fault - its `why` a fixed sentence and the package's code at most (src/memory-brief.ts `briefFaultWords`), never the
- * library's message, which can name a path - a 504 for a late read, a 500 otherwise.
+ * `strategies/<name>/` adds only its top-level files, and is never made here
+ * (`strategyFolder(..., { make: false })`): a folder missing, a link or otherwise refused reads as no files. Each read, the memory's calls, the folder's
+ * reads and the task listing together, is bounded as the memory screen's are (src/memory-screen.ts
+ * `boundedMemoryReads`, kinds `strategies` and `strategy <name>`), and answers as its routes do
+ * (src/memory-screen-routes.ts `memoryReadRoutes`): not connected an answer, a 400 for parameters that do not fit, a
+ * 404 `no such strategy` for a name the memory never opened, a 503 with no reads bound, a 502 for a fault - its `why`
+ * a fixed sentence and the package's code at most (src/memory-brief.ts `briefFaultWords`), never the library's
+ * message, which can name a path - a 504 for a late read, a 500 otherwise.
  * @module
  */
 import type { IncomingMessage } from "node:http";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { StrategyRecord, StrategyStatus, StrategyView } from "gravit-memory";
-import { countRuns, readAnalysisRuns, type AnalysisRuns } from "./channels.ts";
 import { HttpError, type isTrustedDataRequest } from "./http.ts";
 import type { MemoryStanding } from "./memory.ts";
 import { briefFaultWords } from "./memory-brief.ts";
@@ -39,8 +38,6 @@ const NO_SUCH_STRATEGY = "no such strategy";
 const FIRST_LINE_MAX = 200;
 /** The notes a record carries, the newest; older ones are `notesMore`. */
 const RECORD_NOTES = 50;
-/** The analysis of a folder that has none, or cannot be read. */
-const noAnalysis = (): AnalysisRuns => ({ runs: [], runsOmitted: 0, latestRun: null });
 
 /** One strategy's card. */
 export interface StrategyCardWire {
@@ -59,8 +56,6 @@ export interface StrategyCardWire {
   notes: number;
   versions: number;
   decisions: { count: number; measured: number };
-  /** The working folder's analysis/ runs; newest, a run id. */
-  runs: { count: number; newest: string | null };
 }
 
 /** One strategy's record. */
@@ -81,8 +76,6 @@ export interface StrategyRecordWire {
   /** Older notes left out. */
   notesMore: boolean;
   decisions: DecisionRow[];
-  /** readAnalysisRuns' shape; empty when the folder or its analysis/ is missing or refused. */
-  analysis: AnalysisRuns;
   /** The working folder's top-level regular files, dot names skipped, by name. */
   files: Array<{ path: string; size: number }>;
   /** The tasks under the strategy, newest first. */
@@ -125,26 +118,6 @@ async function folderOf(root: string, name: string): Promise<string | null> {
   }
 }
 
-/** The folder's runs counted; none for a folder refused or one whose analysis/ cannot be listed. */
-async function runsOf(dir: string | null): Promise<StrategyCardWire["runs"]> {
-  if (dir === null) return { count: 0, newest: null };
-  try {
-    return await countRuns(dir);
-  } catch {
-    return { count: 0, newest: null };
-  }
-}
-
-/** The folder's analysis as the overview served it; empty for a folder refused or an analysis/ missing or refused. */
-async function analysisOf(dir: string | null): Promise<AnalysisRuns> {
-  if (dir === null) return noAnalysis();
-  try {
-    return await readAnalysisRuns(dir);
-  } catch {
-    return noAnalysis();
-  }
-}
-
 /** The folder's top-level regular files by lstat, dot names skipped, sorted by name; none when it cannot be listed. */
 async function filesOf(dir: string | null): Promise<StrategyRecordWire["files"]> {
   if (dir === null) return [];
@@ -165,9 +138,9 @@ async function filesOf(dir: string | null): Promise<StrategyRecordWire["files"]>
   return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
-/** A card from the memory's view, a record of it (its newest note and current thesis; null when the memory no
- *  longer knows it) and the folder's runs. */
-function cardOf(view: StrategyView, record: StrategyRecord | null, runs: StrategyCardWire["runs"]): StrategyCardWire {
+/** A card from the memory's view and a record of it (its newest note and current thesis; null when the memory no
+ *  longer knows it). */
+function cardOf(view: StrategyView, record: StrategyRecord | null): StrategyCardWire {
   const note = record?.notes[0];
   return {
     name: view.name,
@@ -184,7 +157,6 @@ function cardOf(view: StrategyView, record: StrategyRecord | null, runs: Strateg
     notes: view.notes,
     versions: view.versions,
     decisions: { count: view.decisions.count, measured: view.decisions.measured },
-    runs,
   };
 }
 
@@ -222,13 +194,7 @@ export function createStrategyReads(deps: { open: () => Promise<MemoryStanding>;
   return {
     list: () => within("strategies", async (memory) => {
       const { items } = await memory.strategies();
-      const strategies = await Promise.all(items.map(async (view) => {
-        const [record, runs] = await Promise.all([
-          memory.strategyRecord(view.name, { limit: 1 }),
-          folderOf(deps.root, view.name).then(runsOf),
-        ]);
-        return cardOf(view, record, runs);
-      }));
+      const strategies = await Promise.all(items.map(async (view) => cardOf(view, await memory.strategyRecord(view.name, { limit: 1 }))));
       return { connected: true as const, strategies };
     }),
     record: async (name) => {
@@ -237,16 +203,15 @@ export function createStrategyReads(deps: { open: () => Promise<MemoryStanding>;
         const record = await memory.strategyRecord(name, { limit: RECORD_NOTES });
         if (record === null) return null;
         const dir = await folderOf(deps.root, name);
-        const [runs, analysis, files, tasks] = await Promise.all([runsOf(dir), analysisOf(dir), filesOf(dir), tasksOf(name)]);
+        const [files, tasks] = await Promise.all([filesOf(dir), tasksOf(name)]);
         const strategy: StrategyRecordWire = {
-          card: cardOf(record.view, record, runs),
+          card: cardOf(record.view, record),
           setBy: record.statuses.at(-1)?.by ?? null,
           statusChanges: record.view.statusChanges,
           thesis: thesisOf(record),
           notes: record.notes.map((n) => ({ id: n.id, t: n.t, on: n.on, by: n.by, text: n.text, refs: { runs: [...n.refs.runs], decisions: [...n.refs.decisions], views: [...n.refs.views] } })),
           notesMore: record.more === true,
           decisions: record.decisions.map(({ view, figures }) => decisionRowOf(view, figures, home)),
-          analysis,
           files,
           tasks,
           folder: `strategies/${name}/`,

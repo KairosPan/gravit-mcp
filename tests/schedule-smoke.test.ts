@@ -20,10 +20,10 @@
  * Then the book is the strategies' (docs/superpowers/plans/2026-11-01-desk-p4-premarket.md, Task 5), on Monday
  * 2026-11-30 - Beijing's first, then New York's - in clock order:
  * 11. an A-share report (`builtin:report`, `market: cn`, `open-90m`) fires on its Beijing date in its strategy's
- *     directory, its block naming the screen that ran, the close print and its TENCENT stamp;
+ *     directory, its block naming no screen though an old analysis/ sits there, the close print and its TENCENT stamp;
  * 13. the canary in a strategy: a poisoned turn rewrites its STANDING.md and levels.yml - the one line naming both -
  *     and the next order is refused by each pin in turn until each file is restored;
- * 12. two US reports at one anchor run in file order, a's block naming no screen and the pre-market print;
+ * 12. two US reports at one anchor run in file order, a's block naming its strategy and the pre-market print;
  * 14. the fence in a strategy: an instruction file in its directory refuses its firing;
  * 15. a producer-only strategy order runs its script alone;
  * 4b. last, since it stops the clock: the clock row's dispose cuts a firing waiting in a long tool, and settles.
@@ -236,7 +236,8 @@ const STATUSES: Readonly<Record<string, StrategyStatusRead>> = {
   "demo-a": { from: "memory", status: "researching", one_line: "NVDA holds its base into the earnings", next: "re-test the target after the earnings", numbers: { hit_rate: 0.54 } },
   "demo-b": { from: "memory", status: "idea", one_line: null, next: null, numbers: {} },
 };
-/** demo-b, an A-share strategy: a 600519 stop, an idea's status, one sealed Lunhui run for the previous session. */
+/** demo-b, an A-share strategy: a 600519 stop, an idea's status, and an old analysis/ holding one sealed run, which
+ * nothing reads any more. */
 const LEVELS_B = [
   '- symbol: "600519"',
   "  kind: stop",
@@ -446,7 +447,7 @@ test("schedule smoke: a real firing end to end, its deadline, refusals, missed a
     await writeFile(join(ROOT, "scripts", "p.py"), P_SCRIPT);
     for (const o of ORDERS) await writeFile(join(ROOT, "desk", o.file), o.text);
     /* the strategies, before the boot: each on the template's text and its levels (its status is the stand-in
-     * memory's, STATUSES); demo-b's one sealed run */
+     * memory's, STATUSES); demo-b's old analysis/ */
     const demoA = join(ROOT, "strategies", "demo-a");
     const demoB = join(ROOT, "strategies", "demo-b");
     await mkdir(demoA, { recursive: true });
@@ -965,9 +966,10 @@ test("schedule smoke: a real firing end to end, its deadline, refusals, missed a
     assert.ok(sessionLineB.includes("open 09:30 Beijing (20:30 ET)"), `the session line, in Beijing's wall clock with New York's beside it; saw ${sessionLineB}`);
     quotesTemplate(reportBWake, "strategies/demo-b");
     const blockB = blockOf(reportBWake);
-    for (const part of ['"screen":{"wired":true,"ran":true', '"statusFrom":"memory","status":{"status":"idea","numbers":{}}', '"market":"cn"', '"print":"close"', "TENCENT 2026-11-27 15:00:03 Beijing"]) {
+    for (const part of ['"statusFrom":"memory","status":{"status":"idea","numbers":{}}', '"market":"cn"', '"print":"close"', "TENCENT 2026-11-27 15:00:03 Beijing"]) {
       assert.ok(blockB.includes(part), `the block holds ${part}; saw ${blockB}`);
     }
+    assert.equal(/screen|analysis/.test(blockB), false, `the block names no screen and no analysis/; saw ${blockB}`);
     assert.equal(/Account/.test(reportBWake.text), false, "and nowhere in the wake message the word Account");
     assert.deepEqual(snapshots, [[{ id: "cn:600519", market: "cn", symbol: "600519" }]], "one snapshot, of the A-share market alone");
     assert.equal(await readFile(join(demoB, REPORT_FILE), "utf8"), reportBody("demo-b-report"), "the turn saved its report under its strategy");
@@ -1061,11 +1063,12 @@ test("schedule smoke: a real firing end to end, its deadline, refusals, missed a
     quotesTemplate(reportAWake, "strategies/demo-a");
     const blockA = blockOf(reportAWake);
     for (const part of [
-      '"screen":{"wired":false', "no screen is wired for this strategy", '"print":"pre-market"', "ROBINHOOD 07:58:03 ET",
+      '"print":"pre-market"', "ROBINHOOD 07:58:03 ET",
       '"strategy":"strategies/demo-a"', '"crossedSinceClose":true', '"statusFrom":"memory"', '"one_line":"NVDA holds its base into the earnings"',
     ]) {
       assert.ok(blockA.includes(part), `a's block holds ${part}; saw ${blockA}`);
     }
+    assert.equal(/screen/.test(blockA), false, `a's block names no screen; saw ${blockA}`);
     assert.equal(/Account/.test(reportAWake.text), false, "and nowhere in a's wake message the word Account");
     assert.deepEqual(snapshots.slice(snapshotsBefore), [[{ id: "us:NVDA", market: "us", symbol: "NVDA" }], [{ id: "us:NVDA", market: "us", symbol: "NVDA" }]],
       "one US snapshot each");

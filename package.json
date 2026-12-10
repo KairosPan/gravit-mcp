@@ -16,8 +16,7 @@
     "render:roles": "tsx scripts/render-roles.ts",
     "service": "tsx scripts/service.ts",
     "watchdog": "tsx scripts/watchdog.ts",
-    "desk": "tsx scripts/desk.ts",
-    "strategies": "tsx scripts/strategies.ts"
+    "desk": "tsx scripts/desk.ts"
   },
   "dependencies": {
     "@deepseek-ai/cordis": "4.0.5",

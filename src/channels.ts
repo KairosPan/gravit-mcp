@@ -70,7 +70,7 @@ export async function listChannelDirs(root: string): Promise<ChannelDir[]> {
  * Stricter than that module's `RUN_ID_RE`, which `notes` or `2026-10-19` pass too, so a stray
  * directory beside the runs never lists as one. Copied, not imported: the face does not import
  * from `plugins/`; `tests/channels.test.ts` lists directories `openRun` made, which ties the copy
- * to its source. The report (src/report.ts) reads its screen line by it too. */
+ * to its source. */
 export const ANALYSIS_RUN_RE = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
 
 /** The most runs the channel page lists, the newest by id. */
