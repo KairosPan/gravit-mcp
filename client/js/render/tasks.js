@@ -86,12 +86,21 @@ export function waitingLineHtml({ task, gate, status }, state) {
   return `<div${attrs({ class: 'gbox-line', 'data-task': task.id })}>${head}${end}</div>`;
 }
 
+/** The task part (spec §5.7): the narrow window's fold counting the lines waiting on you, the title, then the groups that
+ * have a line, or "Nothing under way". The right column (render/column.js) draws it whatever the tasks' read says. `open` is
+ * the ids the page holds open. */
+export function tasksPartHtml(state, now, { open = null } = {}) {
+  const rail = railOf(state, now);
+  const groups = GROUPS.filter(([g]) => rail[g].length);
+  const body = groups.length
+    ? groups.map(([g, head]) => `<section class="task-group"><h3 class="task-group-head">${head()}</h3>${rail[g].map(l => taskLineHtml(l, g, state, open)).join('')}</section>`).join('')
+    : `<div class="tasks-none">${th('tasks.none')}</div>`;
+  return `<details class="tasks-fold" id="tasks-fold"><summary class="tasks-fold-key">${th('tasks.fold', { n: rail.you.length })}</summary></details>` +
+    `<h2 class="tasks-title">${th('tasks.rail')}</h2><div class="tasks-body">${body}</div>`;
+}
+
 /** The rail: '' while it has no line. `open` is the ids the page holds open. */
 export function renderTaskRail(state, now, { open = null } = {}) {
   const rail = railOf(state, now);
-  const groups = GROUPS.filter(([g]) => rail[g].length);
-  if (!groups.length) return '';
-  const body = groups.map(([g, head]) => `<section class="task-group"><h3 class="task-group-head">${head()}</h3>${rail[g].map(l => taskLineHtml(l, g, state, open)).join('')}</section>`).join('');
-  return `<aside class="tasks" aria-label="${th('tasks.rail')}"><details class="tasks-fold" id="tasks-fold"><summary class="tasks-fold-key">${th('tasks.fold', { n: rail.you.length })}</summary></details>` +
-    `<h2 class="tasks-title">${th('tasks.rail')}</h2><div class="tasks-body">${body}</div></aside>`;
+  return GROUPS.some(([g]) => rail[g].length) ? `<aside class="tasks" aria-label="${th('tasks.rail')}">${tasksPartHtml(state, now, { open })}</aside>` : '';
 }

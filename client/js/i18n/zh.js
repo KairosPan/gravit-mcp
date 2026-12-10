@@ -75,7 +75,7 @@ export const ZH = Object.freeze({
   'list.you': '你',
   'list.role': '角色 · {name}',
 
-  // the side panel's search (render/side.js, host/search-view.js)
+  // the search in the right column (render/column.js, host/search-view.js)
   'search.box': '搜索对话',
   'search.searching': '正在搜索所有对话…',
   'search.empty': '没有匹配的对话',
@@ -105,6 +105,9 @@ export const ZH = Object.freeze({
   'tasks.stop.failed': '无法停止任务',
   'tasks.resume.failed': '无法继续任务',
   'tasks.rail': '在办的事',
+  // the right column beside Messages, a task and History (render/column.js): its name, and its task part with no line
+  'side.label': '搜索、任务与历史',
+  'tasks.none': '没有在办的事',
   'tasks.fold': '在办的事 · 等你 {n}',
   'tasks.group.you': '等你',
   'tasks.group.running': '进行中',

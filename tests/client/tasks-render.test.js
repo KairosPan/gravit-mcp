@@ -2,7 +2,7 @@
 // a caret; expanded, its strategy, steps, result or gate, usage and the keys its state allows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderTaskRail, waitingLineHtml } from '../../client/js/render/tasks.js';
+import { renderTaskRail, tasksPartHtml, waitingLineHtml } from '../../client/js/render/tasks.js';
 import { railOf } from '../../client/js/host/rail-view.js';
 import { reducers as R } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
@@ -20,6 +20,12 @@ const keysOf = h => h.slice(h.indexOf('</summary>'));
 test('nothing to draw: no rail', () => {
   assert.equal(renderTaskRail(state([]), NOW), '');
   assert.equal(renderTaskRail(emptyState(), NOW), '');
+});
+
+test('the task part: with no line, the title and Nothing under way; with lines, the rail\'s body as renderTaskRail wraps it', () => {
+  assert.match(tasksPartHtml(state([]), NOW), /<div class="tasks-body"><div class="tasks-none">Nothing under way<\/div><\/div>$/);
+  const s = state([task('r1')]);
+  assert.equal(renderTaskRail(s, NOW), `<aside class="tasks" aria-label="Tasks under way">${tasksPartHtml(s, NOW)}</aside>`);
 });
 
 test('the rail: its name, a head per group in order, the fold that counts the lines waiting on you', () => {
