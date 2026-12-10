@@ -35,7 +35,8 @@ export function emptyState() {
     // a room member's trace by the answer it explains, under its conversation (host/traces.js)
     traces: {},
     channels: [],
-    // the channels read has answered — listed, empty or failed (host/live.js): an unknown strategy is then not found, not waited on
+    // the channels read has answered — listed, empty or failed (host/live.js): an old channel link naming none is then placed,
+    // not waited on (reducers/messages.js landingOf)
     channelsRead: false,
     // the operator's images in the thread by attachment id: a data: URL, or null for one the host cannot give back (plan 4)
     thumbs: {},
@@ -43,9 +44,6 @@ export function emptyState() {
     lightbox: null,
     // the shortcut sheet over the page, { q } (its box's words), or null (keys.js; ⌘/ opens and closes it)
     shortcuts: null,
-    // a strategy page's reads (host/channels.js): its channel's overview, and the paper positions of the venue its status.yaml
-    // names
-    channel: { id: null, status: 'idle', data: null, at: null, positions: { status: 'idle', venue: null, rows: [], message: null } },
     bots: [],
     status: { line: said('status.connecting'), bad: false, connected: false },
     orphanGates: {},

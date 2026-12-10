@@ -5,15 +5,13 @@
 // the page holds its id open (app.js), so a whole-page render never folds one the operator opened. On a narrow window
 // the rail folds above the thread under one summary counting the lines waiting on you (app.css).
 // A task from the phone names its origin (one-entry plan 3). The desk's lines and its standing orders are the Desk
-// screen's (desk-page plan 1 Task 6), never the rail's; a standing order's line, drawn on a strategy's page, is its order and
-// its next firing; expanded, its strategy, its last outcome and that session in History, no key. Its open id is
-// `order:<order>`, never a task's.
+// screen's (desk-page plan 1 Task 6), never the rail's; no screen draws a standing order as a line since the strategy page
+// left (strategies-in-memory plan 1 Task 8).
 import { esc, attrs, cls } from '../html.js';
 import { th } from '../i18n/words.js';
 import { icon } from '../icons.js';
 import { maskExcerpt } from '../mask.js';
 import { railOf } from '../host/rail-view.js';
-import { deskTime, firingWord } from '../host/desk-view.js';
 import { gateHtml, NETWORKS } from './thread.js';
 import { recordHref } from '../host/strategies-view.js';
 
@@ -48,8 +46,6 @@ function originOf(task) {
 
 const strategyRow = name => (typeof name === 'string' && name !== ''
   ? `<div class="task-strategy"><span class="task-strategy-label">${th('tasks.strategy')}</span><a class="task-strategy-link" href="${esc(recordHref(name))}">${esc(name)}</a></div>` : '');
-const historyLink = id => (typeof id === 'string' && id !== ''
-  ? `<div class="task-keys"><a class="btn-sm" href="#/history/${esc(encodeURIComponent(id))}">${th('tasks.desk.session')}</a></div>` : '');
 
 // a line's disclosure: its summary only the dot, a bot task's bot (one-entry plan 4), the title, the status and the caret;
 // the body as given
@@ -61,19 +57,10 @@ function lineHtml(id, dot, title, status, body, open, bot = '') {
     `<div class="task-body">${body}</div></details>`;
 }
 
-/** A standing order's line, read-only: its order and next firing; expanded, its strategy, its last outcome and when, and
- * that firing's session in History. A strategy's page draws its orders' lines with it. */
-export function scheduledLineHtml({ scheduled: o, status }, now, open) {
-  const armed = o.enabled === true && o.expired !== true;
-  const last = o.last && typeof o.last === 'object'
-    ? `<div class="task-meta">${th('tasks.scheduled.last', { outcome: firingWord(String(o.last.outcome ?? '')), at: deskTime(o.last.t, now) })}</div>` : '';
-  return lineHtml(`order:${o.order}`, armed ? 'scheduled' : 'stopped', o.order, status, strategyRow(o.strategy) + last + historyLink(o.last?.sessionId), open);
-}
-
 /** A line's dot: waiting while a gate waits on the operator; a waiting task answered here reads running until the next read. */
 export const dotOf = ({ task, gate }, group) => (gate ? 'waiting' : task.state === 'waiting' && group === 'running' ? 'running' : task.state);
 
-/** One task's line, as the rail draws it; a strategy's page draws its tasks' lines with it (render/strategy.js). */
+/** One task's line, as the rail draws it. */
 export function taskLineHtml({ task, gate, status }, group, state, open) {
   const record = gate ? state.conversations.find(c => c.id === task.id) : null;
   const dot = dotOf({ task, gate }, group);

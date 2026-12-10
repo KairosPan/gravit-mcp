@@ -60,11 +60,10 @@ button.link:disabled { color: var(--dim); cursor: default; }
 .grp-head { display: flex; align-items: center; gap: 4px; min-height: 28px; margin-top: 8px; padding: 0 6px; }
 .grp-head:first-child { margin-top: 0; }
 .grp-name { min-width: 0; font-size: calc(12px * var(--fs)); font-weight: 700; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* a strategy's page (the channel page before it): the headline, the sections, a row per file, backtest or journal entry */
+/* a page of rows (a task's or History's; the channel page's before them): its body, a row per file, run or session, the
+   line saying there is none */
 .main.chan { overflow: hidden; }
 .chan-body { flex: 1 1 auto; overflow-y: auto; padding: 8px 24px 32px; display: flex; flex-direction: column; gap: 14px; max-width: 760px; }
-.chan-line { font-size: calc(16px * var(--fs)); font-weight: 700; margin: 0; }
-.chan-thesis { font-size: calc(14px * var(--fs)); line-height: 1.55; }
 .chan-row { display: flex; align-items: baseline; gap: 10px; padding: 3px 0; font-size: calc(13px * var(--fs)); }
 .chan-row-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .chan-row-meta { flex: 0 0 auto; color: var(--dim); font-size: calc(12px * var(--fs)); font-variant-numeric: tabular-nums; }
@@ -82,12 +81,8 @@ button.link:disabled { color: var(--dim); cursor: default; }
 .hist-back { flex: none; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-pill); color: var(--dim); }
 .hist-back:hover { background: var(--hover); color: var(--text); }
 .hist-tag { flex: none; }
+/* a record's or the strategies' stale line: when it was read, then Retry */
 .chan-stale { display: flex; align-items: center; gap: 10px; font-size: calc(12px * var(--fs)); }
-/* a strategy's page (one-entry plan 2): the channel page's sections, then its tasks drawn as the rail's lines and the paper
-   positions of the venue its status.yaml names, a table that scrolls sideways rather than the page */
-.main.strat .dsec { min-width: 0; }
-.strat-tasks { display: flex; flex-direction: column; gap: 4px; }
-.strat-pos { margin-top: 4px; }
 .row { display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 8px 10px; border-radius: var(--radius-s); color: var(--text); }
 .row:hover { background: var(--hover); }
 .row.current { background: var(--surface-2); }
@@ -511,7 +506,6 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .task-dot.waiting, .task-dot.stalled, .task-dot.blocked { background: var(--warn); }
 .task-dot.failed { background: var(--down); }
 .task-dot.done, .task-dot.stopped { background: var(--dim); }
-.task-dot.scheduled { background: transparent; box-shadow: inset 0 0 0 1.5px var(--dim); }
 .task-title { flex: 1 1 auto; min-width: 0; font-size: calc(13px * var(--fs)); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* a bot task's bot (one-entry plan 4), before its title */
 .task-bot { flex: none; max-width: 40%; padding: 0 6px; border-radius: var(--radius-pill); background: var(--surface-2); color: var(--dim); font-size: calc(11px * var(--fs)); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -526,7 +520,7 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .task-gate { max-width: 560px; }
 .task-result { white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-gate-there { color: var(--dim); }
-.task-origin, .task-meta { font-size: calc(12px * var(--fs)); color: var(--dim); }
+.task-origin { font-size: calc(12px * var(--fs)); color: var(--dim); }
 .task-usage { font-size: calc(12px * var(--fs)); color: var(--dim); font-variant-numeric: tabular-nums; }
 .task-keys { display: flex; flex-wrap: wrap; gap: 6px; }
 /* a task's full process (#/task/<id>): back to Messages, the title, the state, the strategy and the keys in the head; in
@@ -878,12 +872,13 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .fd-earlier { min-width: 96px; }
 /* the Desk's Memory panel (#/desk/memory[/<tab>]), inside the Desk's 900 px body: the intro, the underline tabs with their
    counts, then the open tab's body */
-.main.mp { overflow-y: auto; }
 .mp { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 .mp-intro { margin: 0; font-size: calc(14px * var(--fs)); line-height: 1.5; color: var(--dim); }
 .mp-tabs { display: flex; gap: 22px; overflow-x: auto; border-bottom: 1px solid var(--border); }
 .mp-tab { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--dim); font-size: calc(14px * var(--fs)); font-weight: 650; text-decoration: none; white-space: nowrap; }
 .mp-tab:hover { color: var(--text); }
+/* inside the tab: the tabs' row scrolls sideways, so it clips an outline drawn outside it */
+.mp-tab:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
 .mp-tab[aria-current="page"] { border-bottom-color: var(--accent-ink); color: var(--text); }
 .mp-tab-n { font-size: calc(12px * var(--fs)); font-weight: 600; color: var(--dim); font-variant-numeric: tabular-nums; }
 .mp-page { min-width: 0; display: flex; flex-direction: column; gap: 12px; }

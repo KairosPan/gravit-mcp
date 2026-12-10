@@ -1,6 +1,6 @@
 // The Desk's Memory strategies' view model (strategies-in-memory plan 1 Task 3, interfaces §B): a card and a record shaped
 // from the wire for the renderers - the lead, the numbers as words, the local days, the Rules taken out of a thesis, notes
-// clamped past NOTE_CLAMP, the research runs through runsView as the strategy page draws them, anything off its type empty.
+// clamped past NOTE_CLAMP, the research runs through runsView as the strategy page drew them, anything off its type empty.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { plainLine,

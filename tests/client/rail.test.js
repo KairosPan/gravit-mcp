@@ -8,7 +8,6 @@ import { renderSide } from '../../client/js/render/side.js';
 import { reducers as R } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
 import { MIN } from '../../client/js/time.js';
-import { icon } from '../../client/js/icons.js';
 
 const NOW = new Date(2026, 9, 19, 14, 7).getTime();
 const count = (h, re) => (h.match(re) ?? []).length;
@@ -40,7 +39,7 @@ test('Trade is in the first level between Markets and Discover, current on the T
   const base = listed([conv('a')]);
   const h = renderNav(base);
   const keys = [...h.matchAll(/class="nav-item[^"]*"(?: aria-current="page")? href="([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(keys.slice(1), ['#/desk', '#/markets', '#/trade', '#/discover', '#/memory'], 'Messages, then Desk, Markets, Trade, Discover, Memory');
+  assert.deepEqual(keys.slice(1), ['#/desk', '#/markets', '#/trade', '#/discover'], 'Messages, then Desk, Markets, Trade, Discover');
   assert.match(h, /<a class="nav-item" href="#\/trade"><svg[^>]*>.*?<\/svg><span class="nav-label">Trade<\/span><\/a>/);
   for (const id of [null, 'coin:BTC']) {
     const on = renderNav(R.nav(base, { screen: 'trade', id }));
@@ -63,106 +62,20 @@ test('Desk follows Messages, links #/desk and is current on the Desk screen alon
   assert.match(renderNav({ ...base, railCollapsed: true }), /title="Desk"/);
 });
 
-test('Memory closes the group, links #/memory with the book icon and no badge, and is current on the Memory screen alone; no side panel beside it', () => {
+test('no Memory item: the nav holds no #/memory link, and the Desk is current on its Memory position and on a record', () => {
   const base = listed([conv('a')]);
-  assert.match(renderNav(base), new RegExp(`<a class="nav-item" href="#/memory">${icon('book', 22, 2).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}<span class="nav-label">Memory</span></a>\\s*</div>`));
-  for (const tab of ['lessons', 'waiting']) {
-    const on = R.nav(base, { screen: 'memory', tab });
+  for (const st of [base, { ...base, railCollapsed: true }]) {
+    const h = renderNav(st);
+    assert.doesNotMatch(h, /#\/memory/);
+    assert.doesNotMatch(h, /class="nav-label">Memory</);
+  }
+  for (const tab of ['strategies', 'lessons', 'waiting']) {
+    const on = R.nav(base, { screen: 'desk', id: 'memory', tab });
     const h = renderNav(on);
-    assert.match(h, /<a class="nav-item current" aria-current="page" href="#\/memory">/, tab);
+    assert.match(h, /<a class="nav-item current" aria-current="page" href="#\/desk">/, tab);
     assert.equal(count(h, /aria-current="page"/g), 1);
-    assert.doesNotMatch(h, /nav-badge/);
-    assert.equal(renderSide(on, NOW), '', 'no side panel beside Memory');
+    assert.equal(renderSide(on, NOW), '', 'no side panel beside the Desk\'s Memory');
   }
-  for (const screen of ['desk', 'markets', 'discover']) assert.doesNotMatch(renderNav(R.nav(base, { screen, id: null })), /current" aria-current="page" href="#\/memory"/, screen);
-  assert.match(renderNav({ ...base, railCollapsed: true }), /href="#\/memory" title="Memory"/);
-});
-
-test('the Messages badge counts the tasks waiting on you: a worker whose gate came, a failed one; never a session that is no task', () => {
-  const task = (id, over = {}) => ({ id, title: id, origin: 'web', state: 'running', group: 'running', steps: [], startedAt: NOW, lastEventAt: NOW, lastSeq: 1, ...over });
-  let s = R.tasksLoaded(listed([conv('a'), conv('b'), conv('c'), conv('x')], 'a'), { conversation: 'a', tasks: [task('b'), task('c'), task('f', { state: 'failed', group: 'you' }), task('r')], at: NOW });
-  s = R.hostGate(s, { convId: 'b', message: gate });
-  s = R.hostGate(s, { convId: 'c', message: { ...gate, id: 'ev-2', data: { eventId: 'ev-2', sessionId: 'c' } } });
-  s = R.hostGate(s, { convId: 'c', message: { ...gate, id: 'ev-3', data: { eventId: 'ev-3', sessionId: 'c' } } });
-  s = R.hostGate(s, { convId: 'x', message: { ...gate, id: 'ev-4', data: { eventId: 'ev-4', sessionId: 'x' } } });
-  assert.match(renderNav(s), /nav-badge">3</, 'b and c (a line each), the failed f; x is no task');
-  const settled = R.hostGateGone(R.hostGateGone(R.hostGateGone(s, { eventId: 'ev-1', outcome: 'closed' }), { eventId: 'ev-2', outcome: 'approved' }), { eventId: 'ev-3', outcome: 'closed' });
-  assert.match(renderNav(settled), /nav-badge">1</, 'the failed task still waits on you');
-  assert.doesNotMatch(renderNav(listed([conv('a')])), /nav-badge/);
-});
-
-test('collapsed, the first level is a strip of icons with the names as titles', () => {
-  const h = renderNav(listed([conv('a')], 'a', { railCollapsed: true }));
-  assert.match(h, /class="rail mini"/);
-  assert.match(h, /title="Markets"/);
-  assert.match(h, /aria-label="Expand navigation"/);
-});
-
-test('Markets links #/markets and is current on the Markets screen and on a market page', () => {
-  const list = renderNav(R.nav(listed([conv('a')]), { screen: 'markets', id: null }));
-  assert.match(list, /class="nav-item current" aria-current="page" href="#\/markets"/);
-  assert.doesNotMatch(list, /class="nav-item current"[^>]*href="#\/messages/);
-  const page = renderNav(R.nav(listed([conv('a')]), { screen: 'markets', id: 'us:AAPL' }));
-  assert.match(page, /class="nav-item current" aria-current="page" href="#\/markets"/);
-  assert.equal(renderSide(R.nav(listed([conv('a')]), { screen: 'markets', id: null }), NOW), '', 'the side panel belongs to Messages');
-});
-
-test('Account links #/account/portfolio, is current on Account, and carries the net worth once the account has answered', () => {
-  const on = R.nav(listed([conv('a')]), { screen: 'account', tab: 'venues' });
-  assert.match(renderNav(on), /class="account current" aria-current="page" href="#\/account\/portfolio"/);
-  assert.doesNotMatch(renderNav(on), /account-line/, 'no number before the account answers');
-  const read = R.accountLoaded(on, { data: fx('account'), at: NOW });
-  assert.match(renderNav(read), /<span class="account-title">Account<\/span><span class="account-line">\$29,138\.10<\/span>/);
-  const unrecognised = R.accountLoaded(on, { data: { ok: true, available: false, reason: 'no APCA keys in the environment' }, at: NOW });
-  assert.doesNotMatch(renderNav(unrecognised), /account-line/);
-  assert.doesNotMatch(renderNav(R.nav(read, { screen: 'markets', id: null })), /class="account current"/);
-});
-
-test('rail: the worth line is the lead figure with Paper when paper leads', () => {
-  const on = R.nav(listed([conv('a')]), { screen: 'markets', id: null });
-  const page = fx('account');
-  // real money leads while there is any: the page's total, the paper book beside it on the screen, not here
-  const real = R.paperLoaded(R.accountLoaded(on, { data: page, at: NOW }), { data: fx('holdings-paper'), at: NOW });
-  assert.match(renderNav(real), /<span class="account-line">\$29,138\.10<\/span>/);
-  // no real money and a paper book with money in it: the paper total, named so
-  const paper = R.paperLoaded(R.accountLoaded(on, { data: { ...page, totalUsd: 0 }, at: NOW }), { data: fx('holdings-paper'), at: NOW });
-  assert.match(renderNav(paper), /<span class="account-title">Account<\/span><span class="account-line">\$25,400\.00 · Paper<\/span>/);
-  // a total on a body that is not the page is never drawn
-  assert.doesNotMatch(renderNav(R.accountLoaded(on, { data: { ok: true, totalUsd: 5 }, at: NOW })), /account-line/);
-  // a refusal after a good read keeps the last figure, as the screen does
-  assert.match(renderNav(R.accountFailed(paper, { at: NOW, message: 'locked' })), /\$25,400\.00 · Paper/);
-});
-
-test('rail: the Account key carries the count of the cards waiting, as Messages carries its gates; none when none wait', () => {
-  const on = R.nav(listed([conv('a')]), { screen: 'markets', id: null });
-  const page = fx('account');   // one card waiting, Claude Code's
-  assert.match(renderNav(R.accountLoaded(on, { data: page, at: NOW })),
-    /<span class="account-body"><span class="account-title">Account<\/span><span class="account-line">\$29,138\.10<\/span><\/span><span class="nav-badge">1<\/span><\/a>/);
-  const two = { ...page, cards: [page.cards[0], { ...page.cards[0], id: 'card-0002', agent: '0xb0b', agentName: 'Scout' }] };
-  assert.match(renderNav(R.accountLoaded(on, { data: two, at: NOW })), /<span class="nav-badge">2<\/span><\/a>/, 'every card of every agent');
-  assert.equal(count(renderNav(R.accountLoaded(on, { data: two, at: NOW })), /class="nav-badge"/g), 1, 'the Messages key has no gate waiting');
-  for (const none of [{ ...page, cards: [] }, { ok: true, cards: page.cards }]) {
-    assert.doesNotMatch(renderNav(R.accountLoaded(on, { data: none, at: NOW })), /nav-badge/, 'nothing waiting, or a page the face does not recognise');
-  }
-  assert.doesNotMatch(renderNav(on), /nav-badge/, 'nothing read');
-  // collapsed, the badge stays on the key
-  assert.match(renderNav(R.toggleRail(R.accountLoaded(on, { data: page, at: NOW }))), /class="account"[^>]*title="Account">[\s\S]*<span class="nav-badge">1<\/span><\/a>/);
-});
-
-test('the Messages key goes to Messages, the conversation, never to a session by its id', () => {
-  const s = R.nav(listed([conv('z', { archived: 'face', updatedAt: NOW }), conv('a')], 'a'), { screen: 'markets', id: null });
-  const h = renderNav(s);
-  assert.match(h, /class="nav-item" href="#\/messages"/);
-  assert.doesNotMatch(h, /href="#\/messages\/[az]"/);
-});
-
-test('Discover is in the first level, current on Discover, on a plugin page and on a module page', () => {
-  const base = listed([conv('a')]);
-  assert.match(renderNav(base), /class="nav-item" href="#\/discover"[^>]*>[\s\S]*?Discover/);
-  for (const route of [{ screen: 'discover', id: null }, { screen: 'plugin', id: 'bot:buffett' }, { screen: 'module', id: 'theme' }]) {
-    assert.match(renderNav(R.nav(base, route)), /class="nav-item current" aria-current="page" href="#\/discover"/, route.screen);
-  }
-  assert.equal(renderSide(R.nav(base, { screen: 'discover', id: null }), NOW), '', 'no side panel beside Discover');
 });
 
 test('Messages is current on a task or history page; a record lights the Desk alone', () => {

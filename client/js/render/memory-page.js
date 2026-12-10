@@ -82,6 +82,3 @@ export function renderMemoryPanel(state, now) {
   const open = tab === 'strategies' ? strategiesHtml(state.strategies?.list, now) : body(page[tab], tab, page, now, role === 'signs');
   return `<div class="mp"><p class="mp-intro">${esc(t('memory.page.intro'))}</p>${notSigning(role)}${tabs(state, tab)}<div class="mp-page">${open}</div></div>`;
 }
-
-// the old screen's entry, for app.js until the Desk draws the panel (Task 8 removes it)
-export const renderMemoryScreen = (state, now) => `<main class="main mp">${renderMemoryPanel(state, now)}</main>`;

@@ -1,6 +1,6 @@
 // A strategy's record on the Desk's Memory (strategies-in-memory plan 1 Task 4, render/strategy-record.js) over states built
 // with the real reducers from the helper wires: the head back to Memory; Where it stands, Decisions under it, Thesis and
-// Journal on the left; Numbers, Research runs (drawn as the strategy page draws them), Worked on, Working folder and the
+// Journal on the left; Numbers, Research runs (drawn as the strategy page drew them), Worked on, Working folder and the
 // positions line on the right; the record's states by the slice's record against the route's name; text made visible and
 // escaped; no positions table, no backtests, no Stop or Continue.
 import { test } from 'node:test';

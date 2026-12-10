@@ -16,12 +16,10 @@ import { renderTradeScreen } from '../../../client/js/render/trade.js';
 import { ticketOf } from '../../../client/js/host/trade-view.js';
 import { fieldsOf } from '../../../client/js/host/sheet-view.js';
 import { askedOf } from '../../../client/js/host/sheet.js';
-import { renderStrategyScreen } from '../../../client/js/render/strategy.js';
 import { renderDiscover, renderPlugin } from '../../../client/js/render/discover.js';
 import { renderDeskScreen } from '../../../client/js/render/desk-page.js';
 import { renderFeed } from '../../../client/js/render/desk-feed.js';
 import { deskFeed, feedAlert, feedRow, feedReason, FEED_ITEMS } from './desk-feed.js';
-import { renderMemoryScreen } from '../../../client/js/render/memory-page.js';
 import { renderModule } from '../../../client/js/render/modules.js';
 import { renderRunSheet } from '../../../client/js/render/run-sheet.js';
 import { renderMemoryAct } from '../../../client/js/render/memory-act.js';
@@ -49,6 +47,9 @@ import {
   memoryLessons, memoryNotConnected, memoryWaiting, memoryProposals, armedLesson, changedLesson, unarmedLesson, retiredLesson, refusedLesson, brokenLesson, memoryReseal,
   memoryDecisions, memoryDecisionRows, memoryWaitingProposals, memoryHealthFull,
 } from './memory-page.js';
+import { CHANNELS, TASKS, overviewOf, cardWire, recordWire } from './strategies.js';
+import { cardOfFolder, recordOfFolder } from '../../../client/js/host/strategy-sources.js';
+import { isMemoryRoute } from '../../../client/js/router.js';
 import { picturesOf } from '../../../client/js/host/desk-feed-items.js';
 import { editorHtml, dropOverlay, lightboxHtml, feedLightboxHtml } from '../../../client/js/composer/view.js';
 import { DEFAULT_LIMITS } from '../../../client/js/composer/files.js';
@@ -266,30 +267,37 @@ function tradeStates() {
 // Messages with `id` the conversation /data/tasks names (plan 2 of one entry)
 export const onConv = (s, id) => R.nav(R.tasksLoaded(s, { conversation: id, tasks: [], at: NOW }), { screen: 'messages', id: null });
 
-// a strategy's page: loaded with every section, loading, unavailable, stale after a failed re-read, not found (listed or after
-// a failed list read); its tasks, one open; its paper positions — no venue named, being read, read, none open, refused, failed
+// a strategy on the Desk's Memory (strategies-in-memory plan 1 Task 8, in the place the strategy page's 13 states held): S01's
+// folder record; a record loading, unavailable, stale after a failed re-read and not found; the list not connected, of two
+// cards (S01's with a conclusion, numbers and runs, S02's led by its thesis with no run) and of none; the memory's record
+// (decisions, two earlier versions, who set it, its changes), again while the page signs; the list loading and unavailable;
+// a retired record with no thesis, notes, runs, files or tasks
+const S01 = 'lunhui-s01-repair';
+const S02 = 'lunhui-s02-rotation';
+const rowOf = name => CHANNELS.channels.find(c => c.name === name);
+const memoryOn = (st, tab = 'strategies') => R.nav(st, { screen: 'desk', id: 'memory', tab });
+const recordOn = (st, name = S01) => R.nav(st, { screen: 'desk', id: 'memory', tab: 'strategies', strategy: name });
+/** S01's record as today's folders give it (host/strategy-sources.js recordOfFolder over the helper's answers). */
+export const folderRecord = () => ({ connected: true, strategy: recordOfFolder(rowOf(S01), overviewOf(S01), TASKS.tasks) });
 function strategyStates() {
-  const alpha = { workspaceId: 'w1', name: 'alpha', title: 'Alpha', dir: '/r/strategies/alpha', isRoot: false, missingDir: false, sessionIds: [] };
-  const on = R.nav(R.hostList(emptyState(), { conversations: [conv('c1', { channel: { workspaceId: 'w1', name: 'alpha' } })], channels: [alpha] }), { screen: 'strategy', id: 'alpha' });
-  const data = {
-    ok: true, channel: alpha, status: { status: 'researching', one_line: 'Holds', next: 'Rerun', numbers: { sharpe: '1.4' } },
-    body: { thesis: { markdown: '# A', isTemplate: false }, journal: [{ date: '2026-10-19', text: 'Ran' }], backtests: [{ file: 'b.json', bytes: 9 }], latest: { file: 'b.json', json: { sharpe: 1.4 } }, files: [{ name: 'n.md', bytes: 9, mtime: '2026-10-19T09:00:00.000Z' }] },
-  };
-  const loaded = R.channelLoaded(on, { workspaceId: 'w1', data, at: NOW });
-  const task = (id, over) => ({ id, title: `Size the hedge ${id}`, origin: 'web', state: 'running', group: 'running', steps: ['Read the book'], startedAt: NOW - 3 * MIN, lastEventAt: NOW, lastSeq: 1, strategy: 'alpha', ...over });
-  const tasked = R.tasksLoaded(loaded, { conversation: 'c1', tasks: [task('t1'), task('t2', { state: 'done', group: 'done', result: { text: 'Hedged a third' } }), task('t3', { strategy: 'beta' })], at: NOW });
-  const venued = R.channelLoaded(on, { workspaceId: 'w1', data: { ...data, status: { ...data.status, venue: 'paper-us' } }, at: NOW });
-  const asked = R.channelPositionsLoading(venued, { workspaceId: 'w1', venue: 'paper-us' });
-  const rows = [
-    { venue: 'paper-us', venueName: 'Paper US', symbol: 'NVDA', name: 'NVIDIA', side: 'long', qty: 12, entryPrice: 120.5, markPrice: 131.25, usd: 1575, unrealizedUsd: 129, paper: true, kind: 'stock', leverage: null },
-    { venue: 'paper-us', venueName: 'Paper US', symbol: 'TSLA', name: 'Tesla', side: 'short', qty: 3, entryPrice: 250, markPrice: 262, usd: 786, unrealizedUsd: -36, paper: true, kind: 'stock', leverage: null },
-  ];
+  const on = recordOn(emptyState());
+  const loaded = R.strategyLoaded(on, { name: S01, data: folderRecord(), at: NOW });
+  const list = data => R.strategiesLoaded(memoryOn(emptyState()), { data, at: NOW });
+  const memory = R.strategyLoaded(on, { name: S01, data: recordWire(), at: NOW });
+  const retired = recordWire({
+    card: cardWire({ status: 'retired', oneLine: null, next: null, numbers: [], thesisFirstLine: null, notes: 0, versions: 0, runs: { count: 0, newest: null } }),
+    thesis: { version: 0, text: null, wrongIf: null, earlier: [] }, notes: [], analysis: { runs: [], runsOmitted: 0, latestRun: null }, files: [], tasks: [],
+  });
   return [
-    loaded, R.channelLoading(on, { workspaceId: 'w1' }), R.channelFailed(on, { workspaceId: 'w1', at: NOW }), R.channelFailed(loaded, { workspaceId: 'w1', at: NOW }), R.nav(on, { screen: 'strategy', id: 'w9' }),
-    R.hostListFailed(R.nav(emptyState(), { screen: 'strategy', id: 'w9' })),
-    tasked, R.tasksLoaded(loaded, { conversation: 'c1', tasks: [task('t3', { strategy: 'beta' })], at: NOW }),
-    asked, R.channelPositionsLoaded(asked, { workspaceId: 'w1', venue: 'paper-us', rows }), R.channelPositionsLoaded(asked, { workspaceId: 'w1', venue: 'paper-us', rows: [] }),
-    R.channelPositionsFailed(asked, { workspaceId: 'w1', venue: 'paper-us', message: 'paper-us is not a paper venue' }), R.channelPositionsFailed(asked, { workspaceId: 'w1', venue: 'paper-us' }),
+    loaded, R.strategyLoading(on, { name: S01 }), R.strategyFailed(on, { name: S01, at: NOW, message: 'the face did not answer' }),
+    R.strategyFailed(loaded, { name: S01, at: NOW + MIN, message: 'the face did not answer' }),
+    R.strategyFailed(recordOn(emptyState(), 'no-such-one'), { name: 'no-such-one', at: NOW, message: 'no such strategy', missing: true }),
+    list({ connected: false, why: 'no-home', say: 'No memory here', command: 'npx --no gravit-memory init' }),
+    list({ connected: true, strategies: [cardWire(), cardOfFolder(rowOf(S02), overviewOf(S02))] }),
+    list({ connected: true, strategies: [] }),
+    memory, R.ownerStanding(memory, { role: 'signs', kid: 'k1' }),
+    R.strategiesLoading(memoryOn(emptyState())), R.strategiesFailed(memoryOn(emptyState()), { at: NOW, message: 'the face did not answer' }),
+    R.strategyLoaded(on, { name: S01, data: retired, at: NOW }),
   ];
 }
 
@@ -389,8 +397,9 @@ export function everyState() {
     taskKindStates(base), R.openSettings(open), R.tasksOff(open, { at: NOW }),
     R.nav(R.hostList(emptyState(), { conversations: base.conversations, channels: base.channels }), { screen: 'messages', id: null }),
     R.hostStatus(open, { line: 'Reconnecting…', bad: true }), R.toggleRail(open),
-    ...searchStates(R.hostList(open, { conversations: [...open.conversations, conv('old', { title: 'T old', archived: 'face' })] })), // (where the pinned row stood: one-entry plan 2 Task 6) the side panel beside a strategy's page, gravit's dot on
-    R.nav(R.hostList(open, { conversations: open.conversations.map(c => (c.id === 's1' ? { ...c, updatedAt: NOW + MIN } : c)) }), { screen: 'strategy', id: 'cn-market' }),
+    ...searchStates(R.hostList(open, { conversations: [...open.conversations, conv('old', { title: 'T old', archived: 'face' })] })), // (where the pinned row stood: one-entry plan 2 Task 6)
+    // where the side panel stood beside a strategy's page, gravit's dot on: S01's record loading (strategies-in-memory plan 1 Task 8)
+    R.strategyLoading(recordOn(R.hostList(open, { conversations: open.conversations.map(c => (c.id === 's1' ? { ...c, updatedAt: NOW + MIN } : c)) })), { name: S01 }),
     R.traceLoaded(onConv(base, 'g'), { convId: 'g', msgId: 'g1', messages: [m('tg1', { kind: 'tool', text: 'account', data: { callId: 'g1c', name: 'mcp__alpaca-kit__account', result: JSON.stringify({ ok: true, equity: '1' }) } }), m('tg2', { from: 'system', text: 'context' })] }),
     R.toggleDetails(R.hostList(R.hostProjection(open, { convId: 's1', key: 'subagentCatalog', value: [{ id: 'k1', createdAt: 1, mode: 'continuable', label: 'Check' }, { id: 'k2', createdAt: 2, mode: 'unknown' }] }), { conversations: open.conversations, childRows: [{ sessionId: 'k1', parentSessionId: 's1', running: true, origin: 'subagent' }] })), ...marketStates(), ...accountStates(), ...strategyStates(), ...discoverStates(), ...tradeStates(),
     // the golden is append-only (golden-write.js): a state added later goes after these, so every pinned name keeps its state
@@ -420,7 +429,8 @@ export function everyState() {
     // schedule line, an alert line, and a line with no body
     deskFoldState(base),
     // plan 3 of one entry, Task 8: the rail beside the desk's lines and standing orders (no line of it since desk-page plan
-    // 1 Task 6), a phone task naming its origin, and a strategy's page listing its standing order
+    // 1 Task 6), a phone task naming its origin, and (a strategy's page listing its standing order until strategies-in-memory
+    // plan 1 Task 8) S01's folder record
     ...deskRailStates(base),
     // iMessage in Account › Identity (the iMessage plan), appended after the states above (after one entry's plan 3 since the merge)
     ...imessageStates(identitySigning(R.nav(seatedOf(accountRead()), { screen: 'account', tab: 'identity' }))),
@@ -490,7 +500,8 @@ export function namedStates() {
     // the caption (plan 2 of the box, Task 3): Messages with a message sent from the box on a stock's page, its words under
     // Asked from Markets · NVDA, the tag line not drawn
     ['thread-asked-from', onConv(R.hostList(emptyState(), { conversations: [conv('af', { loaded: true, messages: [m('af1', { from: 'you', text: 'why is it down', data: { onScreen: { page: 'Markets', id: 'stock:NVDA', at: null } } })] })], channels: [], bots: [] }), 'af')],
-    // the Memory screen's frame (memory screen plan Task 2): before its reads answer; a memory not connected, its words and
+    // the Memory screen's frame (memory screen plan Task 2; the Desk's Memory since strategies-in-memory plan 1 Task 8):
+    // before its reads answer; a memory not connected, its words and
     // the command that makes the home; a read that failed with nothing kept; one that failed over what it kept, with two
     // proposals waiting; its Lessons tab (memory screen plan Task 3); and its Decisions, Waiting and Health tabs (Task 4)
     ...memoryPageStates(),
@@ -517,6 +528,19 @@ export function namedStates() {
     // the Desk's notice and the Feed's own states (desk-feed plan 3 Task 5): muted, stopped, no prices, the status unavailable;
     // More sources with a visit's dots and the box standing; an arrival behind the pill; Earlier refused
     ...deskFeedStates(),
+    // the Desk's Memory position (strategies-in-memory plan 1 Task 8), under the desk status: the switch on Memory over the
+    // strategies' cards; S01's folder record; the memory's record while the page signs, Void… on its decisions
+    ...deskMemoryStates(),
+  ];
+}
+
+function deskMemoryStates() {
+  const cards = R.strategiesLoaded(memoryOn(deskAt()), { data: { connected: true, strategies: [cardWire(), cardOfFolder(rowOf(S02), overviewOf(S02))] }, at: NOW });
+  const record = data => R.strategyLoaded(recordOn(deskAt()), { name: S01, data, at: NOW });
+  return [
+    ['desk-memory-strategies', cards],
+    ['desk-memory-record', record(folderRecord())],
+    ['desk-memory-record-signs', R.ownerStanding(record(recordWire()), { role: 'signs', kid: 'k1' })],
   ];
 }
 
@@ -646,12 +670,13 @@ function marketsByUnderlyingStates() {
   ];
 }
 
-// the Memory screen, on Lessons and then on each other tab, its reads answered at NOW
+// the Desk's Memory (the Memory screen until strategies-in-memory plan 1 Task 8), on Lessons and then on each other tab, its
+// reads answered at NOW
 function memoryPageStates() {
-  const on = R.nav(emptyState(), { screen: 'memory', tab: 'lessons' });
+  const on = memoryOn(emptyState(), 'lessons');
   const loaded = (st, read, data) => R.memoryPageLoaded(st, { read, data, at: NOW });
   const kept = loaded(loaded(on, 'lessons', memoryLessons()), 'waiting', memoryWaiting({ proposals: memoryProposals() }));
-  const decisionsOn = R.nav(on, { screen: 'memory', tab: 'decisions' });
+  const decisionsOn = memoryOn(on, 'decisions');
   const { command: _none, ...noInstall } = memoryNotConnected({ why: 'no install', say: 'the memory is not connected: gravit-memory is not installed; run npm ci in face/' });
   return [
     ['memory-page', on],
@@ -667,11 +692,11 @@ function memoryPageStates() {
     // the other three tabs (memory screen plan Task 4): an owner's and an agent's decisions, one void, one with what followed;
     // a new card, a change and a retire waiting, with decisions past their horizon; nothing waiting; a home with the owner's
     // chain broken and a partial line; a home naming no price source
-    ['memory-page-decisions', loaded(R.nav(on, { screen: 'memory', tab: 'decisions' }), 'decisions', memoryDecisions({ items: memoryDecisionRows(), more: true }))],
-    ['memory-page-waiting', loaded(R.nav(on, { screen: 'memory', tab: 'waiting' }), 'waiting', memoryWaiting({ proposals: memoryWaitingProposals(), pastHorizon: ['d-20261101-0a1b2c3d', 'd-20261102-1b2c3d4e'], withoutWrongIf: 2 }))],
-    ['memory-page-waiting-empty', loaded(R.nav(on, { screen: 'memory', tab: 'waiting' }), 'waiting', memoryWaiting())],
-    ['memory-page-health', loaded(R.nav(on, { screen: 'memory', tab: 'health' }), 'health', memoryHealthFull())],
-    ['memory-page-health-no-source', loaded(R.nav(on, { screen: 'memory', tab: 'health' }), 'health', memoryHealthFull({ prices: { url: '' } }))],
+    ['memory-page-decisions', loaded(memoryOn(on, 'decisions'), 'decisions', memoryDecisions({ items: memoryDecisionRows(), more: true }))],
+    ['memory-page-waiting', loaded(memoryOn(on, 'waiting'), 'waiting', memoryWaiting({ proposals: memoryWaitingProposals(), pastHorizon: ['d-20261101-0a1b2c3d', 'd-20261102-1b2c3d4e'], withoutWrongIf: 2 }))],
+    ['memory-page-waiting-empty', loaded(memoryOn(on, 'waiting'), 'waiting', memoryWaiting())],
+    ['memory-page-health', loaded(memoryOn(on, 'health'), 'health', memoryHealthFull())],
+    ['memory-page-health-no-source', loaded(memoryOn(on, 'health'), 'health', memoryHealthFull({ prices: { url: '' } }))],
     // the final review's fix wave: an older window of decisions, with Back to the newest and Show older; a symbol typed that
     // finds none; a read that failed with the memory's own why under the face's line; a standing with no command
     ['memory-page-decisions-older', loaded(R.memoryPageBefore(decisionsOn, { id: 'd-20261115-4e5f6a7b' }), 'decisions', memoryDecisions({ items: memoryDecisionRows(), more: true }))],
@@ -686,12 +711,12 @@ function memoryPageStates() {
   ];
 }
 
-// the owner's acts on the Memory screen, each over a page that signs but the one that says it does not
+// the owner's acts on the Desk's Memory, each over a page that signs but the one that says it does not
 function memoryActStates(on, loaded) {
   const signs = st => R.ownerStanding(st, { role: 'signs', kid: 'a5048199a8081854' });
   const lessonsOn = signs(loaded(on, 'lessons', memoryLessons({ lessons: [armedLesson(), changedLesson(), unarmedLesson(), refusedLesson()] })));
-  const waitingOn = signs(loaded(R.nav(on, { screen: 'memory', tab: 'waiting' }), 'waiting', memoryWaiting({ proposals: memoryWaitingProposals() })));
-  const decisionsOn = signs(loaded(R.nav(on, { screen: 'memory', tab: 'decisions' }), 'decisions', memoryDecisions({ items: memoryDecisionRows() })));
+  const waitingOn = signs(loaded(memoryOn(on, 'waiting'), 'waiting', memoryWaiting({ proposals: memoryWaitingProposals() })));
+  const decisionsOn = signs(loaded(memoryOn(on, 'decisions'), 'decisions', memoryDecisions({ items: memoryDecisionRows() })));
   const attest = (act, subject) => ({
     ok: true, action: { type: 'attest', service: 'gravit-memory', act, subject, digest: '9f'.repeat(32), nonce: 1763380800000 },
     primaryType: 'AccountAttest:Sign', domain: { name: 'AgentAccountSignTransaction', version: '1', chainId: 424242 }, accountChain: 'Simulation',
@@ -1088,7 +1113,8 @@ function taskRailStates(base) {
 // the desk beside the rail (one-entry plan 3 Task 8): a task from each network's phone; a firing running, one done with
 // its session, one failed, an annotation with its text; the standing orders armed with a next firing, a last outcome and a
 // strategy, armed with none next, disabled and expired - none of the desk's a rail line since desk-page plan 1 Task 6, so
-// the first draws the phone's tasks alone; then a standing order alone, no rail; then a strategy's page with its order
+// the first draws the phone's tasks alone; then a standing order alone, no rail; then, where a strategy's page drew its
+// order, S01's folder record (strategies-in-memory plan 1 Task 8), which draws none
 function deskRailStates(base) {
   const iso = ms => new Date(ms).toISOString();
   const task = (id, over = {}) => ({ id, title: `Task ${id}`, origin: 'web', state: 'running', group: 'running', steps: [], startedAt: NOW - 12 * MIN, lastEventAt: NOW - MIN, lastSeq: 1, ...over });
@@ -1109,9 +1135,8 @@ function deskRailStates(base) {
   };
   const on = R.nav(R.tasksLoaded(base, { conversation: 's1', tasks, desk, at: NOW }), { screen: 'messages', id: null });
   const alone = R.nav(R.tasksLoaded(base, { conversation: 's1', tasks: [], desk: { scheduled: desk.scheduled.slice(1, 2), lines: [] }, at: NOW }), { screen: 'messages', id: null });
-  const page = R.nav(R.tasksLoaded(base, { conversation: 's1', tasks: [], desk, at: NOW }), { screen: 'strategy', id: 'cn-market' });
-  const channel = base.channels.find(c => c.name === 'cn-market');
-  const strategy = R.channelLoaded(page, { workspaceId: channel.workspaceId, data: { ok: true, channel, status: { status: 'researching' }, body: {} }, at: NOW });
+  const page = recordOn(R.tasksLoaded(base, { conversation: 's1', tasks: [], desk, at: NOW }));
+  const strategy = R.strategyLoaded(page, { name: S01, data: folderRecord(), at: NOW });
   return [on, alone, strategy];
 }
 
@@ -1374,8 +1399,7 @@ function feedBuild() {
 }
 export const feedPieces = () => feedBuild().pieces;
 export const screenOf = (st, now) => (st.route.screen === 'markets' ? renderMarketsScreen(st, now) : st.route.screen === 'desk' ? renderDeskScreen(st, now) : st.route.screen === 'account' ? renderAccountScreen(st, now)
-  : st.route.screen === 'memory' ? renderMemoryScreen(st, now) : st.route.screen === 'trade' ? renderTradeScreen(st, now)
-  : st.route.screen === 'strategy' ? renderStrategyScreen(st, now) : st.route.screen === 'discover' ? renderDiscover(st, now)
+  : st.route.screen === 'trade' ? renderTradeScreen(st, now) : st.route.screen === 'discover' ? renderDiscover(st, now)
   : st.route.screen === 'history' ? renderHistoryScreen(st, now)
   : st.route.screen === 'task' ? renderTaskScreen(st, now)
   : st.route.screen === 'plugin' ? renderPlugin(st, now) : st.route.screen === 'module' ? renderModule(st, now) : renderMessagesScreen(st, now));
@@ -1391,7 +1415,7 @@ function feedLightboxOf(st) {
 // a state's page as css.test.js draws it: the rail, the screen, then every drawer and sheet that may stand over it
 export function pageHtml(st, { mac = true } = {}) {
   return renderRail(st, NOW, { mac }) + screenOf(st, NOW) + renderBox(st, NOW, {}, { mac }) + (st.settingsOpen ? renderSettings(st, { mac }) : '') + stockDrawerHtml(st) + renderSellMany(st) +
-    renderSheet(st, NOW) + renderConnectDrawer(st) + renderRunSheet(st, NOW) + (st.route.screen === 'memory' ? renderMemoryAct(st, NOW) : '') + renderShortcuts(st, { mac }) + feedLightboxOf(st);
+    renderSheet(st, NOW) + renderConnectDrawer(st) + renderRunSheet(st, NOW) + (isMemoryRoute(st.route) ? renderMemoryAct(st, NOW) : '') + renderShortcuts(st, { mac }) + feedLightboxOf(st);
 }
 
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setTimeout(r, 0)); };
@@ -1515,9 +1539,21 @@ const CONTENT_FIELDS = new Set([
   // a starred market's key: the probe reads its symbol
   'watch',
 ]);
+// the Desk's strategies (strategies-in-memory plan 1 Task 8) as their source answered them: of the list's and the record's
+// read not connected, the memory's words; of a card, gravit's conclusion, next step, the thesis' first line and each number's
+// name and value; of the record, who set its status, the thesis' falsification now and in each earlier version, the runs and
+// decisions a note cites, its decisions as the Decisions tab's read holds them and its research runs whole (Lunhui's
+// output). Never the record or a card whole: a status, a task's state and a ref's kind are codes
+const CARD_PROSE = [['oneLine'], ['next'], ['thesisFirstLine'], ['numbers', 'k'], ['numbers', 'v']];
+const STRATEGIES_CONTENT = [
+  ['strategies', 'list', 'data', 'say'], ['strategies', 'record', 'data', 'say'],
+  ...CARD_PROSE.map(f => ['strategies', 'list', 'data', 'strategies', ...f]), ...CARD_PROSE.map(f => ['strategies', 'record', 'data', 'strategy', 'card', ...f]),
+  ...[['setBy'], ['thesis', 'wrongIf'], ['thesis', 'earlier', 'wrongIf'], ['notes', 'refs', 'runs'], ['notes', 'refs', 'decisions'], ['decisions', 'view', 'line', '*'], ['decisions', 'command'], ['analysis']]
+    .map(f => ['strategies', 'record', 'data', 'strategy', ...f]),
+];
 // the parts of a state that are an upstream's content as a whole, drawn as they come, every string in them and its keys too
-// (a metric's name): a run's view and its artifacts (Lunhui's output), a strategy's files (gravit's) and its paper positions
-// (the venue its status.yaml names and the Account's rows or refusal), What you sign's lines
+// (a metric's name): a run's view and its artifacts (Lunhui's output), the Desk's strategies' prose (STRATEGIES_CONTENT,
+// above), What you sign's lines
 // (the Account's: every `shown`), and the two rows the face draws in the Account's own grammar, codes and all — an open
 // order (venue · side size · type · status · who) and an agent's limit (scope · status · allow); an event analog view and its
 // task as the face read them (the worker's and web pages' words); the desk's news as the face answered it (its ledgers' and
@@ -1534,7 +1570,7 @@ const CONTENT_FIELDS = new Set([
 // drawer its subject, the owner's words, the refusal's words, what the face showed it acts on and what the done act
 // answered (an edit's file); `*` is any one key
 const CONTENT = [['memoryGate', '*', 'gate'], ['memoryLunhui', '*', 'lessons', 'leaders', 'lessons', 'words'], ['memoryLunhui', '*', 'lessons', 'leaders', 'untold', 'needs'],
-  ['memoryLunhui', '*', 'lessons', 'leaders', 'fault'],['lunhui', 'views', '*', 'view'], ['discover', 'shelves', 'modules', 'data'], ['channel', 'data'], ['channel', 'positions', 'venue'], ['channel', 'positions', 'rows'], ['**', 'shown'],
+  ['memoryLunhui', '*', 'lessons', 'leaders', 'fault'],['lunhui', 'views', '*', 'view'], ['discover', 'shelves', 'modules', 'data'], ...STRATEGIES_CONTENT, ['**', 'shown'],
   ['account', 'data', 'orders'], ['account', 'agents', 'data', 'agents', 'limits'], ['analog', 'views', '*', 'view'], ['analog', 'tasks', '*', 'task'],
   ['deskPage', 'feed', 'items'], ['deskPage', 'feed', 'arrived'], ['desk', 'data', 'watch', 'markets', 'us', 'lastError'],
   ['deskPage', 'routines', 'data', 'routines', 'when'], ['deskPage', 'routines', 'data', 'routines', 'instruction'],

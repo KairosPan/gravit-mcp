@@ -2,8 +2,8 @@
 // a caret; expanded, its strategy, steps, result or gate, usage and the keys its state allows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderTaskRail, scheduledLineHtml, waitingLineHtml } from '../../client/js/render/tasks.js';
-import { scheduledOf, railOf } from '../../client/js/host/rail-view.js';
+import { renderTaskRail, waitingLineHtml } from '../../client/js/render/tasks.js';
+import { railOf } from '../../client/js/host/rail-view.js';
 import { reducers as R } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
 import { withTable } from '../../client/js/i18n/words.js';
@@ -156,8 +156,7 @@ test('titles and steps are escaped', () => {
   assert.match(h, /href="#\/desk\/memory\/strategy\/a%22b"/);
 });
 
-// the desk keeps its own screen (desk-page plan 1 Task 6): the rail draws no desk line and no Scheduled group; a standing
-// order's line is scheduledLineHtml's, for a strategy's page
+// the desk keeps its own screen (desk-page plan 1 Task 6): the rail draws no desk line and no Scheduled group
 const withDesk = (s, desk) => R.tasksLoaded(s, { conversation: 'conv', tasks: s.tasks.items, desk, at: NOW });
 const ORDER = { order: 'brief', strategy: 'cn-market', next: '2026-11-09T20:30:00.000Z', last: { outcome: 'finished', t: '2026-11-08T20:31:00.000Z', sessionId: 'desk-1' }, enabled: true, expired: false };
 const DESK_LINE = { id: 'annotation:p1', kind: 'annotation', title: 'NVDA', state: 'done', startedAt: '2026-11-09T19:00:00.000Z', endedAt: '2026-11-09T19:02:00.000Z', sessionId: 'desk-9', text: 'NVDA fell on <guidance>' };
@@ -169,27 +168,6 @@ test('the rail draws no desk line and no Scheduled group', () => {
   assert.deepEqual([...h.matchAll(/class="task-group-head">([^<]+)</g)].map(x => x[1]), ['Running']);
   assert.doesNotMatch(h, /Scheduled|data-task="order:|data-task="desk:|NVDA fell/);
   withTable(ZH, () => assert.doesNotMatch(renderTaskRail(withDesk(state([task('t1')]), desk), NOW), /定时/));
-});
-
-test('a scheduled line draws no button', () => {
-  const s = withDesk(state([]), { scheduled: [ORDER], lines: [] });
-  const line = scheduledLineHtml(scheduledOf(s, NOW)[0], NOW, new Set(['order:brief']));
-  assert.match(line, /<details class="task-line" data-task="order:brief" open>/);
-  assert.match(line, /task-title">brief</);
-  assert.doesNotMatch(line, /<button/);
-  assert.match(line, /href="#\/desk\/memory\/strategy\/cn-market"/);
-  assert.match(line, /href="#\/history\/desk-1"/, 'its last session, in History');
-  assert.match(line, /Last Finished/i);
-  const off = scheduledLineHtml(scheduledOf(withDesk(state([]), { scheduled: [{ order: 'brief', enabled: false, expired: false }], lines: [] }), NOW)[0], NOW, null);
-  assert.match(off, /task-dot stopped/);
-  assert.doesNotMatch(off, /history/, 'no session: no link');
-});
-
-test("a scheduled line's next time is drawn in New York time", () => {
-  const s = withDesk(state([]), { scheduled: [{ order: 'brief', next: '2026-11-09T20:30:00.000Z', enabled: true, expired: false }], lines: [] });
-  const status = scheduledLineHtml(scheduledOf(s, NOW)[0], NOW, null).match(/task-status">([^<]*)</)[1];
-  assert.match(status, /15:30 ET$/, '20:30 UTC is 15:30 in New York in November');
-  withTable(ZH, () => assert.match(scheduledLineHtml(scheduledOf(s, NOW)[0], NOW, null), /task-status">下次 (?:\S+ )?15:30 ET</));
 });
 
 test('a phone task names its origin', () => {

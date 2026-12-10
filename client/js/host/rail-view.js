@@ -2,7 +2,7 @@
 // its group — waiting on you, running, done today — with its worker's open gate and its short status in words. A gate the mux
 // delivered moves its line under you before the next read says so; a waiting task whose gate the operator answered here
 // waits on no one until that read. The desk's lines and its standing orders are no rail line (desk-page plan 1 Task 6:
-// they are the Desk screen's); the orders are scheduledOf's, read-only, for a strategy's page and the Desk screen's Routines,
+// they are the Desk screen's); the orders are scheduledOf's, read-only, for the Desk screen's Routines,
 // their times New York's. Pure: no clock but the `now` it is handed.
 import { t, tn } from '../i18n/words.js';
 import { needsAnswer } from '../messages.js';

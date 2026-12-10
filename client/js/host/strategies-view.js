@@ -1,8 +1,8 @@
 // face/client/js/host/strategies-view.js — the Desk's Memory strategies' view model (strategies-in-memory plan 1 Task 3): a
 // card and a record shaped from the wire of interfaces §B for the renderers. Pure: no DOM, no store, and never the source a
-// wire came from. Its words are runsView's alone, but for bytesWord's `channel.bytes.*` (the strategy page imports it from
-// here). Every string is the wire's, passed through as data for the view to escape; anything off its type reads as the
-// empty value of its field.
+// wire came from. Its words are runsView's alone, but for bytesWord's `channel.bytes.*` (render/strategy-record.js imports
+// it from here). Every string is the wire's, passed through as data for the view to escape; anything off its type reads
+// as the empty value of its field.
 import { t } from '../i18n/words.js';
 import { runsView, valueWord } from './runs-view.js';
 

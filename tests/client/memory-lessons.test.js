@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reducers as R } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
-import { renderMemoryScreen } from '../../client/js/render/memory-page.js';
+import { renderMemoryPanel } from '../../client/js/render/memory-page.js';
 import { lessonsHtml } from '../../client/js/render/memory-lessons.js';
 import { withTable } from '../../client/js/i18n/words.js';
 import { ZH } from '../../client/js/i18n/zh.js';
@@ -15,7 +15,7 @@ import {
 } from './helpers/memory-page.js';
 
 const NOW = Date.parse('2026-11-16T15:00:00.000Z');
-const on = R.nav(emptyState(), { screen: 'memory', tab: 'lessons' });
+const on = R.nav(emptyState(), { screen: 'desk', id: 'memory', tab: 'lessons' });
 const loaded = data => R.memoryPageLoaded(on, { read: 'lessons', data, at: NOW });
 const page = st => st.memoryPage;
 const draw = (data, st = loaded(data)) => lessonsHtml(page(st).lessons.data, page(st), NOW);
@@ -212,10 +212,10 @@ test("the reducers keep a key's id to the plain shape", () => {
 });
 
 test('the screen draws the lessons body for the Lessons tab, wrapped in mp-body; another tab draws its own', () => {
-  const html = renderMemoryScreen(loaded(memoryLessons({ lessons: [armedLesson()] })), NOW);
+  const html = renderMemoryPanel(loaded(memoryLessons({ lessons: [armedLesson()] })), NOW);
   assert.match(html, /<div class="mp-body mp-lessons">/);
   assert.match(html, /no-chasing/);
-  const health = renderMemoryScreen(R.memoryPageLoaded(R.nav(emptyState(), { screen: 'memory', tab: 'health' }), { read: 'health', data: { ok: true, connected: true }, at: NOW }), NOW);
+  const health = renderMemoryPanel(R.memoryPageLoaded(R.nav(emptyState(), { screen: 'desk', id: 'memory', tab: 'health' }), { read: 'health', data: { ok: true, connected: true }, at: NOW }), NOW);
   assert.match(health, /<div class="mp-body mp-health">/);
   assert.doesNotMatch(health, /mp-lessons/);
 });
@@ -227,7 +227,7 @@ const keyOf = (act, id, word) => `<button type="button" class="btn-sm" data-acti
 test('while the page signs, a card carries the keys its state allows in place of their commands', () => {
   const lessons = [armedLesson(), changedLesson(), unarmedLesson(), retiredLesson(), refusedLesson(), brokenLesson()];
   const st = signing(loaded(memoryLessons({ lessons })));
-  const html = renderMemoryScreen(st, NOW);
+  const html = renderMemoryPanel(st, NOW);
   const cards = [...html.matchAll(/<article class="mp-lesson">[\s\S]*?<\/article>/g)].map(m => m[0]);
   const [armed, changed, unarmed, retired, refused, broken] = cards;
   assert.ok(armed.includes(keyOf('retire', 'no-chasing', 'Retire…')));
@@ -245,7 +245,7 @@ test('while the page signs, a card carries the keys its state allows in place of
 test('while the page signs, a card whose text the read says is cut has no key for the act that would show it: its command stays', () => {
   const cut = copy => ({ ...copy, cut: true });
   const st = signing(loaded(memoryLessons({ lessons: [unarmedLesson({ file: cut(unarmedLesson().file) }), armedLesson({ armed: cut(armedLesson().armed) })] })));
-  const [unarmed, armed] = [...renderMemoryScreen(st, NOW).matchAll(/<article class="mp-lesson">[\s\S]*?<\/article>/g)].map(m => m[0]);
+  const [unarmed, armed] = [...renderMemoryPanel(st, NOW).matchAll(/<article class="mp-lesson">[\s\S]*?<\/article>/g)].map(m => m[0]);
   assert.doesNotMatch(unarmed, /memoryActOpen/);
   assert.match(unarmed, /<code class="mp-command">npx --no gravit-memory arm add-below-stop/);
   assert.doesNotMatch(armed, /memoryActOpen/);
@@ -255,7 +255,7 @@ test('while the page signs, a card whose text the read says is cut has no key fo
 test('for any role but signs the keys are absent and the commands drawn; a role that is not unknown says the browser does not sign', () => {
   for (const role of ['unknown', 'pending', 'asked', 'needs-code', 'signed-out', 'none']) {
     const st = R.ownerStanding(loaded(memoryLessons({ lessons: [armedLesson(), changedLesson()] })), { role, kid: '' });
-    const html = renderMemoryScreen(st, NOW);
+    const html = renderMemoryPanel(st, NOW);
     assert.doesNotMatch(html, /memoryActOpen/, role);
     assert.match(html, /<code class="mp-command">npx --no gravit-memory retire no-chasing/, role);
     assert.match(html, /<code class="mp-command">npx --no gravit-memory arm trim-into-strength/, role);

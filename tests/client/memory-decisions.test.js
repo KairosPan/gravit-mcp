@@ -6,14 +6,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reducers as R } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
-import { renderMemoryScreen } from '../../client/js/render/memory-page.js';
+import { renderMemoryPanel } from '../../client/js/render/memory-page.js';
 import { decisionsHtml } from '../../client/js/render/memory-decisions.js';
 import { withTable } from '../../client/js/i18n/words.js';
 import { ZH } from '../../client/js/i18n/zh.js';
 import { memoryDecisions, memoryDecisionRows, decisionRow } from './helpers/memory-page.js';
 
 const NOW = Date.parse('2026-11-16T15:00:00.000Z');
-const on = R.nav(emptyState(), { screen: 'memory', tab: 'decisions' });
+const on = R.nav(emptyState(), { screen: 'desk', id: 'memory', tab: 'decisions' });
 const loaded = (data, st = on) => R.memoryPageLoaded(st, { read: 'decisions', data, at: NOW });
 const draw = (data, st = loaded(data)) => decisionsHtml(st.memoryPage.decisions.data, st.memoryPage, NOW);
 const count = (html, needle) => html.split(needle).length - 1;
@@ -146,7 +146,7 @@ test('an action or a mark the face does not know is drawn as given, with no clas
 });
 
 test('the frame draws the Decisions tab for a connected decisions read', () => {
-  const html = renderMemoryScreen(loaded(memoryDecisions({ items: memoryDecisionRows() })), NOW);
+  const html = renderMemoryPanel(loaded(memoryDecisions({ items: memoryDecisionRows() })), NOW);
   assert.match(html, /<div class="mp-page"><div class="mp-body mp-decisions">/);
 });
 
@@ -154,14 +154,14 @@ test('the frame draws the Decisions tab for a connected decisions read', () => {
 // of its void command; for any other role the command stands
 test('while the page signs, a decision that is not void carries Void… and no void command', () => {
   const st = R.ownerStanding(loaded(memoryDecisions({ items: memoryDecisionRows() })), { role: 'signs', kid: 'k1' });
-  const html = renderMemoryScreen(st, NOW);
+  const html = renderMemoryPanel(st, NOW);
   const [owned, voided, agents, backfilled] = articles(html);
   for (const [a, id] of [[owned, 'd-20261114-0a1b2c3d'], [agents, 'd-20261113-1b2c3d4e'], [backfilled, 'd-20261111-3d4e5f6a']]) {
     assert.ok(a.includes(`<button type="button" class="btn-sm" data-action="memoryActOpen" data-act="void" data-subject="${id}">Void…</button>`), id);
   }
   assert.doesNotMatch(voided, /memoryActOpen/);
   assert.doesNotMatch(html, /mp-command|At the terminal/);
-  const other = renderMemoryScreen(R.ownerStanding(loaded(memoryDecisions({ items: memoryDecisionRows() })), { role: 'signed-out', kid: '' }), NOW);
+  const other = renderMemoryPanel(R.ownerStanding(loaded(memoryDecisions({ items: memoryDecisionRows() })), { role: 'signed-out', kid: '' }), NOW);
   assert.doesNotMatch(other, /memoryActOpen/);
   assert.equal(count(other, '<code class="mp-command">npx --no gravit-memory void'), 3);
 });

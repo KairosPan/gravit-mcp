@@ -6,14 +6,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reducers as R } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
-import { renderMemoryScreen } from '../../client/js/render/memory-page.js';
+import { renderMemoryPanel } from '../../client/js/render/memory-page.js';
 import { waitingHtml } from '../../client/js/render/memory-waiting.js';
 import { withTable } from '../../client/js/i18n/words.js';
 import { ZH } from '../../client/js/i18n/zh.js';
 import { memoryWaiting, memoryWaitingProposals, proposalCard } from './helpers/memory-page.js';
 
 const NOW = Date.parse('2026-11-16T15:00:00.000Z');
-const on = R.nav(emptyState(), { screen: 'memory', tab: 'waiting' });
+const on = R.nav(emptyState(), { screen: 'desk', id: 'memory', tab: 'waiting' });
 const loaded = data => R.memoryPageLoaded(on, { read: 'waiting', data, at: NOW });
 const draw = data => { const st = loaded(data); return waitingHtml(st.memoryPage.waiting.data, st.memoryPage, NOW); };
 const text = html => html.replace(/<[^>]*>/g, ' ').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ');
@@ -118,7 +118,7 @@ test("a proposal's reason, words, lesson and evidence with a mark and markup are
 });
 
 test('the frame draws the Waiting tab for a connected waiting read', () => {
-  const html = renderMemoryScreen(loaded(memoryWaiting({ proposals: memoryWaitingProposals() })), NOW);
+  const html = renderMemoryPanel(loaded(memoryWaiting({ proposals: memoryWaitingProposals() })), NOW);
   assert.match(html, />Waiting<span class="mp-tab-n">3<\/span><\/a>/);
   assert.match(html, /<div class="mp-page"><div class="mp-body mp-waiting">/);
 });
@@ -126,7 +126,7 @@ test('the frame draws the Waiting tab for a connected waiting read', () => {
 // the owner's acts (memory owner acts plan Task 4): while the page signs, each proposal carries Accept…, Reject… and, unless
 // it retires, Edit…; the review command stands only for the decisions past their horizon, which have no key
 const keyOf = (act, id, word) => `<button type="button" class="btn-sm" data-action="memoryActOpen" data-act="${act}" data-subject="${id}">${word}</button>`;
-const signingDraw = data => { const st = R.ownerStanding(loaded(data), { role: 'signs', kid: 'k1' }); return renderMemoryScreen(st, NOW); };
+const signingDraw = data => { const st = R.ownerStanding(loaded(data), { role: 'signs', kid: 'k1' }); return renderMemoryPanel(st, NOW); };
 test('while the page signs, each proposal carries its keys, and the review command goes unless a decision is past its horizon', () => {
   const html = signingDraw(memoryWaiting({ proposals: memoryWaitingProposals() }));
   const [fresh, change, retire] = articles(html);
@@ -142,7 +142,7 @@ test('while the page signs, each proposal carries its keys, and the review comma
   const past = signingDraw(memoryWaiting({ proposals: memoryWaitingProposals(), pastHorizon: PAST }));
   assert.match(past, /<code class="mp-command">npx --no gravit-memory review --home \/srv\/owner\/memory<\/code>/, 'the decisions past their horizon are reviewed at the terminal');
   // any other role: no key, the command
-  const pending = renderMemoryScreen(R.ownerStanding(loaded(memoryWaiting({ proposals: memoryWaitingProposals() })), { role: 'pending', kid: 'k1' }), NOW);
+  const pending = renderMemoryPanel(R.ownerStanding(loaded(memoryWaiting({ proposals: memoryWaitingProposals() })), { role: 'pending', kid: 'k1' }), NOW);
   assert.doesNotMatch(pending, /memoryActOpen/);
   assert.match(pending, /<code class="mp-command">npx --no gravit-memory review/);
   assert.match(pending, /This browser does not sign for the account/);

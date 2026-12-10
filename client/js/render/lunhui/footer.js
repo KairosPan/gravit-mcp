@@ -5,7 +5,7 @@ import { asked } from './sources.js';
 import { chinaStamp } from './time.js';
 import { t, th } from '../../i18n/words.js';
 
-// channels: state.channels; the run's channel (its name is the strategy) gets Open run — the strategy's page, by its name —,
+// channels: state.channels; the run's channel (its name is the strategy) gets Open run — the strategy's record, by its name —,
 // any other run nothing
 export function footerHtml(view, channels) {
   const sources = Array.isArray(view?.sources) ? view.sources.filter(asked) : [];

@@ -6,14 +6,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reducers as R } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
-import { renderMemoryScreen } from '../../client/js/render/memory-page.js';
+import { renderMemoryPanel } from '../../client/js/render/memory-page.js';
 import { healthHtml } from '../../client/js/render/memory-health.js';
 import { withTable } from '../../client/js/i18n/words.js';
 import { ZH } from '../../client/js/i18n/zh.js';
 import { memoryHealth, memoryHealthFull, FACE_FACT_ROWS } from './helpers/memory-page.js';
 
 const NOW = Date.parse('2026-11-16T15:00:00.000Z');
-const on = R.nav(emptyState(), { screen: 'memory', tab: 'health' });
+const on = R.nav(emptyState(), { screen: 'desk', id: 'memory', tab: 'health' });
 const loaded = data => R.memoryPageLoaded(on, { read: 'health', data, at: NOW });
 const draw = data => { const st = loaded(data); return healthHtml(st.memoryPage.health.data, st.memoryPage, NOW); };
 const text = html => html.replace(/<[^>]*>/g, ' ').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ');
@@ -112,7 +112,7 @@ test('text from the memory - the home, a ledger, the address, a fact, a command 
 });
 
 test('the frame draws the Health tab for a connected health read', () => {
-  const html = renderMemoryScreen(loaded(memoryHealthFull()), NOW);
+  const html = renderMemoryPanel(loaded(memoryHealthFull()), NOW);
   assert.match(html, /<div class="mp-page"><div class="mp-body mp-health">/);
 });
 

@@ -84,7 +84,7 @@ export const reducers = {
     };
   },
   // the list read failed: the channels are as read as they will be until the next one, so a strategy or an old channel link
-  // that names none of them stops waiting (render/strategy.js, reducers/messages.js landingOf)
+  // that names none of them stops waiting (reducers/messages.js landingOf)
   hostListFailed: s => (s.channelsRead === true ? s : { ...s, channelsRead: true }),
 
   // a follow snapshot or a page: the window whole, never appended to what was drawn. With a window that the old one
