@@ -60,13 +60,14 @@ import { CONVERSATION_PRESET } from "../src/desk-names.ts";
 import { createDeskAgent, type DeskSessionDeps } from "../src/desk-session.ts";
 import { isTrustedDataRequest } from "../src/http.ts";
 import { listBots } from "../src/bots.ts";
-import { NO_MEMORY_HERE, memoryOpener } from "../src/memory.ts";
+import { AGENT_MEMORY_NAME, NO_MEMORY_HERE, memoryOpener } from "../src/memory.ts";
 import { OWNER_NAME_REFUSED, ownerDecisionRefused } from "../src/memory-guard.ts";
 import { MEMORY_ROW_ID, MEMORY_TOOL_PREFIX, MEMORY_TOOLS, composedMemoryRow } from "../src/memory-row.ts";
 import { DEFAULT_PRESET } from "../src/overlay.ts";
 import { MEMORY_SECTION } from "../src/protocols.ts";
 import { ensureRoster, setAvailable } from "../src/roster.ts";
 import { setupFaceProfile } from "../src/setup.ts";
+import { workerStrategy } from "../src/strategy-memory.ts";
 import { rosterBots } from "../src/task-worker.ts";
 import { installRouter, installTasks, type TasksCtxLike, type TasksHandle } from "../src/tasks.ts";
 import { PLUGIN_ABS, makeBotsRoot, makeRolesRoot } from "./bots-fixture.ts";
@@ -318,6 +319,8 @@ async function bootWithConversation(): Promise<Face> {
     tasks: (held) => installTasks(ctx.webServer, {
       ctx: ctx as unknown as TasksCtxLike, root, route: STUB, installModelSelection: install, conversation: held,
       bots: rosterBots(home, () => listBots(bots, () => (ctx.get("agentPresets") as { list(): Promise<{ id: string; broken?: string }[]> }).list(), booted.botPresets.errors)),
+      /* a strategy task's strategy, as main.ts wires it: one the memory the row opens knows */
+      strategy: workerStrategy(memoryOpener(rowOf(booted)), root),
       isTrusted: isTrustedDataRequest, log: () => {},
     }),
     log: () => {},
@@ -347,6 +350,8 @@ test("a worker and the conversation each hold the eight tools; the desk holds no
   memoryHome = join(await mkdtemp(join(tmpdir(), "face-memory-made-")), "home");
   made.push(dirname(memoryHome));
   assert.equal((await initHome(memoryHome)).created, true, "the package made the home");
+  /* the fixture strategy the workers name, opened in the memory as gravit opens one */
+  await openMemory(memoryHome).strategy(AGENT_MEMORY_NAME, { what: "open", name: "fx", title: "Fixture strategy", thesis: "The smoke's fixture strategy." });
   face = await withEnv({ FACE_MEMORY_HOME: memoryHome }, bootWithConversation);
   const f = face;
   assert.equal(process.env.FACE_MEMORY_HOME, TEST_MEMORY_HOME, "the environment is put back after the boot");
