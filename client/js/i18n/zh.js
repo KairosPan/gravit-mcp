@@ -1770,6 +1770,11 @@ export const ZH = Object.freeze({
   'markets.chart.closes': '收盘价',
   'markets.chart.sessions': '最近 {n} 个交易日，{first} 至 {last}：最低 {low}，最高 {high}',
   'markets.chart.curve': '{label}，{first} 至 {last}',
+  // the day minute by minute (render/intraday.js): the chart's label, a stock at its limits, the cursor's minute
+  'intraday.dayChart': '当日分时走势',
+  'intraday.atLimitUp': '涨停价位',
+  'intraday.atLimitDown': '跌停价位',
+  'intraday.thisMinute': '本分钟 {amount}',
   // a stock's page at an event (analog event table Task 9): the banner, the range, the candles' card and the line against the market
   'markets.event.range': '事件前后',
   'markets.event.from': '从「事件对标」跳来',
@@ -2230,10 +2235,6 @@ export const ZH = Object.freeze({
   'lunhui.indices.titleThrough': '{title} · {through}',
   'lunhui.indices.noLine': '未冻结 {name} 的分时线',
   'lunhui.minuteOn': '{name} 分时',
-  'lunhui.dayChart': '当日分时走势',
-  'lunhui.atLimitUp': '涨停价位',
-  'lunhui.atLimitDown': '跌停价位',
-  'lunhui.thisMinute': '本分钟 {amount}',
   'lunhui.ladder.title': '涨停梯队',
   'lunhui.ladder.label': '涨停梯队 · 高度 {height} · {sealed} 只封板',
   'lunhui.ladder.none': '本次运行未冻结梯队。',

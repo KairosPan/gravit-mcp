@@ -27,7 +27,9 @@
  * of the caller's signal is rethrown as it is.
  */
 
-export const DEFAULT_MARKET_URL = "http://127.0.0.1:4821";
+import { DEFAULT_MARKET_URL, marketOrigin } from "../../lib/market-origin.mjs";
+
+export { DEFAULT_MARKET_URL, marketOrigin };
 export const WENCAI_QUERY_URL = "https://quantapi.51ifind.com/api/v1/smart_stock_picking";
 /** the codes the adapter throws for the iFinD route's two answers Lunhui words itself */
 export const IFIND_UNCONFIGURED = "IFIND_UNCONFIGURED", IFIND_CREDENTIAL = "IFIND_CREDENTIAL";
@@ -44,30 +46,6 @@ const UPSTREAM_WORDS = new Set(["unreachable"]);
 const marketError = (message, options) => Object.assign(new Error(message, options), { code: MARKET_UNAVAILABLE });
 const RELAY = { mark: "x-cn-relay", key: "relay", route: "relay", codes: SHARED_CODES };
 const IFIND = { mark: "x-cn-ifind", key: "ifind", route: "iFinD route", codes: { ...SHARED_CODES, unconfigured: IFIND_UNCONFIGURED, credential: IFIND_CREDENTIAL } };
-
-/**
- * An http(s) URL with no user, path other than "/", query or fragment → its origin.
- * @param {unknown} raw
- * @returns {string}
- */
-export function marketOrigin(raw) {
-  if (typeof raw !== "string" || raw === "") throw new TypeError(`the market's address is a URL string, not ${JSON.stringify(raw)}`);
-  let url;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw new TypeError(`the market's address is not a URL: ${raw}`);
-  }
-  const wrong =
-    url.protocol !== "http:" && url.protocol !== "https:" ? `its scheme ${url.protocol} (http or https)`
-    : url.username || url.password ? "a user"
-    : url.pathname !== "/" ? `a path ${url.pathname}`
-    : url.search || raw.includes("?") ? "a query"
-    : url.hash || raw.includes("#") ? "a fragment"
-    : null;
-  if (wrong) throw new TypeError(`the market's address is an origin alone, and ${raw} has ${wrong}`);
-  return url.origin;
-}
 
 /**
  * A `fetch` onto the market at `origin`. `fetchImpl` is read at call time.

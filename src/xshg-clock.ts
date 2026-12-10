@@ -4,9 +4,8 @@
  * (src/market-clock.ts). China's exchange closures follow no rule a computus could give - the State Council sets
  * each year's holidays and the SSE announces them - so {@link XSHG_CLOSURES} copies the year's notices, and
  * nothing past {@link XSHG_COVERED} is guessed: a later date is `"uncovered"`, and a window reaching past the
- * table is cut at its end, or refused when it starts past it. The table is the Lunhui plugin's
- * `face/plugins/lunhui/lib/calendar/2026.json`, copied (the face imports nothing from `face/plugins/` at runtime;
- * tests/xshg-clock.test.ts pins the copy against that file). Its sources, the SSE's notices:
+ * table is cut at its end, or refused when it starts past it. tests/xshg-clock.test.ts pins the table against the
+ * fixture `face/tests/fixtures/xshg-2026.json`, the same closures as JSON. Its sources, the SSE's notices:
  *
  * - https://www.sse.com.cn/disclosure/announcement/general/c/c_20251222_10802507.shtml - the year's holidays
  *   (元旦, 春节, 清明节, 劳动节, 端午节);

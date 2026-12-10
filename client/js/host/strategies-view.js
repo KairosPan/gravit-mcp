@@ -4,7 +4,8 @@
 // it from here). Every string is the wire's, passed through as data for the view to escape; anything off its type reads
 // as the empty value of its field.
 import { t } from '../i18n/words.js';
-import { runsView, valueWord } from './runs-view.js';
+import { runsView } from './runs-view.js';
+import { valueWord } from './value-word.js';
 
 // a status's chip class in app.css
 export const STATUS_TONE = Object.freeze({ idea: 'grey', researching: 'live', validated: 'ok', paper: 'warn', retired: 'down' });
@@ -50,7 +51,7 @@ export function splitRules(text) {
   return { body: [before, rest].filter(Boolean).join('\n\n'), rules };
 }
 
-// a number as a word: an integer as itself, else rounded to four places (runs-view's valueWord); '' for no number
+// a number as a word: an integer as itself, else rounded to four places (value-word.js valueWord); '' for no number
 export const numberWord = v => (typeof v === 'number' && Number.isFinite(v) ? valueWord(v) : '');
 
 export function bytesWord(n) {

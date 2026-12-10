@@ -1,25 +1,13 @@
 // face/client/js/host/runs-view.js — a channel's Lunhui research runs (modules spec A14, §5.11), shaped from the
 // overview's runs, runsOmitted and latestRun. Pure. Every string is the wire's, passed through as data for the view to
 // escape; an artifact the server could not read is simply absent, and no run holds one yet before plan 2.
-import { t, tn } from '../i18n/words.js';
+import { t } from '../i18n/words.js';
+import { itemsWord, valueWord } from './value-word.js';
 
-const scalar = v => v === null || ['number', 'string', 'boolean'].includes(typeof v);
+export { itemsWord, valueWord };
+
 const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const str = v => (typeof v === 'string' ? v : null);
-const ARRAY_SHOWN = 3;
-
-// a count of items, singular for one: 1 item, 2 items
-export const itemsWord = n => tn('channel.count.items', n);
-
-// one headline value as a word: a scalar as itself (a fraction to four places), a short list of scalars joined, any
-// other list by its length, an object by its field count
-export function valueWord(v) {
-  if (typeof v === 'number') return Number.isInteger(v) ? String(v) : String(Math.round(v * 1e4) / 1e4);
-  if (scalar(v)) return String(v);
-  if (Array.isArray(v)) return v.length <= ARRAY_SHOWN && v.every(scalar) ? v.map(valueWord).join(t('common.list.sep')) : itemsWord(v.length);
-  if (plain(v)) return tn('channel.count.fields', Object.keys(v).length);
-  return '';
-}
 
 // a module's chip: its headline values joined, `not evaluable` for a module whose evidence was missing, the
 // counterevidence by its items' count, the mode by its mode word alone (its card and review are lines of their own)

@@ -6,7 +6,7 @@
  * and never into a result.
  */
 
-export { callerIsChild } from "../../lunhui/lib/errors.mjs";
+export { callerIsChild } from "../../lib/caller.mjs";
 
 export class ReadThroughError extends Error {
   /**

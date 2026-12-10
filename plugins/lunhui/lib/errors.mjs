@@ -8,6 +8,7 @@
  */
 import { LunhuiError, badRunId } from "./runs.mjs";
 import { MARKET_UNAVAILABLE } from "./market-fetch.mjs";
+import { callerIsChild } from "../../lib/caller.mjs";
 
 /** The freeze calls a run takes (spec A7). */
 export const FREEZE_BUDGET = 8;
@@ -134,15 +135,8 @@ export const refuse = {
     new LunhuiError("INVALID_SYMBOL", "boards 须为 1–10 个不重复的板块代码组成的数组，每个代码是 BK 加四位数字；省略则取涨幅前 10 的板块。"),
 };
 
-/**
- * Whether the caller is a delegated child: a `subagent` session that is not a seeded fork - the
- * mirror of `gravit.js`'s `isRootOrFork`, reading the header as `src/agents.ts` reads the caller.
- * A freeze refuses such a caller `NOT_GRAVIT` (A23).
- * @param {any} exec the tool's execution context
- */
-export function callerIsChild(exec) {
-  return exec?.agent?.session?.header?.origin === "subagent" && exec.agent.session.header.isSeeded !== true;
-}
+/** Whether the caller is a delegated child (`../../lib/caller.mjs`); a freeze refuses such a caller `NOT_GRAVIT` (A23). */
+export { callerIsChild };
 
 /**
  * Whether the caller may submit a module's artifact: a delegated role child - `callerIsChild`, on a

@@ -20,7 +20,8 @@ const CONTENT = {
   'wire/market-model.js': "the markets' Chinese labels",
   'render/discover.js': "the modules' Chinese sub-titles, in its comments",
   'render/markets.js': 'the A-share units (D36)',
-  'render/lunhui/block.js': "the yuan tiers of Lunhui's amounts",
+  'render/cn-numbers.js': "the yuan tiers of an A-share amount",
+  'render/lunhui/block.js': "a stock's name in a comment's example",
   'render/lunhui/sources.js': "the iFinD provider's name",
   'render/lunhui/stock.js': "the stock drawer's Chinese follow-up to gravit",
 };

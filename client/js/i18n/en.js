@@ -1777,6 +1777,11 @@ export const EN = Object.freeze({
   'markets.chart.closes': 'Closes',
   'markets.chart.sessions': { one: 'The last session, {first} to {last}: low {low}, high {high}', other: 'The last {n} sessions, {first} to {last}: low {low}, high {high}' },
   'markets.chart.curve': '{label} from {first} to {last}',
+  // the day minute by minute (render/intraday.js): the chart's label, a stock at its limits, the cursor's minute
+  'intraday.dayChart': 'The day minute by minute',
+  'intraday.atLimitUp': 'at the limit-up',
+  'intraday.atLimitDown': 'at the limit-down',
+  'intraday.thisMinute': '{amount} this minute',
   // a stock's page at an event (analog event table Task 9): the banner, the range, the candles' card and the line against the market
   'markets.event.range': 'Around the event',
   'markets.event.from': 'From the event analogs',
@@ -2237,10 +2242,6 @@ export const EN = Object.freeze({
   'lunhui.indices.titleThrough': '{title} · {through}',
   'lunhui.indices.noLine': 'No minute line frozen for {name}',
   'lunhui.minuteOn': 'Minute on {name}',
-  'lunhui.dayChart': 'The day minute by minute',
-  'lunhui.atLimitUp': 'at the limit-up',
-  'lunhui.atLimitDown': 'at the limit-down',
-  'lunhui.thisMinute': '{amount} this minute',
   'lunhui.ladder.title': 'Limit-up ladder',
   'lunhui.ladder.label': 'Limit-up ladder · height {height} · {sealed} sealed',
   'lunhui.ladder.none': 'The ladder was not frozen for this run.',
