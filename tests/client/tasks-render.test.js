@@ -109,7 +109,7 @@ test('a question gate is answered on its line', () => {
 test('an expanded line: its strategy, its steps newest last, its result, its usage and the full process', () => {
   const t = task('t1', { state: 'done', group: 'done', strategy: 'cn-market', steps: ['first', 'second'], result: { status: 'ready', text: 'Bought nothing' }, usage: { uncachedInputTokens: 1000, cacheReadTokens: 234, outputTokens: 56, cacheWriteTokens: 0, routes: [] } });
   const line = lineOf(renderTaskRail(state([t]), NOW), 't1');
-  assert.match(line, /<a class="task-strategy-link" href="#\/strategy\/cn-market">cn-market<\/a>/);
+  assert.match(line, /<a class="task-strategy-link" href="#\/desk\/memory\/strategy\/cn-market">cn-market<\/a>/);
   assert.match(line, /<ol class="task-steps"><li>first<\/li><li>second<\/li><\/ol>/);
   assert.match(line, /class="task-result">Bought nothing</);
   assert.match(line, /class="task-usage">1,234 tokens in · 56 out</);
@@ -153,7 +153,7 @@ test('titles and steps are escaped', () => {
   assert.doesNotMatch(h, /<img|<b>/);
   assert.match(h, /&lt;img src=x onerror=alert\(1\)&gt;/);
   assert.match(h, /&lt;b&gt;bold&lt;\/b&gt;/);
-  assert.match(h, /href="#\/strategy\/a%22b"/);
+  assert.match(h, /href="#\/desk\/memory\/strategy\/a%22b"/);
 });
 
 // the desk keeps its own screen (desk-page plan 1 Task 6): the rail draws no desk line and no Scheduled group; a standing
@@ -177,7 +177,7 @@ test('a scheduled line draws no button', () => {
   assert.match(line, /<details class="task-line" data-task="order:brief" open>/);
   assert.match(line, /task-title">brief</);
   assert.doesNotMatch(line, /<button/);
-  assert.match(line, /href="#\/strategy\/cn-market"/);
+  assert.match(line, /href="#\/desk\/memory\/strategy\/cn-market"/);
   assert.match(line, /href="#\/history\/desk-1"/, 'its last session, in History');
   assert.match(line, /Last Finished/i);
   const off = scheduledLineHtml(scheduledOf(withDesk(state([]), { scheduled: [{ order: 'brief', enabled: false, expired: false }], lines: [] }), NOW)[0], NOW, null);

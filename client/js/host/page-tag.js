@@ -5,16 +5,27 @@ import { boxShown } from './sessions.js';
 import { isAccountKey } from './market-view.js';
 import { itemById } from './discover-view.js';
 import { MODULE_NAMES } from './modules-view.js';
+import { isMemoryRoute } from '../router.js';
 import { t } from '../i18n/words.js';
 
 export const TAG_MAX = 120;
 export const TAG_ID = /^[A-Za-z0-9:._\/-]{1,64}$/;
 
+// Strategy is retired (no tag of it is written again) but kept so the tags of messages sent before still read back in words
 const PAGES = ['Desk', 'Markets', 'Trade', 'Discover', 'Account', 'Strategy']; // en-kept: the tag's page names, read by the router's contract
-const SCREEN_PAGE = { desk: PAGES[0], markets: PAGES[1], trade: PAGES[2], discover: PAGES[3], plugin: PAGES[3], module: PAGES[3], account: PAGES[4], strategy: PAGES[5] };
+const SCREEN_PAGE = { desk: PAGES[0], markets: PAGES[1], trade: PAGES[2], discover: PAGES[3], plugin: PAGES[3], module: PAGES[3], account: PAGES[4] };
+const MEMORY_ID = 'memory'; // the Desk's Memory position in a tag
+const RECORD_ID = 'strategy:'; // a record's id in a tag, before the strategy's name
 const SIDES = ['buy', 'sell'];
 
 const idOk = v => typeof v === 'string' && TAG_ID.test(v);
+// a strategy's name the store knows: the record held answered connected for it, or the connected list has its card
+function strategyKnown(state, name) {
+  const rec = state.strategies?.record;
+  if (rec?.name === name && rec.data?.connected === true) return true;
+  const list = state.strategies?.list?.data;
+  return list?.connected === true && Array.isArray(list.strategies) && list.strategies.some(c => c?.name === name);
+}
 const tagText = (page, id, at) => `[on screen · ${[page, id, at == null ? null : `at ${at}`].filter(x => x != null).join(' · ')}]`; // en-kept: the tag the router's contract reads
 
 /** The tag for the screen the operator is on, or null where no box stands. */
@@ -25,7 +36,10 @@ export function pageTagOf(state) {
   if (!page) return null;
   let id = null;
   let at = null;
-  if (r.screen === 'markets') {
+  if (isMemoryRoute(r)) {
+    if (typeof r.strategy !== 'string' || r.strategy === '') id = MEMORY_ID;
+    else if (idOk(RECORD_ID + r.strategy) && strategyKnown(state, r.strategy)) id = RECORD_ID + r.strategy;
+  } else if (r.screen === 'markets') {
     if (isAccountKey(r.id) && idOk(r.id)) {
       id = r.id;
       if (r.id.startsWith('stock:') && idOk(r.event?.at)) at = r.event.at;
@@ -39,8 +53,6 @@ export function pageTagOf(state) {
     if (idOk(r.id) && MODULE_NAMES.has(r.id)) id = r.id;
   } else if (r.screen === 'account') {
     if (idOk(r.tab)) id = r.tab;
-  } else if (r.screen === 'strategy') {
-    if (idOk(r.id) && (state.channels ?? []).some(c => !c.isRoot && c.name === r.id)) id = r.id;
   }
   const text = tagText(page, id, at);
   return text.length > TAG_MAX ? tagText(page, null, null) : text;
@@ -80,7 +92,9 @@ export function tagWords(tag) {
     else if (tag.page === PAGES[2]) {
       const [side, ...key] = tag.id.split(' ');
       parts.push(key.length ? [sideWord(side), shown(key.join(' '))].join(' ') : tag.id); // words-order: a side word and a market code
-    } else parts.push(tag.id);
+    } else if (tag.page === PAGES[0] && tag.id === MEMORY_ID) parts.push(t('memory.page.title'));
+    else if (tag.page === PAGES[0] && tag.id.startsWith(RECORD_ID)) parts.push(t('gbox.page.strategy'), tag.id.slice(RECORD_ID.length));
+    else parts.push(tag.id);
   }
   if (tag.at != null) parts.push(tag.at);
   return parts.join(' · '); // words-order: a list of the page's parts

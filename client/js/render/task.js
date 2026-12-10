@@ -12,6 +12,7 @@ import { renderThread } from './thread.js';
 import { earlierKey, headRight, renderDetails } from './messages.js';
 import { stateKeys, dotOf } from './tasks.js';
 import { eventTablesHtml } from './event-table.js';
+import { recordHref } from '../host/strategies-view.js';
 
 const back = () => `<a class="task-back" href="#/messages" aria-label="${th('tasks.page.back')}">${icon('chevLeft', 18, 2.2)}</a>`;
 
@@ -21,7 +22,7 @@ function facts(found, state) {
   const { group, line } = found;
   const { task } = line;
   const strategy = typeof task.strategy === 'string' && task.strategy !== ''
-    ? `<a class="task-head-strategy" href="#/strategy/${esc(encodeURIComponent(task.strategy))}">${esc(task.strategy)}</a>` : '';
+    ? `<a class="task-head-strategy" href="${esc(recordHref(task.strategy))}">${esc(task.strategy)}</a>` : '';
   const keys = stateKeys(task, state.tasks.busy.includes(task.id));
   return `<span class="task-head-state"><span class="${cls('task-dot', dotOf(line, group))}"></span>${esc(line.status)}</span>${strategy}` +
     (keys ? `<span class="task-head-keys">${keys}</span>` : '');

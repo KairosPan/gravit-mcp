@@ -42,12 +42,11 @@ function body(state, now, page) {
   return `<div class="thread" id="thread">${earlier}${renderThread(conv, state, now, { ...page, compact: true })}</div>`;
 }
 
-// what waits on the operator, above the thread (spec §6.6): the rail's lines waiting on you, less, on a strategy's page, that
-// page's own (it draws them); at most three, then how many more Messages holds; nothing when none waits
+// what waits on the operator, above the thread (spec §6.6): the rail's lines waiting on you, a strategy's own among them (its
+// record draws none); at most three, then how many more Messages holds; nothing when none waits
 const WAITING_MAX = 3;
 function waiting(state, now) {
-  const here = state.route?.screen === 'strategy' ? state.route.id : null;
-  const lines = railOf(state, now).you.filter(l => here === null || l.task.strategy !== here);
+  const lines = railOf(state, now).you;
   if (!lines.length) return '';
   const more = lines.length > WAITING_MAX ? `<a class="gbox-more" href="#/messages">${esc(tn('gbox.moreWaiting', lines.length - WAITING_MAX))}</a>` : '';
   return `<h3 class="gbox-waiting-head">${th('tasks.group.you')}</h3>${lines.slice(0, WAITING_MAX).map(l => waitingLineHtml(l, state)).join('')}${more}`;

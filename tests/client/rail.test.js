@@ -165,13 +165,16 @@ test('Discover is in the first level, current on Discover, on a plugin page and 
   assert.equal(renderSide(R.nav(base, { screen: 'discover', id: null }), NOW), '', 'no side panel beside Discover');
 });
 
-test('Messages is current on a task, history or strategy page', () => {
+test('Messages is current on a task or history page; a record lights the Desk alone', () => {
   const base = R.hostList(listed([conv('a'), conv('t')], 'a'), { conversations: [conv('a'), conv('t')], channels: [{ workspaceId: 'w0', name: 'workbench', isRoot: true }, { workspaceId: 'w1', name: 'alpha', isRoot: false }] });
-  for (const route of [{ screen: 'task', id: 't' }, { screen: 'history', id: null }, { screen: 'history', id: 't' }, { screen: 'strategy', id: 'alpha' }]) {
+  for (const route of [{ screen: 'task', id: 't' }, { screen: 'history', id: null }, { screen: 'history', id: 't' }]) {
     const h = renderNav({ ...base, route });
     assert.match(h, /<a class="nav-item current" aria-current="page" href="#\/messages">/, `${route.screen} ${route.id}`);
     assert.equal(count(h, /aria-current="page"/g), 1, 'nothing else is current');
   }
+  const rec = renderNav({ ...base, route: { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'alpha' } });
+  assert.match(rec, /<a class="nav-item current" aria-current="page" href="#\/desk">/, 'a record is the Desk\'s');
+  assert.equal(count(rec, /aria-current="page"/g), 1, 'neither Messages nor Memory is current');
 });
 
 test("a sender's name: You, gravit, a bot's display name from the list, else its id", () => {

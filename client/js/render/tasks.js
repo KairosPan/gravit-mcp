@@ -15,6 +15,7 @@ import { maskExcerpt } from '../mask.js';
 import { railOf } from '../host/rail-view.js';
 import { deskTime, firingWord } from '../host/desk-view.js';
 import { gateHtml, NETWORKS } from './thread.js';
+import { recordHref } from '../host/strategies-view.js';
 
 const GROUPS = [['you', () => th('tasks.group.you')], ['running', () => th('tasks.group.running')], ['done', () => th('tasks.group.done')]];
 const STOPS = new Set(['running', 'waiting', 'stalled']);
@@ -46,7 +47,7 @@ function originOf(task) {
 }
 
 const strategyRow = name => (typeof name === 'string' && name !== ''
-  ? `<div class="task-strategy"><span class="task-strategy-label">${th('tasks.strategy')}</span><a class="task-strategy-link" href="#/strategy/${esc(encodeURIComponent(name))}">${esc(name)}</a></div>` : '');
+  ? `<div class="task-strategy"><span class="task-strategy-label">${th('tasks.strategy')}</span><a class="task-strategy-link" href="${esc(recordHref(name))}">${esc(name)}</a></div>` : '');
 const historyLink = id => (typeof id === 'string' && id !== ''
   ? `<div class="task-keys"><a class="btn-sm" href="#/history/${esc(encodeURIComponent(id))}">${th('tasks.desk.session')}</a></div>` : '');
 

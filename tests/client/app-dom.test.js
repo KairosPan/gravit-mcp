@@ -9061,10 +9061,13 @@ test('a message from the box carries the page', async () => {
   openBox(f); await settle();
   typeSay(f, 'why'); send(f); await settle();
   assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Desk]\nwhy');
-  // a record is a place on the Desk: the interim tag until the record's own (strategies-in-memory plan 1 Task 7)
+  // a record names its strategy, a Memory tab the position
   await goTo(f, '#/desk/memory/strategy/beta');
   typeSay(f, 'how is it doing'); send(f); await settle();
-  assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Desk]\nhow is it doing');
+  assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Desk · strategy:beta]\nhow is it doing');
+  await goTo(f, '#/desk/memory/lessons');
+  typeSay(f, 'what did we learn'); send(f); await settle();
+  assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Desk · memory]\nwhat did we learn');
 });
 
 test('× leaves it off the next message, and the next page brings it back', async () => {

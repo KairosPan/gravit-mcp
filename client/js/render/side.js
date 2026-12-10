@@ -1,7 +1,7 @@
 // face/client/js/render/side.js — the second level beside Messages (one-entry plan 2 Task 6): the search box, a gravit row
 // (the one conversation), a History row (every other session, host/rail-view.js historyOf) and the strategies, each a row
-// to its page with its status word as status.yaml gives it. It stands beside Messages, a task, History and a strategy's
-// page; on a narrow window it folds behind its disclosure.
+// to its record on the Desk with its status word as status.yaml gives it (never current: the record is the Desk's). It stands
+// beside Messages, a task and History; on a narrow window it folds behind its disclosure.
 import { esc, attrs, cls } from '../html.js';
 import { t, th, thn } from '../i18n/words.js';
 import { icon } from '../icons.js';
@@ -9,12 +9,13 @@ import { shortcut, chordLabel } from '../keys.js';
 import { rowTime } from '../time.js';
 import { unreadOf } from '../host/sessions.js';
 import { historyOf, strategiesOf, channelLabel } from '../host/rail-view.js';
+import { recordHref } from '../host/strategies-view.js';
 import { HOST_NAME } from '../wire/speaker.js';
 import { maskExcerpt } from '../mask.js';
 import { titleMatches, mergeResults, highlightRuns, searchPhase, moreThanTwenty } from '../host/search-view.js';
 
 // the screens the side panel stands beside
-export const SIDE_SCREENS = new Set(['messages', 'task', 'history', 'strategy']);
+export const SIDE_SCREENS = new Set(['messages', 'task', 'history']);
 
 // the search box under the panel's head (spec 2026-11-03 §5.1, P1): its words are the store's; the hint names the platform's
 // key from the keys' table
@@ -68,13 +69,13 @@ function row(href, title, current, { dot = '', note = '' } = {}) {
 }
 
 function rows(state) {
-  const { screen, id } = state.route;
+  const { screen } = state.route;
   const record = state.conversations.find(c => c.id === state.tasks?.conversation);
   const gravit = row('#/messages', HOST_NAME, screen === 'messages', { dot: `<span class="${cls('dot', record && unreadOf(record) && 'on')}"></span>` });
   const history = row('#/history', t('history.title'), screen === 'history', { note: String(historyOf(state).length) });
   const strategies = strategiesOf(state);
   const head = strategies.length ? `<div class="grp-head"><span class="grp-name">${th('list.strategies')}</span></div>` : '';
-  const each = strategies.map(ch => row(`#/strategy/${encodeURIComponent(ch.name)}`, channelLabel(ch), screen === 'strategy' && id === ch.name,
+  const each = strategies.map(ch => row(recordHref(ch.name), channelLabel(ch), false,
     { note: typeof ch.status === 'string' ? ch.status : '' })).join('');
   return `<div class="rail-rows">${gravit}${history}${head}${each}</div>`;
 }
