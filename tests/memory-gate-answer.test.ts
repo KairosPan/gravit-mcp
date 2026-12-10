@@ -387,6 +387,37 @@ test("a record refusing the strategy is retried without it: registered, one log 
   assert.equal(bare.asked.records.length, 1, "with no strategy, a refusal is not retried");
 });
 
+test("only a refusal given before any write is retried: E_NOT_FOUND and E_INPUT once; E_LOCKED, an fsync's EIO and a plain error never", async () => {
+  const coded = (code: string) => Object.assign(new Error(`${code}: refused`), { code });
+  for (const code of ["E_NOT_FOUND", "E_INPUT"]) {
+    const r = rig({ strategyOf: async () => "s1", record: async (input) => { if ((input as Record<string, unknown>).strategy !== undefined) throw coded(code); return {}; } });
+    await r.check();
+    r.gate.answered("c-1", "rejected", "s-1");
+    await r.idle();
+    assert.equal(r.asked.records.length, 2, `${code} is retried once`);
+    assert.deepEqual(r.registered(), ["registered: pass"]);
+  }
+  for (const error of [coded("E_LOCKED"), coded("EIO"), new Error("the line was appended, then the disk failed"), "a string"]) {
+    const r = rig({ strategyOf: async () => "s1", record: async () => { throw error; } });
+    await r.check();
+    r.gate.answered("c-1", "rejected", "s-1");
+    await r.idle();
+    assert.equal(r.asked.records.length, 1, `${String(error)}: one record call, no retry`);
+    assert.deepEqual(r.registered(), [`not registered: ${memoryFaultWords(error)}`]);
+    assert.equal(r.asked.logs.some((l) => l.includes("registered without its strategy")), false);
+  }
+});
+
+test("a cwd strategy with a linked call naming none: the answer carries the cwd's, the pair stands under different strategies (F16)", async () => {
+  const r = rig({ strategyOf: async () => "s1", decisions: async () => ({ items: [decisionItem(GRAVITS)], more: false }) });
+  await r.check();
+  r.gate.answered("c-1", "allowed-once", "s-1");
+  r.gate.settled("c-1", PLACED, "s-1");
+  await r.idle();
+  assert.equal(r.asked.records[0].input.strategy, "s1");
+  assert.deepEqual(r.asked.records[0].input.evidence, [...EVIDENCE, "decision d-20260302-0f3a9c21"], "still linked, as F16 accepts");
+});
+
 test("with no strategyOf and no linked strategy the input is today's", async () => {
   const declined = rig();
   await declined.check();

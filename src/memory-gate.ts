@@ -224,6 +224,16 @@ interface Watched { entry: Entry; i: number; card: string; expiresAt?: number; d
 
 /** `v` when it is a strategy's name, else undefined. */
 const strategyName = (v: unknown): string | undefined => (typeof v === "string" && STRATEGY_NAME.test(v) ? v : undefined);
+/** The codes gravit-memory's `record` throws only before it writes a line (its input, a recall or a strategy not in the
+ * memory; decisions.ts and log.ts throw them ahead of the append). Any other rejection - E_LOCKED, an fsync's EIO
+ * after the line was appended - may follow a written line, so it is never retried: a retry would write it twice. */
+const BEFORE_WRITE = new Set(["E_NOT_FOUND", "E_INPUT"]);
+/** Whether `error` is a refusal gravit-memory gives before any write, by its code (its MemoryError is not exported, and
+ * a re-pointed install loads another class: the code is the contract). */
+const refusedBeforeWrite = (error: unknown): boolean => {
+  const code = error instanceof Error ? (error as { code?: unknown }).code : undefined;
+  return typeof code === "string" && BEFORE_WRITE.has(code);
+};
 /** A plain object, not an array and not null. */
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -563,8 +573,10 @@ export function createMemoryGate(deps: MemoryGateDeps): MemoryGate {
 
   /** Writes `input` for `line` as FACE_MEMORY_NAME, through the face's own handle, under the strategy the session
    * works under - else, for an approval, the strategy of gravit's own call, which is looked for first. A memory not
-   * connected, or a write that fails, leaves the line not registered with why; a write refused while it named a
-   * strategy is made once more without it, with one log line. */
+   * connected, or a write that fails, leaves the line not registered with why; a write refused before any write
+   * (E_NOT_FOUND, E_INPUT) while it named a strategy is made once more without it, with one log line. A cwd strategy
+   * other than the linked call's - or the linked call naming none - leaves the pair under different strategies, so it
+   * is counted twice (pre-flight F16, accepted). */
   async function write(entry: Entry, line: LineEntry, input: Record<string, unknown>, approval: boolean): Promise<void> {
     const named = sessionStrategy(entry);
     const opened = await within(() => deps.open(), GATE_CHECK_MS);
@@ -589,7 +601,7 @@ export function createMemoryGate(deps: MemoryGateDeps): MemoryGate {
       try {
         await standing.memory.record(FACE_MEMORY_NAME, strategy === undefined ? input : { ...input, strategy });
       } catch (error) {
-        if (strategy === undefined || disposed) throw error;
+        if (strategy === undefined || disposed || !refusedBeforeWrite(error)) throw error;
         say(`${entry.call.callId}: ${line.view.order}: registered without its strategy: ${memoryFaultWords(error)}`);
         await standing.memory.record(FACE_MEMORY_NAME, input);
       }
