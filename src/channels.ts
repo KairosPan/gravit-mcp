@@ -437,6 +437,20 @@ async function listRuns(strategyDir: string): Promise<{ analysisDir: string; rea
   return { analysisDir, realAnalysis, runs };
 }
 
+/** A strategy's runs counted as {@link listRuns} lists them, and the newest run's id: none with no strategy
+ * directory, no `analysis/`, or a file or a link there (`ENOENT`, `ENOTDIR`); any other failure throws. Nothing in a
+ * run is opened. The Desk Memory panel's strategy cards (src/strategy-routes.ts) read it. */
+export async function countRuns(strategyDir: string): Promise<{ count: number; newest: string | null }> {
+  try {
+    const { runs } = await listRuns(strategyDir);
+    return { count: runs.length, newest: runs[0] ?? null };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { count: 0, newest: null };
+    throw error;
+  }
+}
+
 /** One run's manifest as {@link readRunManifests} reads it: its `run.json` as an object; `unusable` when that is
  * there but cannot be used (a link, a hard link, over the cap, not JSON, not an object); `missing` when there is
  * none - a run still being opened. */

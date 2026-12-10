@@ -38,6 +38,7 @@ import { createMemoryGate, followAnswers, gateAccount, type GateNote, type Memor
 import { registerMemoryGateRoutes } from "./memory-gate-routes.ts";
 import { createMemoryScreen } from "./memory-screen.ts";
 import { registerMemoryScreenRoutes } from "./memory-screen-routes.ts";
+import { createStrategyReads, registerStrategyRoutes } from "./strategy-routes.ts";
 import { createMemoryActs } from "./memory-acts.ts";
 import { registerMemoryActsRoutes } from "./memory-acts-routes.ts";
 import { priceFacts } from "./memory-facts.ts";
@@ -336,6 +337,10 @@ registerMemoryGateRoutes(booted.ctx.webServer, { gate: () => gate });
  * none of them writing; a fault or a late read is the route's fixed refusal and one line here. */
 const memoryScreen = createMemoryScreen({ open: openMemory });
 registerMemoryScreenRoutes(booted.ctx.webServer, { screen: () => memoryScreen, log: (line) => { console.error(`${BIN}: ${line}`); } });
+/* The Desk Memory panel's strategies (src/strategy-routes.ts): the cards and one strategy's record from the memory, each
+ * bounded as the screen's reads are, with the working folder's runs and files (never made here) and the tasks under it. */
+const strategyReads = createStrategyReads({ open: openMemory, root: process.cwd(), tasks: () => (tasks === undefined ? Promise.resolve([]) : tasks.ops.list()) });
+registerStrategyRoutes(booted.ctx.webServer, { reads: () => strategyReads, log: (line) => { console.error(`${BIN}: ${line}`); } });
 /* The owner's acts on the memory (src/memory-acts.ts): what an act acts on and the attest to sign, then the signed
  * envelope forwarded to the Account through the proxy's in-process exchange, and on its yes the memory's own act over
  * the same opener; the face holds no key and checks no signature. */

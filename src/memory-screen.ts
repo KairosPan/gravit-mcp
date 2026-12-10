@@ -166,12 +166,23 @@ function filterOf(filter: { symbol?: string; before?: string; limit?: number }):
   return out;
 }
 
-/** The screen over `open`, its timers injectable for a test. */
-export function createMemoryScreen(deps: {
-  open: () => Promise<MemoryStanding>;
+/** The timer seams a bounded read takes, injectable for a test. */
+export interface ReadTimers {
   setTimer?: (run: () => void, ms: number) => unknown;
   clearTimer?: (timer: unknown) => void;
-}): MemoryScreen {
+}
+
+/**
+ * Bounded reads of the memory through `open`: `within(kind, read)` opens the memory and runs `read` on it - the shaped
+ * answer, not connected (a standing not connected in the face's words; a read rejecting with the package's `E_NO_HOME`
+ * with the package's words and the command that makes the home), or a {@link ScreenFault}. One read of a kind at a
+ * time: a request while one is out awaits it, past its bound too, so a slow memory is asked once; each request waits
+ * within its own timer of {@link SCREEN_READ_MS}, losing as the fault `late`, the read left to finish; a read that
+ * throws or rejects otherwise rejects as the fault `fault`, its error the cause. The memory screen's reads and the
+ * strategies' (src/strategy-routes.ts) go through it.
+ */
+export function boundedMemoryReads(deps: { open: () => Promise<MemoryStanding> } & ReadTimers):
+  <T>(kind: string, read: (memory: Memory, home: string) => Promise<T>) => Promise<T | NotConnected> {
   const setTimer = deps.setTimer ?? ((run: () => void, ms: number): unknown => setTimeout(run, ms));
   const clearTimer = deps.clearTimer ?? ((timer: unknown): void => clearTimeout(timer as ReturnType<typeof setTimeout>));
 
@@ -192,7 +203,7 @@ export function createMemoryScreen(deps: {
 
   /** The read of kind `kind`, one at a time: a request while one is out awaits it, past its bound too, so a slow
    *  memory is asked once; each request waits within its own timer: the shaped answer, not connected, or a fault. */
-  function within<T>(kind: string, read: (memory: Memory, home: string) => Promise<T>): Promise<T | NotConnected> {
+  return function within<T>(kind: string, read: (memory: Memory, home: string) => Promise<T>): Promise<T | NotConnected> {
     let pending = out.get(kind) as Promise<T | NotConnected> | undefined;
     if (pending === undefined) {
       const started = run(read);
@@ -225,7 +236,21 @@ export function createMemoryScreen(deps: {
         finish(() => reject(new ScreenFault("fault", error)));
       }
     });
-  }
+  };
+}
+
+/** One decision as the Decisions tab draws it: the void's command, from the home, when it is not void and its id fits
+ *  {@link DECISION_SHAPE}. */
+export function decisionRowOf(view: DecisionView, figures: Figure[], home: string): DecisionRow {
+  const id = view.line.id;
+  return !view.void && typeof id === "string" && DECISION_SHAPE.test(id)
+    ? { view, figures, command: commandOf(home, ["void", id, "--reason", WORDS_PLACEHOLDER]) }
+    : { view, figures };
+}
+
+/** The screen over `open`, its timers injectable for a test. */
+export function createMemoryScreen(deps: { open: () => Promise<MemoryStanding> } & ReadTimers): MemoryScreen {
+  const within = boundedMemoryReads(deps);
 
   return {
     lessons: () => within("lessons", async (memory, home) => {
@@ -238,12 +263,7 @@ export function createMemoryScreen(deps: {
     }),
     decisions: (filter) => within(`decisions ${JSON.stringify(filterOf(filter))}`, async (memory, home) => {
       const read = await memory.decisions(filterOf(filter));
-      const items = read.items.map(({ view, figures }): DecisionRow => {
-        const id = view.line.id;
-        return !view.void && typeof id === "string" && DECISION_SHAPE.test(id)
-          ? { view, figures, command: commandOf(home, ["void", id, "--reason", WORDS_PLACEHOLDER]) }
-          : { view, figures };
-      });
+      const items = read.items.map(({ view, figures }) => decisionRowOf(view, figures, home));
       return { connected: true as const, items, more: read.more === true };
     }),
     waiting: () => within("waiting", async (memory, home) => {
