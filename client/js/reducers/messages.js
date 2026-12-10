@@ -6,7 +6,7 @@ import { isOptionKey } from '../wire/options.js';
 import { isComputeKey } from '../wire/compute.js';
 import { onScreenId } from '../host/sessions.js';
 import { sizeOf, cleanFont } from '../prefs.js';
-import { toHash } from '../router.js';
+import { toHash, isMemoryRoute } from '../router.js';
 
 // one drawer at a time: an opener first closes whatever else was open, with any editor or confirm in it
 // the stock drawer closed, on a state that has the composed answers' slice
@@ -22,10 +22,10 @@ const MESSAGES = { screen: 'messages', id: null };
 // where a route lands (plan 2 of one entry). Messages is the conversation and carries no id. An old #/messages/<id> link lands
 // on Messages (the conversation's id), the task's page (a task's) or history (any other id) once the tasks are read, and
 // waits while they load or while a failed first read has named no conversation; new (New message's, retired) is Messages. An
-// old #/channel/<workspaceId> link lands on its strategy's page once the channels are read, the root or an id no channel has
-// on Messages. A task page for a session the list knows that is no task is history; a history or task page for the
-// conversation's id is Messages, and a history page for a task's id is the task's page — each once a read says so; a task or
-// strategy page with no id is Messages. Every other route is as it was asked
+// old #/channel/<workspaceId> link lands on its strategy's record on the Desk's Memory once the channels are read, the root or
+// an id no channel has on Messages. A task page for a session the list knows that is no task is history; a history or task
+// page for the conversation's id is Messages, and a history page for a task's id is the task's page — each once a read says
+// so; a task page with no id is Messages. Every other route is as it was asked
 export function landingOf(state, route) {
   const tasks = state.tasks ?? { status: 'loading', conversation: null, items: [] };
   const loading = tasks.status === 'loading' || (tasks.status === 'failed' && tasks.conversation === null);
@@ -35,7 +35,7 @@ export function landingOf(state, route) {
     const channels = state.channels ?? [];
     if (channels.length === 0 && state.channelsRead !== true) return route;
     const ch = channels.find(c => c.workspaceId === route.channel);
-    return ch && !ch.isRoot && ch.name ? { screen: 'strategy', id: ch.name } : MESSAGES;
+    return ch && !ch.isRoot && ch.name ? { screen: 'desk', id: 'memory', tab: 'strategies', strategy: ch.name } : MESSAGES;
   }
   if (route.screen === 'messages' && route.id) {
     if (route.id === 'new') return MESSAGES;
@@ -43,7 +43,7 @@ export function landingOf(state, route) {
     if (route.id === tasks.conversation) return MESSAGES;
     return isTask(route.id) ? { screen: 'task', id: route.id } : { screen: 'history', id: route.id };
   }
-  if ((route.screen === 'task' || route.screen === 'strategy') && !route.id) return MESSAGES;
+  if (route.screen === 'task' && !route.id) return MESSAGES;
   if ((route.screen === 'task' || route.screen === 'history') && isConversation(route.id)) return MESSAGES;
   if (route.screen === 'history' && route.id && !loading && isTask(route.id)) return { screen: 'task', id: route.id };
   if (route.screen === 'task' && !loading && !isTask(route.id) && state.conversations.some(c => c.id === route.id)) return { screen: 'history', id: route.id };
@@ -65,8 +65,9 @@ export const reducers = {
     let s = { ...state, route, listOpen: changedRoute ? false : state.listOpen, detailsOpen: false, settingsOpen: false, edit: null, confirm: null, lightbox: null, shortcuts: null, ...stockClosed(state) };
     // the box's page tag dropped on a page (× on its chip) comes back on any other page, and on returning to that one
     if (s.boxDetached != null && toHash(route) !== toHash(state.route)) s.boxDetached = null;
-    // the quote stands only on the Desk (either tab)
-    if (s.boxQuote != null && route.screen !== 'desk') s.boxQuote = null;
+    // the quote stands only on the Desk's Feed and Routines: leaving the Desk, or entering its Memory position (a tab or a
+    // record), drops it
+    if (s.boxQuote != null && (route.screen !== 'desk' || (isMemoryRoute(route) && !isMemoryRoute(state.route)))) s.boxQuote = null;
     // the Statement and a venue's Details belong to Account
     if (route.screen !== 'account' && (s.account.statementOpen || s.account.detailsVenue)) s.account = { ...s.account, statementOpen: false, detailsVenue: null };
     // a Receive address read on the Money tab is drawn only while the tab stays on screen: leaving it forgets every one

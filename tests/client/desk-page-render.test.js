@@ -12,6 +12,7 @@ import { ZH } from '../../client/js/i18n/zh.js';
 import { deskPageStatus, deskRoutines } from './helpers/desk-page.js';
 import { deskFeed, feedAlert, feedRow } from './helpers/desk-feed.js';
 import { DESK_NOW } from './helpers/desk-status.js';
+import { cardWire, recordWire } from './helpers/strategies.js';
 
 // the Desk on its tab (`id` null the Feed, `routines`), the status and the Feed read
 const onDesk = ({ status = deskPageStatus(), feed = deskFeed(), id = null } = {}) => {
@@ -201,4 +202,33 @@ test('under ZH: a routine row and its parts in 例行任务 words', () => {
   const html = withTable(ZH, () => draw(R.deskRoutineAsk(R.deskRoutineOpen(withRoutines(), { id: 'idea-screening' }), { id: 'idea-screening' })));
   for (const word of ['例行任务', '运行记录', '指令', '运行时间', '已暂停', '删除例行任务', '10 分钟后超时', '让 gravit 修改']) assert.ok(html.includes(word), word);
   assert.match(html, /data-text="编辑我的例行任务：Idea screening"/);
+});
+
+// the Memory position (strategies-in-memory plan 1 Task 6): the switch's third tab, with no count; a memory route draws the panel
+test('the switch holds three tabs, Memory last with no count; a Memory route selects it and draws the panel', () => {
+  const tabs = html => [...html.matchAll(/id="dk-tab-(\w+)" aria-selected="(\w+)"/g)].map(m => `${m[1]}:${m[2]}`);
+  assert.deepEqual(tabs(draw(onDesk())), ['feed:true', 'routines:false', 'memory:false']);
+  assert.match(draw(onDesk()), /<button type="button" role="tab" class="dk-tab" id="dk-tab-memory" aria-selected="false" aria-controls="dk-panel" data-action="deskTab" data-value="memory">Memory<\/button><\/div>/);
+  const listed = R.strategiesLoaded(R.nav(onDesk(), { screen: 'desk', id: 'memory', tab: 'strategies' }), { data: { connected: true, strategies: [cardWire()] }, at: DESK_NOW });
+  const html = draw(listed);
+  assert.deepEqual(tabs(html), ['feed:false', 'routines:false', 'memory:true']);
+  assert.match(html, /data-value="memory">Memory<\/button>/, 'no count beside Memory, whatever the strategies hold');
+  assert.match(html, /role="tabpanel" aria-labelledby="dk-tab-memory"><div class="mp">/);
+  assert.match(html, /class="sg-card/, "the Strategies tab's cards");
+  assert.doesNotMatch(html, /fd-card|dk-routines/, 'neither the Feed nor Routines');
+  const lessons = draw(R.nav(onDesk(), { screen: 'desk', id: 'memory', tab: 'lessons' }));
+  assert.match(lessons, /id="dk-tab-memory" aria-selected="true"/);
+  assert.match(lessons, /<a class="mp-tab" aria-current="page" href="#\/desk\/memory\/lessons">Lessons<\/a>/);
+  // the Feed's badge counts from Memory too, as from Routines
+  const visited = R.deskFeedVisit({ ...onDesk(), feedSeen: '2026-11-02T14:45:00.000Z' });
+  assert.match(draw(R.nav(visited, { screen: 'desk', id: 'memory', tab: 'strategies' })), /data-value="feed">Feed<span class="dk-badge">/);
+});
+
+test("a record route draws the strategy's record whole: class main dk sr, no switch, no notice", () => {
+  const route = { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'lunhui-s01-repair' };
+  const read = R.strategyLoaded(R.nav(onDesk({ status: deskPageStatus({ desk: { enabled: false } }) }), route), { name: 'lunhui-s01-repair', data: recordWire(), at: DESK_NOW });
+  const html = draw(read);
+  assert.match(html, /^<main class="main dk sr">/);
+  assert.doesNotMatch(html, /dk-tabs|role="tablist"|dk-notice|dk-panel/);
+  assert.match(html, /href="#\/desk\/memory"/, 'its way back to the Memory');
 });

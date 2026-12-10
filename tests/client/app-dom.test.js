@@ -985,6 +985,34 @@ test('the seen mark: read as the Feed opens; More and Ask clear a card\'s dot; l
   first.timers.clear();
 });
 
+// the Memory position is not the Feed (strategies-in-memory plan 1 Task 6): leaving the Feed for it is a leave, and a poll's
+// arrivals wait behind the pill there, as on Routines
+test('leaving the Feed for Memory moves the seen mark, as leaving for Routines does; on Memory the Feed is not visited', async () => {
+  const storage = memoryStorage();
+  storage.setItem(PREFS_KEY, JSON.stringify({ feedSeen: '2026-11-02T15:00:00.000Z' }));
+  const f = fakeWindow({ hash: '#/desk', storage });
+  const main = f.withSelector('main');
+  const h = feedHost();
+  const timers = new HeldTimers(ms => ms === DESK_FEED_POLL_MS);
+  const store = feedBoot(f, h, { timers });
+  await h.ready();
+  await settle();
+  assert.equal(store.get().feedSeen, '2026-11-02T15:00:00.000Z');
+  f.win.location.hash = '#/desk/memory';
+  await settle();
+  assert.equal(store.get().feedSeen, '2026-11-02T15:01:30.000Z', "the newest card's updatedAt");
+  assert.equal(JSON.parse(storage.getItem(PREFS_KEY)).feedSeen, '2026-11-02T15:01:30.000Z', 'saved in the prefs');
+  // a poll at the page's top while on Memory: its arrival waits behind the pill
+  const arrival = feedAlert({ id: 'p-9', t: '2026-11-02T15:20:00.000Z', updatedAt: '2026-11-02T15:20:00.000Z', alerts: [feedRow({ id: 'a-9', t: '2026-11-02T15:20:00.000Z', symbol: 'QQQ', movePct: 1.53 })] });
+  h.inventory['/data/desk/feed'] = deskFeed([arrival, ...FEED_ITEMS()]);
+  main.scrollTop = 0;
+  for (const [id, t] of [...timers.held]) if (t.ms === DESK_FEED_POLL_MS) { timers.held.delete(id); t.fn(); }
+  await settle();
+  assert.deepEqual(store.get().deskPage.feed.arrived.map(it => it.id), ['p-9'], 'it waits: Memory is not the Feed');
+  assert.equal(store.get().feedSeen, '2026-11-02T15:01:30.000Z', 'nor is the mark moved by it');
+  store.timers.clear();
+});
+
 test('the pill: pressing it shows the arrivals, sets All, and scrolls the Feed to its top', async () => {
   const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
   const main = f.withSelector('main');
@@ -1062,48 +1090,64 @@ test('Review Focus 1: a card above the one read grows; the one read stays put', 
   store.timers.clear();
 });
 
-// the Memory screen (memory screen plan Task 2): its open tab's read and the waiting read while it shows in a visible tab, and
-// neither on another screen or with the tab hidden
-test('the Memory screen reads its open tab and what waits while it shows; another screen and a hidden tab read neither', async () => {
+// the Desk's Memory position (strategies-in-memory plan 1 Task 6; memory screen plan Task 2 before it): the switch's key puts
+// #/desk/memory in the bar; the waiting read (Strategies' count) and the strategies list read once on entering, the list
+// through the listing and one overview per strategy; another tab its own read; hidden or left, no memory poll
+const alphaRow = { workspaceId: 'w1', name: 'alpha', title: 'Alpha', isRoot: false, sessionIds: [] };
+const betaRow = { workspaceId: 'w2', name: 'beta', title: 'Beta', isRoot: false, sessionIds: [] };
+test('Memory on the switch: the tab key goes to #/desk/memory, the memory reads and the strategies list read once, the 20 s poll armed', async () => {
   const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
-  const h = host({ rows: [row('s1')] });
+  const h = host({ rows: [row('s1')], channels: [alphaRow, betaRow] });
   const timers = new HeldTimers(ms => ms === MEMORY_POLL_MS || ms >= 5_000);
   const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers, now: () => 1_000_000 });
   await h.ready();
-  const memoryReads = () => h.reads.filter(p => p.startsWith('/data/memory/'));
-  assert.deepEqual(memoryReads(), [], 'nothing read on another screen');
-  assert.equal(timers.delays().filter(ms => ms === MEMORY_POLL_MS).length, 0);
-  f.win.location.hash = '#/memory';
-  f.fire('win', 'hashchange');
   await settle();
-  assert.deepEqual(store.get().route, { screen: 'memory', tab: 'lessons' });
-  assert.equal(f.win.location.hash, '#/memory/lessons', 'the bar shows the tab');
-  assert.deepEqual(memoryReads().sort(), ['/data/memory/lessons', '/data/memory/review']);
-  assert.equal(timers.delays().filter(ms => ms === MEMORY_POLL_MS).length, 1, 'one poll');
-  assert.match(f.html(), /<h1 class="head-title">Memory<\/h1>/);
+  const memoryReads = () => h.reads.filter(p => p.startsWith('/data/memory/'));
+  const polls = () => timers.delays().filter(ms => ms === MEMORY_POLL_MS).length;
+  // the live layer reads the listing at boot and on each list refresh: the strategies' reads are counted as a delta
+  const listings = () => h.reads.filter(p => p === '/data/channels.json').length;
+  const overviews = () => h.posted.filter(p => p[0] === '/data/channels/overview');
+  assert.deepEqual(memoryReads(), [], 'nothing read on the Feed');
+  assert.equal(polls(), 0);
+  const [lists0, views0] = [listings(), overviews().length];
+  f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'memory' } });
+  await settle();
+  assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies' });
+  assert.equal(f.win.location.hash, '#/desk/memory');
+  assert.deepEqual(memoryReads(), ['/data/memory/review'], "Strategies' count: the waiting read alone");
+  assert.equal(listings() - lists0, 1, 'the listing read once');
+  assert.deepEqual(overviews().slice(views0), [['/data/channels/overview', { workspaceId: 'w1' }], ['/data/channels/overview', { workspaceId: 'w2' }]], 'one overview per strategy');
+  assert.equal(polls(), 1, 'one poll');
+  const html = f.html();
+  assert.ok(html.includes('role="tab"') && html.includes('id="dk-tab-memory" aria-selected="true"'), 'Memory selected on the switch');
+  assert.match(html, /class="sg-card/, 'the cards drawn');
+  assert.doesNotMatch(html, /<h1 class="head-title">/, 'no head of its own: the Desk names the page');
+  f.win.location.hash = '#/desk/memory/health';
+  await settle();
+  assert.ok(memoryReads().includes('/data/memory/status'), "Health's read");
+  assert.equal(listings() - lists0, 1, 'another tab reads no listing');
+  assert.equal(polls(), 1);
   f.doc.hidden = true;
   f.fire('doc', 'visibilitychange');
-  assert.equal(timers.delays().filter(ms => ms === MEMORY_POLL_MS).length, 0, 'hidden: the poll stops');
-  f.win.location.hash = '#/memory/health';
-  f.fire('win', 'hashchange');
+  assert.equal(polls(), 0, 'hidden: the poll stops');
+  const hiddenAt = memoryReads().length;
+  f.win.location.hash = '#/desk/memory/lessons';
   await settle();
-  assert.equal(memoryReads().length, 2, 'another tab while hidden reads nothing');
+  assert.equal(memoryReads().length, hiddenAt, 'another tab while hidden reads nothing');
   f.doc.hidden = false;
   f.fire('doc', 'visibilitychange');
   await settle();
-  assert.deepEqual(memoryReads().slice(2).sort(), ['/data/memory/review', '/data/memory/status'], 'visible again: the open tab');
+  assert.deepEqual(memoryReads().slice(hiddenAt).sort(), ['/data/memory/lessons', '/data/memory/review'], 'visible again: the open tab');
   f.win.location.hash = '#/desk';
-  f.fire('win', 'hashchange');
   await settle();
-  assert.equal(timers.delays().filter(ms => ms === MEMORY_POLL_MS).length, 0, 'back on the Desk: no memory poll');
-  assert.equal(memoryReads().length, 4);
+  assert.equal(polls(), 0, 'back on the Feed: no memory poll');
   store.timers.clear();
 });
 
 // the Decisions tab's symbol box (memory screen plan Task 4): each keystroke puts the symbol in the slice, trimmed and as typed,
 // and reads the decisions again for it; a box emptied reads them all
 test("the Memory screen's symbol box puts the symbol in the slice and reads the decisions again for it", async () => {
-  const f = fakeWindow({ hash: '#/memory/decisions', storage: memoryStorage() });
+  const f = fakeWindow({ hash: '#/desk/memory/decisions', storage: memoryStorage() });
   const box = f.withId('mp-symbol', { tagName: 'INPUT', type: 'search', dataset: { action: 'memoryPageSymbol' } });
   const h = host({ rows: [row('s1')] });
   h.inventory['/data/memory/decisions'] = memoryDecisions({ items: memoryDecisionRows() });
@@ -1136,7 +1180,7 @@ test("the Memory screen's symbol box puts the symbol in the slice and reads the 
 // the Decisions tab's window (the final review's fix wave): Show older reads the decisions before the key's decision, beside
 // the symbol typed, and Back to the newest reads the newest again
 test("the Memory screen's Show older reads the window before the last decision, and Back to the newest the newest", async () => {
-  const f = fakeWindow({ hash: '#/memory/decisions', storage: memoryStorage() });
+  const f = fakeWindow({ hash: '#/desk/memory/decisions', storage: memoryStorage() });
   const h = host({ rows: [row('s1')] });
   const rows = memoryDecisionRows();
   h.inventory['/data/memory/decisions'] = memoryDecisions({ items: rows.slice(0, 2), more: true });
@@ -1173,7 +1217,7 @@ test("the Memory screen's Show older reads the window before the last decision, 
 // the Lessons tab's keys clicked (memory screen plan Task 4): a changed card's See the change and an armed card's Cases each
 // flip their row in the slice and redraw the screen
 test("the Memory screen's keys: See the change shows and hides the change, Cases opens and closes a card's record", async () => {
-  const f = fakeWindow({ hash: '#/memory/lessons', storage: memoryStorage() });
+  const f = fakeWindow({ hash: '#/desk/memory/lessons', storage: memoryStorage() });
   const h = host({ rows: [row('s1')] });
   h.inventory['/data/memory/lessons'] = memoryLessons({ lessons: [armedLesson(), changedLesson()] });
   const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers: new HeldTimers(() => true), now: () => 1_000_000 });
@@ -2326,75 +2370,64 @@ test('a session deleted elsewhere reads Not found on its page at the next list, 
   store.timers.clear();
 });
 
-test('an old channel link lands on its strategy page, which reads its overview once; the root lands on Messages', async () => {
-  const f = fakeWindow({ hash: '' });
-  const h = host({ rows: [row('s1')], channels: [{ workspaceId: 'w1', name: 'alpha', title: 'Alpha', isRoot: false, sessionIds: [] }] });
+// the Desk's Memory record (strategies-in-memory plan 1 Task 6): an old link lands on the new address in place; a record's
+// route reads the listing, its overview and the tasks; a name no strategy has, or one off the name's shape, is not found
+test("an old #/memory/<tab>, #/strategy/<name> or #/channel/<id> link lands on the Desk's Memory, the bar replaced", async () => {
+  const f = fakeWindow({ hash: '#/memory/health', storage: memoryStorage() });
+  const h = host({ rows: [row('s1')], channels: [alphaRow] });
   const store = started(f, h);
+  assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'health' });
+  assert.equal(f.win.location.hash, '#/desk/memory/health', "follow()'s settle replaced the address");
   await h.ready();
-  f.win.location.hash = '#/channel/w1';
-  f.fire('win', 'hashchange');
   await settle();
-  assert.deepEqual(store.get().route, { screen: 'strategy', id: 'alpha' });
-  assert.equal(f.win.location.hash, '#/strategy/alpha');
-  assert.deepEqual(h.posted.filter(p => p[0] === '/data/channels/overview'), [['/data/channels/overview', { workspaceId: 'w1' }]]);
-  assert.match(f.html(), /<main class="main chan strat">/);
-  assert.match(f.html(), /class="rail-rows"/, 'the side panel stays beside the strategy page');
-  store.dispatch('toggleRail');
-  assert.equal(h.posted.filter(p => p[0] === '/data/channels/overview').length, 1, 'a render reads nothing');
+  f.win.location.hash = '#/strategy/alpha';
+  await settle();
+  assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'alpha' });
+  assert.equal(f.win.location.hash, '#/desk/memory/strategy/alpha');
+  f.win.location.hash = '#/memory';
+  await settle();
+  assert.equal(f.win.location.hash, '#/desk/memory');
+  f.win.location.hash = '#/channel/w1';
+  await settle();
+  assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'alpha' });
+  assert.equal(f.win.location.hash, '#/desk/memory/strategy/alpha');
   f.win.location.hash = '#/channel/w0';
-  f.fire('win', 'hashchange');
   await settle();
   assert.deepEqual(store.get().route, { screen: 'messages', id: null }, 'the root is the conversation');
+  assert.equal(f.win.location.hash, '#/messages');
   store.timers.clear();
 });
 
-test("a strategy's page whose status.yaml names a venue reads that venue's positions once, and draws its tasks", async () => {
-  const f = fakeWindow({ hash: '#/strategy/alpha' });
-  const h = host({ rows: [row('conv', { updatedAt: 9 }), row('t1')], conversation: 'conv', tasks: [taskRow('t1', { strategy: 'alpha', title: 'Size the hedge' })], channels: [{ workspaceId: 'w1', name: 'alpha', title: 'Alpha', isRoot: false, sessionIds: [] }] });
-  h.statuses.w1 = { status: 'paper', venue: 'paper-us' };
-  h.inventory['/data/account/positions?venue=paper-us'] = { ok: true, positions: [{ venue: 'paper-us', symbol: 'NVDA', side: 'long', qty: 12, entryPrice: 120.5, markPrice: 131.25, unrealizedUsd: 129, paper: true }] };
+test('a record: its route reads the listing, its overview and the tasks; Worked on links only', async () => {
+  const f = fakeWindow({ hash: '#/desk/memory/strategy/alpha', storage: memoryStorage() });
+  const h = host({ rows: [row('conv', { updatedAt: 9 }), row('t1')], conversation: 'conv', tasks: [taskRow('t1', { strategy: 'alpha', title: 'Size the hedge' })], channels: [alphaRow] });
   const store = started(f, h);
   await h.ready();
   await settle();
-  assert.deepEqual(store.get().route, { screen: 'strategy', id: 'alpha' });
-  assert.deepEqual(h.reads.filter(p => p.startsWith('/data/account/positions')), ['/data/account/positions?venue=paper-us']);
-  assert.match(f.html(), />Paper positions · paper-us<[\s\S]*?<td>NVDA<\/td>/);
-  assert.match(f.html(), />Tasks<[\s\S]*?data-task="t1"[\s\S]*?Size the hedge/);
-  assert.doesNotMatch(f.html(), /class="composer"|data-action="newRound"/, 'read-only: no composer, no New round');
-  store.dispatch('toggleRail');
-  await store.tasks.refresh();
-  await settle();
-  assert.equal(h.reads.filter(p => p.startsWith('/data/account/positions')).length, 1, 'a render or a tasks poll reads no positions');
+  assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'alpha' });
+  assert.ok(h.reads.includes('/data/channels.json') && h.reads.includes('/data/tasks'));
+  assert.ok(h.posted.some(([p, b]) => p === '/data/channels/overview' && b.workspaceId === 'w1'), 'its overview');
+  assert.equal(store.get().strategies.record.name, 'alpha');
+  const html = f.html();
+  assert.match(html, /<main class="main dk sr">/);
+  assert.doesNotMatch(html, /role="tablist"/, 'a page of its own, no switch');
+  assert.match(html, /<a href="#\/task\/t1">Size the hedge<\/a>/);
+  assert.doesNotMatch(html, /data-action="taskStop"|data-action="taskContinue"/, 'links only');
+  assert.doesNotMatch(html, /class="composer"/);
   store.timers.clear();
 });
 
-test('an unknown strategy is not found once the channels read answered — failed or empty; an old channel link then lands on Messages', async () => {
-  const f = fakeWindow({ hash: '#/strategy/ghost' });
-  const h = host({ rows: [row('s1')] });
-  h.inventory['/data/channels.json'] = () => { throw Object.assign(new Error('HTTP 500'), { status: 500 }); };
-  const store = started(f, h);
-  assert.match(f.html(), /Loading…/, 'waits while the channels are unread');
-  await h.ready();
-  await settle();
-  assert.deepEqual(store.get().route, { screen: 'strategy', id: 'ghost' });
-  assert.match(f.html(), /chan-none">Strategy not found</);
-  f.win.location.hash = '#/channel/w9';
-  f.fire('win', 'hashchange');
-  await settle();
-  assert.deepEqual(store.get().route, { screen: 'messages', id: null }, 'no channel is coming: Messages');
-  store.timers.clear();
-});
-
-test('a list read that fails leaves no strategy page waiting', async () => {
-  const f = fakeWindow({ hash: '#/strategy/ghost' });
-  const h = host({ rows: [row('s1')] });
-  const call = h.call;
-  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: async (endpoint, args) => { if (endpoint === 'session/list') throw new Error('down'); return call(endpoint, args); }, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown });
-  await h.ready();
-  await settle();
-  assert.equal(store.get().channelsRead, true);
-  assert.match(f.html(), /chan-none">Strategy not found</);
-  store.timers.clear();
+test('an unknown or ill-shaped strategy name reads Strategy not found', async () => {
+  for (const hash of ['#/desk/memory/strategy/ghost', '#/desk/memory/strategy/%E5%B8%82']) {
+    const f = fakeWindow({ hash, storage: memoryStorage() });
+    const h = host({ rows: [row('s1')], channels: [alphaRow] });
+    const store = started(f, h);
+    await h.ready();
+    await settle();
+    assert.equal(store.get().route.strategy, hash.endsWith('ghost') ? 'ghost' : '市');
+    assert.match(f.html(), /Strategy not found/, hash);
+    store.timers.clear();
+  }
 });
 
 test('entering Discover reads the six listings once', async () => {
@@ -4324,13 +4357,13 @@ test('a stock choice opens the drawer', async () => {
   store.timers.clear();
 });
 
-test('Open run goes to the strategy page', async () => {
+test("Open run goes to the strategy's record on the Desk's Memory", async () => {
   const { f, store } = await choiceAnswer([]);
   assert.match(f.html(), /data-action="lunhuiOpenRun" data-strategy="cn-market">Open run ›/);
   f.click(f.element({ tagName: 'BUTTON', dataset: { action: 'lunhuiOpenRun', strategy: 'cn-market' } }));
   await settle();
-  assert.deepEqual(store.get().route, { screen: 'strategy', id: 'cn-market' }, "straight to the strategy's page, by its name");
-  assert.equal(f.win.location.hash, '#/strategy/cn-market');
+  assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'cn-market' }, "straight to the strategy's record, by its name");
+  assert.equal(f.win.location.hash, '#/desk/memory/strategy/cn-market');
   store.timers.clear();
 });
 
@@ -9028,9 +9061,10 @@ test('a message from the box carries the page', async () => {
   openBox(f); await settle();
   typeSay(f, 'why'); send(f); await settle();
   assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Desk]\nwhy');
-  await goTo(f, '#/strategy/beta');
+  // a record is a place on the Desk: the interim tag until the record's own (strategies-in-memory plan 1 Task 7)
+  await goTo(f, '#/desk/memory/strategy/beta');
   typeSay(f, 'how is it doing'); send(f); await settle();
-  assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Strategy · beta]\nhow is it doing');
+  assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Desk]\nhow is it doing');
 });
 
 test('× leaves it off the next message, and the next page brings it back', async () => {
@@ -9077,11 +9111,11 @@ test('Messages never tags', async () => {
   assert.equal(boxPrompts(h).at(-1).content[0].text, 'hello');
 });
 
-// the owner's acts on the Memory screen (memory owner acts plan Task 4): a page opened at #/memory learns that it signs from
+// the owner's acts on the Desk's Memory (memory owner acts plan Task 4): a page opened at #/desk/memory learns that it signs from
 // the Account's page read at boot; a proposal's key opens the drawer, the owner's words quiet for a moment are prepared, the
 // go key signs and posts the act once, and once it is done the lessons, the waiting and the decisions are read again
 test("the Memory screen's key opens the act's drawer; words typed and the key pressed sign and post it; done reads the three again", async () => {
-  const f = fakeWindow({ hash: '#/memory/waiting', storage: memoryStorage() });
+  const f = fakeWindow({ hash: '#/desk/memory/waiting', storage: memoryStorage() });
   const box = f.withId('mp-act-words', { tagName: 'TEXTAREA', dataset: { action: 'memoryActWords' } });
   const door = ownerDoor();
   const [proposal] = memoryWaitingProposals();
@@ -9102,7 +9136,7 @@ test("the Memory screen's key opens the act's drawer; words typed and the key pr
   const timers = new HeldTimers(ms => ms === 300 || ms >= 5_000);
   const store = bootOwner(f, h, door, fakeMarkets(), { ownerPost: post, timers, now: () => 1_000_000 });
   await h.ready();
-  await until(signs(store), 'the page to sign at #/memory');
+  await until(signs(store), 'the page to sign at #/desk/memory');
   await settle();
   const key = `data-action="memoryActOpen" data-act="reject" data-subject="${proposal.id}">Reject…</button>`;
   assert.ok(f.html().includes(key), 'the key while the page signs');
@@ -9141,7 +9175,7 @@ test("the Memory screen's key opens the act's drawer; words typed and the key pr
 // a signature the Account no longer takes (the device dropped): the act is refused in the Account's words, the page learns its
 // standing again, and with it the keys go and the terminal commands and the line that says it does not sign come back
 test("the Memory screen's act refused for its signature: the page pairs again, the keys go, the commands come back", async () => {
-  const f = fakeWindow({ hash: '#/memory/waiting', storage: memoryStorage() });
+  const f = fakeWindow({ hash: '#/desk/memory/waiting', storage: memoryStorage() });
   const door = ownerDoor();
   const [proposal] = memoryWaitingProposals();
   const post = async (path, body) => {
@@ -9158,7 +9192,7 @@ test("the Memory screen's act refused for its signature: the page pairs again, t
   } });
   const store = bootOwner(f, h, door, fakeMarkets(), { ownerPost: post, timers: new HeldTimers(ms => ms >= 5_000), now: () => 1_000_000 });
   await h.ready();
-  await until(signs(store), 'the page to sign at #/memory');
+  await until(signs(store), 'the page to sign at #/desk/memory');
   await settle();
   f.click({ tagName: 'BUTTON', dataset: { action: 'memoryActOpen', act: 'accept', subject: proposal.id } });
   await until(() => store.get().memoryPage.act?.status === 'ready', 'the act to be prepared');
@@ -9172,6 +9206,38 @@ test("the Memory screen's act refused for its signature: the page pairs again, t
   assert.doesNotMatch(f.html(), /class="btn-sm" data-action="memoryActOpen"/, "the rows' keys are gone");
   assert.match(f.html(), /<code class="mp-command">npx --no gravit-memory review/, 'the command is back');
   assert.match(f.html(), /This browser does not sign for the account<\/a>/);
+  store.timers.clear();
+});
+
+// the owner's act is a drawer of the Desk's Memory alone (strategies-in-memory plan 1 Task 6): another Memory tab keeps it,
+// leaving the position for the Feed closes it
+test("the owner's act drawer closes when the Memory position is left", async () => {
+  const f = fakeWindow({ hash: '#/desk/memory/waiting', storage: memoryStorage() });
+  const door = ownerDoor();
+  const [proposal] = memoryWaitingProposals();
+  const post = async (path, body) => {
+    if (path === '/data/memory/prepare') return { status: 200, body: { ok: true, show: { kind: 'proposal', proposal }, draft: null } };
+    return door.post(path, body);
+  };
+  const h = accountHost({ rows: [row('s1')] }, { answers: {
+    '/data/account': () => door.page(), '/data/memory/review': memoryWaiting({ proposals: memoryWaitingProposals() }),
+    '/data/memory/lessons': memoryLessons(), '/data/memory/decisions': memoryDecisions(),
+  } });
+  const store = bootOwner(f, h, door, fakeMarkets(), { ownerPost: post, timers: new HeldTimers(ms => ms >= 5_000), now: () => 1_000_000 });
+  await h.ready();
+  await until(signs(store), 'the page to sign at #/desk/memory');
+  await settle();
+  f.click({ tagName: 'BUTTON', dataset: { action: 'memoryActOpen', act: 'reject', subject: proposal.id } });
+  await settle();
+  assert.notEqual(store.get().memoryPage.act, null, 'the drawer open');
+  assert.match(f.html(), /class="drawer sheet mp-act"/);
+  f.win.location.hash = '#/desk/memory/lessons';
+  await settle();
+  assert.notEqual(store.get().memoryPage.act, null, 'another Memory tab keeps it');
+  f.win.location.hash = '#/desk';
+  await settle();
+  assert.equal(store.get().memoryPage.act, null, 'the Feed closes it');
+  assert.doesNotMatch(f.html(), /mp-act"/);
   store.timers.clear();
 });
 

@@ -8,7 +8,7 @@ import { landingOf } from './reducers/messages.js';
 import { emptyState } from './data/empty.js';
 import { sizeOf, cleanFont, seenMarkOf, applyPrefs } from './prefs.js';
 import { langOf, tableOf, htmlLangOf } from './i18n/langs.js';
-import { parseHash, toHash } from './router.js';
+import { parseHash, toHash, isMemoryRoute, DESK_TABS } from './router.js';
 import { renderRail } from './render/rail.js';
 import { renderMessagesScreen, currentConversation } from './render/messages.js';
 import { renderTaskScreen } from './render/task.js';
@@ -33,13 +33,12 @@ import { startMemoryPage } from './host/memory-page.js';
 import { startMemoryActs } from './host/memory-acts.js';
 import { startAccount } from './host/account.js';
 import { startSeat } from './host/seat.js';
-import { startChannels } from './host/channels.js';
+import { startStrategies } from './host/desk-strategies.js';
+import { folderSource } from './host/strategy-sources.js';
 import { startTasks, followUpText } from './host/tasks.js';
-import { renderStrategyScreen } from './render/strategy.js';
 import { startDiscover } from './host/discover.js';
 import { renderDiscover, renderPlugin } from './render/discover.js';
 import { renderDeskScreen } from './render/desk-page.js';
-import { renderMemoryScreen } from './render/memory-page.js';
 import { renderMemoryAct } from './render/memory-act.js';
 import { startModules } from './host/modules.js';
 import { renderModule } from './render/modules.js';
@@ -196,12 +195,13 @@ export function makeStore(storage, now = Date.now()) {
   return createStore({ initial: initialState(storage, now), reducers, storage, key: PREFS_KEY, accept: () => false, persist: prefsOf });
 }
 
-// Messages (with a task's page, history and a strategy's page), the Desk, Markets, Trade, Discover (with an item's page), Memory and
-// Account are served; every other screen the router knows folds to Messages
-const SCREENS = new Set(['messages', 'task', 'history', 'strategy', 'desk', 'markets', 'trade', 'discover', 'plugin', 'module', 'memory', 'account']);
+// Messages (with a task's page and history), the Desk (with its Memory and a strategy's record), Markets, Trade, Discover (with
+// an item's page) and Account are served; every other screen the router knows folds to Messages
+const SCREENS = new Set(['messages', 'task', 'history', 'desk', 'markets', 'trade', 'discover', 'plugin', 'module', 'account']);
 export const routeOf = hash => { const r = parseHash(hash); return SCREENS.has(r.screen) ? r : { screen: 'messages', id: null }; };
 // route by the address bar; a normalised route says which hash the bar should show instead. An old link lands where nav's
-// landing puts it (reducers/messages.js landingOf): a session on the conversation, its task or history, a channel on its strategy
+// landing puts it (reducers/messages.js landingOf): a session on the conversation, its task or history, a channel on its
+// strategy's record; an old #/memory or #/strategy link is parsed as its Desk route, and the bar shows that
 export function settle(store, hash) {
   const next = store.dispatch('nav', routeOf(hash)).route;
   const h = toHash(next);
@@ -262,8 +262,8 @@ const lightboxOf = s => {
   const src = thumbOf(s, s.lightbox.attachmentId);
   return isImageSrc(src) ? { src, name: s.lightbox.name } : null;
 };
-// the owner's act on the Memory screen is a drawer of that screen alone
-const memoryActUp = s => s.route.screen === 'memory' && Boolean(s.memoryPage?.act);
+// the owner's act on the Desk's Memory is a drawer of that position alone
+const memoryActUp = s => isMemoryRoute(s.route) && Boolean(s.memoryPage?.act);
 // a module card's Run sheet is a drawer of any screen too, drawn after the owner sheet
 const overlayOf = s => (sheetUp(s) ? 'sheet' : s.identity?.connect || s.sellMany || s.runSheet || s.lunhui?.stock || s.detailsOpen || s.settingsOpen || s.account.statementOpen || s.account.detailsVenue || memoryActUp(s) ? 'drawer' : null);
 const drawerOf = s => (sheetUp(s) ? `sheet:${s.sheet.kind}` : s.identity?.connect ? `identity:${s.identity.connect.step}` : s.sellMany ? 'sellMany' : s.runSheet ? `run:${s.runSheet.module}` : s.lunhui?.stock ? `stock:${s.lunhui.stock.code}` : s.detailsOpen ? 'details' : s.settingsOpen ? 'settings' : s.account.statementOpen ? 'statement'
@@ -272,7 +272,8 @@ const drawerOf = s => (sheetUp(s) ? `sheet:${s.sheet.kind}` : s.identity?.connec
 const sayBoxOf = el => (el?.id === 'say' ? el : el?.closest?.('#say') ?? null);
 const closeKeyOf = overlay => (overlay === 'shortcuts' ? '.shortcuts .close-key' : overlay === 'sheet' ? '.drawer.sheet .close-key' : '.drawer .close-key');
 const editorOf = e => (e ? [e.kind, e.convId, e.id].join('|') : null);
-const screenOf = s => `${s.route.screen}/${s.route.id ?? ''}`;
+// the screen as a place: a Memory tab or a record its own, so each opens at its top
+const screenOf = s => `${s.route.screen}/${s.route.id ?? ''}` + (isMemoryRoute(s.route) ? `/${s.route.tab}/${s.route.strategy ?? ''}` : '');
 
 export function boot(win, host = {}) {
   const doc = win.document;
@@ -516,14 +517,16 @@ export function boot(win, host = {}) {
   // shows at its top (R3), else wait behind the pill
   const atTop = () => {
     const r = store.get().route;
-    return r.screen === 'desk' && r.id !== 'routines' && (root.querySelector('main')?.scrollTop ?? 0) <= FEED_TOP_PX;
+    return r.screen === 'desk' && !r.id && (root.querySelector('main')?.scrollTop ?? 0) <= FEED_TOP_PX;
   };
   const deskFeed = startDeskFeed({ store, getJson, schedule, cancelTimer, now, atTop });
   // the Desk page's routines: read while the Desk shows; a switch, a Test and a Delete, each read again after it answers
   const deskRoutines = startDeskRoutines({ store, getJson, postJson, schedule, cancelTimer, now });
-  // the Memory screen's reads: its open tab's and what waits, read while it shows
+  // the Desk's Memory reads: its open tab's and what waits, read while it shows
   const memoryPage = startMemoryPage({ store, getJson, schedule, cancelTimer, now });
-  // the owner's acts on the Memory screen: prepared at the face and the Account, signed by the owner device, posted through
+  // and its strategies: the cards' list and the record a route names, read on entering, through today's folders
+  const strategies = startStrategies({ store, source: folderSource({ getJson, postJson }), now });
+  // the owner's acts on the Desk's Memory: prepared at the face and the Account, signed by the owner device, posted through
   // the owner door; done, the lessons, the waiting and the decisions are read again
   const memoryActs = startMemoryActs({
     store, owner, post: ownerPost, schedule, cancelTimer,
@@ -531,8 +534,6 @@ export function boot(win, host = {}) {
   });
   // Trade: the kinds' picks on screen, a ticket's order sheet, its line on the stream, Under way's Cancel
   const trade = startTrade({ store, getJson, owner, sheet, stream, schedule, cancelTimer, now, afterAction });
-  // a channel's page: its overview read on entering it
-  const channels = startChannels({ store, postJson, getJson, now });
   // the conversation's tasks: read at once, after each list refresh and on the poll
   const tasks = host.tasks ?? startTasks({ store, getJson, postJson, timers, now });
   // Discover: the face's inventory, read on entering it; a page's own reads (the gravit item, a skill) on opening it
@@ -550,15 +551,19 @@ export function boot(win, host = {}) {
   // a room member's trace, read without activating the member's session
   const traces = startTraces({ store, call, loadMemberTrace, now });
   // the quotes run only while Markets is on screen in a visible tab, the desk's status while Markets or the Desk is, the Desk's
-  // Feed while the Desk is (either tab), the routines while the Desk, Messages or the open gravit box (their routine cards) is, the memory's
-  // reads while Memory is, on its open tab; Trade's picks only while Trade is
+  // Feed while the Desk is (any position), the routines while the Desk, Messages or the open gravit box (their routine cards) is,
+  // the memory's reads and the strategies while the Desk's Memory is, on its open tab (a record's is Strategies'); Trade's picks
+  // only while Trade is
   const showMarkets = () => {
-    const { screen, tab } = store.get().route;
+    const route = store.get().route;
+    const { screen } = route;
     markets.show(screen === 'markets' && !doc.hidden);
     desk.show((screen === 'markets' || screen === 'desk') && !doc.hidden);
     deskFeed.show(screen === 'desk' && !doc.hidden);
     deskRoutines.show((screen === 'desk' || screen === 'messages' || boxOpenHere(store.get())) && !doc.hidden);
-    memoryPage.show(screen === 'memory' && !doc.hidden, tab);
+    const mem = isMemoryRoute(route) && !doc.hidden;
+    memoryPage.show(mem, route.strategy ? 'strategies' : route.tab);
+    strategies.show(mem, route.strategy ?? null);
   };
   // Embedded browsers may report hidden before their first visibility event. Opening Markets or choosing a source still
   // needs one answer; only the recurring polls depend on visibility.
@@ -646,7 +651,6 @@ export function boot(win, host = {}) {
   let feedToTop = false; // the pill asked for the Feed's top: the next render sets it after the scroll keep
   let feedVisiting = false; // the Feed is shown to a visible page: a visit is under way (R2)
   let was = null;        // the route follow() last settled: entering a screen, a tab or a market's page reads what it draws
-  let overviewWs = null; // the workspace of the strategy page on screen whose overview follow() asked for
   let searchTimer = null;   // the Markets search waiting for the box to be quiet
   let tradeTimer = null;    // Trade's search, the same
   let ticketAsked = null;   // a market page's Buy or Sell on its way to Trade: the side follow() opens the ticket with
@@ -734,7 +738,7 @@ export function boot(win, host = {}) {
     // the anchor's place is read (a layout) only when earlier pages can have landed: the same conversation, its start fallen
     // the Feed's keep (desk-feed R3): on the Feed, scrolled below its top, the first card still in view is noted with where it
     // stood, so a card above it that grows (a reply, a picture, a fold line) never moves what is read; the pill asks for the top
-    const feedKeepOn = s.route.screen === 'desk' && s.route.id !== 'routines' && last.screen === screenOf(s) && !feedToTop && (scrolls.main ?? 0) > FEED_TOP_PX;
+    const feedKeepOn = s.route.screen === 'desk' && !s.route.id && last.screen === screenOf(s) && !feedToTop && (scrolls.main ?? 0) > FEED_TOP_PX;
     const feedAnchor = feedKeepOn ? (() => {
       for (const c of root.querySelectorAll('.fd-card')) {
         if (c.offsetTop + c.offsetHeight > scrolls.main) return { id: c.dataset?.id, off: c.offsetTop - scrolls.main };
@@ -746,8 +750,7 @@ export function boot(win, host = {}) {
     if (threadSig !== last.thread) { revealed.clear(); rail = freshRail(); }
 
     const screen = s.route.screen === 'markets' ? renderMarketsScreen(s, now()) : s.route.screen === 'desk' ? renderDeskScreen(s, now()) : s.route.screen === 'account' ? renderAccountScreen(s, now())
-      : s.route.screen === 'memory' ? renderMemoryScreen(s, now()) : s.route.screen === 'trade' ? renderTradeScreen(s, now())
-      : s.route.screen === 'strategy' ? renderStrategyScreen(s, now(), { open: tasksOpen }) : s.route.screen === 'discover' ? renderDiscover(s, now())
+      : s.route.screen === 'trade' ? renderTradeScreen(s, now()) : s.route.screen === 'discover' ? renderDiscover(s, now())
       : s.route.screen === 'history' ? renderHistoryScreen(s, now(), { revealed, anchor: anchorSeq, rail })
       : s.route.screen === 'task' ? renderTaskScreen(s, now(), { revealed, anchor: anchorSeq, rail })
       : s.route.screen === 'plugin' ? renderPlugin(s) : s.route.screen === 'module' ? renderModule(s, now()) : renderMessagesScreen(s, now(), { menu, files: filesOf(key), note: noteText }, { revealed, anchor: anchorSeq, rail, tasksOpen });
@@ -1091,17 +1094,15 @@ export function boot(win, host = {}) {
   const coldOn = s => s.route.screen === 'history';
   // the session on screen the live layer has yet to open, or opened the other way (cold or not)
   const opens = s => { const conv = shownConv(s); return !!conv && (conv.id !== openedId || coldOn(s) !== openedCold); };
-  // a strategy page's channel, by its name, once the channels are read (the root is no strategy)
-  const strategyWs = s => (s.route.screen === 'strategy' ? s.channels.find(c => c.name === s.route.id && !c.isRoot)?.workspaceId ?? null : null);
   // what an answer of the list or the tasks leaves follow() to do
-  const followOwed = s => toHash(landingOf(s, s.route)) !== toHash(s.route) || opens(s) || (strategyWs(s) !== null && strategyWs(s) !== overviewWs)
+  const followOwed = s => toHash(landingOf(s, s.route)) !== toHash(s.route) || opens(s)
     || (openedId !== null && !shownConv(s) && !s.conversations.some(c => c.id === openedId));
 
   // the Feed's visit (R2): entering it, or the page visible again on it, reads the saved mark and takes what waited; leaving it,
   // or the page hidden, moves the mark
   function syncFeedVisit() {
     const r = store.get().route;
-    const want = r.screen === 'desk' && r.id !== 'routines' && !doc.hidden;
+    const want = r.screen === 'desk' && !r.id && !doc.hidden;
     if (want && !feedVisiting) { feedVisiting = true; store.dispatch('deskFeedVisit'); }
     else if (!want && feedVisiting) { feedVisiting = false; store.dispatch('deskFeedLeave'); }
   }
@@ -1112,10 +1113,10 @@ export function boot(win, host = {}) {
     if (fixed) win.history.replaceState(null, '', fixed);
     const r = store.get().route;
     // ⌥⌘K's focus waits only for the list it was asked on: a route without one forgets it
-    if (!['messages', 'task', 'history', 'strategy'].includes(r.screen)) searchFocus = false;
+    if (!['messages', 'task', 'history'].includes(r.screen)) searchFocus = false;
     if (r.screen !== 'messages') sayFocus = false;
-    // the owner's act belongs to the Memory screen: leaving it closes the act, and nothing in its air lands after
-    if (r.screen !== 'memory' && store.get().memoryPage.act) memoryActs.close();
+    // the owner's act belongs to the Desk's Memory: leaving it closes the act, and nothing in its air lands after
+    if (!isMemoryRoute(r) && store.get().memoryPage.act) memoryActs.close();
     showMarkets();
     syncFeedVisit();
     if (r.screen === 'markets' && was?.screen !== 'markets') readHiddenMarkets();
@@ -1154,10 +1155,6 @@ export function boot(win, host = {}) {
       pickTicket(r.id, ticketAsked?.id === r.id ? { side: ticketAsked.side } : {});
     }
     showTrade();
-    // a strategy's page reads its channel's overview, by the workspace its name has (once the channels are read)
-    const ws = strategyWs(store.get());
-    if (ws && ws !== overviewWs) void channels.overview(ws);
-    overviewWs = ws;
     const inDiscover = route => route?.screen === 'discover' || route?.screen === 'plugin' || route?.screen === 'module';
     if (inDiscover(r) && !inDiscover(was)) void discover.load();
     if (r.screen === 'plugin' && !(was?.screen === 'plugin' && was.id === r.id)) {
@@ -1779,8 +1776,9 @@ export function boot(win, host = {}) {
       const say = doc.getElementById('say');
       if (say) { say.focus(); editor.place(say, lengthOf(currentRuns())); }
     },
-    // a channel's page: Retry reads it again
-    channelRetry: el => { void channels.overview(el.dataset.id); },
+    // the Desk's Memory strategies: Retry reads the list (and the record shown) again; a record's note opened or closed
+    strategiesRetry: () => { void strategies.reread(); },
+    strategyNote: el => store.dispatch('strategyNoteToggle', { id: el.dataset.id }),
     // Discover: a shelf read again, the CLI agents' three writes
     shelfRetry: el => { void discover.read(el.dataset.shelf, { fresh: true }); },
     connectAgent: el => { void discover.connect(el.dataset.bin); },
@@ -1825,7 +1823,7 @@ export function boot(win, host = {}) {
       if (el.dataset.code) store.dispatch('lunhuiStockOpen', { key: el.dataset.key, code: el.dataset.code });
       else if (el.dataset.label) followUp(el.dataset.label);
     },
-    lunhuiOpenRun: el => go({ screen: 'strategy', id: el.dataset.strategy }),
+    lunhuiOpenRun: el => go({ screen: 'desk', id: 'memory', tab: 'strategies', strategy: el.dataset.strategy }),
     lunhuiStockClose: () => store.dispatch('lunhuiStockClose'),
     // a pointer on a menu row chooses it (the press kept the editor's focus): the row under the press, though an answer
     // that landed before the click redrew the rows
@@ -2070,8 +2068,8 @@ export function boot(win, host = {}) {
     mkMain: () => marketsChoice('marketsBackToMain'),
     mkBack: () => endSearch(),
     mkSort: el => marketsChoice('setMarketsSort', el.dataset.value),
-    // the Desk's switch (R1): its tab is the route's id, so the address bar and a reload keep it
-    deskTab: el => go({ screen: 'desk', id: el.dataset.value === 'routines' ? 'routines' : null }),
+    // the Desk's switch (R1): its position is the route's id, so the address bar and a reload keep it; Memory opens on Strategies
+    deskTab: el => { const v = el.dataset.value; go({ screen: 'desk', id: DESK_TABS.includes(v) ? v : null, ...(v === 'memory' ? { tab: 'strategies' } : {}) }); },
     // the Feed's keys: a filter chip, More on a card, its sources unfolded, the pill (every arrival, under All), Earlier
     feedFilter: el => store.dispatch('deskFeedFilter', { value: el.dataset.value }),
     feedMore: el => store.dispatch('deskFeedMore', { id: el.dataset.id }),
@@ -2258,7 +2256,7 @@ export function boot(win, host = {}) {
       store.dispatch('openShortcuts');
     },
     closeShortcuts: () => store.dispatch('closeShortcuts'),
-    // the Memory screen: a lesson's cases opened or closed, a changed lesson's two texts shown or hidden; the decisions older
+    // the Desk's Memory: a lesson's cases opened or closed, a changed lesson's two texts shown or hidden; the decisions older
     // than the key's decision read, or the newest read again
     memoryPageToggle: el => store.dispatch('memoryPageToggle', { id: el.dataset.id }),
     memoryPageDiff: el => store.dispatch('memoryPageDiff', { id: el.dataset.id }),
@@ -2312,7 +2310,7 @@ export function boot(win, host = {}) {
     else if (el.dataset?.action === 'mkQuery') { store.dispatch('setMarketsQuery', el.value); searchSoon(el.value); }
     else if (el.dataset?.action === 'tradeQuery') tradeSoon(el.value);   // trade.query moves the query (the box keeps the words)
     else if (el.dataset?.action === 'dq') store.dispatch('setDiscoverQuery', el.value);
-    // the Memory screen's symbol box: the symbol trimmed, as typed, and the decisions read again for it (one read in flight)
+    // the Desk's Memory symbol box: the symbol trimmed, as typed, and the decisions read again for it (one read in flight)
     else if (el.dataset?.action === 'memoryPageSymbol') { store.dispatch('memoryPageSymbol', { symbol: String(el.value ?? '').trim() }); void memoryPage.reread('decisions'); }
     // the owner's words for a Memory act, as typed (the host trims them when it prepares them)
     else if (el.dataset?.action === 'memoryActWords') memoryActs.words(el.value);
@@ -2681,7 +2679,7 @@ export function boot(win, host = {}) {
     if (type !== 'hostList' && type !== 'hostListFailed' && type !== 'tasksLoaded' && type !== 'tasksOff' && type !== 'tasksFailed') return;
     if (type === 'hostList') void tasks.refresh();
     // the list or the tasks answered: an old link waiting on them lands, the session on screen the list now carries opens (or,
-    // gone from it, is let go), a strategy page whose channel is now known reads it — each once, by follow()
+    // gone from it, is let go) — each once, by follow()
     if (followOwed(s)) follow();
   });
   // a module's Run reads Running while its conversation runs, and settles on the listing when it stops
@@ -2693,7 +2691,7 @@ export function boot(win, host = {}) {
   follow();
   render();
   // reword is the Language switch's (plan 7 Task 9 calls act.reword after setTable); on the store for the tests that drive it
-  return Object.assign(store, { timers, live, reword: act.reword, actions, markets, channels, tasks, discover, owner, sheet, trade, walletSend, sellMany, identity });
+  return Object.assign(store, { timers, live, reword: act.reword, actions, markets, strategies, tasks, discover, owner, sheet, trade, walletSend, sellMany, identity });
 }
 
 if (typeof window !== 'undefined' && window.document) boot(window);

@@ -1,17 +1,24 @@
-// face/client/js/router.js — hash routes: #/messages · #/task/<id> · #/history[/<id>] · #/strategy/<name> · #/desk[/routines] · #/markets[/<id>] ·
-// #/trade[/<id>] · #/account/<tab> · #/memory/<tab> · #/discover[/<shelf>] · #/plugin/<id> · #/module/<name>. A market id is the Account's key
+// face/client/js/router.js — hash routes: #/messages · #/task/<id> · #/history[/<id>] · #/desk[/routines] · #/desk/memory[/<tab>] ·
+// #/desk/memory/strategy/<name> · #/markets[/<id>] · #/trade[/<id>] · #/account/<tab> · #/discover[/<shelf>] · #/plugin/<id> ·
+// #/module/<name>. A market id is the Account's key
 // (coin:BTC, event:predict:…) or the face's (us:AAPL, crypto:BTC/USD, cn:600519): everything after #/markets/, so a coin keeps
 // its slash, written back raw; Trade's market to open (an Account key), a plugin's id, a module's name, a task's or a history
-// session's id and a strategy's name read the same way. Two old forms still parse, for settle to place (app.js): #/messages/<id>
-// (Messages with the id it named) and #/channel/<workspaceId> (Messages carrying the workspace). A stock's page at an event
+// session's id and a strategy's name read the same way. Old forms still parse, for settle to place (app.js): #/messages/<id>
+// (Messages with the id it named), #/channel/<workspaceId> (Messages carrying the workspace), #/memory[/<tab>] (the Desk's
+// Memory on that tab) and #/strategy/<name> (that strategy's record on the Desk's Memory). A stock's page at an event
 // (spec 2026-11-12 §4.3) is #/markets/stock:<SYM>?at=<YYYY-MM-DD>&view=<view id>&case=<case id>: the id is what comes before
 // the `?`, and the query its `event` when the id is a stock's and `at` a real day — any other market's query is dropped. Its
 // `after` (event analog redesign §4.5), the sessions drawn after day 0, is kept only from 61 to 250: 60 is the page's own.
-// The Desk's tab is its id (desk-feed plan 3 R1): #/desk the Feed (no id), #/desk/routines Routines; any other id is the Feed.
+// The Desk's position is its id (desk-feed plan 3 R1, strategies-in-memory plan 1 Task 6): #/desk the Feed (no id),
+// #/desk/routines Routines, #/desk/memory Memory on its Strategies tab, #/desk/memory/<tab> another of its tabs (an unknown
+// one is Strategies) and #/desk/memory/strategy/<name> a strategy's record; any other id is the Feed.
 const TABS = ['portfolio', 'money', 'venues', 'agents', 'cards', 'rules', 'identity'];
 /** The Memory panel's tabs, in the order drawn; the first is the one an address with no tab, or an unknown one, opens. */
 export const MEMORY_TABS = Object.freeze(['strategies', 'lessons', 'decisions', 'waiting', 'health']);
-/** A route on the Desk's Memory position: any of its tabs, or a strategy's record. */
+/** The Desk's positions with an id, in the switch's order after the Feed (which has none). */
+export const DESK_TABS = Object.freeze(['routines', 'memory']);
+/** A route on the Desk's Memory position: any of its tabs, `{ screen: 'desk', id: 'memory', tab }`, or a strategy's record,
+ *  `{ screen: 'desk', id: 'memory', tab: 'strategies', strategy }`. */
 export const isMemoryRoute = r => r?.screen === 'desk' && r.id === 'memory';
 
 function restOf(path) {
@@ -51,20 +58,33 @@ function eventQuery(route) {
   return `?at=${ev.at}${named(ev.view) ? `&view=${e(ev.view)}` : ''}${named(ev.case) ? `&case=${e(ev.case)}` : ''}${after !== null ? `&after=${after}` : ''}`;
 }
 
+// the Memory position's route for what follows #/desk/memory/ (or the old #/memory/): a tab, an unknown one Strategies; and for
+// what follows strategy/ there, decoded as restOf decodes, that strategy's record, with no name the Strategies tab
+function memoryOf(rest) {
+  const [tab] = rest.split('/');
+  if (tab === 'strategy') {
+    const name = restOf(rest);
+    return name ? { screen: 'desk', id: 'memory', tab: MEMORY_TABS[0], strategy: name } : { screen: 'desk', id: 'memory', tab: MEMORY_TABS[0] };
+  }
+  return { screen: 'desk', id: 'memory', tab: MEMORY_TABS.includes(tab) ? tab : MEMORY_TABS[0] };
+}
+// what follows the leading `<a>/<b>…` segments in a path, '' with nothing
+const after = (path, ...segs) => path.replace(new RegExp(`^/*${segs.join('/+')}/?`), '');
+
 export function parseHash(hash) {
   const path = (hash ?? '').replace(/^#\/?/, '');
   const [screen, a] = path.split('/').filter(Boolean);
   switch (screen) {
-    case 'desk': return { screen: 'desk', id: a === 'routines' ? 'routines' : null };
+    case 'desk': return a === 'memory' ? memoryOf(after(path, 'desk', 'memory')) : { screen: 'desk', id: a === 'routines' ? 'routines' : null };
     case 'discover': return { screen: 'discover', id: a ?? null };
     case 'plugin': return { screen: 'plugin', id: restOf(path) };
     case 'module': return { screen: 'module', id: restOf(path) };
     case 'task': return { screen: 'task', id: restOf(path) };
     case 'history': return { screen: 'history', id: restOf(path) };
-    case 'strategy': return { screen: 'strategy', id: restOf(path) };
+    case 'strategy': return memoryOf(`strategy/${after(path, 'strategy')}`);
     case 'channel': { const ws = restOf(path); return ws ? { screen: 'messages', id: null, channel: ws } : { screen: 'messages', id: null }; }
     case 'account': return { screen: 'account', tab: TABS.includes(a) ? a : 'portfolio' };
-    case 'memory': return { screen: 'memory', tab: MEMORY_TABS.includes(a) ? a : MEMORY_TABS[0] };
+    case 'memory': return memoryOf(after(path, 'memory'));
     case 'markets': return marketsOf(path);
     case 'trade': return { screen: 'trade', id: restOf(path) };
     case 'messages': return { screen: 'messages', id: a ?? null };
@@ -74,7 +94,10 @@ export function parseHash(hash) {
 
 export function toHash(route) {
   if (route.screen === 'account') return `#/account/${route.tab ?? 'portfolio'}`;
-  if (route.screen === 'memory') return `#/memory/${MEMORY_TABS.includes(route.tab) ? route.tab : MEMORY_TABS[0]}`;
+  if (isMemoryRoute(route)) {
+    if (typeof route.strategy === 'string' && route.strategy !== '') return `#/desk/memory/strategy/${encodeURIComponent(route.strategy)}`;
+    return MEMORY_TABS.includes(route.tab) && route.tab !== MEMORY_TABS[0] ? `#/desk/memory/${route.tab}` : '#/desk/memory';
+  }
   // an old channel link waiting for the channels keeps its hash
   if (route.screen === 'messages' && route.channel) return `#/channel/${route.channel}`;
   return route.id ? `#/${route.screen}/${route.id}${eventQuery(route)}` : `#/${route.screen}`;
