@@ -118,3 +118,16 @@ test('plainLine: a thesis line as plain text - no heading, list or quote marker,
   assert.equal(plainLine('  ** '), null);
   assert.equal(plainLine(null), null);
 });
+
+test('an empty or blank Conclusion, Next or falsification reads as none, so no label draws over nothing', () => {
+  for (const blank of ['', '  \n']) {
+    const card = cardViewOf(cardWire({ oneLine: blank, next: blank, thesisFirstLine: 'The gap fades' }));
+    assert.deepEqual([card.lead, card.text, card.next], ['thesis', 'The gap fades', null], 'Thesis leads in place of an empty Conclusion');
+    const w = recordWire().strategy;
+    const v = recordViewOf({ ...w, thesis: { ...w.thesis, wrongIf: blank, earlier: [{ ...w.thesis.earlier[0], wrongIf: blank }] } });
+    assert.equal(v.thesis.wrongIf, null);
+    assert.equal(v.thesis.earlier[0].wrongIf, null);
+  }
+  const kept = cardViewOf(cardWire({ next: 'Grade the card' }));
+  assert.equal(kept.next, 'Grade the card', 'a Next with words is kept');
+});

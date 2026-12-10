@@ -4720,8 +4720,9 @@ date, the title, Conclusion (`one_line`, else the thesis's first line under Thes
 numbers as chips, the Record line (`No decisions under it yet` from the folders), the journal day,
 the research runs and **Open record ›**. The record is read-only — nobody chats there, though the
 gravit box stands on it, tagged `[on screen · Desk · strategy:<name>]` once the store knows the
-name: the head (back to Memory, the title, the name, the status chip), then, left, **Where it
-stands** (Conclusion, Next), **Decisions under it** (none from the folders), **Thesis** (`THESIS.md`
+name, `[on screen · Desk · memory]` until then: the head (back to Memory, the title, the name, the status chip), then, left, **Where it
+stands** (Conclusion, Next), **Decisions under it** (none from the folders; the Decisions tab's
+cards under their symbols' heads, read again after a signed act), **Thesis** (`THESIS.md`
 as markdown, `No thesis yet` for an untouched `_template` copy, the falsification, no earlier
 version) and **Journal** (`journal.md`'s `- YYYY-MM-DD:` lines as notes, newest first, a long one
 clamped to three lines with More); right, **Numbers**, **Research runs** (the chips and the latest

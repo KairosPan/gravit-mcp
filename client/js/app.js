@@ -30,7 +30,7 @@ import { startDeskFeed } from './host/desk-feed.js';
 import { picturesOf } from './host/desk-feed-items.js';
 import { startDeskRoutines } from './host/desk-routines.js';
 import { startMemoryPage } from './host/memory-page.js';
-import { startMemoryActs } from './host/memory-acts.js';
+import { startMemoryActs, rereadAfterAct } from './host/memory-acts.js';
 import { startAccount } from './host/account.js';
 import { startSeat } from './host/seat.js';
 import { startStrategies } from './host/desk-strategies.js';
@@ -527,10 +527,10 @@ export function boot(win, host = {}) {
   // and its strategies: the cards' list and the record a route names, read on entering, through today's folders
   const strategies = startStrategies({ store, source: folderSource({ getJson, postJson }), now });
   // the owner's acts on the Desk's Memory: prepared at the face and the Account, signed by the owner device, posted through
-  // the owner door; done, the lessons, the waiting and the decisions are read again
+  // the owner door; done, the lessons, the waiting and the decisions are read again, and the strategy record shown
   const memoryActs = startMemoryActs({
     store, owner, post: ownerPost, schedule, cancelTimer,
-    afterDone: () => { for (const read of ['lessons', 'waiting', 'decisions']) void memoryPage.reread(read); },
+    afterDone: rereadAfterAct({ store, memoryPage, strategies }),
   });
   // Trade: the kinds' picks on screen, a ticket's order sheet, its line on the stream, Under way's Cancel
   const trade = startTrade({ store, getJson, owner, sheet, stream, schedule, cancelTimer, now, afterAction });

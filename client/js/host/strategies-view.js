@@ -17,6 +17,8 @@ export const recordHref = name => '#/desk/memory/strategy/' + encodeURIComponent
 
 const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const str = v => (typeof v === 'string' ? v : null);
+// a string a label draws over: one empty or blank reads as none, so no label draws over nothing
+const filledStr = v => (typeof v === 'string' && v.trim() !== '' ? v : null);
 const count = v => (Number.isInteger(v) && v > 0 ? v : 0);
 const list = v => (Array.isArray(v) ? v : []);
 const strings = v => list(v).filter(s => typeof s === 'string');
@@ -84,13 +86,13 @@ export function cardViewOf(card) {
   const c = plain(card) ? card : {};
   const name = str(c.name) ?? '';
   const status = Object.hasOwn(STATUS_TONE, c.status) ? c.status : null;
-  const oneLine = str(c.oneLine);
+  const oneLine = filledStr(c.oneLine);
   const first = plainLine(c.thesisFirstLine);
   const lead = oneLine !== null ? 'conclusion' : first !== null ? 'thesis' : null;
   const decisions = plain(c.decisions) ? c.decisions : {};
   return {
     name, href: recordHref(name), status, tone: status ? STATUS_TONE[status] : null,
-    lastMs: lastMsOf(c.last, c.journalLast), title: str(c.title), lead, text: oneLine ?? first, next: str(c.next),
+    lastMs: lastMsOf(c.last, c.journalLast), title: str(c.title), lead, text: oneLine ?? first, next: filledStr(c.next),
     numbers: list(c.numbers).filter(n => plain(n) && typeof n.k === 'string' && typeof n.v === 'number' && Number.isFinite(n.v))
       .map(n => ({ k: n.k, v: numberWord(n.v) })),
     decisions: { count: count(decisions.count), measured: count(decisions.measured) },
@@ -98,7 +100,7 @@ export function cardViewOf(card) {
   };
 }
 
-const versionOf = (text, wrongIf) => ({ ...splitRules(text), wrongIf: str(wrongIf) });
+const versionOf = (text, wrongIf) => ({ ...splitRules(text), wrongIf: filledStr(wrongIf) });
 
 function noteOf(n, i) {
   const refs = plain(n.refs) ? n.refs : {};

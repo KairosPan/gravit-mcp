@@ -37,8 +37,9 @@ export function pageTagOf(state) {
   let id = null;
   let at = null;
   if (isMemoryRoute(r)) {
-    if (typeof r.strategy !== 'string' || r.strategy === '') id = MEMORY_ID;
-    else if (idOk(RECORD_ID + r.strategy) && strategyKnown(state, r.strategy)) id = RECORD_ID + r.strategy;
+    // a record's name the store knows tags the record; any other (not read yet, unknown, not a plain id) the Memory it is in
+    const known = typeof r.strategy === 'string' && r.strategy !== '' && idOk(RECORD_ID + r.strategy) && strategyKnown(state, r.strategy);
+    id = known ? RECORD_ID + r.strategy : MEMORY_ID;
   } else if (r.screen === 'markets') {
     if (isAccountKey(r.id) && idOk(r.id)) {
       id = r.id;

@@ -61,8 +61,10 @@ export function decisionHtml(row, now, signs) {
   return `<article class="${cls('mp-decision', isVoid && 'void')}">${head}${thesis}${wrong}${yours}${followedHtml(row.figures)}${voidCommand}</article>`;
 }
 
-// the decisions under their symbol's head, each symbol once in the order it is first met
-function grouped(rows, now, signs) {
+/** The decisions under their symbol's head (one with none under No symbol), each symbol once in the order it is first met;
+ *  `level` the head's element, h2 on the tab, h3 under a strategy record's own h2. */
+export function grouped(rows, now, signs, level = 'h2') {
+  const h = level === 'h3' ? 'h3' : 'h2';
   const groups = new Map();
   for (const row of rows) {
     const symbol = row.view.line?.symbol;
@@ -70,7 +72,7 @@ function grouped(rows, now, signs) {
     if (!groups.has(key)) groups.set(key, { head: filled(symbol) ? shown(symbol) : esc(t('memory.decisions.noSymbol')), rows: [] });
     groups.get(key).rows.push(row);
   }
-  return [...groups.values()].map(g => `<section class="mp-group"><h2 class="mp-group-head">${g.head}</h2>${g.rows.map(r => decisionHtml(r, now, signs)).join('')}</section>`).join('');
+  return [...groups.values()].map(g => `<section class="mp-group"><${h} class="mp-group-head">${g.head}</${h}>${g.rows.map(r => decisionHtml(r, now, signs)).join('')}</section>`).join('');
 }
 
 // a key of the tab's own, with the decision it names when it names one

@@ -1,13 +1,13 @@
 // face/client/js/render/strategy-record.js — a strategy's record on the Desk's Memory (#/desk/memory/strategy/<name>,
 // strategies-in-memory plan 1 Task 4, the canvas StrategyRecord.dc.html), read-only: the head (back to Memory, the title, the
 // name, the status chip), then two columns. Left: Where it stands (Conclusion, Next, who set the status and how many changes
-// of it are kept); Decisions under it, the Decisions tab's cards (render/memory-decisions.js decisionHtml), Void… while this
-// page signs; Thesis (its version, the text, the Rules fold, the falsification, the earlier versions, each with the reason
-// that replaced it); Journal (each note's day, writer and refs, clamped to three lines with More while it is long). Right:
-// Numbers; Research runs as the strategy page drew them (runsLinesHtml, moved here from the page it retired); Worked on, the
-// tasks as links only; Working folder; and one line pointing to Account › Portfolio. No positions table, no backtests, no
-// Stop or Continue. A record is drawn only for the name the route shows. Every string from the wire is made visible and
-// escaped; a thesis or a falsification goes through the thread's DOM-built markdown.
+// of it are kept); Decisions under it, the Decisions tab's cards under their symbols' heads (render/memory-decisions.js
+// grouped), Void… while this page signs; Thesis (its version, the text, the Rules fold, the falsification, the earlier
+// versions, each with the reason that replaced it); Journal (each note's day, writer and refs, clamped to three lines with
+// More while it is long). Right: Numbers; Research runs as the strategy page drew them (runsLinesHtml, moved here from the
+// page it retired); Worked on, the tasks as links only; Working folder; and one line pointing to Account › Portfolio. No
+// positions table, no backtests, no Stop or Continue. A record is drawn only for the name the route shows. Every string
+// from the wire is made visible and escaped; a thesis or a falsification goes through the thread's DOM-built markdown.
 import { esc } from '../html.js';
 import { t, th, tn, rawHtml } from '../i18n/words.js';
 import { visible } from '../visible.js';
@@ -16,7 +16,7 @@ import { kv } from './controls.js';
 import { markdownHtml } from './markdown.js';
 import { bytesWord, recordViewOf } from '../host/strategies-view.js';
 import { dim, dayOf, isOn } from './memory-lessons.js';
-import { decisionHtml } from './memory-decisions.js';
+import { grouped } from './memory-decisions.js';
 import { shownLines, statusChip, statusWord, ledHtml, retryHtml, staleHtml, notConnectedHtml } from './desk-strategies.js';
 
 const none = word => `<div class="dsec-line dim">${esc(word)}</div>`;
@@ -53,7 +53,7 @@ function stands(view) {
 
 function decisions(view, now, signs) {
   const rows = view.decisions.filter(r => r.view && typeof r.view === 'object');
-  const body = rows.length ? rows.map(r => decisionHtml(r, now, signs)).join('')
+  const body = rows.length ? grouped(rows, now, signs, 'h3')
     : dim(t('strategy.card.noDecisions')) + dim(t('strategy.record.decisionsHow'));
   return section(t('strategy.record.decisions'), dim(t('strategy.record.decisionsSub')) + body);
 }

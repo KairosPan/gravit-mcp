@@ -13,6 +13,7 @@ import { withTable } from '../../client/js/i18n/words.js';
 import { fmtDate } from '../../client/js/time.js';
 import { ZH } from '../../client/js/i18n/zh.js';
 import { CHANNELS, TASKS, overviewOf, cardWire, recordWire } from './helpers/strategies.js';
+import { memoryDecisionRows } from './helpers/memory-page.js';
 
 const NOW = Date.parse('2026-10-29T15:00:00.000Z');
 const S01 = 'lunhui-s01-repair';
@@ -22,7 +23,7 @@ const recordState = (wire, name = wire.strategy?.card?.name ?? S01) => R.strateg
 const section = (html, label) => {
   const at = html.indexOf(`<h2 class="sr-h2">${label}</h2>`);
   assert.ok(at >= 0, `a section ${label}`);
-  const end = html.indexOf('<section', at);
+  const end = html.indexOf('<section class="sr-sec"', at);
   return html.slice(at, end < 0 ? undefined : end);
 };
 // the id of the record's first long note
@@ -108,6 +109,20 @@ test("decisions under it are the Decisions tab's cards; Void… only while the p
   assert.match(html, /mp-command/);
   const signs = section(renderStrategyRecord(R.ownerStanding(s, { role: 'signs', kid: 'a5048199a8081854' }), NOW), 'Decisions under it');
   assert.match(signs, /data-action="memoryActOpen" data-act="void" data-subject="d-20261114-0a1b2c3d"/);
+});
+
+test('decisions under it are grouped by symbol as the Decisions tab groups them: each symbol\'s head once, in first-met order', () => {
+  // NVDA, AMD, NVDA (void), then a backfilled one with no symbol: NVDA's two cards under its one head, the last under No symbol
+  const html = section(renderStrategyRecord(recordState(recordWire({ decisions: memoryDecisionRows() })), NOW), 'Decisions under it');
+  const heads = [...html.matchAll(/<h3 class="mp-group-head">([^<]*)<\/h3>/g)].map(m => m[1]);
+  assert.deepEqual(heads, ['NVDA', 'AMD', 'No symbol']);
+  const [nvda, amd, none] = html.split('<section class="mp-group">').slice(1);
+  assert.equal(nvda.split('<article class="mp-decision').length - 1, 2);
+  assert.match(nvda, /d-20261114-0a1b2c3d[\s\S]*d-20261112-2c3d4e5f/);
+  assert.equal(amd.split('<article class="mp-decision').length - 1, 1);
+  assert.match(amd, /d-20261113-1b2c3d4e/);
+  assert.equal(none.split('<article class="mp-decision').length - 1, 1);
+  assert.doesNotMatch(html, /<h2 class="mp-group-head">/, 'under the section\'s h2, a symbol\'s head is an h3');
 });
 
 test('a note or thesis holding markup draws as text', () => {
