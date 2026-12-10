@@ -1,9 +1,10 @@
+// The iFinD client's token handling, through `pick` as 问财 asks it: a stock question under the client's own deadline
 import { describe, expect, it } from "vitest";
-import { IFIND_DEADLINE_MS, TOKEN_TTL_MS, createIfind } from "../../../market/src/live/cn-ifind.js";
+import { IFIND_DEADLINE_MS, TOKEN_TTL_MS, createIfind, type IfindPicker } from "../../../market/src/live/cn-ifind.js";
 import type { CnHttp, CnReply } from "../../../market/src/live/cn-http.js";
 
 const RT = "synthetic-refresh-token", AT = "synthetic-access-token";
-const Q = "A股 2026年10月30日涨跌幅 成交额 主力资金流向 所属概念";
+const Q = "2026年11月18日涨跌幅从大到小排名前5";
 const json = (o: unknown, status = 200): CnReply => ({ status, bytes: new TextEncoder().encode(JSON.stringify(o)), contentType: "application/json" });
 const text = (r: CnReply) => new TextDecoder().decode(r.bytes);
 
@@ -22,6 +23,8 @@ function rig(script: Array<CnReply | Error>, tick0 = 0) {
   };
   return { calls, clock, tick, http, now: () => clock.t };
 }
+/** one stock question with the client's whole deadline: the answer alone */
+const picked = async (i: IfindPicker) => (await i.pick(Q, "stock", IFIND_DEADLINE_MS)).answer;
 const paths = (c: Call[]) => c.map((x) => x.path.replace("/api/v1/", ""));
 
 describe("createIfind", () => {
@@ -29,7 +32,7 @@ describe("createIfind", () => {
     const r = rig([]);
     const i = createIfind({ env: () => ({}), http: r.http, now: r.now });
     expect(i.configured()).toBe(false);
-    expect(await i.ask(Q)).toEqual({ kind: "refused", word: "unconfigured" });
+    expect(await picked(i)).toEqual({ kind: "refused", word: "unconfigured" });
     expect(r.calls).toHaveLength(0);
   });
 
@@ -38,13 +41,13 @@ describe("createIfind", () => {
     const r = rig([json({ errorcode: 0, data: { access_token: AT } }), reply]);
     const i = createIfind({ env: () => ({ IFIND_REFRESH_TOKEN: RT }), http: r.http, now: r.now });
     expect(i.configured()).toBe(true);
-    const a = await i.ask(Q);
+    const a = await picked(i);
     expect(paths(r.calls)).toEqual(["get_access_token", "smart_stock_picking"]);
     expect(r.calls[0]!.headers.refresh_token).toBe(RT);
     expect(r.calls[1]!.headers.access_token).toBe(AT);
     expect(r.calls[1]!.headers["Content-Type"]).toBe("application/json");
     expect(r.calls[1]!.headers.Accept).toBe("application/json");
-    expect(r.calls[1]!.body).toBe('{"searchstring":"A股 2026年10月30日涨跌幅 成交额 主力资金流向 所属概念","searchtype":"stock"}');
+    expect(r.calls[1]!.body).toBe('{"searchstring":"2026年11月18日涨跌幅从大到小排名前5","searchtype":"stock"}');
     expect(r.calls[1]!.maxBytes).toBe(4 * 1024 * 1024);
     expect(a).toEqual({ kind: "upstream", status: 200, contentType: "application/json", bytes: reply.bytes });
   });
@@ -53,11 +56,11 @@ describe("createIfind", () => {
     const ok = () => json({ errorcode: 0 });
     const r = rig([json({ errorcode: 0, data: { access_token: AT } }), ok(), ok(), json({ errorcode: 0, data: { access_token: "second" } }), ok()]);
     const i = createIfind({ env: () => ({ IFIND_REFRESH_TOKEN: RT }), http: r.http, now: r.now });
-    await i.ask(Q);
-    await i.ask(Q);
+    await picked(i);
+    await picked(i);
     expect(paths(r.calls)).toEqual(["get_access_token", "smart_stock_picking", "smart_stock_picking"]);
     r.clock.t += TOKEN_TTL_MS + 1;
-    await i.ask(Q);
+    await picked(i);
     expect(paths(r.calls).slice(3)).toEqual(["get_access_token", "smart_stock_picking"]);
     expect(r.calls[4]!.headers.access_token).toBe("second");
   });
@@ -66,9 +69,9 @@ describe("createIfind", () => {
     const good = json({ errorcode: 0, tables: [] });
     const r = rig([json({ errorcode: 0, data: { access_token: AT } }), json({ errorcode: 0 }), json({ errorcode: -1010 }), json({ errorcode: 0, data: { access_token: "fresh" } }), good]);
     const i = createIfind({ env: () => ({ IFIND_REFRESH_TOKEN: RT }), http: r.http, now: r.now });
-    await i.ask(Q);
+    await picked(i);
     r.calls.length = 0;
-    const a = await i.ask(Q);
+    const a = await picked(i);
     expect(paths(r.calls)).toEqual(["smart_stock_picking", "get_access_token", "smart_stock_picking"]);
     expect(r.calls[2]!.headers.access_token).toBe("fresh");
     expect(a).toMatchObject({ kind: "upstream", bytes: good.bytes });
@@ -78,9 +81,9 @@ describe("createIfind", () => {
     const last = json({ errorcode: -1011 });
     const r = rig([json({ errorcode: 0, data: { access_token: AT } }), json({ errorcode: 0 }), json({ errorcode: -1010 }), json({ errorcode: 0, data: { access_token: "fresh" } }), last]);
     const i = createIfind({ env: () => ({ IFIND_REFRESH_TOKEN: RT }), http: r.http, now: r.now });
-    await i.ask(Q);
+    await picked(i);
     r.calls.length = 0;
-    const a = await i.ask(Q);
+    const a = await picked(i);
     expect(r.calls).toHaveLength(3);
     expect(a).toMatchObject({ kind: "upstream", bytes: last.bytes });
   });
@@ -89,7 +92,7 @@ describe("createIfind", () => {
     const bad = json({ errorcode: -1010 });
     const r = rig([json({ errorcode: 0, data: { access_token: AT } }), bad]);
     const i = createIfind({ env: () => ({ IFIND_REFRESH_TOKEN: RT }), http: r.http, now: r.now });
-    const a = await i.ask(Q);
+    const a = await picked(i);
     expect(paths(r.calls)).toEqual(["get_access_token", "smart_stock_picking"]);
     expect(a).toMatchObject({ kind: "upstream", bytes: bad.bytes });
   });
@@ -98,7 +101,7 @@ describe("createIfind", () => {
     const bad = json({ errorcode: -1010 });
     const r = rig([bad]);
     const i = createIfind({ env: () => ({ IFIND_ACCESS_TOKEN: AT, IFIND_REFRESH_TOKEN: RT }), http: r.http, now: r.now });
-    const a = await i.ask(Q);
+    const a = await picked(i);
     expect(paths(r.calls)).toEqual(["smart_stock_picking"]);
     expect(r.calls[0]!.headers.access_token).toBe(AT);
     expect(a).toMatchObject({ kind: "upstream", bytes: bad.bytes });
@@ -108,9 +111,9 @@ describe("createIfind", () => {
     const good = json({ errorcode: 0 });
     const r = rig([json({ errorcode: 0, data: { access_token: AT } }), json({ errorcode: 0 }), { status: 401, bytes: new Uint8Array() }, json({ errorcode: 0, data: { access_token: "fresh" } }), good]);
     const i = createIfind({ env: () => ({ IFIND_REFRESH_TOKEN: RT }), http: r.http, now: r.now });
-    await i.ask(Q);
+    await picked(i);
     r.calls.length = 0;
-    const a = await i.ask(Q);
+    const a = await picked(i);
     expect(paths(r.calls)).toEqual(["smart_stock_picking", "get_access_token", "smart_stock_picking"]);
     expect(a).toMatchObject({ kind: "upstream", status: 200 });
   });
@@ -119,18 +122,18 @@ describe("createIfind", () => {
     for (const reply of [json({ errorcode: -1302 }), json({ errorcode: 0, data: {} }), json({ errorcode: 0, data: { access_token: AT } }, 403)]) {
       const r = rig([reply]);
       const i = createIfind({ env: () => ({ IFIND_REFRESH_TOKEN: RT }), http: r.http, now: r.now });
-      expect(await i.ask(Q)).toEqual({ kind: "refused", word: "credential" });
+      expect(await picked(i)).toEqual({ kind: "refused", word: "credential" });
       expect(paths(r.calls)).toEqual(["get_access_token"]);
     }
   });
 
-  it("the whole ask is bounded by 15 s", async () => {
+  it("the whole pick is bounded by its deadline, 15 s here", async () => {
     const r = rig([json({ errorcode: 0, data: { access_token: AT } }), json({ errorcode: 0 }), json({ errorcode: -1010 }), json({ errorcode: 0, data: { access_token: "fresh" } }), json({ errorcode: 0 })]);
     const i = createIfind({ env: () => ({ IFIND_REFRESH_TOKEN: RT }), http: r.http, now: r.now });
-    await i.ask(Q); // the token is now cached
+    await picked(i); // the token is now cached
     r.calls.length = 0;
     r.tick.v = 10_000;
-    expect(await i.ask(Q)).toEqual({ kind: "refused", word: "timeout" });
+    expect(await picked(i)).toEqual({ kind: "refused", word: "timeout" });
     expect(r.calls).toHaveLength(2); // the query, then the exchange; the second query is never made
     expect(r.calls[0]!.timeoutMs).toBe(IFIND_DEADLINE_MS);
     expect(r.calls[1]!.timeoutMs).toBe(5_000);
@@ -141,7 +144,7 @@ describe("createIfind", () => {
     for (const [err, word] of cases) {
       const r = rig([err]);
       const i = createIfind({ env: () => ({ IFIND_ACCESS_TOKEN: AT, IFIND_REFRESH_TOKEN: RT }), http: r.http, now: r.now });
-      const a = await i.ask(Q);
+      const a = await picked(i);
       expect(a).toEqual({ kind: "refused", word });
       expect(JSON.stringify(a)).not.toContain(AT);
       expect(JSON.stringify(a)).not.toContain(RT);

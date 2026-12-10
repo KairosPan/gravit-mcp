@@ -128,7 +128,7 @@
  *                                                        Each of the five refuses a venue not connected to this account by name (409
  *                                                        E_WALLET_NOT_CONNECTED): a public market's data is the market service's
  *                                                        (127.0.0.1:4821: /api/explore, /api/quotes, /api/candles, /api/book, /api/trades,
- *                                                        and Lunhui's and AKShare's routes), which the face asks itself
+ *                                                        and the 问财 and AKShare routes), which the face asks itself
  *   GET  /api/account/earn?venue=&asset=                 Earn: the products the connected venues offer (the MetaMask Agent Wallet's
  *                                                        vaults through mm, OKX Simple Earn, Kraken Earn), what is in them, and the venues
  *                                                        that could not be read (money in or out is a signed liveEarn / agentLiveEarn)
@@ -225,7 +225,7 @@ export interface PortfolioServerOptions {
    * said; 0 takes none, nor the points a connection or a disconnection adds. Only with the account layer mounted */
   snapshotMs?: number | undefined;
   /** THE MARKET'S LINK (market/link.ts), which the service reads its public sources, hub and prices over: the server's close closes it.
-   * The account answers none of the market's routes — Lunhui's and AKShare's are the market's own, asked by the face itself */
+   * The account answers none of the market's routes — 问财's and AKShare's are the market's own, asked by the face itself */
   market?: MarketLink | undefined;
 }
 
