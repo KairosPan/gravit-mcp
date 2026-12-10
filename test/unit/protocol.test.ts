@@ -146,8 +146,8 @@ describe("the source protocol", () => {
   });
 
   it("names no token on health", async () => {
-    const ifind: CnIfind = { configured: () => true, ask: async () => ({ kind: "refused", word: "unconfigured" }) };
-    const { url } = await serve({ sources: [fake()], cn: { relay: async () => ({ kind: "refused", word: "unreachable" }), ifind } });
+    const ifind: CnIfind = { configured: () => true, pick: async () => ({ answer: { kind: "refused", word: "unconfigured" }, asked: 0 }) };
+    const { url } = await serve({ sources: [fake()], cn: { ifind } });
     const r = await fetch(`${url}/api/health`);
     const text = await r.text();
     expect(JSON.parse(text)).toEqual({ ok: true, service: "market", sources: 1, china: false, akshare: false, ifind: true, wencai: false });
@@ -155,9 +155,9 @@ describe("the source protocol", () => {
   });
 
   it("says on health whether 问财 answers", async () => {
-    const ifind: CnIfind = { configured: () => true, ask: async () => ({ kind: "refused", word: "unconfigured" }) };
+    const ifind: CnIfind = { configured: () => true, pick: async () => ({ answer: { kind: "refused", word: "unconfigured" }, asked: 0 }) };
     const wencai: CnWencai = { ask: async () => ({ kind: "refused", word: "off", message: "m" }), budget: () => ({ used: 0, cap: 100, resetsAt: null }), enabled: () => true };
-    const { url } = await serve({ sources: [fake()], cn: { relay: async () => ({ kind: "refused", word: "unreachable" }), ifind, wencai } });
+    const { url } = await serve({ sources: [fake()], cn: { ifind, wencai } });
     const text = await (await fetch(`${url}/api/health`)).text();
     expect(JSON.parse(text)).toMatchObject({ ifind: true, wencai: true });
     expect(text.toLowerCase()).not.toContain("token");

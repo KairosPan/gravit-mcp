@@ -1,20 +1,19 @@
-/** The iFinD client (QuantAPI `smart_stock_picking`), moved from Lunhui's wencai.mjs: the token handling and nothing else. The token comes from the
- * Account process's environment only, is held in this instance's memory, and appears in no answer. The reply is handed back as it came (status and
- * bytes unchanged, whatever its errorcode); only a failure to ask at all is a refusal, in a word that carries no token. */
+/** The iFinD client (QuantAPI `smart_stock_picking`), which 问财 asks through `pick` (live/cn-wencai.ts): the token handling and nothing else.
+ * The token comes from the market process's environment only, is held in this instance's memory, and appears in no answer. The reply is
+ * handed back as it came (status and bytes unchanged, whatever its errorcode); only a failure to ask at all is a refusal, in a word that
+ * carries no token. */
 import type { CnHttp } from "./cn-http.js";
 
 export const IFIND_HOST = "quantapi.51ifind.com";
 export const IFIND_DEADLINE_MS = 15_000, IFIND_MAX_BYTES = 4 * 1024 * 1024, TOKEN_TTL_MS = 6 * 24 * 3600 * 1000;
-/** the boards stand-in's one query (wencai.mjs), its date the only part that varies */
-export const IFIND_QUERY = /^A股 \d{4}年\d{2}月\d{2}日涨跌幅 成交额 主力资金流向 所属概念$/;
 
 export type IfindWord = "unconfigured" | "credential" | "timeout" | "too-large" | "unreachable";
 export type IfindAnswer =
   | { kind: "upstream"; status: number; contentType?: string; bytes: Uint8Array }
   | { kind: "refused"; word: IfindWord };
-export interface CnIfind { configured(): boolean; ask(query: string): Promise<IfindAnswer> }
-/** The general ask under `ask`: any searchstring and searchtype, its own deadline; `asked` counts the smart_stock_picking calls made (0 when refused before any). */
+/** One ask: any searchstring and searchtype, its own deadline; `asked` counts the smart_stock_picking calls made (0 when refused before any). */
 export interface IfindPicker { pick(searchstring: string, searchtype: string, deadlineMs: number): Promise<{ answer: IfindAnswer; asked: number }> }
+export interface CnIfind extends IfindPicker { configured(): boolean }
 
 const BASE = `https://${IFIND_HOST}/api/v1`;
 
@@ -27,14 +26,13 @@ function parse(bytes: Uint8Array): Record<string, any> | null {
   } catch { return null; }
 }
 
-export function createIfind(opts: { env: () => Record<string, string | undefined>; http: CnHttp; now?: () => number }): CnIfind & IfindPicker {
+export function createIfind(opts: { env: () => Record<string, string | undefined>; http: CnHttp; now?: () => number }): CnIfind {
   const now = opts.now ?? Date.now;
   let cached: { value: string; until: number } | null = null;
   const creds = () => { const e = opts.env(); return { direct: e.IFIND_ACCESS_TOKEN || "", refresh: e.IFIND_REFRESH_TOKEN || "" }; };
 
   return {
     configured() { const { direct, refresh } = creds(); return Boolean(direct || refresh); },
-    async ask(query) { return (await this.pick(query, "stock", IFIND_DEADLINE_MS)).answer; },
     async pick(searchstring, searchtype, deadlineMs) {
       const { direct, refresh } = creds();
       if (!direct && !refresh) return { answer: { kind: "refused", word: "unconfigured" }, asked: 0 };

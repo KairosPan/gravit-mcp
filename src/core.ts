@@ -1,6 +1,6 @@
 /** THE MARKET'S CORE: what the market's routes answer from — the keyless public sources (each read through the market's own read cache,
  * read-cache.ts keptSource), the stream hub (the venues' streams joined with the US shares' background reader), China, a coin's price,
- * Hong Kong, Korea and Taiwan's shares and the world's cash indices, the option chains (crypto: Deribit and OKX; US: Nasdaq), Ornn's compute indices, Nasdaq's headlines, Lunhui's relay and iFinD client, and the AKShare sidecar. `createMarketCore` takes each as it is handed (a test's fakes; absent: none);
+ * Hong Kong, Korea and Taiwan's shares and the world's cash indices, the option chains (crypto: Deribit and OKX; US: Nasdaq), Ornn's compute indices, Nasdaq's headlines, 问财 over the iFinD client, and the AKShare sidecar. `createMarketCore` takes each as it is handed (a test's fakes; absent: none);
  * `realMarketCore` is the main's, built over the real network. It holds no wallet, no home and no key, and writes nothing to disk. */
 import { createAkshare, akshareCommand, type Akshare } from "./live/akshare.ts";
 import { chinaSource, type ChinaSource } from "./live/china.ts";
@@ -17,7 +17,6 @@ import { usOptions, type UsQuote } from "./live/options-us.ts";
 import { taiwanSource } from "./live/taiwan.ts";
 import { worldIndices } from "./live/world-indices.ts";
 import { createWencai, wencaiPerDay, type CnWencai } from "./live/cn-wencai.ts";
-import { createCnRelay, type CnRelay } from "./live/cn-relay.ts";
 import { historyKeep, pageWeight } from "./live/history.ts";
 import { nasdaqNews, type NewsSource } from "./live/news.ts";
 import { publicPrices, type Price } from "./live/prices.ts";
@@ -58,8 +57,8 @@ export interface MarketCoreOptions {
   ornn?: OrnnSource | undefined;
   /** a coin's price in dollars (absent: none, every asset undefined) */
   price?: Price | undefined;
-  /** Lunhui's reach behind /api/cn/* (absent: both routes answer `off`) */
-  cn?: { relay: CnRelay; ifind: CnIfind; wencai?: CnWencai } | undefined;
+  /** the iFinD client and 问财 over it, behind /api/cn/wencai (absent, or no `wencai`: the route answers `off`; health reads `ifind`) */
+  cn?: { ifind: CnIfind; wencai?: CnWencai } | undefined;
   /** the AKShare sidecar behind /api/akshare/* (absent: both routes answer `off`) */
   akshare?: Akshare | undefined;
   clock?: (() => number) | undefined;
@@ -171,7 +170,7 @@ export function restAnswers(cache: ReadCache, venue: HubVenue): boolean {
 /** THE MAIN'S CORE, over the real network: every keyless source, the venues' streams joined with each source's own background reader
  * (the US stocks line's), Tencent's China, Hong Kong, Korea, Taiwan and the world's indices (one Eastmoney client between Hong Kong's backup
  * and the indices', and one polite guard over the other local hosts, so a pause of a host holds for every source that asks it), the option
- * chains and Ornn's compute indices over that same guard (Deribit, OKX, Nasdaq, Ornn; the US list priced by the US stocks line), the exchanges' prices, Lunhui's relay and iFinD (its token from this process's environment),
+ * chains and Ornn's compute indices over that same guard (Deribit, OKX, Nasdaq, Ornn; the US list priced by the US stocks line), the exchanges' prices, 问财 over iFinD (its token from this process's environment),
  * and the AKShare sidecar (MARKET_AKSHARE_BIN), started on first use. No socket opens and no child starts until something is asked */
 export function realMarketCore(): MarketCore {
   const cache = new ReadCache();
@@ -195,7 +194,7 @@ export function realMarketCore(): MarketCore {
     news: nasdaqNews(),
     ornn: ornnSource({ http: local }),
     price: publicPrices(),
-    cn: { relay: createCnRelay(realCnHttp), ifind, wencai: createWencai({ picker: ifind, configured: () => ifind.configured(), perDay: wencaiPerDay(process.env) }) },
+    cn: { ifind, wencai: createWencai({ picker: ifind, configured: () => ifind.configured(), perDay: wencaiPerDay(process.env) }) },
     akshare: createAkshare({ command: akshareCommand() }),
   });
 }

@@ -29,7 +29,7 @@ describe("the market holds no wallet", () => {
     expect(files.filter((f) => /BUYER_HOME|\.buyer-agent-demo/.test(text(f)))).toEqual([]);
   });
   it("the market carries the keyless modules", () => {
-    for (const f of ["public-markets","stream-hub","china","akshare","cn-relay","cn-ifind","prices","us-quotes","public-stocks","public-rwa","history-stocks"])
+    for (const f of ["public-markets","stream-hub","china","akshare","cn-ifind","prices","us-quotes","public-stocks","public-rwa","history-stocks"])
       expect(existsSync(join(SRC, "live", `${f}.ts`))).toBe(true);
   });
   it("the market's reads say nothing of an account", () => {
