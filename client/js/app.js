@@ -35,7 +35,7 @@ import { startMemoryActs, rereadAfterAct } from './host/memory-acts.js';
 import { startAccount } from './host/account.js';
 import { startSeat } from './host/seat.js';
 import { startStrategies } from './host/desk-strategies.js';
-import { folderSource } from './host/strategy-sources.js';
+import { memorySource } from './host/strategy-sources.js';
 import { startTasks, followUpText } from './host/tasks.js';
 import { startDiscover } from './host/discover.js';
 import { renderDiscover, renderPlugin } from './render/discover.js';
@@ -525,8 +525,8 @@ export function boot(win, host = {}) {
   const deskRoutines = startDeskRoutines({ store, getJson, postJson, schedule, cancelTimer, now });
   // the Desk's Memory reads: its open tab's and what waits, read while it shows
   const memoryPage = startMemoryPage({ store, getJson, schedule, cancelTimer, now });
-  // and its strategies: the cards' list and the record a route names, read on entering, through today's folders
-  const strategies = startStrategies({ store, source: folderSource({ getJson, postJson }), now });
+  // and its strategies: the cards' list and the record a route names, read on entering, from the memory
+  const strategies = startStrategies({ store, source: memorySource({ getJson }), now });
   // the owner's acts on the Desk's Memory: prepared at the face and the Account, signed by the owner device, posted through
   // the owner door; done, the lessons, the waiting and the decisions are read again, and the strategy record shown
   const memoryActs = startMemoryActs({

@@ -24,6 +24,7 @@ import { ZH } from '../../client/js/i18n/zh.js';
 import { deskPageStatus, deskRoutines } from './helpers/desk-page.js';
 import { deskFeed, feedAlert, feedRow, feedReason, FEED_ITEMS } from './helpers/desk-feed.js';
 import { memoryDecisions, memoryDecisionRows, memoryLessons, armedLesson, changedLesson, memoryWaiting, memoryWaitingProposals } from './helpers/memory-page.js';
+import { cardWire, s02CardWire, recordWire } from './helpers/strategies.js';
 
 // every app booted here has its timers stopped after its test, so one that fails half-way never leaves Markets' polls running
 const booted = new Set();
@@ -35,9 +36,19 @@ const tick = () => new Promise(r => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
 const row = (id, over = {}) => ({ sessionId: id, updatedAt: 5, agentAvailable: false, running: false, blank: false, ...over });
 
+// GET /data/memory/strategy?name= as the face answers it (face/src/strategy-routes.ts), rejected as app.js getJsonVia rejects
+const STRATEGY_PATH = '/data/memory/strategy?name=';
+function strategyRoute(path) {
+  const name = decodeURIComponent(path.slice(STRATEGY_PATH.length));
+  if (name === 'lunhui-s01-repair') return { ok: true, ...recordWire() };
+  const [status, error] = /^[a-z0-9][a-z0-9-]{1,39}$/.test(name) ? [404, 'no such strategy'] : [400, "the request's parameters do not fit"];
+  throw Object.assign(new Error(`${path}: HTTP ${status}`), { status, body: { ok: false, error } });
+}
+
 // a fake host: the mux records its streams and keeps the options; the calls are canned per endpoint and recorded
 // /data/tasks names the conversation: `conversation` when given (null: the face has none), else the newest row not archived,
-// as the old list opened first; `tasks` are its TaskView rows
+// as the old list opened first; `tasks` are its TaskView rows. The memory's strategies routes answer from the helper's wires:
+// S01's and S02's cards, S01's record; another name of the shape is the route's 404, one off it its 400, as getJsonVia rejects
 function host({ rows = [], pages = {}, meta = { ok: true, archived: [], deleted: [] }, conversation, tasks = [], channels = [] } = {}) {
   const channelRows = [{ workspaceId: 'w0', name: 'workbench', isRoot: true, sessionIds: [] }, ...channels];
   const streams = [];
@@ -69,7 +80,8 @@ function host({ rows = [], pages = {}, meta = { ok: true, archived: [], deleted:
   };
   const newest = () => [...rows].filter(r => !meta.archived.includes(r.sessionId)).sort((x, y) => y.updatedAt - x.updatedAt)[0]?.sessionId ?? null;
   inventory['/data/tasks'] = () => ({ ok: true, conversation: conversation === undefined ? newest() : conversation, tasks });
-  const getJson = async path => { reads.push(path); if (typeof inventory[path] === 'function') return inventory[path](); return path === '/data/channels.json' ? { ok: true, root: '/r', channels: [...channelRows], ungrouped: [], archived: [], presets: {} } : path === '/data/sessions-meta.json' ? meta : inventory[path] ?? { ok: true, bots: [] }; };
+  inventory['/data/memory/strategies'] = () => ({ ok: true, connected: true, strategies: [cardWire(), s02CardWire()] });
+  const getJson = async path => { reads.push(path); if (path.startsWith(STRATEGY_PATH)) return strategyRoute(path); if (typeof inventory[path] === 'function') return inventory[path](); return path === '/data/channels.json' ? { ok: true, root: '/r', channels: [...channelRows], ungrouped: [], archived: [], presets: {} } : path === '/data/sessions-meta.json' ? meta : inventory[path] ?? { ok: true, bots: [] }; };
   const posted = [];
   // an overview's body by workspace id, for a test that reads a channel's runs
   const overviews = {};
@@ -1091,7 +1103,7 @@ test('Review Focus 1: a card above the one read grows; the one read stays put', 
 
 // the Desk's Memory position (strategies-in-memory plan 1 Task 6; memory screen plan Task 2 before it): the switch's key puts
 // #/desk/memory in the bar; the waiting read (Strategies' count) and the strategies list read once on entering, the list
-// through the listing and one overview per strategy; another tab its own read; hidden or left, no memory poll
+// from the memory's cards route (plan 4 Task 9), no folder read; another tab its own read; hidden or left, no memory poll
 const alphaRow = { workspaceId: 'w1', name: 'alpha', title: 'Alpha', isRoot: false, sessionIds: [] };
 const betaRow = { workspaceId: 'w2', name: 'beta', title: 'Beta', isRoot: false, sessionIds: [] };
 test('Memory on the switch: the tab key goes to #/desk/memory, the memory reads and the strategies list read once, the 20 s poll armed', async () => {
@@ -1101,12 +1113,13 @@ test('Memory on the switch: the tab key goes to #/desk/memory, the memory reads 
   const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers, now: () => 1_000_000 });
   await h.ready();
   await settle();
-  const memoryReads = () => h.reads.filter(p => p.startsWith('/data/memory/'));
+  const memoryReads = () => h.reads.filter(p => p.startsWith('/data/memory/') && p !== '/data/memory/strategies');
+  const cardReads = () => h.reads.filter(p => p === '/data/memory/strategies').length;
   const polls = () => timers.delays().filter(ms => ms === MEMORY_POLL_MS).length;
   // the live layer reads the listing at boot and on each list refresh: the strategies' reads are counted as a delta
   const listings = () => h.reads.filter(p => p === '/data/channels.json').length;
   const overviews = () => h.posted.filter(p => p[0] === '/data/channels/overview');
-  assert.deepEqual(memoryReads(), [], 'nothing read on the Feed');
+  assert.deepEqual([memoryReads(), cardReads()], [[], 0], 'nothing read on the Feed');
   assert.equal(polls(), 0);
   const [lists0, views0] = [listings(), overviews().length];
   f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'memory' } });
@@ -1114,17 +1127,19 @@ test('Memory on the switch: the tab key goes to #/desk/memory, the memory reads 
   assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies' });
   assert.equal(f.win.location.hash, '#/desk/memory');
   assert.deepEqual(memoryReads(), ['/data/memory/review'], "Strategies' count: the waiting read alone");
-  assert.equal(listings() - lists0, 1, 'the listing read once');
-  assert.deepEqual(overviews().slice(views0), [['/data/channels/overview', { workspaceId: 'w1' }], ['/data/channels/overview', { workspaceId: 'w2' }]], 'one overview per strategy');
+  assert.equal(cardReads(), 1, "the memory's cards read once");
+  assert.equal(listings() - lists0, 0, 'no listing read for the strategies');
+  assert.deepEqual(overviews().slice(views0), [], 'no overview read');
   assert.equal(polls(), 1, 'one poll');
   const html = f.html();
   assert.ok(html.includes('role="tab"') && html.includes('id="dk-tab-memory" aria-selected="true"'), 'Memory selected on the switch');
   assert.match(html, /class="sg-card/, 'the cards drawn');
+  assert.ok(html.includes('S01 主线核心分歧修复') && html.includes('S02 旧线退潮后的新方向确认'), "the memory's two cards");
   assert.doesNotMatch(html, /<h1 class="head-title">/, 'no head of its own: the Desk names the page');
   f.win.location.hash = '#/desk/memory/health';
   await settle();
   assert.ok(memoryReads().includes('/data/memory/status'), "Health's read");
-  assert.equal(listings() - lists0, 1, 'another tab reads no listing');
+  assert.equal(cardReads(), 1, 'another tab reads no cards');
   assert.equal(polls(), 1);
   f.doc.hidden = true;
   f.fire('doc', 'visibilitychange');
@@ -2370,7 +2385,8 @@ test('a session deleted elsewhere reads Not found on its page at the next list, 
 });
 
 // the Desk's Memory record (strategies-in-memory plan 1 Task 6): an old link lands on the new address in place; a record's
-// route reads the listing, its overview and the tasks; a name no strategy has, or one off the name's shape, is not found
+// route reads the memory's record route once (plan 4 Task 9), no folder; a name no strategy has, or one off the name's shape,
+// is not found
 test("an old #/memory/<tab>, #/strategy/<name> or #/channel/<id> link lands on the Desk's Memory, the bar replaced", async () => {
   const f = fakeWindow({ hash: '#/memory/health', storage: memoryStorage() });
   const h = host({ rows: [row('s1')], channels: [alphaRow] });
@@ -2397,20 +2413,22 @@ test("an old #/memory/<tab>, #/strategy/<name> or #/channel/<id> link lands on t
   store.timers.clear();
 });
 
-test('a record: its route reads the listing, its overview and the tasks; Worked on links only', async () => {
-  const f = fakeWindow({ hash: '#/desk/memory/strategy/alpha', storage: memoryStorage() });
-  const h = host({ rows: [row('conv', { updatedAt: 9 }), row('t1')], conversation: 'conv', tasks: [taskRow('t1', { strategy: 'alpha', title: 'Size the hedge' })], channels: [alphaRow] });
+test("a record: its route reads the memory's record once and no folder; Worked on links only", async () => {
+  const f = fakeWindow({ hash: '#/desk/memory/strategy/lunhui-s01-repair', storage: memoryStorage() });
+  const h = host({ rows: [row('conv', { updatedAt: 9 }), row('t1')], conversation: 'conv', channels: [alphaRow] });
   const store = started(f, h);
   await h.ready();
   await settle();
-  assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'alpha' });
-  assert.ok(h.reads.includes('/data/channels.json') && h.reads.includes('/data/tasks'));
-  assert.ok(h.posted.some(([p, b]) => p === '/data/channels/overview' && b.workspaceId === 'w1'), 'its overview');
-  assert.equal(store.get().strategies.record.name, 'alpha');
+  assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'lunhui-s01-repair' });
+  assert.deepEqual(h.reads.filter(p => p.startsWith('/data/memory/strateg')), ['/data/memory/strategies', '/data/memory/strategy?name=lunhui-s01-repair']);
+  assert.deepEqual(h.posted.filter(([p]) => p === '/data/channels/overview'), [], 'no overview');
+  assert.equal(store.get().strategies.record.name, 'lunhui-s01-repair');
+  assert.equal(store.get().strategies.record.status, 'ready');
   const html = f.html();
   assert.match(html, /<main class="main dk sr">/);
+  assert.match(html, /<h1 class="sr-title">S01 主线核心分歧修复<\/h1>/, "the memory's record");
   assert.doesNotMatch(html, /role="tablist"/, 'a page of its own, no switch');
-  assert.match(html, /<a href="#\/task\/t1">Size the hedge<\/a>/);
+  assert.match(html, /<a href="#\/task\/t2">Register S01 for 2026-10-28<\/a>/);
   assert.doesNotMatch(html, /data-action="taskStop"|data-action="taskContinue"/, 'links only');
   assert.doesNotMatch(html, /class="composer"/);
   store.timers.clear();
@@ -2424,6 +2442,8 @@ test('an unknown or ill-shaped strategy name reads Strategy not found', async ()
     await h.ready();
     await settle();
     assert.equal(store.get().route.strategy, hash.endsWith('ghost') ? 'ghost' : '市');
+    assert.ok(h.reads.includes(`/data/memory/strategy?name=${hash.endsWith('ghost') ? 'ghost' : '%E5%B8%82'}`), "the memory's record route asked");
+    assert.equal(store.get().strategies.record.missing, true, 'its 404 or 400 is a missing record');
     assert.match(f.html(), /Strategy not found/, hash);
     store.timers.clear();
   }
@@ -9172,15 +9192,15 @@ test('a hand-off under a sheet fills the draft for later', async () => {
 
 // ---- the page tag (plan 2 of the box, Task 2): what the box sends opens with the page, unless × took it off
 test('a message from the box carries the page', async () => {
-  const { f, h } = boxRig('#/desk', { channels: [{ workspaceId: 'wb', name: 'beta', title: 'Beta', isRoot: false, sessionIds: [] }] });
+  const { f, h } = boxRig('#/desk');
   await h.ready(); await settle();
   openBox(f); await settle();
   typeSay(f, 'why'); send(f); await settle();
   assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Desk]\nwhy');
-  // a record names its strategy, a Memory tab the position
-  await goTo(f, '#/desk/memory/strategy/beta');
+  // a record the memory serves names its strategy, a Memory tab the position
+  await goTo(f, '#/desk/memory/strategy/lunhui-s01-repair');
   typeSay(f, 'how is it doing'); send(f); await settle();
-  assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Desk · strategy:beta]\nhow is it doing');
+  assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Desk · strategy:lunhui-s01-repair]\nhow is it doing');
   await goTo(f, '#/desk/memory/lessons');
   typeSay(f, 'what did we learn'); send(f); await settle();
   assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Desk · memory]\nwhat did we learn');

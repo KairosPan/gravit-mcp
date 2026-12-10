@@ -102,12 +102,14 @@ export function cardViewOf(card) {
 
 const versionOf = (text, wrongIf) => ({ ...splitRules(text), wrongIf: filledStr(wrongIf) });
 
+// a note keyed by its id, so a note opened stays open when a reread puts a newer one before it; one without an id of its
+// own (none the memory serves) keyed by its place
 function noteOf(n, i) {
   const refs = plain(n.refs) ? n.refs : {};
   const text = str(n.text) ?? '';
   const on = dayMsOf(n.on);
   return {
-    id: `n${i}`, ms: on ?? instant(n.t), by: str(n.by) ?? '', text, long: text.length > NOTE_CLAMP,
+    id: filledStr(n.id) ?? `n${i}`, ms: on ?? instant(n.t), by: str(n.by) ?? '', text, long: text.length > NOTE_CLAMP,
     runs: strings(refs.runs), decisions: strings(refs.decisions), views: strings(refs.views),
   };
 }
@@ -126,6 +128,8 @@ export function recordViewOf(record) {
       })),
     },
     notes: list(r.notes).filter(plain).map(noteOf),
+    // older notes the record leaves out; nothing draws it yet (no paging, no new words: plan 4 F7)
+    notesMore: r.notesMore === true,
     decisions: list(r.decisions).filter(plain),
     analysis: runsView(plain(r.analysis) ? r.analysis : EMPTY_ANALYSIS),
     files: list(r.files).filter(f => plain(f) && typeof f.path === 'string').map(f => ({ path: f.path, size: typeof f.size === 'number' && Number.isFinite(f.size) ? f.size : 0 })),

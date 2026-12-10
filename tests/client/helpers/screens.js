@@ -47,8 +47,7 @@ import {
   memoryLessons, memoryNotConnected, memoryWaiting, memoryProposals, armedLesson, changedLesson, unarmedLesson, retiredLesson, refusedLesson, brokenLesson, memoryReseal,
   memoryDecisions, memoryDecisionRows, memoryWaitingProposals, memoryHealthFull,
 } from './memory-page.js';
-import { CHANNELS, TASKS, overviewOf, cardWire, recordWire } from './strategies.js';
-import { cardOfFolder, recordOfFolder } from '../../../client/js/host/strategy-sources.js';
+import { cardWire, s02CardWire, recordWire, firstVersionWire } from './strategies.js';
 import { isMemoryRoute } from '../../../client/js/router.js';
 import { picturesOf } from '../../../client/js/host/desk-feed-items.js';
 import { editorHtml, dropOverlay, lightboxHtml, feedLightboxHtml } from '../../../client/js/composer/view.js';
@@ -268,20 +267,16 @@ function tradeStates() {
 export const onConv = (s, id) => R.nav(R.tasksLoaded(s, { conversation: id, tasks: [], at: NOW }), { screen: 'messages', id: null });
 
 // a strategy on the Desk's Memory (strategies-in-memory plan 1 Task 8, in the place the strategy page's 13 states held): S01's
-// folder record; a record loading, unavailable, stale after a failed re-read and not found; the list not connected, of two
+// record at its first thesis version; a record loading, unavailable, stale after a failed re-read and not found; the list not connected, of two
 // cards (S01's with a conclusion, numbers and runs, S02's led by its thesis with no run) and of none; the memory's record
 // (decisions, two earlier versions, who set it, its changes), again while the page signs; the list loading and unavailable;
 // a retired record with no thesis, notes, runs, files or tasks
 const S01 = 'lunhui-s01-repair';
-const S02 = 'lunhui-s02-rotation';
-const rowOf = name => CHANNELS.channels.find(c => c.name === name);
 const memoryOn = (st, tab = 'strategies') => R.nav(st, { screen: 'desk', id: 'memory', tab });
 const recordOn = (st, name = S01) => R.nav(st, { screen: 'desk', id: 'memory', tab: 'strategies', strategy: name });
-/** S01's record as today's folders give it (host/strategy-sources.js recordOfFolder over the helper's answers). */
-export const folderRecord = () => ({ connected: true, strategy: recordOfFolder(rowOf(S01), overviewOf(S01), TASKS.tasks) });
 function strategyStates() {
   const on = recordOn(emptyState());
-  const loaded = R.strategyLoaded(on, { name: S01, data: folderRecord(), at: NOW });
+  const loaded = R.strategyLoaded(on, { name: S01, data: firstVersionWire(), at: NOW });
   const list = data => R.strategiesLoaded(memoryOn(emptyState()), { data, at: NOW });
   const memory = R.strategyLoaded(on, { name: S01, data: recordWire(), at: NOW });
   const retired = recordWire({
@@ -293,7 +288,7 @@ function strategyStates() {
     R.strategyFailed(loaded, { name: S01, at: NOW + MIN, message: 'the face did not answer' }),
     R.strategyFailed(recordOn(emptyState(), 'no-such-one'), { name: 'no-such-one', at: NOW, message: 'no such strategy', missing: true }),
     list({ connected: false, why: 'no-home', say: 'No memory here', command: 'npx --no gravit-memory init' }),
-    list({ connected: true, strategies: [cardWire(), cardOfFolder(rowOf(S02), overviewOf(S02))] }),
+    list({ connected: true, strategies: [cardWire(), s02CardWire()] }),
     list({ connected: true, strategies: [] }),
     memory, R.ownerStanding(memory, { role: 'signs', kid: 'k1' }),
     R.strategiesLoading(memoryOn(emptyState())), R.strategiesFailed(memoryOn(emptyState()), { at: NOW, message: 'the face did not answer' }),
@@ -430,7 +425,7 @@ export function everyState() {
     deskFoldState(base),
     // plan 3 of one entry, Task 8: the rail beside the desk's lines and standing orders (no line of it since desk-page plan
     // 1 Task 6), a phone task naming its origin, and (a strategy's page listing its standing order until strategies-in-memory
-    // plan 1 Task 8) S01's folder record
+    // plan 1 Task 8) S01's record at its first thesis version
     ...deskRailStates(base),
     // iMessage in Account › Identity (the iMessage plan), appended after the states above (after one entry's plan 3 since the merge)
     ...imessageStates(identitySigning(R.nav(seatedOf(accountRead()), { screen: 'account', tab: 'identity' }))),
@@ -529,17 +524,18 @@ export function namedStates() {
     // More sources with a visit's dots and the box standing; an arrival behind the pill; Earlier refused
     ...deskFeedStates(),
     // the Desk's Memory position (strategies-in-memory plan 1 Task 8), under the desk status: the switch on Memory over the
-    // strategies' cards; S01's folder record; the memory's record while the page signs, Void… on its decisions
+    // strategies' cards; S01's record at its first thesis version; the memory's record while the page signs, Void… on its
+    // decisions
     ...deskMemoryStates(),
   ];
 }
 
 function deskMemoryStates() {
-  const cards = R.strategiesLoaded(memoryOn(deskAt()), { data: { connected: true, strategies: [cardWire(), cardOfFolder(rowOf(S02), overviewOf(S02))] }, at: NOW });
+  const cards = R.strategiesLoaded(memoryOn(deskAt()), { data: { connected: true, strategies: [cardWire(), s02CardWire()] }, at: NOW });
   const record = data => R.strategyLoaded(recordOn(deskAt()), { name: S01, data, at: NOW });
   return [
     ['desk-memory-strategies', cards],
-    ['desk-memory-record', record(folderRecord())],
+    ['desk-memory-record', record(firstVersionWire())],
     ['desk-memory-record-signs', R.ownerStanding(record(recordWire()), { role: 'signs', kid: 'k1' })],
   ];
 }
@@ -1114,7 +1110,7 @@ function taskRailStates(base) {
 // its session, one failed, an annotation with its text; the standing orders armed with a next firing, a last outcome and a
 // strategy, armed with none next, disabled and expired - none of the desk's a rail line since desk-page plan 1 Task 6, so
 // the first draws the phone's tasks alone; then a standing order alone, no rail; then, where a strategy's page drew its
-// order, S01's folder record (strategies-in-memory plan 1 Task 8), which draws none
+// order, S01's record at its first thesis version (strategies-in-memory plan 1 Task 8), which draws none
 function deskRailStates(base) {
   const iso = ms => new Date(ms).toISOString();
   const task = (id, over = {}) => ({ id, title: `Task ${id}`, origin: 'web', state: 'running', group: 'running', steps: [], startedAt: NOW - 12 * MIN, lastEventAt: NOW - MIN, lastSeq: 1, ...over });
@@ -1136,7 +1132,7 @@ function deskRailStates(base) {
   const on = R.nav(R.tasksLoaded(base, { conversation: 's1', tasks, desk, at: NOW }), { screen: 'messages', id: null });
   const alone = R.nav(R.tasksLoaded(base, { conversation: 's1', tasks: [], desk: { scheduled: desk.scheduled.slice(1, 2), lines: [] }, at: NOW }), { screen: 'messages', id: null });
   const page = recordOn(R.tasksLoaded(base, { conversation: 's1', tasks: [], desk, at: NOW }));
-  const strategy = R.strategyLoaded(page, { name: S01, data: folderRecord(), at: NOW });
+  const strategy = R.strategyLoaded(page, { name: S01, data: firstVersionWire(), at: NOW });
   return [on, alone, strategy];
 }
 
