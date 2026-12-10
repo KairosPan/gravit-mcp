@@ -3,8 +3,8 @@
 One Node 22 process. It boots the DeepSeek Harness — dsh `0.2.1-rc.5`, pinned in
 `src/version.ts` — from the `face` profile (bundles: `@deepseek-ai/dsh-base`
 only), composes its policy defaults below the operator's patch layer and its own
-host rows on top of it, and serves the operator's client — Messages, the Desk, Markets, Trade,
-Discover, Account, Memory, History, a task's and a strategy's page — at http://127.0.0.1:3090/,
+host rows on top of it, and serves the operator's client — Messages, the Desk (with its Memory and a
+strategy's record), Markets, Trade, Discover, Account, History and a task's page — at http://127.0.0.1:3090/,
 behind the tokenized sign-in URL it prints at
 start. No build step — `tsx` runs the
 TypeScript directly. Specs: `../docs/superpowers/specs/2026-08-30-face-chat-light-design.md`
@@ -382,8 +382,9 @@ All three of its stages are built:
 
 - **host-fed**: Messages — since one entry's plan 2 gravit's one conversation ("The conversation
   and its tasks" below) with the rail of its tasks on its right, beside a side panel of gravit,
-  History (every other session, read cold and read-only), the search box and the strategies; a
-  task's page (`#/task/<id>`) and a strategy's page (`#/strategy/<name>`); since 2026-11-12 an event
+  History (every other session, read cold and read-only), the search box and the strategies, each
+  linking its record on the Desk's Memory (`#/desk/memory/strategy/<name>`, below); a task's page
+  (`#/task/<id>`); since 2026-11-12 an event
   analog table under a report that names its view and on its task's page (off the rail too, read
   in History), its rows linking the
   stock's page at the event ("Chat rendering", "Markets and Account"). The session list grouped
@@ -399,9 +400,9 @@ All three of its stages are built:
   font families and Keyboard shortcuts, below);
 - **the gravit box** (since 2026-11-16; spec `docs/superpowers/specs/2026-11-16-gravit-box-design.md`):
   gravit's one conversation docked at the bottom right of every screen that shows no
-  conversation — Desk, Markets, Trade, Discover (a plugin's or a module's page too), Account and a
-  strategy's page; never Messages, a task's page or History, which already read a session, nor the
-  Memory screen, which shows no conversation and has no box, and not while the conversation is
+  conversation — the Desk (its Memory position and a strategy's record too), Markets, Trade,
+  Discover (a plugin's or a module's page too) and Account; never Messages, a task's page or
+  History, which already read a session, and not while the conversation is
   unknown (`FACE_ROUTER=0`, or its first read not yet in). Closed it is
   half a ball (56 px, its left half showing) at the window's right edge, 40 px above the bottom;
   hover leans it out 8 px, Tab slides it fully into view, a click, Return or Space opens the panel
@@ -544,9 +545,10 @@ All three of its stages are built:
   and Cards and the Statement drawer — both read from the Account through the face's proxy
   since 2026-10-22 ("Markets and Account" and "The Account in the face" below), the A shares
   included since 2026-11-01. The old `/market` and `/account` pages are gone (404);
-- **host-fed since stage 3**: a channel's page (since one entry's plan 2 a strategy's,
-  `#/strategy/<name>`: its status, thesis, an old strategy's backtests, journal, files, its tasks
-  and its paper positions; its roster editors left with one entry's plan 4), Discover
+- **host-fed since stage 3**: a channel's page (since one entry's plan 2 a strategy's; since
+  strategies-in-memory plan 1 a strategy's record on the Desk's Memory,
+  `#/desk/memory/strategy/<name>`, "A strategy's record" below; its roster editors left with one
+  entry's plan 4), Discover
   (`#/discover`, the inventory of what gravit runs — "Discover" below), no tool
   call drawn (not in the thread, not in a member's Trace), a conversation's subagent children
   ("Temporary subagents" below) and a room member's trace. There is no shop and no Mail: what the
@@ -1280,9 +1282,13 @@ day are one occasion, so gravit's own recall on the symbol and the owner's decis
 it count against the face's; no id is passed.
 
 **The Memory screen** (`src/memory-screen.ts`, `src/memory-screen-routes.ts`, `client/js/host/memory-page.js`,
-`client/js/render/memory-*.js`). The owner reads the memory at `#/memory/<tab>`, the rail's last item
-of its group: four tabs, Lessons, Decisions, Waiting with the count of the proposals that wait, and
-Health. The face serves four reads, each a GET behind the `/data` fence answering `{ok: true, …}`
+`client/js/render/memory-*.js`). Since strategies-in-memory plan 1 the owner reads the memory on the
+Desk's Memory position, the last of its switch (`#/desk/memory[/<tab>]`, `render/memory-page.js`
+`renderMemoryPanel`); the nav has no Memory item, and an old `#/memory[/<tab>]` link opens the same
+tab there. Under an intro line, five underline tabs: Strategies first, with the count of the
+strategies the list holds (its cards and a strategy's record: "A strategy's record" below), then
+the memory's four, Lessons, Decisions, Waiting with the count of the proposals that wait, and
+Health; an address with no tab, or an unknown one, opens Strategies. The face serves four reads, each a GET behind the `/data` fence answering `{ok: true, …}`
 through its own handle, as `gravit-face`, calling only the package's `lessons`, `decisions`, `review`
 and `status`: `GET /data/memory/lessons`, each card with its state (`armed`, `changed`, `broken`,
 `unarmed`, `retired`, `refused`), its fault, when it was armed, its armed copy and its file, each
@@ -1313,11 +1319,12 @@ not connected answers `connected: false` with the face's words: the row disabled
 words; no install, those and `run npm ci in face/`; no home named, the boot's notice, which says to
 set `FACE_MEMORY_HOME`; and a home never made (`why: "no home"`), the package's words and the one
 command a not-connected answer carries, `init --home` for the home the face stands on. The page
-shows those and no tab's body. While the screen is shown and the page visible, the open tab's read
-and the review read, for Waiting's count, are read at once when the screen shows or the tab
-changes, and again every `MEMORY_POLL_MS`, 20,000 ms (on Waiting the two are one read); showing
-the tab already shown reads nothing more, but Decisions reads again when its symbol or its window
-has changed; nothing is read while the screen is not shown. One read of a path is in flight at a
+shows those and no tab's body. While the Memory position is shown and the page visible, the open
+tab's read and the review read, for Waiting's count, are read at once when the position shows or
+the tab changes, and again every `MEMORY_POLL_MS`, 20,000 ms (on Waiting the two are one read; on
+Strategies the review read alone, the strategies' list being read on entering and never polled);
+showing the tab already shown reads nothing more, but Decisions reads again when its symbol or its
+window has changed; nothing is read while the position is not shown. One read of a path is in flight at a
 time, and a read that fails keeps what the page drew with one line above it, and the memory's `why`
 under that line when the face gave one. Decisions shows one window at a time, the package's
 default of fifty, each decision under its symbol's head (`No symbol` for one with none): when older
@@ -1346,7 +1353,8 @@ share one command, `gravit-memory review`, since the package answers them inside
 no command for each. The Lessons tab marks `industry` not computed: the face supplies it only when
 it asks about a Lunhui run's leaders. The four reads write nothing: no read changes the home, and
 none makes one (`tests/memory-screen-smoke.test.ts`); `tests/memory-screen-draw.test.ts`
-draws the four tabs from a home the package made and filled. The Memory screen has no gravit box.
+draws the four tabs from a home the package made and filled. The gravit box stands on the Memory
+position as on the Desk's others, its page tag `[on screen · Desk · memory]` on any tab.
 
 **The owner's acts on the page** (`src/memory-acts.ts`, `src/memory-acts-routes.ts`,
 `client/js/host/memory-acts.js`, `client/js/render/memory-act.js`). Seven acts are done from the
@@ -3593,10 +3601,12 @@ turn (`DEVELOPMENT.md` §9).
 feed's plan 3 made it, 2026-11-25; `client/js/render/desk-page.js` over `js/host/desk-page-view.js`, with the Feed in
 `render/desk-feed.js` over `js/host/desk-feed.js`, `desk-feed-view.js` and `desk-feed-items.js`), the rail's item between
 Messages and Markets. It has **no head bar**: a visually hidden `h1` (`Desk`) and, in the 76 px top row, one switch, a
-tablist — **Feed**, with a badge counting its dotted cards and the arrivals waiting, and **Routines**, with the number of
-routines when there are any. The tab is the route's id: `#/desk` is the Feed, `#/desk/routines` is Routines, any other
-`#/desk/<x>` is the Feed with the bar set back to `#/desk`; the page tag stays `[on screen · Desk]` on both, and a routine
-card's **View on Desk** opens `#/desk/routines`. Under the switch a **notice line** appears only while something is the
+tablist — **Feed**, with a badge counting its dotted cards and the arrivals waiting, **Routines**, with the number of
+routines when there are any, and, since strategies-in-memory plan 1, **Memory** last ("The memory" › "The Memory
+screen"). The tab is the route's id: `#/desk` is the Feed, `#/desk/routines` is Routines, `#/desk/memory[/<tab>]` is
+Memory on that tab, `#/desk/memory/strategy/<name>` a strategy's record (a page of its own, with no switch), any other
+`#/desk/<x>` is the Feed with the bar set back to `#/desk`; the page tag stays `[on screen · Desk]` on the Feed and
+Routines, and a routine card's **View on Desk** opens `#/desk/routines`. Under the switch a **notice line** appears only while something is the
 case, the first that holds: the desk is off (`FACE_DESK=0`), paused (by whom, since and until when, and `Resume from a
 terminal: npm run desk -- resume`), muted (with until when, only when the mute has an end), its watch stopped (`The watch is not running` when there is none,
 else its state), or the US market is polling and has priced nothing for over ten minutes inside the watch's hours — the later
@@ -3666,8 +3676,9 @@ Data only: texts pass through as written and the page words everything. The Desk
 
 The Messages rail draws tasks and approvals only, in three groups — Waiting on you, Running, Done
 today; the desk's firings, annotations and standing orders are not on it (since the desk page's
-plan 1). What the desk sent the phone is still a line in the conversation, and a strategy's page
-draws its own orders' scheduled lines. Markets has no Desk tab since that plan; a Markets row with a
+plan 1). What the desk sent the phone is still a line in the conversation; the standing orders are
+drawn only on the Desk's Routines, as read-only rows (a strategy's record draws none since
+strategies-in-memory plan 1). Markets has no Desk tab since that plan; a Markets row with a
 level still shows its nearest level and distance, and its page the plan. The desk's sessions are in
 History.
 **The links' pictures.** Each link of an `annotated` or routine `report` record (their `sources`, "The ledgers")
@@ -4426,7 +4437,7 @@ after the rail has let its task go; a task's `views` and `eventViews` are both t
 calls answered (the same list since the chart analog was withdrawn, 2026-11-13), and `namedViews` the event views its relayed
 reports and turn ends name.
 With `FACE_ROUTER=0` Messages says the conversation is off, with no composer and no rail; History
-and the strategy pages still work, and the phone talks to the desk session as before plan 3.
+and the strategies' records still work, and the phone talks to the desk session as before plan 3.
 
 **The phone and the desk's lines** (since plan 3, `../docs/superpowers/plans/2026-11-09-one-entry-3-desk.md`).
 Your phone reaches this conversation too ("The desk" above): a text arrives as your own bubble under
@@ -4557,9 +4568,9 @@ first (`client/*` is served with no cache headers).
 7. Open **History** in the side panel: every other session, newest first. Open one of the eleven
    sessions from before the 2026-11-05 rename: it reads, with no composer, and `Read-only`; nothing
    it shows can be answered or sent. A search for its words finds nothing (R106).
-8. Open a strategy in the side panel: its status, thesis, runs, journal and files, its tasks (their
-   lines keep Stop and Continue) and its paper positions at the venue its `status.yaml` names (or
-   the line that it names none). Then Run a module card in Discover › Research: the sheet closes,
+8. Open a strategy in the side panel: its record on the Desk's Memory opens (since
+   strategies-in-memory plan 1; "A strategy's record" below), with its status, thesis, runs, journal,
+   files and its tasks as links. Then Run a module card in Discover › Research: the sheet closes,
    Messages opens, the card reads `Sent · <title>`, then `Running · <title>` linking the task once
    gravit starts it with that exact title.
 
@@ -4602,11 +4613,11 @@ running, and at least one standing order armed. Hard-reload the page first.
 `DEVELOPMENT.md` §7.4's one-entry plan 3 row. With `FACE_ROUTER=0` the phone is the desk
 session's: that half is "The desk drill" P1.
 
-## Channels (src/channels.ts + src/roster.ts + a strategy's page)
+## Channels (src/channels.ts + src/roster.ts + a strategy's record)
 
 A channel is one directory, given an identity by the host. Since one entry's plan 2 the
 operator no longer picks one: the browser has no channel list, no New message and no Where,
-and a channel's page is a strategy's read-only page (below); the face and the registry still
+and a channel's page is a strategy's read-only record on the Desk's Memory (below); the face and the registry still
 keep every channel as this section describes, and a worker runs in its strategy's directory.
 Since plan 4 a channel has no roster of its own: the roster is one list for the whole face
 (below). The layers, split by who may write them:
@@ -4627,7 +4638,7 @@ returns the existing title unchanged — so a channel gravit makes with a plain
 
 **The reconcile** (`reconcileChannels`, `src/channels.ts`) runs on every
 listing — both the `GET` that feeds the side panel's strategies and History's
-strategy names and the `POST` that feeds a strategy's page — and is idempotent by construction: `create`
+strategy names and the `POST` that feeds a strategy's card and record (`folderSource`, below) — and is idempotent by construction: `create`
 is a no-op past its first call, `attachSession` early-outs on membership
 before validating anything. A steady-state listing performs no writes at all,
 and since plan 4 it seeds no roster: it never writes `channels.json`. A
@@ -4687,33 +4698,52 @@ with plan 4; the one roster's routes are below):
 | `GET /data/channels.json` | the reconciled list, the `ungrouped` bucket, the archive set |
 | `POST /data/channels/overview` | one channel's page payload — `{workspaceId}` in |
 
-**A strategy's page** (`client/js/render/strategy.js`, `#/strategy/<name>`; the
-channel's page at `#/channel/<workspaceId>` until plan 2 — an old link of that
-form lands here once the channels are read) opens from the strategy's row in the
-side panel, the side panel beside it. It is read-only: nobody chats there. The
-head: the strategy's name and its `status.yaml` status as a chip (`New round`
-left with New message). Then, each skipped when its source is absent: the
-headline (`one_line`, `Next: <next>`, `numbers` as rows — see `GRAVIT.md`);
-**Thesis** (`THESIS.md` drawn as markdown, an untouched `_template` copy detected
-byte-exact and shown as `No thesis yet` rather than presented as content);
-**Latest backtest** (the newest `backtests/*.json`: its file name and up to
-twelve of its top-level scalar fields — the whole file stays in the channel's
-directory) and **Backtests** (file and size), both only for an old strategy
-that carries a `backtests/` directory — nothing writes one since 2026-10-24;
-**Journal** (`journal.md`'s `- YYYY-MM-DD:` lines, the newest twenty); **Files** (one level of the directory,
-`__pycache__` filtered: name, size, date) — the **Agents** and **Bots** roster editors left
-with plan 4's one roster —; **Tasks** — the rail's lines whose
-task names this strategy, each with its Stop and Continue and its gate
-answerable on the line, as on the rail (read-only means no composer, not keyless
-task lines); and **Paper positions** at the venue `status.yaml` names in its
-optional `venue:` key (`venue: paper-cn`; symbol, side, quantity, entry, mark,
-unrealised P&L, read from `GET /data/account/positions?venue=<venue>`, a refusal
-one line in the Account's words) — with no `venue:` the page says none is named
-and reads nothing; it never guesses a venue. A failed read says `Strategy
-unavailable` with Retry, or keeps the page under `As of HH:MM · stale`; an
-unknown name reads `Strategy not found`. Everything on the page was written into
-the channel's directory and is drawn as text (the thesis through the DOM-built
-markdown), never as markup.
+**A strategy's record** (since strategies-in-memory plan 1; `client/js/render/strategy-record.js`,
+`#/desk/memory/strategy/<name>`) and **the strategies' cards** (`render/desk-strategies.js`, the
+Desk's Memory on its Strategies tab, "The memory" › "The Memory screen"), both drawn from
+`host/strategies-view.js`'s view model over the `strategies` slice (`reducers/strategies.js`), which
+`host/desk-strategies.js` `startStrategies` fills through a source: the list on entering the
+position, a record when the record shown changes, never polled. The source today is
+`host/strategy-sources.js` `folderSource`, which reads today's strategy folders through the routes
+above — `GET /data/channels.json` for the rows, `POST /data/channels/overview` for each one's
+`status.yaml`, `THESIS.md`, `journal.md`, research runs and files, and `GET /data/tasks` for the
+tasks naming it — and fills what a folder lacks with `0`, `[]`, `null` or `''`, inventing nothing
+(no decisions, no status history, no earlier thesis version, no note's writer). A folder that is the
+root, has no directory, or whose name is not `^[a-z0-9][a-z0-9-]{1,39}$` is no strategy: it lists
+no card and opens no record. Plan 4 of strategies-in-memory replaces `folderSource` with the
+memory's routes (`memorySource`, the same wire shapes) and deletes it; the view model and the
+renderers never import the source, so they do not change with it.
+
+The Strategies tab draws its intro, then a card per strategy, newest work first (the newest journal
+day; a card with none after), two to a row: the name linking the record, the status chip and the
+date, the title, Conclusion (`one_line`, else the thesis's first line under Thesis), Next, the
+numbers as chips, the Record line (`No decisions under it yet` from the folders), the journal day,
+the research runs and **Open record ›**. The record is read-only — nobody chats there, though the
+gravit box stands on it, tagged `[on screen · Desk · strategy:<name>]` once the store knows the
+name: the head (back to Memory, the title, the name, the status chip), then, left, **Where it
+stands** (Conclusion, Next), **Decisions under it** (none from the folders), **Thesis** (`THESIS.md`
+as markdown, `No thesis yet` for an untouched `_template` copy, the falsification, no earlier
+version) and **Journal** (`journal.md`'s `- YYYY-MM-DD:` lines as notes, newest first, a long one
+clamped to three lines with More); right, **Numbers**, **Research runs** (the chips and the latest
+run's lines as `host/runs-view.js` gives them), **Worked on** (the tasks naming it, as links only),
+**Working folder** (`strategies/<name>/` and its top-level files) and one line saying positions are
+the Account's, linking Account › Portfolio. It has no positions table, no backtests section and no
+Stop or Continue. A failed read says `Strategy unavailable` with Retry, or keeps the record under a
+stale line; an unknown or ill-shaped name reads `Strategy not found`. Everything from a folder is
+made visible and escaped (the thesis and the falsification through the DOM-built markdown), never
+drawn as markup.
+
+The old addresses redirect: `#/strategy/<name>` and `#/memory[/<tab>]` are parsed as their Desk
+routes and the bar shows the new address; `#/channel/<workspaceId>` lands on its strategy's record
+once the channels are read (the root, or an id no channel has, on Messages). The side panel's
+strategies and a task line's strategy link open the record.
+
+**The record's drill (owed; keyed — spec §5.9 drill 1).** On the operator's face, after a restart
+on this code, hard-reloaded: the Desk's switch reads Feed, Routines, Memory and the nav has no
+Memory item; Memory opens on Strategies with a card per strategy folder; Lessons, Decisions,
+Waiting and Health read from the real home as they did on the old Memory screen; Open record › on
+a card opens its record with the sections above; an old `#/memory/lessons` and `#/strategy/<name>`
+link land on their new addresses.
 
 **The roster** (since one entry's plan 4 one roster for the whole face),
 `$DSH_HOME/face/channels.json` (`src/roster.ts`, `src/roster-routes.ts`). It
