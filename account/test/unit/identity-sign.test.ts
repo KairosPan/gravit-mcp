@@ -483,14 +483,14 @@ describe("no Slack token in the tree", () => {
   /** a secret scanner's Slack shapes: a bot, user, refresh or legacy token, and an app-level token */
   const SCANNER: readonly RegExp[] = [/\bxox[abposre]-(?:\d+-)+[0-9A-Za-z]{6,}/, /\bxapp-\d-[A-Z0-9]{8,14}-\d{6,16}-[a-f0-9]{16,}/];
   const SKIP: ReadonlySet<string> = new Set(["node_modules", "dist", "coverage"]);
-  /** the tracked files of account/ and face/ (git ls-files: nothing untracked or ignored, so no .env and no key file is opened); without
+  /** the tracked files of account/ and market/, this repo's services (face/ lives in gravit-agent now) (git ls-files: nothing untracked or ignored, so no .env and no key file is opened); without
    * git, a walk that skips every dotfile and folder, the dependencies and what is built */
   function tracked(repo: string): string[] {
     try {
-      const out = execFileSync("git", ["ls-files", "-z", "--", "account", "face"], { cwd: repo, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+      const out = execFileSync("git", ["ls-files", "-z", "--", "account", "market"], { cwd: repo, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
       return out.split("\u0000").filter((f) => f !== "").map((f) => join(repo, f));
     } catch {
-      return [join(repo, "account"), join(repo, "face")].filter((d) => existsSync(d)).flatMap((d) => tree(d));
+      return [join(repo, "account"), join(repo, "market")].filter((d) => existsSync(d)).flatMap((d) => tree(d));
     }
   }
   function tree(dir: string, out: string[] = []): string[] {
@@ -504,7 +504,7 @@ describe("no Slack token in the tree", () => {
     return out;
   }
 
-  it("no file in account/ or face/ holds a literal Slack token of scanner shape", () => {
+  it("no file in account/ or market/ holds a literal Slack token of scanner shape", () => {
     const account = fileURLToPath(new URL("../..", import.meta.url));
     // the scanner itself finds the made-up tokens, as they are built at runtime
     const made = slackTokens();
@@ -514,7 +514,7 @@ describe("no Slack token in the tree", () => {
     const files = tracked(repo).filter((f) => !/(^|\/)\.env/.test(relative(repo, f)));
     // this very file and the account's sources are among them
     expect(files).toContain(fileURLToPath(import.meta.url));
-    expect(files.some((f) => relative(repo, f).startsWith("face/"))).toBe(true);
+    expect(files.some((f) => relative(repo, f).startsWith("market/"))).toBe(true);
     const found: string[] = [];
     for (const file of files) {
       let st;
