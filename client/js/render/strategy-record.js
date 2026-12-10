@@ -5,9 +5,9 @@
 // grouped), Void… while this page signs; Thesis (its version, the text, the Rules fold, the falsification, the earlier
 // versions, each with the reason that replaced it); Journal (each note's day, writer and refs, clamped to three lines with
 // More while it is long). Right: Numbers; Worked on, the tasks as links only; Working folder; and one line pointing to
-// Account › Portfolio. No
-// positions table, no backtests, no Stop or Continue. A record is drawn only for the name the route shows. Every string
-// from the wire is made visible and escaped; a thesis or a falsification goes through the thread's DOM-built markdown.
+// Account › Portfolio. No positions table, no backtests, no Stop or Continue. A record is drawn only for the name the
+// route shows. Every string from the wire is made visible and escaped; a thesis or a falsification goes through the
+// thread's DOM-built markdown.
 import { esc } from '../html.js';
 import { t, th, tn, rawHtml } from '../i18n/words.js';
 import { visible } from '../visible.js';

@@ -6,10 +6,6 @@ import { said } from '../i18n/words.js';
 
 export const TASKS_POLL_MS = 15_000;
 
-// a message to the conversation about one task: the tag on its own first line, the title flattened to one line
-const flat = v => String(v ?? '').replace(/[\s\]]+/g, ' ').trim();
-export const followUpText = (task, text) => `[follow-up · task ${flat(task?.id)} · ${flat(task?.title)}]\n${text}`; // en-kept: the tag the router's contract reads
-
 export function startTasks({ store, getJson, postJson, timers, now = Date.now }) {
   let seq = 0;        // only the latest-started read lands
   let timer = null;

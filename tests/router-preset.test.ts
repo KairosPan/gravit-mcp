@@ -80,12 +80,6 @@ test("router.md fits 2,500 bytes and names its seven tools and <REPO>", () => {
     assert.ok(text.includes(needle), `names ${needle}`);
 });
 
-test("router.md names the follow-up tag", () => {
-  const text = readRouter();
-  assert.ok(text.includes("[follow-up \u00b7 task"));
-  assert.ok(Buffer.byteLength(text) <= ROUTER_MAX_BYTES);
-});
-
 test("router.md names the page tag and still fits 2,500 bytes", () => {
   const text = readRouter();
   assert.ok(text.includes("[on screen \u00b7 "), "names the page tag");

@@ -1491,15 +1491,14 @@ export function boot(win, host = {}) {
     const say = doc.getElementById('say');
     if (say) { say.focus(); editor.place(say, lengthOf(runs)); }
   }
-  // one message to gravit's conversation by the composer's own path: what
-  // actions.send answers, the conversation promoted to a follow when it prompted; the composer's words are never touched.
-  // Nothing goes while there is none to write to (off Messages, the tasks loading, the conversation off)
+  // one message to gravit's conversation by the composer's own path: what actions.send answers, the conversation promoted
+  // to a follow when it prompted; the composer's words are never touched. Nothing goes while there is none to write to
+  // (off Messages, the tasks loading, the conversation off)
   async function sendText(text, opts = {}) {
     const sent = await actions.send(text, { ...opts, sessionId: writeTo(store.get()) });
     if (sent && sent.sent === 'prompt') live.promote(sent.sessionId);
     return sent;
   }
-
 
   // ---- the draft's files: added (picked, pasted, dropped), uploaded on a conversation, removed, retried ----
   // the record under its own key by its file key, patched; false when it is gone (removed meanwhile), and nothing changes

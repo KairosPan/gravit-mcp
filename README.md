@@ -362,7 +362,7 @@ account's inbox changes nothing ("The desk" below) — and the watch the spec's 
 hold whatever stream its US quote source allows.
 
 **After the 2026-12-10 removal of the A-share research runs** (the note at the top), three things
-on the operator's side the tree cannot change:
+on the operator's side the tree cannot change, and one line to expect:
 
 - An existing `$DSH_HOME/profiles/face/cordis.patch.yml` may still carry the old comment about
   their twelve rows; it is only a comment. A patch entry naming one of their row ids (the prefix
@@ -372,6 +372,9 @@ on the operator's side the tree cannot change:
   no longer carries it, then `npm run desk -- rearm <id>` ("Strategy reports" below).
 - A strategy working folder that still holds an old `analysis/` folder is now walked whole by a
   strategy firing's file snapshot (at most 2,000 entries); remove `analysis/` if it is large.
+- The first face start after the merge prints once on stderr `search index at … could not be
+  opened (search index schema is version 2 (want 3)); rebuilding it`. It is expected: the index
+  rebuilds itself at `SEARCH_INDEX_VERSION` 3 (`src/search-index.ts`).
 
 **Sleep:** on mains, `sudo pmset -c sleep 0`; the display may sleep; on battery
 the Mac sleeps mid-turn (the 2026-10-13 measurement), and the ledger records
@@ -4637,7 +4640,7 @@ their only writer.
   `plugins/role.mjs` row per role (D20; each role's own `role-<id>` preset, declared after boot,
   is no bot either and never on the roster). None of them masks a host
   tool, so gravit's own roster is the host's flat roster plus the `role_<id>`
-  tools (`role_cn_market_analyst`, `role_cn_reviewer` and `role_cn_stock_analyst` today), and a bot's carries none (`bots-smoke.test.ts` pins both, and the
+  tools (`role_pdf_page_reader` and `role_source_reader` today), and a bot's carries none (`bots-smoke.test.ts` pins both, and the
   date, the cycle contract and the protocol in gravit's prompt alone).
   `bots/gravit/preset.yml` still supplies its display metadata; its
   `agent.cordis.yml` is the generated mirror of that render, for readers. The
@@ -5456,10 +5459,10 @@ fresh one will not open the face runs without search. Node prints its `node:sqli
 ```bash
 npm test                  # offline unit tests - no keys, no network, no port
 npm run typecheck         # strict tsc against the pinned .d.ts (skipLibCheck: false) - the contract test
-FACE_SMOKE=1 npm test     # + the 37 smoke files (49 real boots), isolated; local stubs, no external model calls
+FACE_SMOKE=1 npm test     # + the 37 smoke files, each one or more real boots, isolated; local stubs, no external model calls
 ```
 
-Offline, `npm test` skips the 37 smoke files (49 real boots) listed below; `FACE_SMOKE=1` runs
+Offline, `npm test` skips the 37 smoke files (every `*smoke.test.ts` and `order-gate.test.ts`'s real-tree case) listed below; `FACE_SMOKE=1` runs
 them too (5,321 tests in 341 files on 2026-11-17 with the owner's acts on the Memory screen: 5,244 pass and 77 skipped offline; 5,325 tests under `FACE_SMOKE=1`, 5,324 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1), `memory-acts-smoke` 1 of 1; 5,258 tests in 336 files on 2026-11-17 with the Memory screen's final review's fixes: 5,182 pass and 76 skipped offline, the full `FACE_SMOKE=1` run not made, `memory-screen-smoke` 2 of 2; 5,166 tests on 2026-11-16 with the Memory screen: 5,090 pass and 76 skipped offline; 5,170 tests under `FACE_SMOKE=1`, 5,169 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1); 5,046 tests in 321 files on 2026-11-16 with lessons under an alert and on an A-share run: 4,972 pass and 74 skipped offline; 5,050 tests under `FACE_SMOKE=1`, 5,049 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1); 4,951 tests in 316 files on 2026-11-16 with the order card's final review's fixes: 4,877 pass and 74 skipped offline; 4,955 tests under `FACE_SMOKE=1`, 4,954 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1); 4,918 tests in 316 files on 2026-11-16 with the memory at the order card: 4,844 pass and 74 skipped offline; 4,922 tests under `FACE_SMOKE=1`, 4,921 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1) as before; 4,760 tests in 308 files on 2026-11-15 with the memory's owner-name fence armed inside the boot: 4,687 pass and 73 skipped offline; 4,764 tests under `FACE_SMOKE=1`, 4,763 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1), as it does with the fence not yet in the boot; 4,733 tests in 307 files on 2026-11-14 with the Desk, the routines and the memory together: 4,662 pass and 71 skipped offline; 4,653 tests in 302 files on 2026-11-14 with routines from Messages: 4,588 pass and 65 skipped offline; 4,618 tests in 299 files on 2026-11-14 with the routines' engine: 4,555 pass and 63 skipped offline; 4,544 tests in 292 files on 2026-11-14 with the memory connected and its final review's fixes: 4,476 pass and 68 skipped offline; 4,539 tests at its build, where `FACE_SMOKE=1` ran 4,543 tests, 4,543 pass; 4,476 tests in 287 files on 2026-11-13 with Discover's abilities: 4,414 pass and 62 skipped offline; 4,369 tests in 280 files on 2026-11-12 with the event analog table: 4,307 pass and 62 skipped offline; 4,373 tests, 4,373 pass under `FACE_SMOKE=1`; 4,310 tests in 276 files on 2026-11-11 with the analogs' plan 3 and its final fixes: 4,248 pass and 62 skipped offline; 3,980 tests in 253 files on 2026-11-08 with one entry's plan 1: 3,922 pass and 58 skipped offline; 3,981 tests, 3,977 pass and 4 skipped under `FACE_SMOKE=1` at its task 8; 3,664 tests in 241 files on 2026-11-05 with the dsh UI port's words, sizes and keys: 3,610 pass and 54 skipped offline; 3,665 tests, 3,661 pass and 4 skipped under `FACE_SMOKE=1`; 3,554 tests in 231 files on 2026-11-04 with main's Account split and Identity merged into the dsh UI port: 3,500 pass and 54 skipped offline; 3,555 tests, 3,551 pass and 4 skipped under `FACE_SMOKE=1`; 3,439 tests in 222 files on 2026-11-04 with the dsh UI port's thread: 3,385 pass and 54 skipped offline; 3,440 tests, 3,436 pass and 4 skipped under `FACE_SMOKE=1`; 3,307 tests in 217 files on 2026-11-04 with the dsh UI port's attachments: 3,257 pass and 50 skipped offline; 3,308 tests, 3,304 pass and 4 skipped under `FACE_SMOKE=1`; 3,181 tests in 215 files on 2026-11-04 with the dsh UI port's composer: 3,137 pass and 44 skipped offline; 3,182 tests, 3,178 pass and 4 skipped under `FACE_SMOKE=1`; 3,031 tests in 208 files on 2026-11-03 with the dsh UI port's host side: 2,990 pass and 41 skipped offline; 3,032 tests, 3,028 pass and 4 skipped under `FACE_SMOKE=1`; 3,095 tests in 212 files on 2026-11-04 with plan B1b's Account › Identity, on main before the merge: 3,062 pass and 33 skipped offline; 3,096/3,096 under `FACE_SMOKE=1`; before it, 2,993 tests in 203 files on 2026-11-02 at dsh 0.2.1-rc.5 with the desk's hardening and its
 graceful-stop carry merged: 2,960 pass and 33 skipped offline; 2,994/2,994 under `FACE_SMOKE=1`).
 

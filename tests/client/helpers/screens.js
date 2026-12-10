@@ -349,7 +349,9 @@ export function searchStates(s) {
   ];
 }
 
-// the eight slots Lunhui's states held in everyState (2 to 9), each a Messages state over the shared conversation
+// the eight slots Lunhui's states held in everyState (2 to 9), each a Messages state over the shared conversation. Four draw
+// what a later state draws: 2 is state 11 (Details), 3 is state 14 (Settings), 6 is state 15 (the conversation off: Details
+// does not show over it), and 8, a confirm with no Details open, draws nothing of its own and is state 1
 const lunhuiStandIns = (base, open) => [
   R.toggleDetails(open), R.openSettings(open), R.toggleRail(R.toggleDetails(open)), R.hostStatus(R.toggleDetails(open), { line: 'Reconnecting…', bad: true }),
   R.tasksOff(R.toggleDetails(open), { at: NOW }), R.toggleDetails(onConv(base, 'g')), R.askConfirm(open, { action: 'stopGravit', id: 's1' }), R.toggleRail(R.openSettings(open)),
@@ -364,7 +366,8 @@ export function everyState() {
     emptyState(), open,
     // (where Lunhui's composed answers and the stock drawer stood, states 2 to 9: the removal of Lunhui drew them away, spec
     // 2026-12-10 C10) the conversation under a drawer or a line of its own: Details, Settings, the rail folded beside Details,
-    // the status line, the conversation off and the group's Details over it, a confirm, and Settings with the rail folded
+    // the status line, the conversation off, the group's Details, the conversation alone (the confirm draws nothing without
+    // Details), and Settings with the rail folded; lunhuiStandIns names the four that repeat a later state
     ...lunhuiStandIns(base, open), onConv(base, 'g'), R.toggleDetails(open), R.askConfirm(R.toggleDetails(open), { action: 'stopGravit', id: 's1' }),
     // (where the rename editor, New message and its New channel… stood: one-entry plan 2 Task 5 drew them away) the task kinds,
     // the conversation off, and its tasks loading
