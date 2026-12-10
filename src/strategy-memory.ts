@@ -1,0 +1,133 @@
+/** A strategy as the face meets it: its name ({@link STRATEGY_NAME}), the session's working folder
+ * `strategies/<name>` under the repository ({@link strategyFolder}: made 0700, never made or entered through a
+ * link), the strategy a session's cwd names ({@link strategyOfCwd}), and the memory's answer for one name
+ * ({@link lookupStrategy}): its record, or why not in the face's words. The memory is the strategy's only source:
+ * nothing here falls back to the folder. No word here carries an absolute path: a refusal names the strategy and
+ * the cause, a repository-relative path at most.
+ * @module
+ */
+import { lstat, mkdir } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
+import type { StrategyRecord } from "gravit-memory";
+import { NO_MEMORY_HERE, memoryFaultWords, type MemoryStanding } from "./memory.ts";
+import { SCREEN_READ_MS, commandOf, notConnectedSay } from "./memory-screen.ts";
+
+/** A strategy's name: 2 to 40 lower-case letters, digits and -, a letter or digit first. */
+export const STRATEGY_NAME = /^[a-z0-9][a-z0-9-]{1,39}$/;
+
+/** The words for a name off {@link STRATEGY_NAME}. */
+const BAD_NAME = "a strategy's name is 2 to 40 lower-case letters, digits and -, a letter or digit first";
+
+/** The strategy a session's cwd names: `<root>/strategies/<name>` exactly, nothing deeper or elsewhere. */
+export function strategyOfCwd(root: string, cwd: string | undefined): string | undefined {
+  if (cwd === undefined) return undefined;
+  const parts = relative(root, cwd).split(sep);
+  if (parts.length !== 2 || parts[0] !== "strategies") return undefined;
+  const name = parts[1]!;
+  return name === "" || name === "." || name === ".." ? undefined : name;
+}
+
+/** A strategy's working folder refused; its message names the strategy and the cause, never an absolute path. */
+export class StrategyFolderError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StrategyFolderError";
+  }
+}
+
+/** The `code` of a file-system error, or "an error". */
+const codeOf = (error: unknown): string => {
+  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+  return typeof code === "string" ? code : "an error";
+};
+
+/** `path`'s lstat, or undefined when it is missing; any other failure refused in `label`'s words. */
+async function lstatOf(path: string, label: string) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if (codeOf(error) === "ENOENT") return undefined;
+    throw new StrategyFolderError(`${label} could not be read (${codeOf(error)})`);
+  }
+}
+
+/** `<root>/strategies/<name>`: made (mkdir, mode 0o700, never recursive) when `make` is not false and it is
+ *  missing; refused when the name is off {@link STRATEGY_NAME}, when strategies/ or the folder is not a real
+ *  directory (lstat: a link, a file), or, with make false, when it is missing. */
+export async function strategyFolder(root: string, name: string, opts: { make?: boolean } = {}): Promise<string> {
+  if (!STRATEGY_NAME.test(name)) throw new StrategyFolderError(BAD_NAME);
+  const top = join(root, "strategies");
+  const topStat = await lstatOf(top, "strategies/");
+  if (topStat === undefined) throw new StrategyFolderError("strategies/ is missing");
+  if (topStat.isSymbolicLink()) throw new StrategyFolderError("strategies/ is a link");
+  if (!topStat.isDirectory()) throw new StrategyFolderError("strategies/ is not a folder");
+  const dir = join(top, name);
+  const label = `strategies/${name}`;
+  if (opts.make !== false) {
+    try {
+      await mkdir(dir, { mode: 0o700 });
+    } catch (error) {
+      if (codeOf(error) !== "EEXIST") throw new StrategyFolderError(`${label} could not be made (${codeOf(error)})`);
+    }
+  }
+  const dirStat = await lstatOf(dir, label);
+  if (dirStat === undefined) throw new StrategyFolderError(`${label} is missing`);
+  if (dirStat.isSymbolicLink()) throw new StrategyFolderError(`${label} is a link`);
+  if (!dirStat.isDirectory()) throw new StrategyFolderError(`${label} is not a folder`);
+  return dir;
+}
+
+/** The memory's answer for one strategy: its record, or why not and the words that say so. */
+export type StrategyLookup =
+  | { ok: true; record: StrategyRecord }
+  | { ok: false; why: "bad name" | "unknown" | "not connected" | "no home" | "late" | "fault"; say: string };
+
+/** Whether `error` is the package's for a home that was never made, judged by its `code`. */
+const noHome = (error: unknown): boolean => codeOf(error) === "E_NO_HOME";
+
+/** One strategyRecord(name, { limit: 1 }) through `open`, the open included, raced against
+ *  {@link SCREEN_READ_MS}; a read that loses the race is left to finish. A name off {@link STRATEGY_NAME} never
+ *  opens the memory. Never rejects. */
+export async function lookupStrategy(
+  open: () => Promise<MemoryStanding>,
+  name: string,
+  timers: { setTimer?: (run: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void } = {},
+): Promise<StrategyLookup> {
+  if (!STRATEGY_NAME.test(name)) return { ok: false, why: "bad name", say: BAD_NAME };
+  const setTimer = timers.setTimer ?? ((run: () => void, ms: number): unknown => setTimeout(run, ms));
+  const clearTimer = timers.clearTimer ?? ((t: unknown): void => clearTimeout(t as ReturnType<typeof setTimeout>));
+
+  const read = async (): Promise<StrategyLookup> => {
+    const standing = await open();
+    if (standing.connected !== true) return { ok: false, why: "not connected", say: notConnectedSay(standing.why, standing.say) };
+    try {
+      const record = await standing.memory.strategyRecord(name, { limit: 1 });
+      return record === null ? { ok: false, why: "unknown", say: `the memory has no strategy named ${name}` } : { ok: true, record };
+    } catch (error) {
+      if (noHome(error)) return { ok: false, why: "no home", say: `${NO_MEMORY_HERE} (${commandOf(undefined, ["init"])})` };
+      throw error;
+    }
+  };
+
+  return new Promise<StrategyLookup>((resolve) => {
+    let done = false;
+    let timer: unknown;
+    const finish = (answer: StrategyLookup): void => {
+      if (done) return;
+      done = true;
+      try {
+        clearTimer(timer);
+      } catch {
+        /* a timer that cannot be cleared fires into an answer already given, which ignores it */
+      }
+      resolve(answer);
+    };
+    const fault = (error: unknown): void => finish({ ok: false, why: "fault", say: memoryFaultWords(error) });
+    read().then(finish, fault);
+    try {
+      timer = setTimer(() => finish({ ok: false, why: "late", say: "the memory did not answer in time" }), SCREEN_READ_MS);
+    } catch (error) {
+      fault(error);
+    }
+  });
+}

@@ -90,7 +90,7 @@ export function commandOf(home: string | undefined, words: readonly string[]): s
 
 /** What the screen says for a standing that is not connected, in the face's own words: with no home named, what
  *  names one; with no install, what installs it; a disabled row, its standing's words. */
-function sayOf(why: "disabled" | "no install" | "no home named", say: string): string {
+export function notConnectedSay(why: "disabled" | "no install" | "no home named", say: string): string {
   if (why === "no home named") return MEMORY_NO_HOME_NOTICE;
   if (why === "no install") return MEMORY_NO_INSTALL_NOTICE;
   return say;
@@ -181,7 +181,7 @@ export function createMemoryScreen(deps: {
   /** Opens the memory and runs `read` on it: the shaped answer, not connected, or the error. */
   async function run<T>(read: (memory: Memory, home: string) => Promise<T>): Promise<T | NotConnected> {
     const standing = await deps.open();
-    if (standing.connected !== true) return { connected: false, why: standing.why, say: sayOf(standing.why, standing.say) };
+    if (standing.connected !== true) return { connected: false, why: standing.why, say: notConnectedSay(standing.why, standing.say) };
     try {
       return await read(standing.memory, standing.home);
     } catch (error) {
