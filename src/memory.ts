@@ -23,8 +23,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveDshHome } from "@deepseek-ai/dsh-home-paths";
 import type { Memory } from "gravit-memory";
 
-/** The commit of gravit-memory's tag v0.2.0, the one `package.json` pins. */
-export const MEMORY_COMMIT = "a55480ea98550de0c842c4dcac06edaaf6d06990";
+/** The commit of gravit-memory 0.3.0 (branch feat/strategies, untagged), the one `package.json` pins. */
+export const MEMORY_COMMIT = "1611f48412936732ba8c72d378f06b8c9d799406";
 /** Who the face's own code is, to the memory. */
 export const FACE_MEMORY_NAME = "gravit-face";
 /** Who every model inside the face is, to the memory, through the row. */

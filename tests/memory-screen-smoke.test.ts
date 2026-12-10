@@ -11,7 +11,7 @@
  * to `lessons/` unarmed; one decision recorded as `gravit`; one proposal left waiting. The lessons read names both
  * cards with their states, the armed one's record and its retire command, and no record for the unarmed one; the
  * decisions read holds the decision, and none for another symbol; the review read holds the waiting proposal; the
- * status read names the home and five sound chains; a cross-site request is a 403; and every file under the home is
+ * status read names the home and six sound chains; a cross-site request is a 403; and every file under the home is
  * byte for byte what it was before the reads.
  *
  * THE SECOND BOOT stands over a home under the temporary directory that was never made: each of the four reads
@@ -180,13 +180,13 @@ test("the screen's four reads over a made home: the cards, the decision, the pro
     assert.ok(proposals.some((p) => p.id === waiting.id && p.lesson === WAITING), `the waiting proposal is held: ${JSON.stringify(proposals)}`);
     assert.equal(review.body.command, commandOf(memoryHome, ["review"]));
 
-    /* The health: the home and five sound chains. */
+    /* The health: the home and six sound chains (0.3.0 adds strategies.jsonl). */
     const status = await face.read("/data/memory/status");
     assert.equal(status.status, 200);
     assert.equal(status.body.connected, true);
     assert.equal(status.body.home, memoryHome);
     const chains = status.body.chains as { file: string; ok: boolean }[];
-    assert.equal(chains.length, 5, JSON.stringify(chains));
+    assert.equal(chains.length, 6, JSON.stringify(chains));
     assert.ok(chains.every((chain) => chain.ok), JSON.stringify(chains));
 
     /* The routes stand behind the data fence. */

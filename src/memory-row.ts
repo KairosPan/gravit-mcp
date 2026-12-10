@@ -6,8 +6,8 @@
  * The door runs as the agent `gravit` over the owner's home (`FACE_MEMORY_HOME`,
  * else `GRAVIT_MEMORY_HOME`, else `~/.gravit-memory` - the default for a face on
  * the harness's default home alone: on a scratch harness home naming neither
- * variable there is no row, src/memory.ts `namedMemoryHome`): seven tools, from
- * `memory_recall` to `memory_status`. Under the server name `memory` they are
+ * variable there is no row, src/memory.ts `namedMemoryHome`): eight tools, from
+ * `memory_recall` to `memory_strategy`. Under the server name `memory` they are
  * `mcp__memory__…`, which is not under the seat's prefix, so Gate 2 never cards
  * one (src/orders.ts). The child is local and reaches no network; a home nobody
  * made is no failure - each tool answers "no memory here" - and the face never
@@ -34,9 +34,9 @@ export const MEMORY_ROW_ID = "mcp-memory";
 /** The server name, hence the tool prefix `mcp__memory__`. */
 export const MEMORY_SERVER = "memory";
 export const MEMORY_TOOL_PREFIX = `mcp__${MEMORY_SERVER}__`;
-/** The door's seven tools, by their raw names. */
+/** The door's eight tools, by their raw names, in the door's own order. */
 export const MEMORY_TOOLS = ["memory_recall", "memory_record", "memory_amend", "memory_propose", "memory_reconcile",
-  "memory_review", "memory_status"] as const;
+  "memory_review", "memory_status", "memory_strategy"] as const;
 
 /** The `mcp-memory` row as it booted: disabled by an operator patch, or the install and the home its args name. */
 export type MemoryRowStanding = { disabled: true } | { disabled: false; dir: string; home: string };

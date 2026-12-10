@@ -30,9 +30,9 @@ test("the router preset is the gravit row with a router section, and a mask-only
 test("the allow list holds no shell, no file write and no seat write; only the memory's writers write", () => {
   for (const name of ["bash", "write", "edit", "str_replace_editor", "ask_user_question"])
     assert.equal(ROUTER_ALLOW.includes(name), false, `no ${name}`);
-  const writers = ["memory_record", "memory_amend", "memory_propose", "memory_reconcile"];
+  const writers = ["memory_record", "memory_amend", "memory_propose", "memory_reconcile", "memory_strategy"];
   assert.deepEqual(ROUTER_ALLOW.filter((name) => writers.some((raw) => name.endsWith(raw))),
-    writers.map((raw) => `mcp__memory__${raw}`), "the only entries that can write anything are the memory's four writers, under its server");
+    writers.map((raw) => `mcp__memory__${raw}`), "the only entries that can write anything are the memory's five writers, under its server");
   assert.equal(ROUTER_ALLOW.some((name) => name.endsWith("market_akshare")), false, "no market_akshare");
   const seat = ROUTER_ALLOW.filter((name) => name.startsWith("mcp__*__portfolio_"));
   assert.equal(seat.length, 12);
@@ -47,16 +47,17 @@ test("the allow list holds no shell, no file write and no seat write; only the m
     ...["overview", "read", "markets", "quote", "account", "statement", "holdings", "history", "asset", "venues", "live_positions", "live_markets"]
       .map((raw) => `mcp__*__portfolio_${raw}`),
     "mcp__memory__memory_recall", "mcp__memory__memory_record", "mcp__memory__memory_amend", "mcp__memory__memory_propose",
-    "mcp__memory__memory_reconcile", "mcp__memory__memory_review", "mcp__memory__memory_status",
+    "mcp__memory__memory_reconcile", "mcp__memory__memory_review", "mcp__memory__memory_status", "mcp__memory__memory_strategy",
   ]);
 });
 
-test("the conversation holds the memory's seven tools, by name, under the row's own server", () => {
-  assert.deepEqual(ROUTER_ALLOW.slice(-7), ["mcp__memory__memory_recall", "mcp__memory__memory_record", "mcp__memory__memory_amend",
-    "mcp__memory__memory_propose", "mcp__memory__memory_reconcile", "mcp__memory__memory_review", "mcp__memory__memory_status"]);
-  assert.deepEqual(ROUTER_ALLOW.slice(-7), MEMORY_TOOLS.map((raw) => `${MEMORY_TOOL_PREFIX}${raw}`), "the row's seven, in the row's order");
+test("the conversation holds the memory's eight tools, by name, under the row's own server", () => {
+  assert.deepEqual(ROUTER_ALLOW.slice(-8), ["mcp__memory__memory_recall", "mcp__memory__memory_record", "mcp__memory__memory_amend",
+    "mcp__memory__memory_propose", "mcp__memory__memory_reconcile", "mcp__memory__memory_review", "mcp__memory__memory_status",
+    "mcp__memory__memory_strategy"]);
+  assert.deepEqual(ROUTER_ALLOW.slice(-8), MEMORY_TOOLS.map((raw) => `${MEMORY_TOOL_PREFIX}${raw}`), "the row's eight, in the row's order");
   const memoryEntries = ROUTER_ALLOW.filter((name) => MEMORY_TOOLS.some((raw) => name.endsWith(`__${raw}`)));
-  assert.equal(memoryEntries.length, 7);
+  assert.equal(memoryEntries.length, 8);
   assert.deepEqual(memoryEntries.filter((name) => name.startsWith("mcp__*__")), [], "no memory tool under the wildcard server");
 });
 

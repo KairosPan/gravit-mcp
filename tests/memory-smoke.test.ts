@@ -1,11 +1,11 @@
 // face/tests/memory-smoke.test.ts
 /** The memory on a REAL composed tree (memory plan 1, task 6): the `mcp-memory` row (src/memory-row.ts) spawns
  * gravit-memory's own door from the install beside the face, as the agent `gravit`, and this file shows who holds its
- * seven tools, what one of them answers through the tree, and where the two prompt sections reach.
+ * eight tools, what one of them answers through the tree, and where the two prompt sections reach.
  *
  * FOUR STATES OF THE WORLD, FOUR BOOTS. The first boots over a home made with the package's own `initHome`: the
  * conversation (`gravit-router`, opened as main.ts opens it - src/tasks.ts `installRouter`) and a task's worker
- * (`gravit`, started by the stubbed conversation's `task_start`) each hold the seven `mcp__memory__memory_*` tools, a
+ * (`gravit`, started by the stubbed conversation's `task_start`) each hold the eight `mcp__memory__memory_*` tools, a
  * desk session (src/desk-session.ts `createDeskAgent`, the firings' create path) holds none; `memory_status`, called
  * through the tree's tool registry as the order-gate smokes call their stand-ins, opens with the status's own first
  * line, and one `memory_record` lands in the home as written `by: "gravit"`; and the assembled prompts are read for the
@@ -77,7 +77,7 @@ import { StubAdapter, type StubReply } from "./stub-llm.ts";
 const gated = process.env.FACE_SMOKE !== "1";
 const skip = gated && "set FACE_SMOKE=1";
 const STUB = { provider: "stub", model: "echo" };
-/** The seven tools as every model inside the face sees them. */
+/** The eight tools as every model inside the face sees them. */
 const MEMORY_NAMES = MEMORY_TOOLS.map((raw) => `${MEMORY_TOOL_PREFIX}${raw}`);
 /** dsh-mcp-client's section for a server's instructions: `mcp:<serverName>`. */
 const MCP_SECTION = "mcp:memory";
@@ -342,7 +342,7 @@ const workerOf = (f: Face) => f.booted.ctx.agents.list().find((a) => a.session.h
 /** Every memory tool in the tree's global view, once the row has connected. */
 const rowConnected = (booted: BootedFace) => memoryNamesIn(toolsOf(booted).schemas().map((s) => s.name)).length === MEMORY_NAMES.length;
 
-test("a worker and the conversation each hold the seven tools; the desk holds none", { skip, timeout: 180_000 }, async () => {
+test("a worker and the conversation each hold the eight tools; the desk holds none", { skip, timeout: 180_000 }, async () => {
   await makeFixtures();
   memoryHome = join(await mkdtemp(join(tmpdir(), "face-memory-made-")), "home");
   made.push(dirname(memoryHome));
@@ -352,7 +352,7 @@ test("a worker and the conversation each hold the seven tools; the desk holds no
   assert.equal(process.env.FACE_MEMORY_HOME, TEST_MEMORY_HOME, "the environment is put back after the boot");
   const row = rowOf(f.booted);
   assert.equal(row?.disabled === false ? row.home : undefined, memoryHome, "the row the tree composed runs over the made home");
-  await waitFor("the memory row's seven tools", () => rowConnected(f.booted));
+  await waitFor("the memory row's eight tools", () => rowConnected(f.booted));
   const tools = toolsOf(f.booted);
 
   /* the conversation: on its session, and in its first request */
@@ -360,7 +360,7 @@ test("a worker and the conversation each hold the seven tools; the desk holds no
     request: { requestId: `memory-${crypto.randomUUID()}`, sessionId: f.sessionId, mode: "queue", content: [{ type: "text", text: START }] },
   });
   const conversation = conversationAgent(f);
-  assert.deepEqual(memoryNamesIn(tools.schemas(conversation).map((s) => s.name)), [...MEMORY_NAMES].sort(), "the conversation holds the seven, by name");
+  assert.deepEqual(memoryNamesIn(tools.schemas(conversation).map((s) => s.name)), [...MEMORY_NAMES].sort(), "the conversation holds the eight, by name");
   await waitFor("the conversation's first request", () => firstRequests.has(f.sessionId));
   assert.deepEqual(memoryNamesIn((firstRequests.get(f.sessionId)!.tools ?? []).map((t) => t.name)), [...MEMORY_NAMES].sort(), "and offers them to the model");
 
@@ -368,7 +368,7 @@ test("a worker and the conversation each hold the seven tools; the desk holds no
   await waitFor("a worker under the conversation", () => workerOf(f) !== undefined);
   const worker = workerOf(f)!;
   assert.equal(worker.session.header.agentPreset, DEFAULT_PRESET);
-  assert.deepEqual(memoryNamesIn(tools.schemas(worker).map((s) => s.name)), [...MEMORY_NAMES].sort(), "the worker holds the seven");
+  assert.deepEqual(memoryNamesIn(tools.schemas(worker).map((s) => s.name)), [...MEMORY_NAMES].sort(), "the worker holds the eight");
   await waitFor("the worker's first request", () => firstRequests.has(worker.id));
   assert.deepEqual(memoryNamesIn((firstRequests.get(worker.id)!.tools ?? []).map((t) => t.name)), [...MEMORY_NAMES].sort(), "and offers them to the model");
 
@@ -606,7 +606,7 @@ test("a home nobody made: the boot is healthy and the tool says no memory here",
   try {
     const row = rowOf(booted);
     assert.equal(row?.disabled === false ? row.home : undefined, TEST_MEMORY_HOME, "the row runs over the home nobody made");
-    await waitFor("the memory row's seven tools", () => rowConnected(booted));
+    await waitFor("the memory row's eight tools", () => rowConnected(booted));
     const base = `http://127.0.0.1:${booted.ctx.webServer.port}`;
     mountClient(booted.ctx);
     const cookie = await signIn(booted.ctx, base);

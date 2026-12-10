@@ -13,7 +13,7 @@
  *   stays and the conversation sees {@link ROUTER_ALLOW} ∩ the tree.
  *
  * NO SHELL AND NO FILE WRITES. The conversation reads files, the market's keyless reads and the Account seat's
- * reads, and holds the memory's seven tools, so the owner's decisions said in conversation are recorded where they
+ * reads, and holds the memory's eight tools, so the owner's decisions said in conversation are recorded where they
  * are said; whatever runs a shell or writes a file is a task's worker's. The task tools (`task_*`) are not in this mask: like
  * the desk's tools they are registered into the conversation agent's own layer, which no mask filters. The face's
  * desk guard judges this preset's agents as it judges the desk's (src/desk-tools.ts `installDeskGuard`): no read
@@ -35,7 +35,7 @@ const SEAT_READS = [
 
 /** What the conversation may see, in this order: file reads and search, the market's four keyless reads and 问财
  * (`market_wencai`; never `market_akshare`) and the seat's reads, each under whatever server name the operator
- * mounts it (`mcp__*__<raw>`, expanded by plugins/bot.js), then the memory's seven tools (src/memory-row.ts
+ * mounts it (`mcp__*__<raw>`, expanded by plugins/bot.js), then the memory's eight tools (src/memory-row.ts
  * `MEMORY_TOOLS`, in the row's order) named WITH their server, `mcp__memory__<raw>` (`MEMORY_TOOL_PREFIX`): the
  * section's gate already needs that exact server name (src/protocols.ts `MEMORY_PROBE`), so a wildcard would buy
  * nothing, and it would let another server's tool named `memory_…` through this mask. plugins/bot.js admits an exact
