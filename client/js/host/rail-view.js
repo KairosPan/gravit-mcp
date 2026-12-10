@@ -59,8 +59,8 @@ export function railOf(state, now = Date.now()) {
   return rail;
 }
 
-/** The standing orders, in the order the face gave them, as the lines scheduledLineHtml draws: `{scheduled, status}`, the
- * status its next firing in New York's time, else why it has none. */
+/** The standing orders, in the order the face gave them, as the Desk's Routines read them (render/desk-page.js):
+ * `{scheduled, status}`, the status its next firing in New York's time, else why it has none. */
 export const scheduledOf = (state, now = Date.now()) => (state.tasks?.desk?.scheduled ?? []).map(order => ({ scheduled: order, status: scheduledStatusOf(order, now) }));
 
 /** One task's line and its group, as the rail draws it (a task's page heads with it); null for a task the face did not give. */
