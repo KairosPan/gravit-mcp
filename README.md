@@ -2,15 +2,15 @@
 
 gravit's services as one MCP server, for any agent.
 
-gravit used to be one repository: the dsh agent in the face, and the services it reads and trades through.
-This repository is the services half. The Market and the Account live here, and one MCP server,
-`gravit-mcp`, mounts them so that **any** agent can use them: Claude Code, Codex, Cursor, or gravit's own
-dsh agent in [gravit-agent](https://github.com/KairosPan/gravit-agent), which is now one client among
-others.
+[gravit-agent](https://github.com/KairosPan/gravit-agent) holds both the dsh agent in the face and the
+services it reads and trades through. This repository is a copy of the services half, without the agent: the
+Market and the Account, copied from gravit-agent with their history, and one MCP server, `gravit-mcp`, that
+mounts them so that **any** agent can use them: Claude Code, Codex, Cursor. gravit-agent itself is left as
+it is.
 
-> 中文：gravit 原来是一个仓库，里面既有 face 里的 dsh agent，也有它用的各种 service。现在拆成两半：
-> 这个仓库是 service 这一半（Market 行情服务和 Account 账户服务），再加一个统一的 MCP server
-> `gravit-mcp`，任何 agent（Claude Code、Codex、Cursor，以及 gravit-agent 里的 dsh agent）都能连上来用。
+> 中文：gravit-agent 里既有 face 中的 dsh agent，也有它用的各种 service。这个仓库把 service 这一半
+> （Market 行情服务和 Account 账户服务）连同 git 历史复制了一份出来，不含 agent，再加一个统一的
+> MCP server `gravit-mcp`，任何 agent（Claude Code、Codex、Cursor）都能连上来用。gravit-agent 仓库保持不变。
 
 ```
                 ┌─────────────── gravit-mcp (one MCP server) ───────────────┐
@@ -42,8 +42,8 @@ npm run account          # 127.0.0.1:4820  (terminal 2; prints the pairing code)
 node bin/gravit-mcp.mjs --list   # what an agent would see
 ```
 
-The services are the same processes gravit-agent's face reads; run one Market and one Account per machine
-and every agent shares them.
+These are the same services gravit-agent runs, on the same ports, so run one Market and one Account per
+machine: from this repo or from gravit-agent, not both. Every agent then shares them.
 
 ## Connect an agent
 
@@ -100,8 +100,8 @@ its own variables: no key from the agent's shell reaches a service. iFinD's toke
 | Path | What |
 |---|---|
 | `src/` | the hub: `services.ts` (what it mounts and how), `hub.ts` (one server over the children), `main.ts` (stdio / HTTP) |
-| `market/` | the Market service, its own package, moved here from gravit-agent with its history |
-| `account/` | the Account service and its seat, its own package, moved here from gravit-agent with its history |
+| `market/` | the Market service, its own package, copied from gravit-agent with its history |
+| `account/` | the Account service and its seat, its own package, copied from gravit-agent with its history |
 | `test/` | the hub's suite; each service keeps its own (`npm test` in `market/` and `account/`) |
 
 ## Tests
@@ -115,7 +115,7 @@ npm test && npm run typecheck                       # the hub
 ## History
 
 Before 2026-12-10 this repository held a Python prototype of a pay-per-call finance tool gateway (see the
-git history). The services that moved in carry their own history from gravit-agent (`git log -- market`).
+git history). The services copied in carry their history from gravit-agent (`git log -- market`).
 
 ## License
 

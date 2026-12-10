@@ -10,6 +10,6 @@ Read by Codex, and by Claude Code through `CLAUDE.md`.
   a seat's grant. Writes stay off unless `--writes`/`GRAVIT_WRITES=1`.
 - Tests never reach a real Account or Market: point them at a dead URL (`http://127.0.0.1:9`), a temporary
   `HOME`, and `PORTFOLIO_SEAT_KEYS=sim`.
-- gravit-agent (the face and dsh) is a client of this repo; a change to a tool's name or shape is a change
-  to its prompts too.
+- `market/` and `account/` are a copy of gravit-agent's (2026-12-10); gravit-agent keeps its own and is not
+  changed from here. A change to a tool's name or shape here does not reach the face's prompts there.
 - Commit messages go in a file and through `git commit -F`.
