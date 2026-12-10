@@ -1,7 +1,7 @@
 // face/tests/report.test.ts
 /** The pre-market report (src/report.ts): `builtin:report`'s block - the screen line from the strategy's Lunhui runs,
  * its status as the memory holds it, its verified levels and one snapshot per market, each print judged on its own market's date - and
- * the strategy template's STANDING.md and levels.example.yml. Offline: a fake quote source priced from one table per
+ * the report example order, desk/STANDING.report.example.md. Offline: a fake quote source priced from one table per
  * market, and fixtures under tests/tmp/report-<pid>/, removed afterwards. */
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
@@ -10,7 +10,6 @@ import fsPromises, { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadLevels } from "../src/desk-book.ts";
 import { HttpError } from "../src/http.ts";
 import type { MarketQuote, MarketQuoteIdentity, MarketQuotePayload } from "../src/market-quotes.ts";
 import type { ProducerInput } from "../src/producer.ts";
@@ -437,10 +436,10 @@ test("reportProducer stops at its signal and never rejects", async () => {
   assert.deepEqual(await reportProducer({ quotes: thrower, root: ROOT, now: NOW })(INPUT, new AbortController().signal), { ok: false, error: "the report failed: boom" });
 });
 
-/* ---------- the template ---------- */
+/* ---------- the report example ---------- */
 
-test("the template's STANDING.md is the pre-market order, the screen first", () => {
-  const bytes = readFileSync(join(REPO, "strategies", "_template", "STANDING.md"));
+test("the report example STANDING.md is the pre-market order, the screen first", () => {
+  const bytes = readFileSync(join(REPO, "desk", "STANDING.report.example.md"));
   assert.ok(bytes.length <= STANDING_TEXT_MAX_BYTES);
   const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   for (const phrase of ["before the open", "broker app", "desk_quotes", "1,500 characters", "crossedSinceClose", "sinceClosePct", "no print since",
@@ -448,13 +447,4 @@ test("the template's STANDING.md is the pre-market order, the screen first", () 
     "screen.line", "closeDistancePct", "with its feed and time", "screen line, status, levels and prices"]) assert.ok(text.includes(phrase), phrase);
   assert.ok(text.indexOf("1. The screen") < text.indexOf("2. The strategy"));
   assert.doesNotMatch(text, /Account/);
-});
-
-test("the template's levels.example.yml loads with no refusal", async () => {
-  const l = await loadLevels(join(REPO, "strategies", "_template", "levels.example.yml"), "strategies/_template/levels.example.yml", "2026-10-20");
-  assert.deepEqual(l.refusals, []);
-  assert.equal(l.error, undefined);
-  assert.deepEqual(l.entries.map((e) => e.kind), ["buy_zone", "stop", "watch"]);
-  assert.equal(l.entries[2].market, "cn");
-  assert.equal(l.entries[2].symbol, "600519");
 });

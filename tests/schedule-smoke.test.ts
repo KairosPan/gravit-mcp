@@ -217,9 +217,8 @@ const CN_DAYS: Readonly<Record<string, MarketSession>> = {
   "2026-12-01": { date: "2026-12-01", open: "2026-12-01T01:30:00Z", close: "2026-12-01T07:00:00Z", early: false },
 };
 
-/** The repository's strategy template: each strategy's `STANDING.md`. */
-const TEMPLATE_DIR = join(HERE, "..", "..", "strategies", "_template");
-const TEMPLATE = readFileSync(join(TEMPLATE_DIR, "STANDING.md"), "utf8");
+/** The repository's report example order, copied to each strategy's `STANDING.md`. */
+const TEMPLATE = readFileSync(join(HERE, "..", "..", "desk", "STANDING.report.example.md"), "utf8");
 
 /** demo-a, a US strategy: an NVDA target, a filled status, no analysis/. */
 const LEVELS_A = [

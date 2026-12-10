@@ -2,7 +2,7 @@
 /** The pre-market report: `builtin:report`, a strategy's producer (P4 rulings 3, 4, 8, 10; spec §5.10).
  *
  * WHAT IT GIVES. A strategy's standing order runs this producer before its turn, and the firing quotes its text in the
- * wake message beside the order's own (the template's `strategies/_template/STANDING.md`). The text is a
+ * wake message beside the order's own (a copy of `desk/STANDING.report.example.md`). The text is a
  * {@link Report} as JSON: the strategy's screen line, its status as the memory holds it, the last print of each
  * symbol its levels name and each level against it - the block the model writes the operator's pre-market message
  * from.
