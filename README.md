@@ -1,186 +1,123 @@
-# Gravit
+# gravit-mcp
 
-**One wallet, one integration, every financial data tool your agent needs.**
+gravit's services as one MCP server, for any agent.
 
-Gravit is an agent-native gateway to financial data, a finance-focused take on the
-"OpenRouter for agent tools" idea popularised by [Monid](https://monid.ai). Instead of
-wiring an agent to five finance APIs with five keys, five rate limits and five
-response formats, you give it Gravit. The agent can then:
+[gravit-agent](https://github.com/KairosPan/gravit-agent) holds both the dsh agent in the face and the
+services it reads and trades through. This repository is a copy of the services half, without the agent: the
+Market and the Account, copied from gravit-agent with their history, and one MCP server, `gravit-mcp`, that
+mounts them so that **any** agent can use them: Claude Code, Codex, Cursor. gravit-agent itself is left as
+it is.
 
-1. **discover** tools in plain language ("Apple 10-K", "USD to CNY", "US CPI"),
-2. **inspect** a tool's parameters, price, coverage and freshness,
-3. **compare** providers that answer the same question,
-4. **run** the tool, paying per call from a wallet with spend limits.
+> 中文：gravit-agent 里既有 face 中的 dsh agent，也有它用的各种 service。这个仓库把 service 这一半
+> （Market 行情服务和 Account 账户服务）连同 git 历史复制了一份出来，不含 agent，再加一个统一的
+> MCP server `gravit-mcp`，任何 agent（Claude Code、Codex、Cursor）都能连上来用。gravit-agent 仓库保持不变。
 
-It speaks **MCP**, **HTTP** and **CLI**, and ships a `SKILL.md` for Claude Code / Cursor.
+```
+                ┌─────────────── gravit-mcp (one MCP server) ───────────────┐
+ Claude Code ─┐ │  gravit_status                                            │
+ Codex ───────┼─┤  market_*     ──stdio──▶ market/src/mcp.ts  ──▶ Market   :4821 │
+ dsh (face) ──┘ │  portfolio_*  ──stdio──▶ account/…/mcp.ts ──▶ Account  :4820 │
+                │  memory_*     ──stdio──▶ gravit-memory (optional)          │
+                └───────────────────────────────────────────────────────────┘
+```
 
-> 中文简介：Gravit 是一个为 AI agent 设计的金融数据网关，是"金融版 Monid"。agent 只需接入一次，就能用自然语言发现、比较并调用行情、K 线、SEC 财报、基本面、汇率、加密货币、宏观经济等工具；每次调用按次计费，从带预算上限的钱包里扣款，失败不扣费，30 秒内的重复调用走缓存免费；每次调用都有 run 记录，可按 run_id 免费回查结果。整体仿照 Monid 的形态（发现、比较、调用、钱包、预算控制、run 记录、公开工具目录），但只做金融领域的工具。支持 MCP、HTTP API、命令行和 SKILL.md 四种接入方式。
+## What an agent gets
 
-## Modelled on Monid, specialised for finance
+| Family | Service | What it is |
+|---|---|---|
+| `market_*` (7 tools) | [`market/`](market/README.md) | keyless public reads: explore, quotes, candles, book, option chains; US shares, A shares (Tencent, AKShare, iFinD 问财), Hong Kong, Korea, Taiwan, world indices, crypto, prediction markets, Ornn compute indices. Every one a read. |
+| `portfolio_*` (20 reads, 14 more with writes) | [`account/`](account/README.md) | the Account's seat: holdings, history, statements, a connected venue's own bars and book; with writes on, paper orders, held to the limits the owner signed for this seat. |
+| `memory_*` (7 tools) | [gravit-memory](https://github.com/KairosPan/gravit-memory) | the owner's record of decisions and lessons, mounted when `GRAVIT_MEMORY_DIR` names an install. |
+| `gravit_status` | the hub | which services are up, which are down and how to start them. |
 
-| Monid | Gravit |
-|---|---|
-| One integration for many data providers | One integration for finance data providers (market data, filings, fundamentals, FX, crypto, macro, news) |
-| Discover → Inspect → Compare → Run | `discover` → `inspect` → `compare` → `run` (plus `route` for auto-pick with fallback) |
-| Prepaid wallet, pay per call | Local prepaid wallet, per-call prices, charged only on success |
-| Controls API (budgets, run caps) | Per-run cap and daily cap (`wallet limits`) |
-| Runs / Resources APIs | Every run is stored; `get_run(run_id)` re-reads the full result for free |
-| Public Registry | `GET /v1/registry` / `gravit registry`: machine-readable catalogue |
-| MCP server, Skill, CLI, HTTP API | Same four: `gravit mcp`, `SKILL.md`, `gravit` CLI, `gravit serve` |
-| x402 pay-per-call (USDC) | On the roadmap |
+## Run it
 
-## Tools (v0.1)
-
-| Capability | Tool | Price / call | Source | Notes |
-|---|---|---|---|---|
-| `equity.quote` | `stooq.quote` | $0.001 | Stooq | delayed / EOD, US/EU/JP |
-| `equity.quote` | `yahoo.quote` | $0.002 | Yahoo Finance | global incl. HK & A-shares |
-| `equity.history` | `yahoo.history` | $0.003 | Yahoo Finance | 1m to 1mo bars |
-| `filings.list` | `sec.filings` | $0.002 | SEC EDGAR | 10-K/10-Q/8-K with links |
-| `fundamentals.annual` | `sec.fundamentals` | $0.004 | SEC XBRL | revenue, NI, EPS, BS, CFO |
-| `fx.rate` / `fx.history` | `frankfurter.*` | $0.001 / $0.002 | ECB | ~30 currencies incl. CNY |
-| `crypto.price` / `crypto.history` | `coingecko.*` | $0.001 / $0.002 | CoinGecko | 10k+ assets |
-| `macro.series` / `macro.search` | `fred.*` | $0.002 / $0.001 | FRED | needs `FRED_API_KEY` |
-| `reference.symbol_search` | `yahoo.search` | $0.001 | Yahoo Finance | name → ticker, e.g. "Tencent" → 0700.HK |
-| `news.headlines` | `yahoo.news` | $0.002 | Yahoo Finance | headlines with tickers & links |
-| `company.profile` | `sec.profile` | $0.001 | SEC EDGAR | industry, exchanges, FY end, former names |
-| `equity.quote` / `equity.history` | `demo.*` | free | synthetic | offline testing |
-
-Prices are Gravit's per-call list prices charged to the local wallet; the upstream
-sources used in v0.1 are free/public. Adding a provider is one small class (see below).
-
-## Quick start
+Node `^22.19.0` or `>=24.0.0`.
 
 ```bash
 git clone https://github.com/KairosPan/gravit-mcp && cd gravit-mcp
-pip install -e .            # Python 3.10+
-
-gravit discover apple stock price
-gravit inspect yahoo.quote
-gravit compare equity.quote
-gravit run yahoo.quote symbol=AAPL
-gravit route equity.quote symbol=0700.HK      # cheapest working provider, auto-fallback
-gravit run sec.fundamentals ticker=NVDA years=3
-gravit run frankfurter.rate base=USD symbols=CNY,HKD,JPY
-gravit wallet            # balance, today's spend, limits
-gravit wallet limits --max-per-run 0.01 --daily-limit 2
-gravit wallet history    # audit trail: every charge with its args
-gravit runs               # recent runs; `gravit runs run_xxx` returns the full stored result
-gravit registry           # machine-readable catalogue of every tool
+npm run setup            # npm ci here, in market/ and in account/
+npm run market           # 127.0.0.1:4821  (terminal 1)
+npm run account          # 127.0.0.1:4820  (terminal 2; prints the pairing code)
+node bin/gravit-mcp.mjs --list   # what an agent would see
 ```
 
-A new wallet gets **$1.00** of credit. Every response includes the run id, cost and
-remaining balance, so an agent always knows what it just spent.
+These are the same services gravit-agent runs, on the same ports, so run one Market and one Account per
+machine: from this repo or from gravit-agent, not both. Every agent then shares them.
 
 ## Connect an agent
 
-### MCP (Claude Desktop, Claude Code, Cursor...)
-
-```json
-{
-  "mcpServers": {
-    "gravit": { "command": "gravit", "args": ["mcp"] }
-  }
-}
-```
-
-Claude Code: `claude mcp add gravit -- gravit mcp`.
-Remote / Streamable HTTP: `gravit mcp --http --port 8403` then point the client at
-`http://host:8403/mcp`.
-
-MCP tools: `discover_tools`, `list_capabilities`, `inspect_tool`, `compare_tools`,
-`run_tool`, `route`, `get_run`, `list_runs`, `wallet`, `wallet_history`.
-
-### HTTP API
+**Claude Code**
 
 ```bash
-gravit serve --port 8402          # set GRAVIT_API_KEY to require a bearer token
-curl 'localhost:8402/v1/discover?q=bitcoin'
-curl -X POST localhost:8402/v1/tools/coingecko.price/run -H 'content-type: application/json' \
-     -d '{"args": {"coins": "BTC,ETH"}}'
+claude mcp add gravit -- node /path/to/gravit-mcp/bin/gravit-mcp.mjs
 ```
 
-| Method | Path | |
-|---|---|---|
-| GET | `/v1/discover?q=&capability=` | ranked tools |
-| GET | `/v1/capabilities` | capability map |
-| GET | `/v1/tools/{id}` | schema, price, alternatives |
-| GET | `/v1/compare/{capability}` | side-by-side providers |
-| POST | `/v1/tools/{id}/run` | `{"args": {...}}` |
-| POST | `/v1/route` | `{"capability": "...", "args": {...}}` |
-| GET | `/v1/runs`, `/v1/runs/{run_id}` | past runs; full stored result by id |
-| GET | `/v1/registry` | public tool catalogue (no auth) |
-| GET | `/v1/wallet`, `/v1/wallet/history` | balance & audit trail |
-| POST | `/v1/wallet/limits`, `/v1/wallet/topup` | spend controls |
+**Codex** (`~/.codex/config.toml`)
 
-Errors are JSON with a stable `error` code: `tool_not_found` (404),
-`run_not_found` (404), `invalid_arguments` (422), `budget_exceeded` / `insufficient_funds` (402),
-`provider_unavailable` (503), `upstream_error` (502). OpenAPI docs live at `/docs`.
+```toml
+[mcp_servers.gravit]
+command = "node"
+args = ["/path/to/gravit-mcp/bin/gravit-mcp.mjs"]
+```
 
-### Skill
+**Any MCP client over HTTP**: `node bin/gravit-mcp.mjs --http 4822`, then `http://127.0.0.1:4822/mcp`
+(loopback only; a request carrying a browser `Origin` is refused).
 
-Point your agent at [`SKILL.md`](SKILL.md).
+## Writes and the seat
 
-## Spend controls
+The seat (`portfolio_*`) holds its own key, made the first time it runs and kept in the Account's home
+(`~/.buyer-agent-demo/seats/<name>.json`). gravit-mcp's seat is named `gravit-mcp` (`GRAVIT_SEAT` to change
+it), so the owner grants it separately from the face's `gravit` seat, at the face's Account › Agents. Until
+the owner grants it, it may do nothing.
 
-* **Per-run cap** (default $0.05): refuses any single tool priced above it.
-* **Daily cap** (default $1.00, UTC day).
-* **Charge on success only**: validation errors and upstream failures cost nothing.
-* **Free cache**: identical calls within 30s return cached data at $0.
-* **Stored runs**: failed runs are recorded too (status `failed`, cost $0) so agents can debug.
-* **Audit trail**: `wallet history` records tool, args, latency and cost for every run.
+Writes (orders, payments, words to the owner) are **off by default**: the hub serves only tools their
+service marks read-only. `--writes` (or `GRAVIT_WRITES=1`) serves them too. Even then every write is
+signed with the seat's key, held to the owner's limits and the Account's own card, on paper venues only.
+The face's Gate 2 card exists only in the face; outside it, the client's own approval (Claude Code's
+permission prompt, Codex's approval mode) stands in its place, so turn writes on only for a client that asks
+before each call.
 
 ## Configuration
 
-| Env var | Purpose |
+| Variable | Default | |
+|---|---|---|
+| `GRAVIT_MARKET_URL` | `http://127.0.0.1:4821` | the Market the market tools read |
+| `GRAVIT_ACCOUNT_URL` | `http://127.0.0.1:4820` | the Account the seat talks to |
+| `GRAVIT_SEAT` | `gravit-mcp` | the seat's name (its key file and its grant) |
+| `GRAVIT_WRITES` | off | `1` serves the seat's writes |
+| `GRAVIT_MEMORY_DIR` | none | a built gravit-memory install; mounts `memory_*` |
+| `GRAVIT_MEMORY_HOME` / `GRAVIT_MEMORY_AS` | `~/.gravit-memory` / `gravit` | the memory's home and the agent it runs as |
+| `GRAVIT_MARKET=0` / `GRAVIT_ACCOUNT=0` | on | leave a service out |
+| `GRAVIT_MARKET_DIR` / `GRAVIT_ACCOUNT_DIR` | this repo's | another install of a service |
+
+A service's child gets an allowlisted environment (PATH, HOME, locale, temp dirs, TLS roots, proxies) plus
+its own variables: no key from the agent's shell reaches a service. iFinD's token stays the Market's own
+(`.env.ifind` at this repo's root, read by `npm run market`).
+
+## Repo layout
+
+| Path | What |
 |---|---|
-| `GRAVIT_HOME` | wallet location (default `~/.gravit`) |
-| `GRAVIT_API_KEY` | bearer token for the HTTP API |
-| `GRAVIT_SEC_USER_AGENT` | SEC requires `"AppName you@example.com"` |
-| `FRED_API_KEY` | enables `fred.*` ([free key](https://fred.stlouisfed.org/docs/api/api_key.html)) |
-| `COINGECKO_API_KEY` | optional CoinGecko demo key for higher limits |
+| `src/` | the hub: `services.ts` (what it mounts and how), `hub.ts` (one server over the children), `main.ts` (stdio / HTTP) |
+| `market/` | the Market service, its own package, copied from gravit-agent with its history |
+| `account/` | the Account service and its seat, its own package, copied from gravit-agent with its history |
+| `test/` | the hub's suite; each service keeps its own (`npm test` in `market/` and `account/`) |
 
-## Add a provider
-
-```python
-from gravit.providers.base import Provider
-
-class MyBroker(Provider):
-    name = "mybroker"
-    requires_key = "MYBROKER_KEY"      # hidden from discover until set
-
-    def __init__(self, client=None):
-        super().__init__(client)
-        self.tool("quote", self.quote, capability="equity.quote",
-                  title="Real-time quote", description="L1 quote from MyBroker",
-                  params={"properties": {"symbol": {"type": "string"}}, "required": ["symbol"]},
-                  price_usd=0.005, freshness="real-time")
-
-    def quote(self, symbol):
-        return self.get_json("https://api.mybroker.example/quote", {"s": symbol})
-```
-
-Register it in `gravit/providers/__init__.py:default_providers`. Tools that share a
-`capability` automatically show up in `compare` and `route`.
-
-## Development
+## Tests
 
 ```bash
-pip install -e '.[dev]'
-pytest           # all upstreams are mocked; no network needed
+npm test && npm run typecheck                       # the hub
+(cd market && npm test && npm run typecheck)
+(cd account && npm test && npm run typecheck)       # its tests import ../market/src
 ```
 
-## Roadmap
+## History
 
-- [ ] x402 / USDC pay-per-call (HTTP 402 challenge) alongside the prepaid wallet
-- [ ] Hosted multi-tenant mode: API keys, per-agent wallets, org budgets
-- [ ] More providers: Polygon, Alpha Vantage, Tiingo, Tushare / AkShare (A-shares), HKEX disclosures, earnings-call transcripts, options chains
-- [ ] Semantic (embedding) discovery and provider reliability scores from live latency/error stats
-- [ ] Streaming quotes over MCP resources
+Before 2026-12-10 this repository held a Python prototype of a pay-per-call finance tool gateway (see the
+git history). The services copied in carry their history from gravit-agent (`git log -- market`).
 
-## Disclaimer
+## License
 
-Gravit is a data-access tool, not investment advice. Yahoo Finance and Stooq
-endpoints are unofficial and may change or rate-limit; respect each source's terms.
-
-MIT licensed.
+Apache-2.0 (`LICENSE`). `market/NOTICE` and `account/NOTICE` name the parts that come from other
+repositories.
