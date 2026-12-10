@@ -163,6 +163,8 @@ class Harness {
       route: ROUTE,
       installModelSelection: () => () => {},
       conversation: this.conversation,
+      /* a memory that knows fx: its folder under this root, anything else refused */
+      strategy: async (name: string) => (name === "fx" ? { dir: join(this.root, "strategies", "fx") } : { refused: `the memory has no strategy named ${name}` }),
       isTrusted: (req) => req.headers.host === "127.0.0.1:3090",
       now: () => clock.now(),
       setInterval: ((fn: () => void, ms: number) => {

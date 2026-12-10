@@ -1,14 +1,17 @@
 /** src/strategy-memory.ts: a strategy's name, its working folder under the repository's strategies/ (made 0700,
  * never through a link) and the memory's answer for one strategy (its record, or the face's words for why not),
  * on temporary roots and a fake memory. task-view.test.ts keeps a task's label cases; the cwd rule's edges are here. */
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StrategyRecord } from "gravit-memory";
 import { MEMORY_NO_HOME_NOTICE, type MemoryStanding } from "../src/memory.ts";
-import { STRATEGY_NAME, StrategyFolderError, lookupStrategy, strategyFolder, strategyOfCwd } from "../src/strategy-memory.ts";
+import {
+  STRATEGY_NAME, StrategyFolderError, lookupStrategy, strategyFolder, strategyOfCwd, workerStrategy,
+} from "../src/strategy-memory.ts";
 
 /** A temporary directory, removed after the test. */
 async function tempDir(t: { after: (fn: () => Promise<void>) => void }, prefix: string): Promise<string> {
@@ -149,12 +152,85 @@ test("lookupStrategy: a read past its bound is late, a throw is a fault", async 
   assert.deepEqual(await lookupStrategy(hanging.open, "s1", atOnce), { ok: false, why: "late", say: "the memory did not answer in time" });
   assert.deepEqual(bounds, [5_000]);
 
+  const fault = (say: string) => ({ ok: false, why: "fault", say });
   const throwing = fakeMemory(() => { throw new Error("the ledger\nbroke"); });
-  assert.deepEqual(await lookupStrategy(throwing.open, "s1", never), { ok: false, why: "fault", say: "the ledger broke" });
-  const rejecting = fakeMemory(() => Promise.reject(new Error("bad line")));
-  assert.deepEqual(await lookupStrategy(rejecting.open, "s1", never), { ok: false, why: "fault", say: "bad line" });
+  assert.deepEqual(await lookupStrategy(throwing.open, "s1", never), fault("the memory could not be read"));
+  const rejecting = fakeMemory(() => Promise.reject(Object.assign(new Error("bad line"), { code: "E_LEDGER" })));
+  assert.deepEqual(await lookupStrategy(rejecting.open, "s1", never), fault("the memory could not be read (E_LEDGER)"));
   const openFails = async (): Promise<MemoryStanding> => { throw new Error("open failed"); };
-  assert.deepEqual(await lookupStrategy(openFails, "s1", never), { ok: false, why: "fault", say: "open failed" });
+  assert.deepEqual(await lookupStrategy(openFails, "s1", never), fault("the memory could not be read"));
   const timerFails = { setTimer: () => { throw new Error("no timer"); }, clearTimer: () => {} };
-  assert.deepEqual(await lookupStrategy(hanging.open, "s1", timerFails), { ok: false, why: "fault", say: "no timer" });
+  assert.deepEqual(await lookupStrategy(hanging.open, "s1", timerFails), fault("the memory could not be read"));
+});
+
+test("lookupStrategy: a fault never passes on the library's message, which may hold a home path", async () => {
+  const never = { setTimer: () => 0, clearTimer: () => {} };
+  const home = join(tmpdir(), "a-home", ".gravit-memory");
+  const leaking = fakeMemory(() => Promise.reject(Object.assign(new Error(`EACCES: permission denied, open '${home}/ledger.jsonl'`), { code: "EACCES" })));
+  const answer = await lookupStrategy(leaking.open, "s1", never);
+  assert.deepEqual(answer, { ok: false, why: "fault", say: "the memory could not be read" });
+  assert.ok(!JSON.stringify(answer).includes(home), "no home path");
+});
+
+test("strategyFolder refuses a strategies/ root swapped for a link between its check and the mkdir", async (t) => {
+  const root = await repoRoot(t);
+  const elsewhere = await tempDir(t, "strategy-swap-elsewhere-");
+  const fsPromises = createRequire(import.meta.url)("node:fs/promises") as typeof import("node:fs/promises");
+  const realMkdir = fsPromises.mkdir;
+  mock.method(fsPromises, "mkdir", async (path: string, opts: unknown) => {
+    await rename(join(root, "strategies"), join(root, "strategies-was"));
+    await symlink(elsewhere, join(root, "strategies"));
+    return realMkdir(path, opts as never);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.restoreAll(); syncBuiltinESMExports(); });
+  await assert.rejects(strategyFolder(root, "s1"), (error: unknown) => {
+    assert.ok(error instanceof StrategyFolderError);
+    assert.equal(error.message, "strategies/s1 is reached through a link");
+    assert.ok(!error.message.includes(root) && !error.message.includes(elsewhere), "no absolute path");
+    return true;
+  });
+  mock.restoreAll();
+  syncBuiltinESMExports();
+  /* a root that is itself reached through a link, the strategies/ under it real, is no swap */
+  const linkedTop = await tempDir(t, "strategy-linked-top-");
+  await symlink(await repoRoot(t), join(linkedTop, "repo"));
+  assert.equal(await strategyFolder(join(linkedTop, "repo"), "s1"), join(linkedTop, "repo", "strategies", "s1"));
+});
+
+/** A connected memory knowing `known`, each with `status` (active by default), null for any other name. */
+function knowing(known: Record<string, string>) {
+  return fakeMemory((name) => Promise.resolve(name in known
+    ? ({ ...RECORD, view: { name, status: known[name] } } as unknown as StrategyRecord) : null));
+}
+
+test("workerStrategy: a strategy the memory knows, retired too, is its folder, made on demand", async (t) => {
+  const root = await repoRoot(t);
+  const strategy = workerStrategy(knowing({ alpha: "active", old: "retired" }).open, root);
+  assert.deepEqual(await strategy("alpha"), { dir: join(root, "strategies", "alpha") });
+  assert.ok((await stat(join(root, "strategies", "alpha"))).isDirectory());
+  assert.deepEqual(await strategy("old"), { dir: join(root, "strategies", "old") });
+  assert.deepEqual(await strategy("alpha"), { dir: join(root, "strategies", "alpha") }, "an existing folder is kept");
+});
+
+test("workerStrategy: an unknown strategy, a bad name and a memory not connected are refused in their words, creating nothing", async (t) => {
+  const root = await repoRoot(t);
+  const strategy = workerStrategy(knowing({ alpha: "active" }).open, root);
+  assert.deepEqual(await strategy("zz"), { refused: "the memory has no strategy named zz" });
+  assert.deepEqual(await strategy("../x"), { refused: "a strategy's name is 2 to 40 lower-case letters, digits and -, a letter or digit first" });
+  const notConnected = async (): Promise<MemoryStanding> => ({ connected: false, why: "no home named", say: "x" });
+  assert.deepEqual(await workerStrategy(notConnected, root)("alpha"), { refused: MEMORY_NO_HOME_NOTICE });
+  assert.deepEqual(await readdir(join(root, "strategies")), []);
+});
+
+test("workerStrategy refuses a linked folder of a known strategy, creating nothing", async (t) => {
+  const root = await repoRoot(t);
+  const elsewhere = await tempDir(t, "strategy-worker-elsewhere-");
+  await symlink(elsewhere, join(root, "strategies", "alpha"));
+  const strategy = workerStrategy(knowing({ alpha: "active" }).open, root);
+  assert.deepEqual(await strategy("alpha"), { refused: "strategies/alpha is a link" });
+  const linkedRoot = await tempDir(t, "strategy-worker-linked-root-");
+  await symlink(elsewhere, join(linkedRoot, "strategies"));
+  assert.deepEqual(await workerStrategy(knowing({ alpha: "active" }).open, linkedRoot)("alpha"), { refused: "strategies/ is a link" });
+  assert.deepEqual(await readdir(elsewhere), []);
 });

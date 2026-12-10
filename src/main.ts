@@ -51,6 +51,7 @@ import { resolveDeskRoute } from "./desk-session.ts";
 import { conversationDir, conversationFence, installConversation, type ConversationCtxLike, type ConversationHandle } from "./conversation.ts";
 import { installRouter, installTasks, phoneConversation, routerEnabled, type TasksCtxLike, type TasksHandle } from "./tasks.ts";
 import { rosterBots } from "./task-worker.ts";
+import { workerStrategy } from "./strategy-memory.ts";
 import { createPhoneClient, type PhoneClient } from "./phone.ts";
 import { announceCard } from "./card-notice.ts";
 import { marketQuotes } from "./market-quotes.ts";
@@ -631,6 +632,8 @@ if (routerEnabled(process.env)) {
       conversation: held,
       /* a bot task's bot: on the one roster, listed and unbroken (src/task-worker.ts `rosterBots`) */
       bots: rosterBots(dshHome, allBots),
+      /* a strategy task's strategy: one the memory knows, its folder strategies/<name> made on demand */
+      strategy: workerStrategy(openMemory, process.cwd()),
       ...(desk?.enabled ? { deskLines: () => desk!.lines() } : {}),
       /* the routine tools' store, the desk's home, the desk on or off */
       home: dshHome,

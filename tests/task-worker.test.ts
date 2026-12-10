@@ -2,14 +2,17 @@
 /** Task workers (src/task-worker.ts): a root session on gravit per task, its folder and its brief. Offline. */
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertSupportedJsonSchema } from "@deepseek-ai/dsh-tools";
+import type { StrategyRecord } from "gravit-memory";
+import { MEMORY_NO_HOME_NOTICE, type MemoryStanding } from "../src/memory.ts";
 import { DEFAULT_PRESET } from "../src/overlay.ts";
+import { workerStrategy } from "../src/strategy-memory.ts";
 import {
-  TASK_BRIEF_MAX, TASK_FOOTER, TASK_TITLE_MAX, TaskInputError, briefText, equipWorkers, isStrategyName, startWorker,
-  rosterBots, strategyDir, taskReportTool, type WorkerAgentLike, type WorkerCtxLike, type WorkerToolsCtxLike,
+  TASK_BRIEF_MAX, TASK_FOOTER, TASK_TITLE_MAX, TaskInputError, briefText, equipWorkers, startWorker,
+  rosterBots, taskReportTool, type WorkerAgentLike, type WorkerCtxLike, type WorkerToolsCtxLike,
 } from "../src/task-worker.ts";
 import type { CreateDeskAgentOptions } from "../src/desk-session.ts";
 import { taskViewOf } from "../src/task-view.ts";
@@ -68,15 +71,31 @@ class Fake {
 
 const input = { conversationId: "session-conv", title: "Read the tape", brief: "Look at the tape.", origin: "web" as const };
 
-test("a worker is a root session on gravit, in the strategy's directory, naming the conversation as parentSession", async () => {
-  const root = await repo(["alpha"]);
+/** A connected memory knowing the strategies `known` names, with their status; null for any other name. */
+function memoryKnowing(known: Record<string, string>): () => Promise<MemoryStanding> {
+  const strategyRecord = async (name: string): Promise<StrategyRecord | null> => (name in known
+    ? ({ view: { name, status: known[name] }, versions: [], statuses: [], notes: [], more: false, decisions: [] } as unknown as StrategyRecord)
+    : null);
+  return async () => ({ connected: true, home: "/h", memory: { strategyRecord } } as unknown as MemoryStanding);
+}
+
+/** A repository root with an empty strategies/. */
+async function bareRepo(): Promise<string> {
+  const root = join(TMP, `${++made}-bare`);
+  await mkdir(join(root, "strategies"), { recursive: true });
+  return root;
+}
+
+test("a strategy the memory knows: the worker's cwd is its folder, made on demand; a root session on gravit naming the conversation as parentSession", async () => {
+  const root = await bareRepo();
   const f = new Fake();
-  const w = await startWorker(f.deps(root), { ...input, strategy: "alpha" });
+  const w = await startWorker({ ...f.deps(root), strategy: workerStrategy(memoryKnowing({ alpha: "active" }), root) }, { ...input, strategy: "alpha" });
   assert.equal(f.created.length, 1);
   const c = f.created[0]!;
   assert.match(c.sessionId, /^session-/);
   assert.equal(w.sessionId, c.sessionId);
   assert.deepEqual(c.meta, { cwd: join(root, "strategies", "alpha"), parentSession: "session-conv", agentPreset: DEFAULT_PRESET });
+  assert.ok((await stat(join(root, "strategies", "alpha"))).isDirectory(), "the folder exists");
   assert.ok(!("parentAgent" in c) && !("parentAgent" in c.meta));
   assert.deepEqual(c.agentOptions, { provider: "p", model: "m" });
   assert.deepEqual(f.mounts, [DEFAULT_PRESET]);
@@ -92,21 +111,39 @@ test("with no strategy, a worker runs at the repository root", async () => {
   assert.equal(f.created[0]!.meta.cwd, root);
 });
 
-test("names that are not a plain strategy directory are refused before any session exists", async () => {
-  const root = await repo(["alpha", "_template", "市场情绪"]);
-  await mkdir(join(root, "strategies", ".git"));
-  await mkdir(join(root, "strategies", "a b"));
-  for (const bad of ["../x", "_template", ".git", "a b", "link", "afile", "missing", "", ".", "..", "a/b", "a\\b", "a\u0007b", "x".repeat(65)]) {
-    const f = new Fake();
-    await assert.rejects(startWorker(f.deps(root), { ...input, strategy: bad }), TaskInputError, bad);
-    assert.equal(f.created.length, 0, bad);
-  }
-  assert.equal(isStrategyName("市场情绪"), true);
-  assert.equal(await strategyDir(root, "市场情绪"), join(root, "strategies", "市场情绪"));
+test("an unknown strategy is refused before any session exists, in the memory's words", async () => {
+  const root = await bareRepo();
   const f = new Fake();
-  await startWorker(f.deps(root), { ...input, strategy: "市场情绪" });
-  assert.equal(f.created[0]!.meta.cwd, join(root, "strategies", "市场情绪"));
-  await assert.rejects(strategyDir(root, "missing"), /no strategy named missing/);
+  const deps = { ...f.deps(root), strategy: workerStrategy(memoryKnowing({ alpha: "active" }), root) };
+  await assert.rejects(startWorker(deps, { ...input, strategy: "zz" }),
+    (e: Error) => e instanceof TaskInputError && e.message === "the memory has no strategy named zz");
+  for (const bad of ["../x", "a b", "S01", "a", ""]) {
+    await assert.rejects(startWorker(deps, { ...input, strategy: bad }), TaskInputError, bad);
+  }
+  assert.equal(f.created.length, 0);
+  assert.deepEqual(await readdir(join(root, "strategies")), [], "nothing made for a refused name");
+});
+
+test("a retired strategy starts a task", async () => {
+  const root = await bareRepo();
+  const f = new Fake();
+  await startWorker({ ...f.deps(root), strategy: workerStrategy(memoryKnowing({ old: "retired" }), root) }, { ...input, strategy: "old" });
+  assert.equal(f.created[0]!.meta.cwd, join(root, "strategies", "old"));
+});
+
+test("a memory not connected refuses with its words; no strategy handle refuses too", async () => {
+  const root = await bareRepo();
+  const f = new Fake();
+  const notConnected = async (): Promise<MemoryStanding> => ({ connected: false, why: "no home named", say: "x" });
+  await assert.rejects(startWorker({ ...f.deps(root), strategy: workerStrategy(notConnected, root) }, { ...input, strategy: "alpha" }),
+    (e: Error) => e instanceof TaskInputError && e.message === MEMORY_NO_HOME_NOTICE);
+  await assert.rejects(startWorker(f.deps(root), { ...input, strategy: "alpha" }),
+    (e: Error) => e instanceof TaskInputError && e.message === "strategies live in the memory, and this face has no handle on it");
+  /* a linked folder of a known strategy is refused in strategyFolder's words */
+  const linked = await repo(["beta"]);
+  await assert.rejects(startWorker({ ...f.deps(linked), strategy: workerStrategy(memoryKnowing({ link: "active" }), linked) }, { ...input, strategy: "link" }),
+    (e: Error) => e instanceof TaskInputError && e.message === "strategies/link is a link");
+  assert.equal(f.created.length, 0);
 });
 
 test("the title is the session's title, and the brief is one followup with id task-brief:<id>, source task/brief, ending with TASK_FOOTER", async () => {

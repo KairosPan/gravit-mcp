@@ -6,11 +6,13 @@
  * the cause, a repository-relative path at most.
  * @module
  */
-import { lstat, mkdir } from "node:fs/promises";
+import { lstat, mkdir, realpath } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { StrategyRecord } from "gravit-memory";
-import { NO_MEMORY_HERE, memoryFaultWords, type MemoryStanding } from "./memory.ts";
+import { NO_MEMORY_HERE, type MemoryStanding } from "./memory.ts";
+import { briefFaultWords } from "./memory-brief.ts";
 import { SCREEN_READ_MS, commandOf, notConnectedSay } from "./memory-screen.ts";
+import type { WorkerDeps } from "./task-worker.ts";
 
 /** A strategy's name: 2 to 40 lower-case letters, digits and -, a letter or digit first. */
 export const STRATEGY_NAME = /^[a-z0-9][a-z0-9-]{1,39}$/;
@@ -53,7 +55,8 @@ async function lstatOf(path: string, label: string) {
 
 /** `<root>/strategies/<name>`: made (mkdir, mode 0o700, never recursive) when `make` is not false and it is
  *  missing; refused when the name is off {@link STRATEGY_NAME}, when strategies/ or the folder is not a real
- *  directory (lstat: a link, a file), or, with make false, when it is missing. */
+ *  directory (lstat: a link, a file), with make false when it is missing, and, last, when the folder's real path is
+ *  not `<real root>/strategies/<name>` (a strategies/ swapped for a link between its check and the mkdir). */
 export async function strategyFolder(root: string, name: string, opts: { make?: boolean } = {}): Promise<string> {
   if (!STRATEGY_NAME.test(name)) throw new StrategyFolderError(BAD_NAME);
   const top = join(root, "strategies");
@@ -74,6 +77,14 @@ export async function strategyFolder(root: string, name: string, opts: { make?: 
   if (dirStat === undefined) throw new StrategyFolderError(`${label} is missing`);
   if (dirStat.isSymbolicLink()) throw new StrategyFolderError(`${label} is a link`);
   if (!dirStat.isDirectory()) throw new StrategyFolderError(`${label} is not a folder`);
+  let real: string;
+  let expected: string;
+  try {
+    [real, expected] = await Promise.all([realpath(dir), realpath(root).then((r) => join(r, "strategies", name))]);
+  } catch (error) {
+    throw new StrategyFolderError(`${label} could not be read (${codeOf(error)})`);
+  }
+  if (real !== expected) throw new StrategyFolderError(`${label} is reached through a link`);
   return dir;
 }
 
@@ -122,7 +133,8 @@ export async function lookupStrategy(
       }
       resolve(answer);
     };
-    const fault = (error: unknown): void => finish({ ok: false, why: "fault", say: memoryFaultWords(error) });
+    /* a fixed sentence and the package's code at most: the library's message may hold a home path */
+    const fault = (error: unknown): void => finish({ ok: false, why: "fault", say: briefFaultWords(error) });
     read().then(finish, fault);
     try {
       timer = setTimer(() => finish({ ok: false, why: "late", say: "the memory did not answer in time" }), SCREEN_READ_MS);
@@ -130,4 +142,20 @@ export async function lookupStrategy(
       fault(error);
     }
   });
+}
+
+/** The workers' strategy (src/task-worker.ts `WorkerDeps.strategy`): {@link lookupStrategy}, any status (a retired
+ *  strategy is a known one), then {@link strategyFolder} under `root`, made on demand. A refusal is the lookup's
+ *  words or the {@link StrategyFolderError}'s, neither naming an absolute path. */
+export function workerStrategy(open: () => Promise<MemoryStanding>, root: string): NonNullable<WorkerDeps["strategy"]> {
+  return async (name) => {
+    const lookup = await lookupStrategy(open, name);
+    if (!lookup.ok) return { refused: lookup.say };
+    try {
+      return { dir: await strategyFolder(root, name) };
+    } catch (error) {
+      if (error instanceof StrategyFolderError) return { refused: error.message };
+      throw error;
+    }
+  };
 }

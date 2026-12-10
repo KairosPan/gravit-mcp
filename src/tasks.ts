@@ -39,7 +39,7 @@ import { createRelay } from "./task-relay.ts";
 import { TASK_READ_MAX, equipConversation, taskToolDefinitions, type TaskOps } from "./task-tools.ts";
 import { relaysOf, resultTextWhole, stallOf, taskViewOf, cut, type RelayItem, type TaskGroup, type TaskView, type TimedEvent } from "./task-view.ts";
 import {
-  equipWorkers, startWorker, strategyDir, workerSetup,
+  equipWorkers, startWorker, workerSetup,
   type WorkerCtxLike, type WorkerDeps, type WorkerToolsCtxLike,
 } from "./task-worker.ts";
 
@@ -94,6 +94,10 @@ export interface TasksDeps {
   /** The bots a bot task may name (src/task-worker.ts `WorkerDeps.bots`; main.ts hands `rosterBots` over the one roster
    * and `listBots`). Absent, every bot task is refused. */
   bots?: WorkerDeps["bots"];
+  /** A strategy task's folder or why not (src/task-worker.ts `WorkerDeps.strategy`; main.ts hands
+   * src/strategy-memory.ts `workerStrategy` over the memory), handed to every worker start and to a resumed worker
+   * whose folder is gone. Absent, every strategy task is refused. */
+  strategy?: WorkerDeps["strategy"];
   /** The desk's lines for the rail (src/desk.ts `deskLines`); `GET /data/tasks` carries them as `desk`. A provider that
    * throws leaves `desk` out and the route answers. */
   deskLines?: () => Promise<DeskLines | undefined>;
@@ -174,6 +178,7 @@ export function installTasks(webServer: RouteRegistrar, deps: TasksDeps): TasksH
   const workerDeps: WorkerDeps = {
     ctx, root: deps.root, route: deps.route, installModelSelection: deps.installModelSelection, log,
     ...(deps.bots === undefined ? {} : { bots: deps.bots }),
+    ...(deps.strategy === undefined ? {} : { strategy: deps.strategy }),
   };
   const relay = createRelay({ conversation: () => deps.conversation.current(), ctx, log });
   const convId = (): string | undefined => deps.conversation.current()?.sessionId;
@@ -296,7 +301,9 @@ export function installTasks(webServer: RouteRegistrar, deps: TasksDeps): TasksH
     return pending;
   }
 
-  /** A worker whose folder is gone, while its strategy's directory is there under the current root, is pointed at it. */
+  /** A worker whose folder `strategies/<name>` is gone is pointed at the folder {@link TasksDeps.strategy} gives for
+   * `<name>` under the current root (a strategy the memory knows, the folder made on demand); a refusal, or no
+   * `strategy`, leaves it as it is. */
   async function pointAtStrategy(agent: TaskAgent, cwd: string | undefined): Promise<void> {
     if (cwd === undefined) return;
     try {
@@ -306,9 +313,12 @@ export function installTasks(webServer: RouteRegistrar, deps: TasksDeps): TasksH
       if ((err as { code?: unknown }).code !== "ENOENT") return;
     }
     if (basename(dirname(cwd)) !== "strategies") return;
+    if (deps.strategy === undefined) return;
     let dir: string;
     try {
-      dir = await strategyDir(deps.root, basename(cwd));
+      const answer = await deps.strategy(basename(cwd));
+      if ("refused" in answer) return;
+      dir = answer.dir;
     } catch {
       return;
     }
