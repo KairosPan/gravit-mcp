@@ -17,28 +17,15 @@
  * loud. GRAVIT.md carries the same rule for gravit — the name is typed into the shell by
  * hand, and `cd x y` is zsh's two-argument form.
  *
- * The fold is NOT a fence. `createChannel` stays the only gate on a path, and
- * this file pins that folding a hostile name never widens what reaches disk.
+ * The fold is NOT a fence: `NAME_RE` is the rule a name is read by, and this file pins that folding a hostile
+ * name never produces one it accepts.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 // channelName.js is plain ESM JS (it ships to the browser); tsconfig `allowJs`
 // lets this test import it.
 import { foldChannelName } from "../client/js/wire/channelName.js";
-import { createChannel } from "../src/channels.ts";
-import { HttpError } from "../src/http.ts";
-
-/** A throwaway root with just the template `createChannel` copies from. Local
- * rather than imported from channels.test.ts, which would run that file's
- * tests a second time. */
-async function makeRoot(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "face-foldname-"));
-  await mkdir(join(root, "strategies", "_template"), { recursive: true });
-  return root;
-}
+import { NAME_RE } from "../src/channel-name.ts";
 
 test("the name that started this: a space becomes a dash, the rest survives", () => {
   assert.equal(foldChannelName("Bloom Energy营收预期分析"), "Bloom-Energy营收预期分析");
@@ -73,34 +60,17 @@ test("a name that is already valid passes through unchanged", () => {
   }
 });
 
-test("the fold normalizes to NFC, so it agrees with createChannel's own fold", () => {
+test("the fold normalizes to NFC, so one word typed in two normalizations is one name", () => {
   const NFD = `cafe${String.fromCharCode(0x301)}`;
   assert.equal(foldChannelName(NFD), `caf${String.fromCharCode(0xe9)}`);
 });
 
-test("folding a hostile name never produces one createChannel accepts", async () => {
-  const root = await makeRoot();
+test("folding a hostile name never produces one NAME_RE accepts", () => {
   const NUL = String.fromCharCode(0);
   for (const bad of [
     "", "   ", "_template", " _template ", "../evil", "a/../b", "市场/情绪",
     "a.b", ".hidden", "-lead", "_lead", " . ", " .. ", `a${NUL}b`, "x".repeat(42),
   ]) {
-    await assert.rejects(
-      createChannel(root, foldChannelName(bad)),
-      (err: HttpError) => err.status === 400,
-      JSON.stringify(bad),
-    );
+    assert.equal(NAME_RE.test(foldChannelName(bad)), false, JSON.stringify(bad));
   }
-});
-
-test("the name that started this is ACCEPTED once folded, and lands on disk", async () => {
-  const root = await makeRoot();
-  const folded = foldChannelName("Bloom Energy营收预期分析");
-  assert.equal(folded, "Bloom-Energy营收预期分析");
-  // The other createChannel test here only proves refusals. This one proves the
-  // fold is worth having: the name the operator typed now reaches disk.
-  const created = await createChannel(root, folded);
-  assert.equal(created.name, folded);
-  assert.ok((await stat(created.dir)).isDirectory());
-  assert.ok((await stat(join(root, "strategies", folded))).isDirectory());
 });

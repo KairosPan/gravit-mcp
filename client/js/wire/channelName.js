@@ -1,16 +1,16 @@
-/** Pure whitespace fold for a typed channel name: the tested half of the
+/** Pure whitespace fold for a typed channel name: the tested half of the old
  * create box.
  *
  * No DOM, no network, no state — the string the operator typed in, the
- * directory name that will be created out. Split out of chat.js for the same
+ * directory name it reads as. Split out of chat.js for the same
  * reason speaker.js is: the decision has to be drillable without a browser.
  *
- * WHAT IT IS NOT. It is not a fence. `createChannel` (src/channels.ts) keeps
- * the only gate standing between the create route and `join()`, and its rule
- * is untouched: a fold that ever produced a `.`, a separator or a leading dash
- * would be REFUSED, not obeyed. This runs before the POST so the operator gets
- * the channel they meant instead of a 400 they have to retype their way out
- * of; if the browser skips it, the server still refuses. Fail-closed.
+ * WHAT IT IS NOT. It is not a fence. `NAME_RE` (src/channel-name.ts) is the
+ * rule a name is read by, and it is untouched: a fold that ever produced a
+ * `.`, a separator or a leading dash would be REFUSED, not obeyed. The face no
+ * longer creates a channel folder (a strategy is the memory's, its folder made
+ * under strategy-memory.ts's own name rule); the fold stays the tested answer to
+ * a spaced name. Fail-closed.
  *
  * WHY A SPACE FOLDS INSTEAD OF BEING ALLOWED THROUGH. The closed class
  * guarantees a channel path is exactly ONE shell word opening on an
@@ -29,8 +29,8 @@
  * A LEADING dash is the one `NAME_RE` refuses; a trailing one it would take,
  * but the operator never typed it either, so it goes too. A dash run typed
  * with no whitespace in it is left alone. NFC first, so this agrees with
- * `createChannel`'s own fold and one word typed in two normalizations stays
- * one directory.
+ * `NAME_RE`'s NFC reading and one word typed in two normalizations stays one
+ * directory.
  *
  * `\s` is doing real work beyond U+0020 here: a Chinese IME emits U+3000, and
  * a paste can carry U+00A0 or a newline. Those are invisible in the box and

@@ -87,7 +87,7 @@ test('chipOf: not run, no run yet, an empty listing, rows not mounted', () => {
 test('latestOf: a strategy card reads the newest run across strategies, an either card across all channels', () => {
   const l = modulesListing();
   assert.deepEqual(latestOf(l, 'environment'), {
-    channel: 'cn-market', workspaceId: 'ws-cn-market', run: MARKET_RUN, session: '2026-10-28',
+    channel: 'cn-market', run: MARKET_RUN, session: '2026-10-28',
     openedAt: '2026-10-28T02:09:53.000Z', sealedAt: '2026-10-28T02:10:02.000Z', boardsProvider: null,
     artifact: { status: 'OK', missingSources: [], headline: { index_state: 'WEAK', liquidity_state: 'STABLE', cycle_anchor: '低位反抽' }, marketRun: null },
   });
@@ -100,7 +100,7 @@ test('latestOf: a strategy card reads the newest run across strategies, an eithe
   }];
   const leader = latestOf(l, 'leader');
   assert.equal(leader.channel, 'lunhui-s02-rotation');
-  assert.equal(leader.workspaceId, 'ws-lunhui-s02-rotation');
+  assert.equal('workspaceId' in leader, false, 'no workspace id: a strategy is its name');
   assert.equal(leader.run, newer);
   assert.equal(leader.artifact.marketRun, MARKET_RUN);
   const ce = latestOf(l, 'counterevidence');
@@ -146,7 +146,7 @@ test('runsOf and pageOf: the rows across channels newest first, the three boxes'
   const rows = runsOf(modulesListing(), 'counterevidence');
   assert.deepEqual(rows.map(r => [r.channel, r.words]), [['lunhui-s01-repair', '5 items'], ['cn-market', '4 items']]);
   assert.deepEqual(rows[1], {
-    channel: 'cn-market', workspaceId: 'ws-cn-market', run: MARKET_RUN, session: '2026-10-28',
+    channel: 'cn-market', run: MARKET_RUN, session: '2026-10-28',
     openedAt: '2026-10-28T02:09:53.000Z', sealedAt: '2026-10-28T02:10:02.000Z', boardsProvider: null, status: 'OK', words: '4 items',
   });
   const page = pageOf(modulesListing(), 'theme', true);

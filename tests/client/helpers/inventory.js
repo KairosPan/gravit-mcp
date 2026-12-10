@@ -52,7 +52,7 @@ export const S01_RUN = '20261028T021514Z-ecbf72e6';
 const ok = (headline, marketRun = null) => ({ status: 'OK', missingSources: [], headline, marketRun });
 export function modulesListing() {
   const cnMarket = {
-    channel: 'cn-market', workspaceId: 'ws-cn-market', kind: 'market', runsOmitted: 0,
+    channel: 'cn-market', kind: 'market', runsOmitted: 0,
     runs: [{
       run: MARKET_RUN, session: '2026-10-28', asOf: '2026-10-28T02:09:59.229Z',
       openedAt: '2026-10-28T02:09:53.000Z', sealedAt: '2026-10-28T02:10:02.000Z', frozen: ['index', 'limit-up'],
@@ -65,7 +65,7 @@ export function modulesListing() {
     }],
   };
   const s01 = {
-    channel: 'lunhui-s01-repair', workspaceId: 'ws-lunhui-s01-repair', kind: 'strategy', runsOmitted: 0,
+    channel: 'lunhui-s01-repair', kind: 'strategy', runsOmitted: 0,
     runs: [{
       run: S01_RUN, session: '2026-10-28', asOf: '2026-10-28T02:15:20.000Z',
       openedAt: '2026-10-28T02:15:14.000Z', sealedAt: '2026-10-28T02:15:22.000Z', frozen: ['quotes'],
@@ -76,6 +76,6 @@ export function modulesListing() {
       },
     }],
   };
-  const s02 = { channel: 'lunhui-s02-rotation', workspaceId: 'ws-lunhui-s02-rotation', kind: 'strategy', runs: [], runsOmitted: 0 };
+  const s02 = { channel: 'lunhui-s02-rotation', kind: 'strategy', runs: [], runsOmitted: 0 };
   return { ok: true, mounted: true, root: '/r', channels: [cnMarket, s01, s02] };
 }

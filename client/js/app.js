@@ -542,7 +542,7 @@ export function boot(win, host = {}) {
   // a Lunhui module's page: its latest artifact, through the overview of the run's channel the modules listing names
   const readListing = () => discover.read('modules').then(() => store.get().discover.shelves.modules.data);
   // and the Runs it sent: the listing read afresh when one ends, on the live layer's timers; mirrored in this browser
-  const modules = startModules({ store, postJson, readListing, refreshListing: () => discover.read('modules', { fresh: true }), timers, storage, now });
+  const modules = startModules({ store, getJson, readListing, refreshListing: () => discover.read('modules', { fresh: true }), timers, storage, now });
   // a module card's Run sheet: Run is one message to gravit's conversation (one-entry plan 2), and the page goes to Messages,
   // where it is; nothing is created, so nothing is promoted
   const runSheet = startRunSheet({ store, actions, readListing, now, go: route => { go(route); } });

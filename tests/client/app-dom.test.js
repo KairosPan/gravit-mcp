@@ -36,10 +36,12 @@ const tick = () => new Promise(r => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
 const row = (id, over = {}) => ({ sessionId: id, updatedAt: 5, agentAvailable: false, running: false, blank: false, ...over });
 
-// GET /data/memory/strategy?name= as the face answers it (face/src/strategy-routes.ts), rejected as app.js getJsonVia rejects
+// GET /data/memory/strategy?name= as the face answers it (face/src/strategy-routes.ts), rejected as app.js getJsonVia rejects;
+// `records` holds a test's own answers by name
 const STRATEGY_PATH = '/data/memory/strategy?name=';
-function strategyRoute(path) {
+function strategyRoute(path, records = {}) {
   const name = decodeURIComponent(path.slice(STRATEGY_PATH.length));
+  if (Object.hasOwn(records, name)) return records[name];
   if (name === 'lunhui-s01-repair') return { ok: true, ...recordWire() };
   const [status, error] = /^[a-z0-9][a-z0-9-]{1,39}$/.test(name) ? [404, 'no such strategy'] : [400, "the request's parameters do not fit"];
   throw Object.assign(new Error(`${path}: HTTP ${status}`), { status, body: { ok: false, error } });
@@ -69,6 +71,8 @@ function host({ rows = [], pages = {}, meta = { ok: true, archived: [], deleted:
     return undefined;
   };
   const reads = [];
+  // a strategy's record by name, for a test that reads a strategy's runs (GET /data/memory/strategy?name=)
+  const records = {};
   const inventory = {
     '/data/abilities.json': { ok: true, ...abilitiesListing() },
     '/data/plugins.json': { ok: true, mcp: [{ server: 'alpaca-kit', phase: 'active', tools: [] }], agentTools: [], rows: [] },
@@ -81,24 +85,19 @@ function host({ rows = [], pages = {}, meta = { ok: true, archived: [], deleted:
   const newest = () => [...rows].filter(r => !meta.archived.includes(r.sessionId)).sort((x, y) => y.updatedAt - x.updatedAt)[0]?.sessionId ?? null;
   inventory['/data/tasks'] = () => ({ ok: true, conversation: conversation === undefined ? newest() : conversation, tasks });
   inventory['/data/memory/strategies'] = () => ({ ok: true, connected: true, strategies: [cardWire(), s02CardWire()] });
-  const getJson = async path => { reads.push(path); if (path.startsWith(STRATEGY_PATH)) return strategyRoute(path); if (typeof inventory[path] === 'function') return inventory[path](); return path === '/data/channels.json' ? { ok: true, root: '/r', channels: [...channelRows], ungrouped: [], archived: [], presets: {} } : path === '/data/sessions-meta.json' ? meta : inventory[path] ?? { ok: true, bots: [] }; };
+  const getJson = async path => { reads.push(path); if (path.startsWith(STRATEGY_PATH)) return strategyRoute(path, records); if (typeof inventory[path] === 'function') return inventory[path](); return path === '/data/channels.json' ? { ok: true, root: '/r', channels: [...channelRows], ungrouped: [], archived: [], presets: {} } : path === '/data/sessions-meta.json' ? meta : inventory[path] ?? { ok: true, bots: [] }; };
   const posted = [];
-  // an overview's body by workspace id, for a test that reads a channel's runs
-  const overviews = {};
-  // an overview's status.yaml by workspace id, for a test that names a strategy's paper venue
-  const statuses = {};
   const postJson = async (path, body) => {
     posted.push([path, body]);
     // the face's two session routes, as the host would apply them to the next list
     if (path === '/data/sessions/delete') { const i = rows.findIndex(r => r.sessionId === body.sessionId); if (i >= 0) rows.splice(i, 1); }
     if (path === '/data/sessions/archive') meta.archived = body.archived ? [...meta.archived, body.sessionId] : meta.archived.filter(id => id !== body.sessionId);
-    if (path === '/data/channels/overview') return { ok: true, channel: channelRows.find(c => c.workspaceId === body.workspaceId), status: statuses[body.workspaceId] ?? {}, body: overviews[body.workspaceId] ?? {} };
     if (path === '/data/bots/settings') { const b = inventory['/data/bots.json'].bots[0]; inventory['/data/bots.json'] = { ok: true, bots: [{ ...b, name: body.name, description: body.description, soul: body.soul, model: body.model ?? undefined, revision: 'r2' }] }; return { ok: true }; }
     if (path === '/data/bots') { inventory['/data/bots.json'] = { ok: true, bots: [...inventory['/data/bots.json'].bots, { id: body.id ?? 'macro', name: body.name, description: '', homeCwd: '/r/bots/macro/home', soul: '', revision: 'm1', isDefault: false, listed: true, skills: [], setupIssues: [] }] }; return { ok: true, bot: { id: body.id ?? 'macro', name: body.name, listed: true } }; }
     if (path === '/data/agents/connect') { const c = inventory['/data/agents.json'].candidates.find(a => a.bin === body.bin); inventory['/data/agents.json'] = { ...inventory['/data/agents.json'], local: [{ ...c, found: true, auth: { state: 'ok' } }], candidates: [] }; return { ok: true, agent: c }; }
     return { ok: true, addressed: [] };
   };
-  return { openMux: o => { opts = o; return mux; }, call, getJson, postJson, markdown: null, calls, posted, answered, streams, rows, reads, inventory, overviews, statuses, ready: async () => { opts.onReady({}); await settle(); }, opts: () => opts };
+  return { openMux: o => { opts = o; return mux; }, call, getJson, postJson, markdown: null, calls, posted, answered, streams, rows, reads, inventory, records, ready: async () => { opts.onReady({}); await settle(); }, opts: () => opts };
 }
 const started = (f, h, more = {}) => boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, ...more });
 const send = f => f.fire('root', 'submit', { target: { closest: () => ({ dataset: { action: 'send' } }) } });
@@ -1118,10 +1117,10 @@ test('Memory on the switch: the tab key goes to #/desk/memory, the memory reads 
   const polls = () => timers.delays().filter(ms => ms === MEMORY_POLL_MS).length;
   // the live layer reads the listing at boot and on each list refresh: the strategies' reads are counted as a delta
   const listings = () => h.reads.filter(p => p === '/data/channels.json').length;
-  const overviews = () => h.posted.filter(p => p[0] === '/data/channels/overview');
+  const channelPosts = () => h.posted.filter(p => p[0].startsWith('/data/channels')).length;
   assert.deepEqual([memoryReads(), cardReads()], [[], 0], 'nothing read on the Feed');
   assert.equal(polls(), 0);
-  const [lists0, views0] = [listings(), overviews().length];
+  const [lists0, posts0] = [listings(), channelPosts()];
   f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'memory' } });
   await settle();
   assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies' });
@@ -1129,7 +1128,7 @@ test('Memory on the switch: the tab key goes to #/desk/memory, the memory reads 
   assert.deepEqual(memoryReads(), ['/data/memory/review'], "Strategies' count: the waiting read alone");
   assert.equal(cardReads(), 1, "the memory's cards read once");
   assert.equal(listings() - lists0, 0, 'no listing read for the strategies');
-  assert.deepEqual(overviews().slice(views0), [], 'no overview read');
+  assert.equal(channelPosts() - posts0, 0, 'no channel route posted');
   assert.equal(polls(), 1, 'one poll');
   const html = f.html();
   assert.ok(html.includes('role="tab"') && html.includes('id="dk-tab-memory" aria-selected="true"'), 'Memory selected on the switch');
@@ -2421,7 +2420,7 @@ test("a record: its route reads the memory's record once and no folder; Worked o
   await settle();
   assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'lunhui-s01-repair' });
   assert.deepEqual(h.reads.filter(p => p.startsWith('/data/memory/strateg')), ['/data/memory/strategies', '/data/memory/strategy?name=lunhui-s01-repair']);
-  assert.deepEqual(h.posted.filter(([p]) => p === '/data/channels/overview'), [], 'no overview');
+  assert.deepEqual(h.posted.filter(([p]) => p.startsWith('/data/channels')), [], 'no channel route posted');
   assert.equal(store.get().strategies.record.name, 'lunhui-s01-repair');
   assert.equal(store.get().strategies.record.status, 'ready');
   const html = f.html();
@@ -2494,10 +2493,10 @@ test('Discover draws the Research shelf: six module cards with their chips, Run 
   store.timers.clear();
 });
 
-test('the module page: head, the three boxes, the runs table, the legend, the latest artifact after the overview answers; an unknown name', async () => {
+test('the module page: head, the three boxes, the runs table, the legend, the latest artifact after the record answers; an unknown name', async () => {
   const f = fakeWindow({ hash: '' });
   const h = host({ rows: [row('s1')] });
-  h.overviews['ws-cn-market'] = { latestRun: { run: '20261028T020953Z-f3b89ce6', artifacts: { sentiment: { headline: {}, json: { module: 'sentiment', state: 'IGNITION' } } } } };
+  h.records['cn-market'] = { ok: true, connected: true, strategy: { analysis: { runs: [], runsOmitted: 0, latestRun: { run: '20261028T020953Z-f3b89ce6', artifacts: { sentiment: { headline: {}, json: { module: 'sentiment', state: 'IGNITION' } } } } } } };
   const store = started(f, h);
   await h.ready();
   f.win.location.hash = '#/module/sentiment';
@@ -2521,29 +2520,31 @@ test('the module page: head, the three boxes, the runs table, the legend, the la
   assert.equal(run.length, 1);
   assert.doesNotMatch(run[0], /\bdisabled\b/);
   assert.match(run[0], /data-module="sentiment"/);
-  assert.deepEqual(h.posted.filter(p => p[0] === '/data/channels/overview'), [['/data/channels/overview', { workspaceId: 'ws-cn-market' }]]);
+  const recordReads = () => h.reads.filter(p => p.startsWith('/data/memory/strategy?'));
+  assert.deepEqual(recordReads(), ['/data/memory/strategy?name=cn-market'], 'the record of the run\'s strategy, by name');
   assert.match(html, /<details class="acct-shown"><summary>20261028T020953Z-f3b89ce6 · cn-market<\/summary><pre class="disc-text">\{&quot;module&quot;:&quot;sentiment&quot;,&quot;state&quot;:&quot;IGNITION&quot;\}<\/pre><\/details>/);
   assert.match(html, /class="nav-item current" aria-current="page" href="#\/discover"/);
   store.dispatch('toggleRail');
-  assert.equal(h.posted.filter(p => p[0] === '/data/channels/overview').length, 1, 'a render reads nothing');
+  assert.equal(recordReads().length, 1, 'a render reads nothing');
   // Run opens the module's sheet over its page, and posts nothing
   f.click({ tagName: 'BUTTON', dataset: { action: 'runModule', module: 'sentiment' } });
   await settle();
   assert.match(f.html(), /role="dialog" aria-label="Run Sentiment"/);
-  assert.equal(h.posted.filter(p => p[0] === '/data/channels/overview').length, 1, 'opening the sheet reads no overview');
+  assert.equal(recordReads().length, 1, 'opening the sheet reads no record');
   f.fire('doc', 'keydown', { key: 'Escape' });
   // an unknown name: Not found, with the way back
   f.win.location.hash = '#/module/foo';
   await settle();
   assert.match(f.html(), /<main class="main disc plugin-page"><a id="page-back" class="back-link page-back" href="#\/discover">‹ Discover<\/a><div class="disc-none dim">Not found<\/div>/);
   assert.match(f.html(), /class="nav-item current" aria-current="page" href="#\/discover"/);
-  assert.equal(h.posted.filter(p => p[0] === '/data/channels/overview').length, 1, 'an unknown name reads nothing');
+  assert.equal(recordReads().length, 1, 'an unknown name reads nothing');
   store.timers.clear();
 });
 
-test('the module page opened from the Research shelf goes back to it; a module with no overview latestRun says where older runs are', async () => {
+test('the module page opened from the Research shelf goes back to it; a module with no latestRun in its record says where older runs are', async () => {
   const f = fakeWindow({ hash: '#/discover/research' });
   const h = host({ rows: [row('s1')] });
+  h.records['cn-market'] = { ok: true, connected: true, strategy: { analysis: { runs: [], runsOmitted: 0, latestRun: null } } };
   const store = started(f, h);
   await h.ready();
   await settle();

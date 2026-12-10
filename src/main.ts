@@ -52,7 +52,7 @@ import { resolveDeskRoute } from "./desk-session.ts";
 import { conversationDir, conversationFence, installConversation, type ConversationCtxLike, type ConversationHandle } from "./conversation.ts";
 import { installRouter, installTasks, phoneConversation, routerEnabled, type TasksCtxLike, type TasksHandle } from "./tasks.ts";
 import { rosterBots } from "./task-worker.ts";
-import { callStrategy, reportStatusReader, workerStrategy } from "./strategy-memory.ts";
+import { callStrategy, reportStatusReader, strategyNames, workerStrategy } from "./strategy-memory.ts";
 import { lunhuiStrategyReader, wireLunhui } from "./lunhui.ts";
 import { createPhoneClient, type PhoneClient } from "./phone.ts";
 import { announceCard } from "./card-notice.ts";
@@ -451,6 +451,8 @@ registerChannelRoutes(booted.ctx.webServer, {
     const loader = booted.ctx.get("loader") as { entries(): Parameters<typeof lunhuiMounted>[0] } | undefined;
     return loader === undefined ? false : lunhuiMounted(loader.entries());
   },
+  /* Discover's modules: the memory's strategies by name, bounded */
+  strategyNames: strategyNames(openMemory),
 });
 /* Delete + archive, which the host's own Remote surface still lacks a delete
  * for (no delete Remote in session-controller or workspace-controller at

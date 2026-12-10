@@ -1,29 +1,22 @@
-/** Channels: the arena as the sidebar and the landing page see it.
+/** Channels, as the face keeps them now that a strategy lives in the memory (strategies-in-memory spec §5.2):
  *
- * A channel is one directory given an identity by the host. The directory is
- * the truth of EXISTENCE — `readdir` decides what a channel is, so a channel
- * gravit makes with a plain `mkdir` is a channel on the next listing and git
- * stays the ledger. The dsh workspace registry adds IDENTITY on top: a stable
- * UUID, a display title decoupled from the folder name, durable session
- * membership, and order. See docs/superpowers/specs/2026-09-03-channels-design.md.
+ * - the workbench's listing - the repository root, the one channel the dsh workspace registry is asked to adopt
+ *   ({@link reconcileChannels}), its sessions grouped under it and every other session counted `ungrouped`, served as
+ *   `/data/channels.json`; a registered workspace under `strategies/` stays in the registry, left out of the rows;
+ * - the Lunhui run readers of a strategy's working folder `strategies/<name>/analysis/` ({@link readAnalysisRuns},
+ *   {@link readRunManifests}, {@link countRuns}) and Discover's modules listing over the memory's names
+ *   ({@link readModulesChannels}, `/data/modules.json`);
+ * - the watch's lister of the folders under `strategies/` ({@link listChannelDirs}), which reads their `levels.yml`.
  * @module
  */
 import { constants } from "node:fs";
-import { cp, lstat, open, readdir, readFile, realpath, stat, type FileHandle } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, open, readdir, realpath, type FileHandle } from "node:fs/promises";
+import { join, sep } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { load } from "js-yaml";
 import type { RouteRegistrar } from "./static.ts";
-import { FORBIDDEN, HttpError, isJsonBody, isTrustedDataRequest, readBody } from "./http.ts";
+import { FORBIDDEN, isTrustedDataRequest } from "./http.ts";
 import { NAME_RE } from "./channel-name.ts";
-
-/** Diagnostic label, the same string every other `${BIN}:`-prefixed line in this
- * program uses (`roster.ts:24`, `main.ts:26`) - copied rather than imported,
- * because it is a label rather than a contract. */
-const BIN = "gravit-face";
-
-/** The copy source every new channel starts from, and never a channel. */
-const TEMPLATE = "_template";
+import { StrategyFolderError, strategyFolder, type strategyNames } from "./strategy-memory.ts";
 
 /** The repo root's channel name — it is not under `strategies/`, so every
  * listing adds it by hand. */
@@ -41,7 +34,8 @@ export interface ChannelDir {
 
 /**
  * The channel directories: the repo root first, then every directory under
- * `<root>/strategies` except the template and hidden names.
+ * `<root>/strategies` except `_template` and hidden names. The watch (src/watch.ts) lists the folders whose
+ * `levels.yml` it reads by it; the channels' listing no longer does.
  * @param root - absolute workbench repo root.
  * @throws Error if `strategies` exists but is not a directory, or if access is denied.
  */
@@ -63,117 +57,13 @@ export async function listChannelDirs(root: string): Promise<ChannelDir[]> {
   const found: ChannelDir[] = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    /* the copy source is never a channel (same exclusion createChannel's
-     * NAME_RE enforces on the write side, below) */
-    if (entry.name === TEMPLATE || entry.name.startsWith(".") || entry.name.startsWith("__")) continue;
+    /* the old copy source is never a strategy's folder */
+    if (entry.name === "_template" || entry.name.startsWith(".") || entry.name.startsWith("__")) continue;
     found.push({ name: entry.name, dir: join(root, "strategies", entry.name), isRoot: false });
   }
   found.sort((a, b) => a.name.localeCompare(b.name));
   return [...dirs, ...found];
 }
-
-/** The one thing the old regex could read, kept as the floor a broken file
- * degrades to: first line-anchored `status:`, first non-space run. */
-const STATUS_RE = /(?:^|\n)status:\s*(\S+)/;
-
-/** The channel card's header, every key optional. A channel that fills none
- * of them behaves exactly as it did before this existed. */
-export interface ChannelStatus {
-  /** Lifecycle: idea | researching | validated | paper | retired. */
-  status?: string;
-  /** The current conclusion, one sentence. */
-  one_line?: string;
-  /** The next step. */
-  next?: string;
-  /** Free key-value figures, stringified for display. */
-  numbers?: Record<string, string>;
-  /** The strategy's paper venue, an id as the Account names one. */
-  venue?: string;
-}
-
-const VENUE_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-
-const str = (v: unknown): string | undefined =>
-  typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
-
-/**
- * Read `<dir>/status.yaml`. Absent or unreadable is `{}`; the text is read
- * as {@link parseChannelStatus} reads it.
- */
-export async function readChannelStatus(dir: string): Promise<ChannelStatus> {
-  let text: string;
-  try {
-    text = await readFile(join(dir, "status.yaml"), "utf8");
-  } catch {
-    return {};
-  }
-  return parseChannelStatus(text);
-}
-
-/**
- * A `status.yaml`'s text, read: no file is opened, so a caller that read the
- * bytes itself parses exactly those. Malformed YAML falls back to the
- * `status:` regex, because a hand-mangled file must never remove a channel
- * from the index — status is a badge, not a gate.
- * @param text - the file's text.
- */
-export function parseChannelStatus(text: string): ChannelStatus {
-  return statusOfText(text).status;
-}
-
-/**
- * {@link parseChannelStatus}'s reading of `text`, parsed once, and whether the
- * text is malformed: YAML that does not parse, or a document that is neither
- * empty nor a mapping. src/report.ts names a malformed file from the same
- * parse that gave its values.
- * @param text - the file's text.
- */
-export function statusOfText(text: string): { status: ChannelStatus; malformed: boolean } {
-  const floor: ChannelStatus = {};
-  const word = STATUS_RE.exec(text)?.[1];
-  if (word !== undefined) floor.status = word;
-
-  let doc: unknown;
-  try {
-    doc = load(text);
-  } catch {
-    return { status: floor, malformed: true }; // the regex reading is all we honestly have
-  }
-  if (doc === null || doc === undefined) return { status: floor, malformed: false };
-  if (typeof doc !== "object") return { status: floor, malformed: true };
-  const malformed = Array.isArray(doc);
-
-  const raw = doc as Record<string, unknown>;
-  const out: ChannelStatus = {};
-  const status = str(raw.status) ?? floor.status;
-  if (status !== undefined) out.status = status;
-  const one = str(raw.one_line);
-  if (one !== undefined) out.one_line = one;
-  const next = str(raw.next);
-  if (next !== undefined) out.next = next;
-  if (typeof raw.venue === "string" && VENUE_RE.test(raw.venue)) out.venue = raw.venue;
-  if (raw.numbers !== null && typeof raw.numbers === "object" && !Array.isArray(raw.numbers)) {
-    const numbers: Record<string, string> = {};
-    for (const [k, v] of Object.entries(raw.numbers as Record<string, unknown>)) {
-      if (v === null || typeof v === "object") continue;
-      numbers[k] = String(v);
-    }
-    if (Object.keys(numbers).length > 0) out.numbers = numbers;
-  }
-  return { status: out, malformed };
-}
-
-/** The template's H1 and its placeholder question, byte-exact. A channel
- * born from `_template` and never written is detected here so its page says
- * "no thesis yet" instead of presenting the placeholder as a thesis. */
-const TEMPLATE_H1 = "# <strategy name>";
-const TEMPLATE_BODY = "What market behavior does this capture, and why does it exist?";
-
-/** A journal line: `- YYYY-MM-DD: text`. */
-const JOURNAL_RE = /^-\s*(\d{4}-\d{2}-\d{2})\s*:\s*(.*)$/;
-
-/** A dated backtest filename: `YYYY-MM-DD-<label>.json`. */
-const BACKTEST_RE = /^(\d{4}-\d{2}-\d{2})-.*\.json$/;
 
 /** A Lunhui research run's directory name under `analysis/`, exactly the form `newRunId` in
  * `face/plugins/lunhui/lib/runs.mjs` makes: the run's UTC second, `Z-`, then eight lowercase hex.
@@ -205,23 +95,8 @@ export const MODULE_HEADLINES: readonly { name: string; file: string; headline: 
   { name: "counterevidence", file: "counterevidence.json", headline: ["items"] },
 ];
 
-/** The most the newest dated backtest may weigh and still be parsed into the latest-evidence
- * block, measured on the compact JSON the page is sent. A results file records a window, the
- * parameters and a handful of statistics, so a megabyte leaves room for a series without letting
- * one file swell the page. */
-export const BACKTEST_MAX_BYTES = 1024 * 1024;
-
-/** The most of a backtest file read from disk: four times {@link BACKTEST_MAX_BYTES}, because a
- * pretty-printed file (`indent=2`) spreads most series two to four times (a daily series about
- * twice, a list of small numbers about three and a half) - so most files at the compact cap still
- * parse. A denser or deeper one spreads further and is refused below the cap, still listed; no
- * file is ever read past this. */
-export const BACKTEST_MAX_DISK_BYTES = 4 * BACKTEST_MAX_BYTES;
-
-/** How deep a JSON file the page reads - a run file or the newest backtest - may nest and still
- * count as parsed. The Lunhui artifacts nest a handful of levels and a backtest's statistics a few;
- * the overview's `JSON.stringify` throws from about 7,000, which would leave the whole channel
- * page with nothing but an error. */
+/** How deep a run file may nest and still count as parsed. The Lunhui artifacts nest a handful of levels;
+ * `JSON.stringify` throws from about 7,000, which would leave a whole answer with nothing but an error. */
 const JSON_FILE_MAX_DEPTH = 32;
 
 /** One accepted module artifact as a run's row carries it: its top-level `status`
@@ -284,28 +159,14 @@ export interface LatestRun {
   marketRun: string | null;
 }
 
-/** Everything the landing page derives from a channel's own files. */
-export interface ChannelBody {
-  thesis: { markdown: string; isTemplate: boolean } | null;
-  journal: { date: string; text: string }[];
-  /** The regular files directly under a real `backtests/` directory, never a link, dated
-   * `YYYY-MM-DD-*.json` newest first, then the rest by name; a `backtests` link lists nothing. */
-  backtests: { file: string; bytes: number }[];
-  /** The newest dated backtest, parsed; null when there is none, or when it is not a regular
-   * one-link file, does not parse, is over {@link BACKTEST_MAX_BYTES} or nests deeper than
-   * {@link JSON_FILE_MAX_DEPTH} ({@link readBoundedJson}). It still lists in `backtests`. */
-  latest: { file: string; json: unknown } | null;
-  files: { name: string; bytes: number; mtime: string }[];
-  /** The Lunhui research runs under a real `analysis/` directory, newest first, at most
-   * {@link ANALYSIS_RUNS_CAP}. */
+/** The runs card's blocks from a strategy's `analysis/`: the record route's `analysis` (src/strategy-routes.ts). */
+export interface AnalysisRuns {
+  /** The Lunhui research runs under a real `analysis/` directory, newest first, at most {@link ANALYSIS_RUNS_CAP}. */
   runs: RunRow[];
   /** How many run directories the cap left out of `runs`, 0 when every one is listed. */
   runsOmitted: number;
   latestRun: LatestRun | null;
 }
-
-/** The three blocks of {@link ChannelBody} the runs card reads from `analysis/`. */
-export type AnalysisRuns = Pick<ChannelBody, "runs" | "runsOmitted" | "latestRun">;
 
 /** Whether a parsed JSON value nests at most `levels` arrays or objects deep. It stops at the
  * bound, so it never recurses past it however deep the value goes. */
@@ -317,9 +178,8 @@ function nestsWithin(value: unknown, levels: number): boolean {
 }
 
 /**
- * One JSON file the channel page reads - a Lunhui run file or the newest backtest: its size, and
- * its JSON when that parses within `cap` and {@link JSON_FILE_MAX_DEPTH} levels - otherwise
- * `parsed: false`, the size still counted.
+ * One Lunhui run file: its size, and its JSON when that parses within `cap` and {@link JSON_FILE_MAX_DEPTH}
+ * levels - otherwise `parsed: false`, the size still counted.
  *
  * The file is opened without following a link (O_NOFOLLOW) or waiting on a FIFO (O_NONBLOCK), and
  * read only when the handle is a regular file with one link, as runs.mjs reads its own files.
@@ -424,8 +284,8 @@ async function runBytes(runDir: string): Promise<number | null> {
 async function listRuns(strategyDir: string): Promise<{ analysisDir: string; realAnalysis: string; runs: string[] }> {
   const analysisDir = join(strategyDir, "analysis");
   const realAnalysis = join(await realpath(strategyDir), "analysis");
-  /* a file or a link where analysis/ should be is not "no runs yet" but a channel that cannot be
-   * read: ENOTDIR, which readChannelBody swallows and readModulesChannels lists unreadable */
+  /* a file or a link where analysis/ should be is not "no runs yet" but a folder that cannot be
+   * read: ENOTDIR, which readModulesChannels lists unreadable */
   if (!(await lstat(analysisDir)).isDirectory()) throw Object.assign(new Error("analysis/ is not a directory"), { code: "ENOTDIR" });
   /* run directories only - a link, a file or a stray name is not a run - newest first by id,
    * which opens with the run's UTC second, so name order is time order */
@@ -555,87 +415,6 @@ export async function readAnalysisRuns(strategyDir: string, options: { cap?: num
     }
   }
   return out;
-}
-
-/**
- * Read one channel directory into the landing page's payload. Every block is
- * independent: a missing or broken file yields that block's empty value and
- * never fails the others, so one bad artifact cannot blank a channel's page.
- */
-export async function readChannelBody(dir: string): Promise<ChannelBody> {
-  const body: ChannelBody = {
-    thesis: null, journal: [], backtests: [], latest: null, files: [], runs: [], runsOmitted: 0, latestRun: null,
-  };
-
-  try {
-    const markdown = await readFile(join(dir, "THESIS.md"), "utf8");
-    const isTemplate = markdown.includes(TEMPLATE_H1) && markdown.includes(TEMPLATE_BODY);
-    body.thesis = { markdown, isTemplate };
-  } catch { /* no thesis yet */ }
-
-  try {
-    const text = await readFile(join(dir, "journal.md"), "utf8");
-    for (const line of text.split("\n")) {
-      const m = JOURNAL_RE.exec(line.trim());
-      if (m !== null) body.journal.push({ date: m[1], text: m[2].trim() });
-    }
-    /* newest first; a stable sort keeps same-day entries in file order */
-    body.journal.sort((a, b) => b.date.localeCompare(a.date));
-  } catch { /* no journal yet */ }
-
-  try {
-    const backtestsDir = join(dir, "backtests");
-    /* only a real directory: a `backtests` link could point anywhere outside the strategy, and the
-     * newest file read here reaches the page - the runs card treats `analysis/` the same way */
-    if (!(await lstat(backtestsDir)).isDirectory()) throw new Error("backtests/ is not a directory");
-    const entries = await readdir(backtestsDir, { withFileTypes: true });
-    const rows: { file: string; bytes: number; dated: string | null }[] = [];
-    for (const entry of entries) {
-      if (!entry.isFile() || entry.name.startsWith(".")) continue;
-      /* lstat, not stat: an entry swapped for a link after the listing is skipped, never followed;
-       * one that vanished since the listing is skipped, not allowed to empty the whole list */
-      let info;
-      try {
-        info = await lstat(join(backtestsDir, entry.name));
-      } catch {
-        continue;
-      }
-      if (!info.isFile()) continue;
-      rows.push({ file: entry.name, bytes: info.size, dated: BACKTEST_RE.exec(entry.name)?.[1] ?? null });
-    }
-    /* dated JSONs newest-first, then everything else by name */
-    rows.sort((a, b) => {
-      if (a.dated !== null && b.dated !== null) return b.dated.localeCompare(a.dated) || a.file.localeCompare(b.file);
-      if (a.dated !== null) return -1;
-      if (b.dated !== null) return 1;
-      return a.file.localeCompare(b.file);
-    });
-    body.backtests = rows.map((r) => ({ file: r.file, bytes: r.bytes }));
-    const newest = rows.find((r) => r.dated !== null);
-    /* the directory checked again just before the read: one swapped for a link since the listing
-     * is not followed */
-    if (newest !== undefined && (await stillAt(backtestsDir, join(await realpath(dir), "backtests")))) {
-      /* bounded as the run files are; anything unread still lists, only the summary is lost */
-      const read = await readBoundedJson(join(backtestsDir, newest.file), BACKTEST_MAX_BYTES, BACKTEST_MAX_DISK_BYTES);
-      if (read?.parsed === true) body.latest = { file: newest.file, json: read.json };
-    }
-  } catch { /* no backtests/ yet, or not a directory */ }
-
-  try {
-    Object.assign(body, await readAnalysisRuns(dir));
-  } catch { /* no analysis/ yet, not a directory, or its listing failed */ }
-
-  try {
-    const entries = await readdir(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isFile() || entry.name === "__pycache__") continue;
-      const info = await stat(join(dir, entry.name));
-      body.files.push({ name: entry.name, bytes: info.size, mtime: info.mtime.toISOString() });
-    }
-    body.files.sort((a, b) => a.name.localeCompare(b.name));
-  } catch { /* unreadable directory — the page still renders its header */ }
-
-  return body;
 }
 
 /** One workspace as this module uses it - structural, matching
@@ -806,22 +585,34 @@ export interface ChannelRow {
   title: string;
   dir: string;
   isRoot: boolean;
-  status?: string;
   /** The directory is gone but the record remains - greyed, never deleted. */
   missingDir: boolean;
   sessionIds: string[];
 }
 
+/** Whether `path` is `<root>/strategies` or lies under it, for any of `roots` (the root as written and by real
+ *  path). */
+function underStrategies(path: string, roots: readonly string[]): boolean {
+  return roots.some((root) => {
+    const top = join(root, "strategies");
+    return path === top || path.startsWith(top + sep);
+  });
+}
+
 /**
- * Make the registry match the directories, then answer with the channel list.
+ * Adopt the workbench, then answer with the channel list.
  *
- * Idempotent by construction: `create` returns an existing record for a
- * canonical path and is passed no title to change, `attachSession` early-outs
- * on membership before any validation. Safe on every listing; in the steady state it performs no
- * writes.
+ * The repository root is the one directory the registry is asked to adopt: no folder under `strategies/` is
+ * created as a workspace, since a strategy is the memory's (strategies-in-memory spec §5.2). Idempotent by
+ * construction: `create` returns an existing record for a canonical path and is passed no title to change,
+ * `attachSession` early-outs on membership before any validation. Safe on every listing; in the steady state it
+ * performs no writes.
  *
- * A workspace whose directory has vanished is REPORTED, never deleted -
- * deleting it would silently drop the operator's history.
+ * Every other registered workspace is listed as the registry holds it, except one whose path - as written, or
+ * under the root's real path - lies under `<root>/strategies/`: those records, from when each strategy folder was a
+ * channel, stay in the registry untouched and are left out of the rows, and their sessions fall into `ungrouped`.
+ * A workspace whose directory has vanished is REPORTED, never deleted - deleting it would silently drop the
+ * operator's history.
  */
 export async function reconcileChannels(deps: {
   registry: RegistryLike;
@@ -829,66 +620,62 @@ export async function reconcileChannels(deps: {
   sessions: readonly SessionHeadLike[];
 }): Promise<{ channels: ChannelRow[]; ungrouped: SessionHeadLike[] }> {
   const { registry, root, sessions } = deps;
-
-  const dirs = await listChannelDirs(root);
   /* The real registry canonicalizes `path` (e.g. via fs.realpath) on create,
    * so the record it hands back can spell a directory differently than the
-   * string we walked (a symlinked tmp dir or mount point, `..` segments,
+   * string we were given (a symlinked tmp dir or mount point, `..` segments,
    * ...) - macOS alone does this for every `os.tmpdir()` path. Track BOTH
-   * spellings for every adopted channel: neither the attach match nor the
-   * orphan scan below may assume the two are the same string. */
+   * spellings: neither the attach match nor the scan below may assume the two
+   * are the same string. */
+  let realRoot = root;
+  try {
+    realRoot = await realpath(root);
+  } catch { /* the root cannot be resolved: its spelling as written is all there is */ }
+  const roots = [root, realRoot];
   const knownPaths = new Set<string>();
   const rows: ChannelRow[] = [];
   const claimed = new Set<string>();
 
-  for (const d of dirs) {
-    let ws: WorkspaceLike;
-    try {
-      ws = await registry.create(d.dir); // the directory only; the title is the operator's
-    } catch {
-      /* the directory vanished between readdir and create - the next listing
-       * sees it as gone, which is already a defined state */
-      continue;
-    }
-    const paths = new Set([d.dir, ws.path]);
+  let ws: WorkspaceLike | undefined;
+  try {
+    ws = await registry.create(root); // the directory only; the title is the operator's
+  } catch {
+    /* the root vanished or cannot be adopted now - the next listing tries again */
+  }
+  if (ws !== undefined) {
+    const paths = new Set([root, ws.path]);
     for (const p of paths) knownPaths.add(p);
-
     for (const session of sessions) {
-      if (session.cwd === undefined || !paths.has(session.cwd)) continue; // the channel dir itself, never a subdirectory
+      if (session.cwd === undefined || !paths.has(session.cwd)) continue; // the root itself, never a subdirectory
       try {
         await ws.attachSession(session.sessionId);
         /* Claimed only once the attach actually lands. The real host
          * validates the session header's cwd against the workspace path and
          * REJECTS a mismatch without writing (caught below) - marking the
-         * session claimed before that call, as an earlier version of this
-         * function did, would silently drop a refused session from every
-         * surface: not in `sessionIds`, not in `ungrouped` either. Falling
-         * through to `ungrouped` on rejection is the correct report
-         * (charter Rule 5: what is never surfaced is never governed). */
+         * session claimed before that call would silently drop a refused
+         * session from every surface: not in `sessionIds`, not in `ungrouped`
+         * either. Falling through to `ungrouped` on rejection is the correct
+         * report (charter Rule 5: what is never surfaced is never governed). */
         claimed.add(session.sessionId);
       } catch { /* the host validates the header cwd and refuses; not ours to force */ }
     }
-    const status = await readChannelStatus(d.dir);
-    const row: ChannelRow = {
-      workspaceId: ws.id, name: d.name, title: ws.title, dir: d.dir, isRoot: d.isRoot,
+    rows.push({
+      workspaceId: ws.id, name: WORKBENCH, title: ws.title, dir: root, isRoot: true,
       missingDir: (await ws.status()) === "missing-dir",
       sessionIds: [...ws.sessionIds],
-    };
-    if (status.status !== undefined) row.status = status.status;
-    rows.push(row);
+    });
   }
 
-  /* Registered workspaces whose directory is no longer a channel: keep them
-   * visible so nothing the operator made disappears silently. */
-  for (const ws of registry.list()) {
-    if (knownPaths.has(ws.path)) continue;
-    for (const id of ws.sessionIds) claimed.add(id);
+  /* Registered workspaces elsewhere: keep them visible so nothing the operator
+   * made disappears silently - except the old strategy channels. */
+  for (const other of registry.list()) {
+    if (knownPaths.has(other.path) || underStrategies(other.path, roots)) continue;
+    for (const id of other.sessionIds) claimed.add(id);
     rows.push({
-      workspaceId: ws.id,
-      name: ws.path.split("/").filter((p) => p !== "").pop() ?? ws.title,
-      title: ws.title, dir: ws.path, isRoot: false,
-      missingDir: (await ws.status()) === "missing-dir",
-      sessionIds: [...ws.sessionIds],
+      workspaceId: other.id,
+      name: other.path.split("/").filter((p) => p !== "").pop() ?? other.title,
+      title: other.title, dir: other.path, isRoot: false,
+      missingDir: (await other.status()) === "missing-dir",
+      sessionIds: [...other.sessionIds],
     });
   }
 
@@ -898,37 +685,9 @@ export async function reconcileChannels(deps: {
   return { channels: rows, ungrouped };
 }
 
-/* ---------- creating a channel, and the four routes over all of the above
- * (Task 7) ---------- */
-
 /* NAME_RE, a channel directory's name, lives in the leaf channel-name.ts (imported at the top), so
  * standing.ts can read the rule without loading this module's graph; it is re-exported here. */
 export { NAME_RE };
-
-/** Birth `strategies/<name>` from the template. Refuses a malformed name, a
- * taken name, and a missing template - never overwrites anything. */
-export async function createChannel(root: string, rawName: unknown): Promise<ChannelDir> {
-  const name = typeof rawName === "string" ? rawName.normalize("NFC") : rawName;
-  if (typeof name !== "string" || !NAME_RE.test(name) || name === TEMPLATE) {
-    throw new HttpError(400, "invalid channel name (letters or digits in any script, plus - and _; no spaces, dots or slashes; up to 41 characters)");
-  }
-  const template = join(root, "strategies", TEMPLATE);
-  try {
-    await stat(template);
-  } catch {
-    throw new HttpError(500, "strategies/_template missing");
-  }
-  const target = join(root, "strategies", name);
-  let exists = true;
-  try {
-    await stat(target);
-  } catch {
-    exists = false;
-  }
-  if (exists) throw new HttpError(409, "channel already exists");
-  await cp(template, target, { recursive: true, filter: (src) => !src.includes("__pycache__") });
-  return { name, dir: target, isRoot: false };
-}
 
 /* ---------- the module cards' listing: /data/modules.json (Lunhui module cards spec 2026-10-28) ---------- */
 
@@ -952,11 +711,10 @@ export interface ModuleRunRow {
   artifacts: { [module: string]: { status: string | null; missingSources: string[]; headline: Record<string, unknown>; marketRun: string | null } };
 }
 
-/** One channel's runs for the module cards. `unreadable` is set only when its `analysis/` could not
- * be read for a reason other than not existing yet; its runs are then empty. */
+/** One strategy's runs for the module cards, `channel` its name. `unreadable` is set only when its `analysis/`
+ * could not be read for a reason other than not existing yet; its runs are then empty. */
 export interface ModulesChannel {
   channel: string;
-  workspaceId: string;
   kind: "market" | "strategy";
   runs: ModuleRunRow[];
   runsOmitted: number;
@@ -974,32 +732,51 @@ function moduleRunRow(row: RunRow): ModuleRunRow {
   };
 }
 
+/** A strategy's channel for the module cards with no runs: a folder missing or refused. */
+const noRunsChannel = (name: string): ModulesChannel => ({
+  channel: name, kind: name === MARKET_CHANNEL ? "market" : "strategy", runs: [], runsOmitted: 0,
+});
+
 /**
- * Every channel but the root and a missing directory, in the order given, with its newest
- * {@link MODULES_RUNS_CAP} runs. `kind` is `"market"` for {@link MARKET_CHANNEL}, else
- * `"strategy"`. A `read` that throws `ENOENT` (no `analysis/` yet) is a channel with no runs; any
- * other throw lists the channel `unreadable`, its runs empty - nothing from the error is kept, and
- * one channel's failure never fails the others.
+ * Each folder, in the order given, with its newest {@link MODULES_RUNS_CAP} runs. `kind` is `"market"` for
+ * {@link MARKET_CHANNEL}, else `"strategy"`. A `read` that throws `ENOENT` (no `analysis/` yet) is a channel with no
+ * runs; any other throw lists the channel `unreadable`, its runs empty - nothing from the error is kept, and one
+ * folder's failure never fails the others.
+ * @param folders - each strategy's name and its working folder, `strategies/<name>` under the root.
  */
 export async function readModulesChannels(
-  rows: readonly ChannelRow[],
+  folders: readonly { name: string; dir: string }[],
   read: (dir: string, options: { cap: number }) => Promise<AnalysisRuns> = readAnalysisRuns,
 ): Promise<ModulesChannel[]> {
   const out: ModulesChannel[] = [];
-  for (const row of rows) {
-    if (row.isRoot || row.missingDir) continue;
-    const channel: ModulesChannel = {
-      channel: row.name, workspaceId: row.workspaceId, kind: row.name === MARKET_CHANNEL ? "market" : "strategy",
-      runs: [], runsOmitted: 0,
-    };
+  for (const { name, dir } of folders) {
+    const channel = noRunsChannel(name);
     try {
-      const { runs, runsOmitted } = await read(row.dir, { cap: MODULES_RUNS_CAP });
+      const { runs, runsOmitted } = await read(dir, { cap: MODULES_RUNS_CAP });
       channel.runs = runs.map(moduleRunRow);
       channel.runsOmitted = runsOmitted;
     } catch (err) {
       if ((err as NodeJS.ErrnoException | null)?.code !== "ENOENT") channel.unreadable = true;
     }
     out.push(channel);
+  }
+  return out;
+}
+
+/** The module cards' listing over the memory's names: each name's folder as it stands, never made
+ *  (`strategyFolder(..., { make: false })`); one missing, a link or otherwise refused lists with no runs. */
+async function modulesOf(root: string, names: readonly string[]): Promise<ModulesChannel[]> {
+  const out: ModulesChannel[] = [];
+  for (const name of names) {
+    let dir: string;
+    try {
+      dir = await strategyFolder(root, name, { make: false });
+    } catch (error) {
+      if (!(error instanceof StrategyFolderError)) throw error;
+      out.push(noRunsChannel(name));
+      continue;
+    }
+    out.push(...(await readModulesChannels([{ name, dir }])));
   }
   return out;
 }
@@ -1016,12 +793,13 @@ export interface ChannelRouteDeps {
   listSessions(): Promise<SessionHeadLike[]>;
   /** Whether the Lunhui runs row is mounted (`lunhuiMounted` in panels.ts over the loader's entries). */
   lunhuiMounted(): boolean;
+  /** The memory's strategies by name, bounded; never rejects (src/strategy-memory.ts). */
+  strategyNames: ReturnType<typeof strategyNames>;
 }
 
-/** Mount the channel routes and the module cards' listing. Same trust posture as every `/data` route: http.ts's fence
- * runs FIRST on every route, the refusal body is fixed text, and nothing
- * attacker-controlled is ever echoed. A workspace id from a body is only ever
- * COMPARED against the reconciled list - it never becomes a path. */
+/** Mount the workbench's listing and the module cards' listing, both GETs. Same trust posture as every `/data`
+ * route: http.ts's fence runs FIRST on every route, the refusal body is fixed text, and nothing from a failure is
+ * ever echoed. */
 export function registerChannelRoutes(webServer: RouteRegistrar, deps: ChannelRouteDeps): void {
   /** Serialize first, then write the head. A body JSON.stringify refuses - a value nested too
    * deep, a BigInt - answers one 500 with fixed text; written the other way round, the head went
@@ -1040,41 +818,14 @@ export function registerChannelRoutes(webServer: RouteRegistrar, deps: ChannelRo
     res.end(text);
   };
 
-  /** One reconcile, plus the heads it ran on - the listing route answers the
-   * clients' preset hints from the very same read. */
-  const reconcile = async (): Promise<{ channels: ChannelRow[]; ungrouped: SessionHeadLike[]; heads: SessionHeadLike[] }> => {
-    const heads = await deps.listSessions();
-    const reconciled = await reconcileChannels({
-      registry: deps.registry, root: deps.root, sessions: heads,
-    });
-    return { ...reconciled, heads };
-  };
-
-  /** The guard the three writing routes share. */
-  const guardPost = (req: IncomingMessage, res: ServerResponse): boolean => {
-    if (!isTrustedDataRequest(req)) { send(res, 403, FORBIDDEN); return false; }
-    if (req.method !== "POST") { send(res, 405, { ok: false, error: "POST only" }); return false; }
-    if (!isJsonBody(req)) { send(res, 415, { ok: false, error: "application/json only" }); return false; }
-    return true;
-  };
-
-  const bodyOf = async (req: IncomingMessage): Promise<Record<string, unknown>> => {
-    try {
-      const parsed: unknown = JSON.parse(await readBody(req));
-      return parsed !== null && typeof parsed === "object" ? parsed as Record<string, unknown> : {};
-    } catch (err) {
-      if (err instanceof HttpError) throw err;
-      throw new HttpError(400, "body must be JSON");
-    }
-  };
-
   webServer.register({
     kind: "exact",
     path: "/data/channels.json",
     handler: async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
       if (!isTrustedDataRequest(req)) return send(res, 403, FORBIDDEN);
       try {
-        const { channels, ungrouped, heads } = await reconcile();
+        const heads = await deps.listSessions();
+        const { channels, ungrouped } = await reconcileChannels({ registry: deps.registry, root: deps.root, sessions: heads });
         return send(res, 200, {
           ok: true, root: deps.root, channels, ungrouped,
           archived: [...deps.registry.archivedSessionIds],
@@ -1089,41 +840,21 @@ export function registerChannelRoutes(webServer: RouteRegistrar, deps: ChannelRo
     },
   });
 
+  /* the memory's strategies by name, each read in its folder; not connected, no channels and the memory's answer
+   * (its words name no path) - no folder is listed in its place */
   webServer.register({
     kind: "exact",
     path: "/data/modules.json",
     handler: async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
       if (!isTrustedDataRequest(req)) return send(res, 403, FORBIDDEN);
       try {
-        const { channels } = await reconcile();
-        return send(res, 200, {
-          ok: true, mounted: deps.lunhuiMounted(), root: deps.root, channels: await readModulesChannels(channels),
-        });
+        const listed = await deps.strategyNames();
+        const head = { ok: true, mounted: deps.lunhuiMounted(), root: deps.root };
+        if (!listed.connected) return send(res, 200, { ...head, channels: [], memory: { connected: false, why: listed.why, say: listed.say } });
+        return send(res, 200, { ...head, channels: await modulesOf(deps.root, listed.names) });
       } catch {
-        /* nothing from the filesystem error reaches the body */
+        /* nothing from the error reaches the body */
         return send(res, 500, { ok: false, error: "listing failed" });
-      }
-    },
-  });
-
-  webServer.register({
-    kind: "exact",
-    path: "/data/channels/overview",
-    handler: async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-      if (!guardPost(req, res)) return;
-      try {
-        const { workspaceId } = await bodyOf(req);
-        const { channels } = await reconcile();
-        const channel = channels.find((c) => c.workspaceId === workspaceId);
-        if (channel === undefined) return send(res, 404, { ok: false, error: "no such channel" });
-        return send(res, 200, {
-          ok: true, channel,
-          status: await readChannelStatus(channel.dir),
-          body: await readChannelBody(channel.dir),
-        });
-      } catch (err) {
-        if (err instanceof HttpError) return send(res, err.status, { ok: false, error: err.message });
-        return send(res, 500, { ok: false, error: "overview failed" });
       }
     },
   });

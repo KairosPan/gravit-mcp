@@ -1,15 +1,15 @@
-/* GET /data/modules.json and readModulesChannels: every channel's Lunhui runs, in the shape the
- * Discover module cards read (Lunhui module cards spec 2026-10-28, plan 1 Task 2). */
+/* GET /data/modules.json and readModulesChannels: every strategy's Lunhui runs, by the memory's names, in the
+ * shape the Discover module cards read (Lunhui module cards spec 2026-10-28, plan 1 Task 2; strategies in memory
+ * plan 4 Task 10). */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { WebRoute } from "@deepseek-ai/dsh-host-webserver";
 import {
-  MARKET_CHANNEL, MODULES_RUNS_CAP, readModulesChannels, registerChannelRoutes, WORKBENCH,
-  type ChannelRow,
+  MARKET_CHANNEL, MODULES_RUNS_CAP, readModulesChannels, registerChannelRoutes, type ChannelRouteDeps,
 } from "../src/channels.ts";
 import { addEvidence, openRun, sealRun } from "../plugins/lunhui/lib/runs.mjs";
 
@@ -22,13 +22,9 @@ async function makeRoot(names: string[]): Promise<string> {
   return root;
 }
 
-/** One channel row as the reconcile hands it. */
-function channelRow(root: string, name: string, extra: Partial<ChannelRow> = {}): ChannelRow {
-  return {
-    workspaceId: `ws-${name}`, name, title: name,
-    dir: name === WORKBENCH ? root : join(root, "strategies", name),
-    isRoot: name === WORKBENCH, missingDir: false, sessionIds: [], ...extra,
-  };
+/** One strategy's folder as the route hands it: its name and `strategies/<name>`. */
+function channelRow(root: string, name: string): { name: string; dir: string } {
+  return { name, dir: join(root, "strategies", name) };
 }
 
 /** One run as the server makes it - copied from tests/channels.test.ts makeRun, with the frozen
@@ -90,20 +86,18 @@ async function makeTree(): Promise<{ root: string; marketSealed: string; marketO
 
 /* ---------- readModulesChannels ---------- */
 
-test("readModulesChannels: cn-market is market, the rest strategy; the root and a missing directory are skipped; runs carry status, missing sources, headline and market run", async () => {
+test("readModulesChannels: cn-market is market, the rest strategy, each folder in the order given; runs carry status, missing sources, headline and market run", async () => {
   const { root, marketSealed, marketOpen, strategyRun } = await makeTree();
   const rows = [
-    channelRow(root, WORKBENCH),
     channelRow(root, MARKET_CHANNEL),
     channelRow(root, "lunhui-s01-repair"),
     channelRow(root, "lunhui-s02-rotation"),
-    channelRow(root, "gone", { missingDir: true }),
   ];
   const out = await readModulesChannels(rows);
   assert.deepEqual(out.map((c) => [c.channel, c.kind, c.runs.length, c.runsOmitted]), [
     ["cn-market", "market", 2, 0], ["lunhui-s01-repair", "strategy", 1, 0], ["lunhui-s02-rotation", "strategy", 0, 0],
   ]);
-  assert.deepEqual(out.map((c) => c.workspaceId), ["ws-cn-market", "ws-lunhui-s01-repair", "ws-lunhui-s02-rotation"]);
+  assert.ok(out.every((c) => !("workspaceId" in c)), "no workspace id in a channel");
   assert.ok(out.every((c) => !("unreadable" in c)), "a channel with no analysis/ yet is not unreadable");
 
   assert.deepEqual(out[0].runs.map((r) => r.run), [marketOpen, marketSealed], "newest first");
@@ -219,39 +213,16 @@ function getReq(host?: string): IncomingMessage {
   return { headers: host === undefined ? {} : { host }, method: "GET" } as unknown as IncomingMessage;
 }
 
-/** A registry standing in for ctx.workspaceRegistry, as tests/channels.test.ts fakeRegistry:
- * realpath canonicalization, create idempotence, a status that checks the directory. */
-function fakeRegistry(): any {
-  const byRealPath = new Map<string, any>();
-  let next = 0;
-  return {
-    archivedSessionIds: [] as string[],
-    list: () => [...byRealPath.values()],
-    async create(path: string) {
-      const real = await realpath(path);
-      if (!(await stat(real)).isDirectory()) throw new Error(`not a directory: ${path}`);
-      const had = byRealPath.get(real);
-      if (had !== undefined) return had;
-      const ws = {
-        id: `ws-${++next}`, path: real, title: real.split("/").pop(), sessionIds: [] as string[],
-        async setTitle(title: string) { ws.title = title; },
-        async attachSession(sessionId: string) { if (!ws.sessionIds.includes(sessionId)) ws.sessionIds.push(sessionId); },
-        async status() {
-          try { return (await stat(ws.path)).isDirectory() ? "ok" as const : "missing-dir" as const; } catch { return "missing-dir" as const; }
-        },
-      };
-      byRealPath.set(real, ws);
-      return ws;
-    },
-  };
-}
+/** The registry is never asked by the modules listing: every call throws. */
+const untouchedRegistry = new Proxy({}, { get: () => { throw new Error("the registry was asked"); } }) as ChannelRouteDeps["registry"];
 
-async function modulesRoute(root: string, opts: { mounted?: boolean; registry?: any } = {}): Promise<WebRoute> {
+async function modulesRoute(root: string, opts: { mounted?: boolean; names?: ChannelRouteDeps["strategyNames"] } = {}): Promise<WebRoute> {
   const routes: WebRoute[] = [];
   registerChannelRoutes({ register: (route) => routes.push(route) }, {
-    registry: opts.registry ?? fakeRegistry(), root,
-    listSessions: async () => [],
+    registry: untouchedRegistry, root,
+    listSessions: async () => { throw new Error("the sessions were listed"); },
     lunhuiMounted: () => opts.mounted ?? true,
+    strategyNames: opts.names ?? (async () => ({ connected: true, names: [MARKET_CHANNEL, "lunhui-s01-repair"] })),
   });
   const route = routes.find((r) => r.path === "/data/modules.json");
   assert.ok(route !== undefined, "the route is registered");
@@ -259,7 +230,7 @@ async function modulesRoute(root: string, opts: { mounted?: boolean; registry?: 
   return route;
 }
 
-test("GET /data/modules.json: the fence, the shape, mounted from the dep; a reconcile failure is a fixed 500", async () => {
+test("GET /data/modules.json: the fence, the shape, mounted from the dep, the memory's names alone; a failure is a fixed 500", async () => {
   const root = await makeRoot([MARKET_CHANNEL, "lunhui-s01-repair"]);
   await makeRun(join(root, "strategies", MARKET_CHANNEL), new Date("2026-10-27T01:00:00Z"), { kind: "market", artifacts: { "environment.json": ENVIRONMENT } });
   const route = await modulesRoute(root);
@@ -277,8 +248,8 @@ test("GET /data/modules.json: the fence, the shape, mounted from the dep; a reco
   assert.equal(body.ok, true);
   assert.equal(body.mounted, true);
   assert.equal(body.root, root);
-  assert.deepEqual(body.channels.map((c: { channel: string }) => c.channel), ["cn-market", "lunhui-s01-repair"], "the root is not a module channel");
-  assert.ok(body.channels.every((c: { workspaceId: unknown }) => typeof c.workspaceId === "string" && c.workspaceId !== ""));
+  assert.deepEqual(body.channels.map((c: { channel: string }) => c.channel), ["cn-market", "lunhui-s01-repair"], "the memory's names, the root none of them");
+  assert.ok(body.channels.every((c: object) => !("workspaceId" in c)));
   assert.deepEqual(body.channels.map((c: { kind: string; runs: unknown[] }) => [c.kind, c.runs.length]), [["market", 1], ["strategy", 0]]);
   assert.equal(body.channels[0].runs[0].artifacts.environment.status, "OK");
 
@@ -287,10 +258,8 @@ test("GET /data/modules.json: the fence, the shape, mounted from the dep; a reco
   assert.equal(unmounted.out.status, 200);
   assert.equal(JSON.parse(unmounted.out.body).mounted, false);
 
-  const broken = fakeRegistry();
-  broken.list = () => { throw new Error("EACCES /secret/path"); };
   const failed = fakeRes();
-  await (await modulesRoute(root, { registry: broken })).handler(getReq("127.0.0.1:3090"), failed.res);
+  await (await modulesRoute(root, { names: () => Promise.reject(new Error("EACCES /secret/path")) })).handler(getReq("127.0.0.1:3090"), failed.res);
   assert.equal(failed.out.status, 500);
   assert.deepEqual(JSON.parse(failed.out.body), { ok: false, error: "listing failed" });
 });

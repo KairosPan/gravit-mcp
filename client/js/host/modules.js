@@ -1,8 +1,8 @@
 // face/client/js/host/modules.js — a Lunhui module's page from the face (module cards spec §5.3): the latest run's
-// artifact, read through the overview of that run's channel (POST /data/channels/overview). Impure; nothing here draws.
-// The listing is Discover's modules listing (host/discover.js), the run picked by modules-view's latestOf; the overview's
-// latestRun holds the json only when it is that same run. One read per page entered, and only the latest-started read of
-// a module lands.
+// artifact, read through the memory's record of that run's strategy (GET /data/memory/strategy?name=). Impure; nothing
+// here draws. The listing is Discover's modules listing (host/discover.js), the run picked by modules-view's latestOf; the
+// record's analysis.latestRun holds the json only when it is that same run (a memory not connected holds none). One read
+// per page entered, and only the latest-started read of a module lands.
 // The Runs this page sent (spec §5.7, G10; one-entry plan 2): trackRuns drops a record when the task it asked gravit for
 // is done — re-reading the listing at once and once more 5 s later, a backstop for the file write — when no such task
 // showed within FRESH_MS of it, or when it is an hour old, and mirrors the records to this browser's storage as a
@@ -29,7 +29,7 @@ export function readRuns(storage) {
   }
 }
 
-export function startModules({ store, postJson, readListing, refreshListing = async () => {}, timers = null, storage = null, now = Date.now }) {
+export function startModules({ store, getJson, readListing, refreshListing = async () => {}, timers = null, storage = null, now = Date.now }) {
   const seqs = {}; // module → the latest-started read
 
   async function latestArtifact(module) {
@@ -38,12 +38,12 @@ export function startModules({ store, postJson, readListing, refreshListing = as
     try { listing = await readListing(); } catch { /* the shelf's own line says so */ }
     const latest = latestOf(listing, module);
     if (!latest || mine !== seqs[module]) return;
-    const { run, workspaceId } = latest;
+    const { run, channel } = latest;
     store.dispatch('moduleArtifactLoading', { module });
     try {
-      const data = await postJson('/data/channels/overview', { workspaceId });
+      const data = await getJson('/data/memory/strategy?name=' + encodeURIComponent(channel));
       if (mine !== seqs[module]) return;
-      const l = data?.body?.latestRun;
+      const l = data?.strategy?.analysis?.latestRun;
       store.dispatch('moduleArtifactLoaded', { module, run, json: l?.run === run ? l.artifacts?.[module]?.json ?? null : null });
     } catch {
       if (mine === seqs[module]) store.dispatch('moduleArtifactFailed', { module });
