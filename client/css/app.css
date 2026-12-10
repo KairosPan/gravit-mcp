@@ -51,7 +51,6 @@ button.link:disabled { color: var(--dim); cursor: default; }
 .conv-hit-line mark { background: var(--warn-fill); color: var(--warn-text); border-radius: 3px; }
 .conv-results-state { padding: 8px 10px; font-size: calc(12px * var(--fs)); color: var(--dim); }
 .sk { height: 44px; margin: 0 10px; border-radius: var(--radius-s); background: var(--surface-2); }
-/* a list group's head: the fold key and the channel's name (a link to its page) */
 /* a page of rows (a task's or History's; the channel page's before them): its body, a row per file, run or session, the
    line saying there is none */
 .main.chan { overflow: hidden; }
@@ -700,7 +699,7 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
   /* the drawer takes the right column's side: the conversation keeps its width */
   .main.with-drawer ~ .conv-side { display: none; }
 }
-/* below 1180 px the first level folds to its icons by itself, so the list and the conversation keep their room */
+/* below 1180 px the first level folds to its icons by itself, so the right column and the conversation keep their room */
 @media (min-width: 861px) and (max-width: 1180px) {
   .rail { flex-basis: var(--nav-mini); width: var(--nav-mini); padding: 16px 12px; }
   .rail .brand { flex-direction: column; gap: 6px; padding-left: 0; }
@@ -733,10 +732,6 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .kv:last-child { border-bottom: 0; }
 .kv-k { color: var(--dim); white-space: nowrap; }
 .kv-v { text-align: right; }
-
-/* Details folds the list away below 1400 px (see the drawers above): the zone then starts at the first level */
-@media (min-width: 861px) and (max-width: 1180px) {
-}
 
 /* ---- Discover ---- */
 .disc, .acct, .mkts, .trade { gap: 22px; padding: 24px 28px 28px; overflow-y: auto; }
@@ -1129,7 +1124,6 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .order-row:last-child { border-bottom: 0; }
 
 
-/* narrow windows: the first level is a bar of icons on top, the list a block under it, and the page scrolls as one */
 /* Markets, after Linqi's ui/markets.css (renamed mk-*: his .card, .quote, .spark, .empty, .tabs, .t would restyle gravit's own) */
 .mk { container-type: inline-size; display: flex; flex-direction: column; gap: 26px; min-width: 0; }
 .mk-tabs { display: flex; gap: 12px; margin: 0 -8px; background: linear-gradient(var(--border), var(--border)) center bottom / calc(100% - 16px) 1px no-repeat; overflow-x: auto; scrollbar-width: none; }

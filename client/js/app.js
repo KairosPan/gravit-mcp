@@ -1796,7 +1796,6 @@ export function boot(win, host = {}) {
     // a bot: Edit opens its editor (the model routes read for it)
     editBot: el => { store.dispatch('startEdit', { kind: 'bot', id: el.dataset.id }); void discover.modelChoices(); },
     toggleRail: () => store.dispatch('toggleRail'),
-    toggleList: () => store.dispatch('toggleList'),
     // inline editors (they replaced prompt): a button starts one, ✓ or Enter commits it, × or Escape cancels it
     cancelEdit: () => store.dispatch('cancelEdit'),
     // two-step confirms (they replaced confirm): the first press asks in place, the second acts
@@ -2477,14 +2476,12 @@ export function boot(win, host = {}) {
     }
     const box = onColumn ? doc.getElementById('cq') : null;
     if (box) {
-      store.dispatch('setListOpen', true);
-      doc.getElementById('cq')?.focus();
+      box.focus();
       return;
     }
     searchFocus = true;
     closeDrawers();
     go({ screen: 'messages', id: null });
-    store.dispatch('setListOpen', true);
     doc.getElementById('cq')?.focus();
   }
   // the gravit box opened: its panel grows (once: render() draws the grow while it runs), the conversation read in it (the

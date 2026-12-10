@@ -60,9 +60,9 @@ export const reducers = {
       const id = !String(route.id).startsWith('cn:') && (isAccountKey(route.id) || isLocalKey(route.id) || isOptionKey(route.id) || isComputeKey(route.id)) ? route.id : canonicalId(route.id);
       route = { screen: 'markets', id, ...(route.event && String(id).startsWith('stock:') ? { event: route.event } : {}) };
     }
-    // (and the lightbox: an image belongs to the conversation it was opened in; and the shortcut sheet)
-    const changedRoute = state.route.screen !== route.screen || state.route.id !== route.id;
-    let s = { ...state, route, listOpen: changedRoute ? false : state.listOpen, detailsOpen: false, settingsOpen: false, edit: null, confirm: null, lightbox: null, shortcuts: null, ...stockClosed(state) };
+    // any move closes Details, Settings, an edit, a confirm, the stock drawer, the lightbox (an image belongs to the
+    // conversation it was opened in) and the shortcut sheet
+    let s = { ...state, route, detailsOpen: false, settingsOpen: false, edit: null, confirm: null, lightbox: null, shortcuts: null, ...stockClosed(state) };
     // the box's page tag dropped on a page (× on its chip) comes back on any other page, and on returning to that one
     if (s.boxDetached != null && toHash(route) !== toHash(state.route)) s.boxDetached = null;
     // the quote stands only on the Desk's Feed and Routines: leaving the Desk, or entering its Memory position (a tab or a
@@ -89,8 +89,6 @@ export const reducers = {
     return s;
   },
   toggleRail: s => ({ ...s, railCollapsed: !s.railCollapsed }),
-  toggleList: s => ({ ...s, listOpen: !s.listOpen }),
-  setListOpen: (s, open) => (s.listOpen === !!open ? s : { ...s, listOpen: !!open }),
   setTheme: (s, theme) => ({ ...s, theme }),
   setLang: (s, lang) => ({ ...s, lang: lang === 'zh' ? 'zh' : 'en' }),
   // a size or a font from Settings, kept in range or cleaned to a family name (js/prefs.js); any other name is not a pref

@@ -381,10 +381,16 @@ to the host, then `mapper.js` and the other pure modules).
 All three of its stages are built:
 
 - **host-fed**: Messages — since one entry's plan 2 gravit's one conversation ("The conversation
-  and its tasks" below) with the rail of its tasks on its right, beside a side panel of gravit,
-  History (every other session, read cold and read-only), the search box and the strategies, each
-  linking its record on the Desk's Memory (`#/desk/memory/strategy/<name>`, below); a task's page
-  (`#/task/<id>`); since 2026-11-12 an event
+  and its tasks" below); a task's page (`#/task/<id>`); History (`#/history`, every other session,
+  read cold and read-only). Since strategies-in-memory plan 2 the **right column**
+  (`render/column.js`) stands beside those three, top to bottom: the search box (`Search
+  conversations`, below), `Tasks under way` with its groups (`Waiting on you`, `Running`, `Done
+  today`; `Nothing under way` when none has a line) and a History row pinned at the bottom with its
+  count, current on History. It holds no gravit row and no strategies: a strategy's record is on the
+  Desk's Memory (`#/desk/memory/strategy/<name>`, below). From 861 px Details or the stock drawer
+  takes the column's place; on a window of 860 px and below the column stands above the screen, the
+  search box, then one closed summary (`Tasks under way · <n> waiting on you`) over the task groups
+  and History; since 2026-11-12 an event
   analog table under a report that names its view and on its task's page (off the rail too, read
   in History), its rows linking the
   stock's page at the event ("Chat rendering", "Markets and Account"). The session list grouped
@@ -433,11 +439,14 @@ All three of its stages are built:
   without leaving the page; Option-Command-N (Ctrl+Alt+N off a Mac) opens it and focuses the
   editor, and Esc from inside it closes its menu or a confirm drawn in it first, then minimizes it,
   and never closes a drawer, Trade's ticket or the page's own edit or confirm;
-- **the side panel's search** (the dsh UI port's plan 2): a box under the panel's head, `Search
-  conversations`, focused by Option-Command-K (Ctrl+Alt+K off a Mac; from another screen it goes to
-  Messages first). Titles and channel names match at once; the words inside conversations come from
-  the face's index (`GET /data/search`, "Search and files" below) a quarter-second after the typing stops. The
-  results replace the panel's rows: title, time, the channel and a snippet with the match marked, at most
+- **the right column's search** (the dsh UI port's plan 2; at the column's top since
+  strategies-in-memory plan 2): a box, `Search conversations`, focused by Option-Command-K
+  (Ctrl+Alt+K off a Mac). Beside Messages, a task's page or History it closes Details, the stock
+  drawer or Settings first; from another screen it goes to Messages, closing those on the way (a run
+  sheet, a phone's connect sheet or Sell many stays up). Titles and channel names match at once; the
+  words inside conversations come from the face's index (`GET /data/search`, "Search and files"
+  below) a quarter-second after the typing stops. While a query stands its results replace the task
+  groups (History stays at the bottom): title, time, the channel and a snippet with the match marked, at most
   twenty (`Showing the first 20. Narrow your search.`), an archived one dim with its chip; a hit
   opens the conversation on Messages, a task on its page and any other session in History. The
   index skips sessions recorded outside today's repository, so the eleven sessions from before the
@@ -527,8 +536,8 @@ All three of its stages are built:
   Code size, `− 12 px +` from 10 to 16, scales every code size. Layout does not scale: widths,
   avatars, keys and gaps stay. The four are kept in this browser and applied before the first
   paint, so a reload never flashes the old size. **The keys** — Option-Command-N Write to gravit
-  (the conversation's composer; New message until one entry's plan 2), Option-Command-K the side
-  panel's search (plan 2's), Option-Command-, Settings and Command-/ the
+  (the conversation's composer; New message until one entry's plan 2), Option-Command-K the right
+  column's search (plan 2's), Option-Command-, Settings and Command-/ the
   shortcut sheet (Ctrl+Alt+N, Ctrl+Alt+K, Ctrl+Alt+, and Ctrl+/ off a Mac), from anywhere, the
   editor included, never while an input method composes, and none while an image's lightbox or a
   What you sign sheet stands. **The shortcut sheet** — Command-/ again, or Settings › Keyboard
@@ -4414,8 +4423,8 @@ since the desk page's plan 3 (2026-11-14), two routine tools, `routine_propose` 
 shell, no write, no order.
 
 **Where it is.** Since plan 2 the conversation is **Messages**: open the face and you are in it
-(the head reads `gravit`), with the **rail of tasks** on its right — `Tasks under way` (在办的事),
-grouped `Waiting on you`, `Running`, `Done today`. Each task is a **worker**, a root `gravit`
+(the head reads `gravit`), with the **right column** on its right: the search box, then `Tasks
+under way` (在办的事), grouped `Waiting on you`, `Running`, `Done today`. Each task is a **worker**, a root `gravit`
 session in `strategies/<name>/` (or the repository root when no strategy is named) — or, since
 plan 4, a **bot task**: the bot's own preset in `bots/<id>/journal` ("Bots" below) —, titled by the
 task; it is one line on the rail — its state's dot, a bot task's bot, its title, its short status (`Needs your
@@ -4436,8 +4445,8 @@ task }`, 404 `no such task`, 400 without exactly one `id` — so a report's even
 after the rail has let its task go; a task's `views` and `eventViews` are both the ids its worker's `analog_events`
 calls answered (the same list since the chart analog was withdrawn, 2026-11-13), and `namedViews` the event views its relayed
 reports and turn ends name.
-With `FACE_ROUTER=0` Messages says the conversation is off, with no composer and no rail; History
-and the strategies' records still work, and the phone talks to the desk session as before plan 3.
+With `FACE_ROUTER=0` Messages says the conversation is off, with no composer and no task line (the
+right column reads `Nothing under way`); History and the strategies' records still work, and the phone talks to the desk session as before plan 3.
 
 **The phone and the desk's lines** (since plan 3, `../docs/superpowers/plans/2026-11-09-one-entry-3-desk.md`).
 Your phone reaches this conversation too ("The desk" above): a text arrives as your own bubble under
@@ -4548,8 +4557,9 @@ On the operator's face, after a restart on plan 2's code, with the Account runni
 in as gravit with a `trade` limit on a paper venue (the account-seat drill). Hard-reload the page
 first (`client/*` is served with no cache headers).
 
-1. The face opens on Messages: the head reads `gravit`, the composer is there, and the side panel
-   lists gravit, History and the strategies — no channel list, no New message.
+1. The face opens on Messages: the head reads `gravit`, the composer is there, and the right
+   column shows the search box, `Tasks under way` (`Nothing under way` with no task) and History at
+   the bottom with its count — no gravit row, no strategies, no channel list, no New message.
 2. Ask for a task that ends in a paper order, e.g. "in cn-market, propose a one-lot paper buy of
    600519 on <paper venue>". Expect a line under `Running`, then, when the worker proposes the
    order, the line under `Waiting on you` reading `Needs your approval` and the Messages badge at 1.
@@ -4565,10 +4575,10 @@ first (`client/*` is served with no cache headers).
    the task. First check what you already did …`) and the line running again.
 6. Open **View the full process** on a task: its transcript read-only, Stop or Continue by its
    state, and the line `To change course, tell gravit` linking Messages.
-7. Open **History** in the side panel: every other session, newest first. Open one of the eleven
+7. Open **History** at the bottom of the right column: every other session, newest first. Open one of the eleven
    sessions from before the 2026-11-05 rename: it reads, with no composer, and `Read-only`; nothing
    it shows can be answered or sent. A search for its words finds nothing (R106).
-8. Open a strategy in the side panel: its record on the Desk's Memory opens (since
+8. Open a strategy's card on the Desk's Memory (Strategies): its record opens (since
    strategies-in-memory plan 1; "A strategy's record" below), with its status, thesis, runs, journal,
    files and its tasks as links. Then Run a module card in Discover › Research: the sheet closes,
    Messages opens, the card reads `Sent · <title>`, then `Running · <title>` linking the task once
@@ -4637,8 +4647,8 @@ returns the existing title unchanged — so a channel gravit makes with a plain
 `mkdir` becomes a channel on the very next listing.
 
 **The reconcile** (`reconcileChannels`, `src/channels.ts`) runs on every
-listing — both the `GET` that feeds the side panel's strategies and History's
-strategy names and the `POST` that feeds a strategy's card and record (`folderSource`, below) — and is idempotent by construction: `create`
+listing — both the `GET` that feeds History's and the search's strategy
+names and the `POST` that feeds a strategy's card and record (`folderSource`, below) — and is idempotent by construction: `create`
 is a no-op past its first call, `attachSession` early-outs on membership
 before validating anything. A steady-state listing performs no writes at all,
 and since plan 4 it seeds no roster: it never writes `channels.json`. A
@@ -4736,8 +4746,8 @@ drawn as markup.
 
 The old addresses redirect: `#/strategy/<name>` and `#/memory[/<tab>]` are parsed as their Desk
 routes and the bar shows the new address; `#/channel/<workspaceId>` lands on its strategy's record
-once the channels are read (the root, or an id no channel has, on Messages). The side panel's
-strategies and a task line's strategy link open the record.
+once the channels are read (the root, or an id no channel has, on Messages). A strategy's card
+on the Desk's Memory and a task line's strategy link open the record.
 
 **The record's drill (owed; keyed — spec §5.9 drill 1).** On the operator's face, after a restart
 on this code, hard-reloaded: the Desk's switch reads Feed, Routines, Memory and the nav has no

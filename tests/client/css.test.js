@@ -385,3 +385,8 @@ test('the big titles draw in the display face at its one weight', () => {
   assert.match(tokens, /--font-display: "Instrument Serif", "Noto Serif SC"/);
   assert.match(css, /\.brand-name, [^{]*\.networth, \.mk-big \{ font-family: var\(--font-display\); font-weight: 400;/);
 });
+
+test('no rule is left for the side panel', () => {
+  for (const sel of ['.list', '.list-head', '.list-title', '.list-body', '.list-toggle', '.rail-rows', '.grp-head']) assert.doesNotMatch(css, new RegExp(`^\\s*${sel.replace(/[.]/g, '\\.')}[\\s,{:]`, 'm'), sel);
+  assert.doesNotMatch(css, /--list:/);
+});

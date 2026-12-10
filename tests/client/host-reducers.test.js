@@ -385,3 +385,10 @@ test('the outline and the stats land on the conversation; a malformed value keep
   assert.deepEqual(get(R.hostProjection(s, { convId: 'a', key: 'turnOutline', value: [] }), 'a').outline, []);
   assert.equal(R.hostProjection(s, { convId: 'nope', key: 'sessionStats', value: stats }), s);
 });
+
+test('the side panel\'s disclosure is gone: no listOpen, no toggleList, no setListOpen', () => {
+  assert.equal(Object.hasOwn(emptyState(), 'listOpen'), false);
+  assert.equal(R.toggleList, undefined);
+  assert.equal(R.setListOpen, undefined);
+  assert.equal(Object.hasOwn(R.nav(emptyState(), { screen: 'history', id: null }), 'listOpen'), false);
+});
