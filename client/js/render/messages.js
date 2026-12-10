@@ -74,7 +74,7 @@ function conversationId(state) {
 }
 
 // no conversation to write to: Loading… while the tasks load (or an old link waits on them), else one line saying it is off
-// (FACE_ROUTER=0, or a face that names none) or could not be read — no composer, no rail
+// (FACE_ROUTER=0, or a face that names none) or could not be read — no composer; the right column (app.js) still stands beside it
 function goneScreen(state) {
   const status = state.tasks?.status;
   const waiting = status === 'loading' || !!state.route.id || !!state.route.channel;
@@ -213,7 +213,7 @@ export function earlierKey(conv) {
 }
 
 // Messages is gravit's one conversation (one-entry plan 2): its head, then its column (the thread with the turn rail, the one
-// composer, the foot) beside the rail of tasks; its empty state while it is known but not listed; one line, no composer,
+// composer, the foot) beside the right column; its empty state while it is known but not listed; one line, no composer,
 // while there is none to write to
 export function renderMessagesScreen(state, now, composer = {}, page = {}) {
   if (!conversationId(state)) return goneScreen(state);

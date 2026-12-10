@@ -1873,7 +1873,7 @@ export function boot(win, host = {}) {
         return undefined;
       }).finally(() => overriding.delete(msg));
     },
-    // a line of the rail of tasks: opened or folded by the page (its summary toggled first), held by its task id; Stop and
+    // a task line in the right column: opened or folded by the page (its summary toggled first), held by its task id; Stop and
     // Continue post once while one is in flight (host/tasks.js). A gate on a line is answered by answer and answerQuestion
     toggleTask: el => { if (el.parentElement?.open) tasksOpen.add(el.dataset.task); else tasksOpen.delete(el.dataset.task); },
     taskStop: el => { void tasks.stop(el.dataset.task); },
@@ -2272,10 +2272,17 @@ export function boot(win, host = {}) {
 
   root.addEventListener('click', ev => {
     // a link followed in the right column (History, a hit, a task's full process) folds its disclosure on a narrow window, the
-    // page it names already on screen too: closed before the hash moves, so the next render does not open it again
+    // page it names already on screen too: closed before the hash moves, so the next render does not open it again. A hit
+    // stands where no fold is (a query's results take the task part's place), so on a narrow window following one clears
+    // the query, box and all: the column draws its closed fold again and leaves the page the hit opened in view
     if (ev.target.closest('.conv-side a[href]')?.tagName === 'A') {
       const fold = doc.getElementById('tasks-fold');
       if (fold) fold.open = false;
+      if (ev.target.closest('.conv-side a.conv-hit') && win.matchMedia?.('(max-width: 860px)')?.matches === true) {
+        const box = doc.getElementById('cq');
+        if (box) box.value = '';
+        convSearch.clear();
+      }
     }
     const el = ev.target.closest('[data-action]');
     if (!el || el.tagName === 'FORM' || el.tagName === 'INPUT' || el.tagName === 'SELECT') return;

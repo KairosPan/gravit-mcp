@@ -387,8 +387,10 @@ All three of its stages are built:
   conversations`, below), `Tasks under way` with its groups (`Waiting on you`, `Running`, `Done
   today`; `Nothing under way` when none has a line) and a History row pinned at the bottom with its
   count, current on History. It holds no gravit row and no strategies: a strategy's record is on the
-  Desk's Memory (`#/desk/memory/strategy/<name>`, below). From 861 px Details or the stock drawer
-  takes the column's place; on a window of 860 px and below the column stands above the screen, the
+  Desk's Memory (`#/desk/memory/strategy/<name>`, below). From 861 px, on Messages and a task's
+  page, Details or the stock drawer takes the column's place (their `<main>` carries `with-drawer`,
+  which hides the column); History's `<main>` never carries it, so a stock drawer opened there (a
+  read session's stock link) lies over the column, which stays drawn under it; on a window of 860 px and below the column stands above the screen, the
   search box, then one closed summary (`Tasks under way · <n> waiting on you`) over the task groups
   and History; since 2026-11-12 an event
   analog table under a report that names its view and on its task's page (off the rail too, read

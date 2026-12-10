@@ -8716,13 +8716,41 @@ test('on a narrow window a link followed in the column folds its disclosure, and
   // a link outside the column (one in the thread): the fold stays as it is
   f.fire('root', 'click', { target: { tagName: 'A', dataset: {}, closest: sel => (sel === '.conv-side a[href]' ? null : sel.includes('[data-action]') ? null : { tagName: 'A', dataset: {} }) }, preventDefault() {} });
   assert.equal(fold.open, true, 'a link outside the column leaves the fold open');
-  f.click({ tagName: 'A', dataset: {} });            // the History row, or a hit: inside .conv-side
+  f.click({ tagName: 'A', dataset: {} });            // the History row: inside .conv-side
   assert.equal(fold.open, false, 'following a link folds the column');
   assert.equal(say.value, 'Unsent research question');
   f.fire('doc', 'keydown', keyK({ metaKey: true }));
   assert.equal(f.doc.activeElement, cq, 'the box is there with the fold closed');
   assert.equal(store.get().route.screen, 'messages');
   store.timers.clear();
+});
+
+test("on a narrow window a hit followed clears the query, so the column folds again over the page it opened", async () => {
+  const hitLink = { tagName: 'A', dataset: {} };
+  const hitClick = () => ({ target: { tagName: 'A', dataset: {}, closest: sel => (sel === '.conv-side a[href]' || sel === '.conv-side a.conv-hit' ? hitLink : null) }, preventDefault() {} });
+  for (const narrow of [true, false]) {
+    const f = fakeWindow({ hash: '#/messages' });
+    f.win.matchMedia = q => ({ matches: narrow && q === '(max-width: 860px)' });
+    const cq = searchBox(f);
+    const h = host({ rows: [titled('s1', 'Moutai'), titled('s2', 'Other', { updatedAt: 3 })] });
+    const store = started(f, h);
+    await h.ready();
+    cq.value = 'mou';
+    f.fire('root', 'input', { target: cq });
+    assert.match(f.html(), /class="conv-results"[\s\S]*row-title">Moutai</);
+    assert.doesNotMatch(f.html(), /id="tasks-fold"/, 'no fold while a query stands');
+    f.fire('root', 'click', hitClick());
+    if (narrow) {
+      assert.equal(store.get().search.query, '', 'the query is cleared');
+      assert.equal(cq.value, '', 'and the box');
+      assert.doesNotMatch(f.html(), /class="conv-results"/);
+      assert.match(f.html(), /<details class="tasks-fold" id="tasks-fold">/, 'the closed fold is back');
+    } else {
+      assert.equal(store.get().search.query, 'mou', 'a wide window keeps the query beside the page');
+      assert.equal(cq.value, 'mou');
+    }
+    store.timers.clear();
+  }
 });
 
 // the rail of tasks (one-entry plan 2 Task 4): a worker's gate counted on the Messages badge wherever the operator is, drawn

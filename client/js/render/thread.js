@@ -178,7 +178,7 @@ function routineCard(m, state) {
 // a block that needs Messages' width, in the box's compact thread (box spec §6.5): its name and a link to Messages
 const stub = name => `<div class="gbox-stub"><span>${esc(name)}</span><a href="#/messages">${th('gbox.open')} ›</a></div>`;
 
-// `rail`: a gate drawn on the rail of tasks (gateHtml); `compact`: the box's compact thread (renderMessage's page) — two
+// `rail`: a gate drawn on a task line in the right column (gateHtml); `compact`: the box's compact thread (renderMessage's page) — two
 // options, not the page itself, whose own `rail` on Messages is the turn rail's state
 function body(m, conv, state, { rail = false, compact = false } = {}) {
   const d = m.data ?? {};
@@ -215,8 +215,8 @@ function body(m, conv, state, { rail = false, compact = false } = {}) {
   }
 }
 
-// one of the three gates (an order card, an approval, a question) as the thread draws it, for a line of the rail of tasks:
-// keyed by the worker's record and the message id, so the answer and answerQuestion actions take it unchanged; on the rail
+// one of the three gates (an order card, an approval, a question) as the thread draws it, for a task line in the right column:
+// keyed by the worker's record and the message id, so the answer and answerQuestion actions take it unchanged; in the column
 // (`rail`) a card a lesson applies to is answered on its task's page, not with one click
 const GATE_KINDS = new Set(['card', 'approval', 'question']);
 export const gateHtml = (conv, m, state, { rail = false } = {}) => (GATE_KINDS.has(m?.kind) ? body(m, conv, state, { rail }) : '');
