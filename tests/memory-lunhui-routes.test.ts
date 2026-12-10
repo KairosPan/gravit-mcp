@@ -70,6 +70,9 @@ test("the runs service's refusals: the view route's fixed texts", async () => {
     ["BAD_RUN_ID", 400, "bad run id"],
     ["MISSING_EVIDENCE", 409, "run not sealed"],
     ["NOT_MOUNTED", 503, "lunhui not mounted"],
+    ["MEMORY_NOT_READY", 503, "the memory is not ready"],
+    ["MEMORY_FAULT", 502, "the memory could not be read"],
+    ["MEMORY_LATE", 504, "the memory did not answer in time"],
   ];
   for (const [code, status, error] of table) {
     const { call } = routeOf(refusing(code));

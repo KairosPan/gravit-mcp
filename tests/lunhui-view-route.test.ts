@@ -81,6 +81,15 @@ test("GET /data/lunhui/view: the service's refusals map to statuses", async () =
   const open = await call(routeFor(() => refusing("MISSING_EVIDENCE")), url(`strategy=cn-market&run=${RUN}`));
   assert.equal(open.status, 409);
   assert.deepEqual(open.body, { ok: false, error: "run not sealed" });
+  // A memory that could not answer is not "no such strategy": not ready, a fault and late, in fixed words.
+  for (const [code, status, error] of [
+    ["MEMORY_NOT_READY", 503, "the memory is not ready"],
+    ["MEMORY_FAULT", 502, "the memory could not be read"],
+    ["MEMORY_LATE", 504, "the memory did not answer in time"],
+  ] as const) {
+    const out = await call(routeFor(() => refusing(code)), url(`strategy=cn-market&run=${RUN}`));
+    assert.deepEqual([out.status, out.body], [status, { ok: false, error }], code);
+  }
 });
 
 test("GET /data/lunhui/view: anything else thrown is a fixed 500 that echoes nothing", async () => {

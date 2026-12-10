@@ -22,7 +22,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { FacePatchList } from "./boot.ts";
 import type { MemoryStanding } from "./memory.ts";
-import { StrategyFolderError, lookupStrategy, strategyFolder } from "./strategy-memory.ts";
+import { openStrategy, type OpenedStrategy } from "./strategy-memory.ts";
 
 export const LUNHUI_ROW_IDS = [
   "lunhui-runs", "lunhui-freeze-quotes", "lunhui-freeze-limit-up", "lunhui-freeze-boards", "lunhui-freeze-index",
@@ -61,30 +61,21 @@ export function lunhuiPatches(repoRoot = REPO_ROOT): FacePatchList {
 }
 
 /** A strategy as the Lunhui rows read it (`plugins/lunhui/lib/runs.mjs` `StrategyReading`): its working folder,
- * its current thesis and falsification, or why not in words that name no path. */
-export type LunhuiReading = { dir: string; thesis: string; wrongIf: string } | { refused: string };
+ * its current thesis and falsification, or why not in words that name no path, with the reason
+ * ({@link OpenedStrategy}'s `why`), so the rows tell a memory that could not answer from a strategy it does not know. */
+export type LunhuiReading = { dir: string; thesis: string; wrongIf: string } | { refused: string; why?: string };
 
-/** The Lunhui rows' strategy reader: {@link lookupStrategy} through `open` (bounded, any status: a retired strategy
- *  is a known one), then {@link strategyFolder} under `root`, made on demand, and the record's current version -
- *  its thesis and `wrong_if` - or both empty when the record holds no version. A refusal is the lookup's words or
- *  the {@link StrategyFolderError}'s, neither naming an absolute path. The memory is the only source: nothing
- *  here reads a folder's files. */
+/** The Lunhui rows' strategy reader: {@link openStrategy} (the workers' lookup and folder, src/strategy-memory.ts),
+ *  then the record's current version - its thesis and `wrong_if` - or both empty when the record holds no version.
+ *  The memory is the only source: nothing here reads a folder's files. */
 export function lunhuiStrategyReader(deps: { open: () => Promise<MemoryStanding>; root: string }): (name: string) => Promise<LunhuiReading> {
   return async (name) => {
-    const lookup = await lookupStrategy(deps.open, name);
-    if (!lookup.ok) return { refused: lookup.say };
-    let dir: string;
-    try {
-      dir = await strategyFolder(deps.root, name);
-    } catch (error) {
-      if (error instanceof StrategyFolderError) return { refused: error.message };
-      throw error;
-    }
-    const current = lookup.record.versions.at(-1);
-    return { dir, thesis: current?.thesis ?? "", wrongIf: current?.wrong_if ?? "" };
+    const opened = await openStrategy(deps.open, deps.root, name);
+    if (!("dir" in opened)) return { refused: opened.refused, why: opened.why };
+    const current = opened.record.versions.at(-1);
+    return { dir: opened.dir, thesis: current?.thesis ?? "", wrongIf: current?.wrong_if ?? "" };
   };
 }
-
 /** Wire `strategy` into the `lunhuiRuns` service through `ctx.inject(["lunhuiRuns"], ...)`, as
  *  {@link import("./readthrough.ts").wireReadThrough} wires its service, so a reloaded row is wired again; a tree
  *  without the Lunhui rows is passed over. */

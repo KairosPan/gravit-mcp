@@ -227,14 +227,29 @@ async function replaceFile(dir, name, staging, text) {
 
 /**
  * A strategy as the wired reader answers it: its working folder, its thesis and its falsification,
- * or the reader's refusal in words that name no path.
- * @typedef {{ dir: string, thesis: string, wrongIf: string } | { refused: string }} StrategyReading
+ * or the reader's refusal in words that name no path, with its reason when the reader gives one
+ * (`MEMORY_UNAVAILABLE`'s keys tell a memory that could not answer from a strategy it does not know).
+ * @typedef {{ dir: string, thesis: string, wrongIf: string } | { refused: string, why?: string }} StrategyReading
  */
+
+/**
+ * A reader's reason for a memory that could not answer, as the code the refusal opens with - not
+ * ready (not connected, or no home made), late (past the read's bound), or a fault - so a route
+ * answers 503, 504 or 502 rather than "no such strategy". Any other refusal is `NOT_A_STRATEGY`.
+ * @type {Readonly<Record<string, string>>}
+ */
+export const MEMORY_UNAVAILABLE = Object.freeze({
+  "not connected": "MEMORY_NOT_READY",
+  "no home": "MEMORY_NOT_READY",
+  late: "MEMORY_LATE",
+  fault: "MEMORY_FAULT",
+});
 
 /**
  * Resolve a tool's `strategy` argument (spec D4) through `read`, the reader the face wires.
  * `NOT_A_STRATEGY` when the name fails the grammar (the reader is not asked), when no reader is
- * wired, when the reader refuses - its words after the reason - or when the folder it answers is
+ * wired, when the reader refuses - its words after the reason; `MEMORY_NOT_READY`, `MEMORY_LATE` or
+ * `MEMORY_FAULT` instead when its reason says the memory could not answer - or when the folder it answers is
  * missing, is a symbolic link or resolves outside the root (or is the root itself).
  * @param {string} root the strategies root, the `lunhui-runs` row's `config.strategiesRoot`
  * @param {unknown} name the tool's `strategy` argument
@@ -247,7 +262,10 @@ export async function resolveStrategy(root, name, read) {
   if (!STRATEGY_NAME_RE.test(wanted)) throw new LunhuiError("NOT_A_STRATEGY", NOT_A_STRATEGY.grammar);
   if (typeof read !== "function") throw new LunhuiError("NOT_A_STRATEGY", NOT_A_STRATEGY.unwired);
   const reading = await read(wanted);
-  if (typeof reading?.refused === "string") throw new LunhuiError("NOT_A_STRATEGY", NOT_A_STRATEGY.memory(reading.refused));
+  if (typeof reading?.refused === "string") {
+    const code = typeof reading.why === "string" && Object.hasOwn(MEMORY_UNAVAILABLE, reading.why) ? MEMORY_UNAVAILABLE[reading.why] : "NOT_A_STRATEGY";
+    throw new LunhuiError(code, NOT_A_STRATEGY.memory(reading.refused));
+  }
   if (typeof reading?.dir !== "string" || typeof reading.thesis !== "string" || typeof reading.wrongIf !== "string") {
     throw new TypeError("lunhui: a strategy reading is { dir, thesis, wrongIf } or { refused }");
   }

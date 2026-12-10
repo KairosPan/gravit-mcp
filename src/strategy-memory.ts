@@ -144,18 +144,32 @@ export async function lookupStrategy(
   });
 }
 
-/** The workers' strategy (src/task-worker.ts `WorkerDeps.strategy`): {@link lookupStrategy}, any status (a retired
- *  strategy is a known one), then {@link strategyFolder} under `root`, made on demand. A refusal is the lookup's
- *  words or the {@link StrategyFolderError}'s, neither naming an absolute path. */
+/** A strategy the memory knows with its working folder, or why not: the lookup's `why`, or "folder" when the
+ *  folder was refused, with words naming no absolute path. */
+export type OpenedStrategy =
+  | { dir: string; record: StrategyRecord }
+  | { refused: string; why: Exclude<StrategyLookup, { ok: true }>["why"] | "folder" };
+
+/** {@link lookupStrategy} through `open`, any status (a retired strategy is a known one), then {@link strategyFolder}
+ *  under `root`, made on demand: the record and the folder, or the lookup's words or the
+ *  {@link StrategyFolderError}'s. What the workers ({@link workerStrategy}) and the Lunhui rows
+ *  (src/lunhui.ts `lunhuiStrategyReader`) both start from. */
+export async function openStrategy(open: () => Promise<MemoryStanding>, root: string, name: string): Promise<OpenedStrategy> {
+  const lookup = await lookupStrategy(open, name);
+  if (!lookup.ok) return { refused: lookup.say, why: lookup.why };
+  try {
+    return { dir: await strategyFolder(root, name), record: lookup.record };
+  } catch (error) {
+    if (error instanceof StrategyFolderError) return { refused: error.message, why: "folder" };
+    throw error;
+  }
+}
+
+/** The workers' strategy (src/task-worker.ts `WorkerDeps.strategy`): {@link openStrategy}'s folder or its refusal's
+ *  words, neither naming an absolute path. */
 export function workerStrategy(open: () => Promise<MemoryStanding>, root: string): NonNullable<WorkerDeps["strategy"]> {
   return async (name) => {
-    const lookup = await lookupStrategy(open, name);
-    if (!lookup.ok) return { refused: lookup.say };
-    try {
-      return { dir: await strategyFolder(root, name) };
-    } catch (error) {
-      if (error instanceof StrategyFolderError) return { refused: error.message };
-      throw error;
-    }
+    const opened = await openStrategy(open, root, name);
+    return "dir" in opened ? { dir: opened.dir } : { refused: opened.refused };
   };
 }

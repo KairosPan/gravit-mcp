@@ -138,6 +138,17 @@ test("resolveStrategy asks the reader: its refusal is NOT_A_STRATEGY in the memo
   assert.deepEqual(asked, ["zz", "alpha"]);
 });
 
+test("resolveStrategy: a reader's reason that the memory could not answer is its own code - not ready, late, a fault - in the memory's words", async (t) => {
+  const root = await tempDir(t);
+  for (const [why, code] of [
+    ["not connected", "MEMORY_NOT_READY"], ["no home", "MEMORY_NOT_READY"], ["late", "MEMORY_LATE"], ["fault", "MEMORY_FAULT"],
+    ["unknown", "NOT_A_STRATEGY"], ["bad name", "NOT_A_STRATEGY"], ["folder", "NOT_A_STRATEGY"], ["constructor", "NOT_A_STRATEGY"], [undefined, "NOT_A_STRATEGY"],
+  ] as const) {
+    const refusal = await rejectsWith(resolveWith(root, "alpha", async () => ({ refused: "the memory's words", why })), code);
+    assert.equal(refusal.message, `${code}: 策略只存在记忆里，这里读不到它：the memory's words`);
+  }
+});
+
 test("resolveStrategy with no reader refuses every strategy as unwired", async (t) => {
   const root = await tempDir(t);
   await mkdir(join(root, "alpha"));

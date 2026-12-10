@@ -17,6 +17,11 @@ export interface MemoryLunhuiRouteDeps {
 /** A refusal's code word, as the status and fixed body it answers with. */
 const REFUSALS: Record<string, [number, string]> = {
   NOT_A_STRATEGY: [404, "no such strategy"],
+  /* the memory could not answer for the strategy (plugins/lunhui/lib/runs.mjs MEMORY_UNAVAILABLE), as
+   * memory-screen-routes.ts answers a read: not ready, a fault, late */
+  MEMORY_NOT_READY: [503, "the memory is not ready"],
+  MEMORY_FAULT: [502, "the memory could not be read"],
+  MEMORY_LATE: [504, "the memory did not answer in time"],
   NO_SUCH_RUN: [404, "no such run"],
   BAD_RUN_ID: [400, "bad run id"],
   MISSING_EVIDENCE: [409, "run not sealed"],
