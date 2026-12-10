@@ -13,6 +13,9 @@ import { withMiniDocument } from './helpers/mini-dom.js';
 import { reducers as R } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
 import { withTable } from '../../client/js/i18n/words.js';
+import { runsLinesHtml } from '../../client/js/render/strategy-record.js';
+import { runsView } from '../../client/js/host/runs-view.js';
+import { CHANNELS, overviewOf } from './helpers/strategies.js';
 
 const NOW = new Date(2026, 9, 20, 10, 0).getTime();
 const alpha = { workspaceId: 'w1', name: 'alpha', title: 'Alpha', dir: '/r/strategies/alpha', isRoot: false, missingDir: false, sessionIds: [] };
@@ -154,6 +157,19 @@ test("a research run's artifacts are counted and named in the table's order, the
     artifacts: { sentiment: { accepted: true, status: null, contractVersion: '1', headline: {} }, theme: { accepted: true, status: null, contractVersion: '1', headline: {} } } }] };
   const h = withTable({ 'channel.count.artifactsNamed': { one: '{names} ({n})', other: '{names} ({n})' }, 'common.list.sep': '、' }, () => renderStrategyScreen(on(o), NOW));
   assert.match(h, /as of 2026-10-24 · sentiment、theme \(2\) · 2\.0 KB/);
+});
+
+test('the old strategy page draws its runs through runsLinesHtml, byte for byte', () => {
+  const S01 = 'lunhui-s01-repair';
+  const body = overviewOf(S01).body;
+  const s = R.channelLoaded(R.nav(R.hostList(emptyState(), { conversations: [], channels: CHANNELS.channels }), { screen: 'strategy', id: S01 }), { workspaceId: 'w-s01', data: overviewOf(S01), at: NOW });
+  const html = renderStrategyScreen(s, NOW);
+  const want = '<section class="dsec"><div class="dsec-label">Research runs</div>' + runsLinesHtml(runsView(body)) + '</section>';
+  const at = html.indexOf('<section class="dsec"><div class="dsec-label">Research runs</div>');
+  assert.ok(at > 0, 'the section is drawn');
+  assert.equal(html.slice(at, at + want.length), want);
+  assert.equal(html.slice(at + want.length).startsWith('<section class="dsec"><div class="dsec-label">Journal</div>'), true, 'the section ends where the moved lines end');
+  assert.match(want, /^<section class="dsec"><div class="dsec-label">Research runs<\/div><div class="chan-row"><span class="chan-row-name mono">20261028T012958Z-3f9a1c2e · as of 2026-10-28T01:30:41\.512Z · session 2026-10-28 · /);
 });
 
 test('an unknown name is not found once the channels read has answered, even with none listed; before it, Loading…', () => {

@@ -39,7 +39,8 @@ function followedHtml(figures) {
   return lines.length ? `<ul class="mp-followed">${lines.join('')}</ul>` : '';
 }
 
-function decisionHtml(row, now, signs) {
+/** One decision's card, as the tab draws it under its symbol (a strategy's record draws its decisions with it too). */
+export function decisionHtml(row, now, signs) {
   const view = row.view;
   const line = view.line && typeof view.line === 'object' ? view.line : {};
   const marks = decisionMarks(view);

@@ -12,12 +12,13 @@ import { markdownHtml } from './markdown.js';
 import { kv } from './controls.js';
 import { runsView } from '../host/runs-view.js';
 import { bytesWord } from '../host/strategies-view.js';
+import { runsLinesHtml } from './strategy-record.js';
 import { railOf, scheduledOf } from '../host/rail-view.js';
 import { taskLineHtml, scheduledLineHtml } from './tasks.js';
 import { positionSideWord } from './account.js';
 import { money, signedMoney, sign } from '../wire/account-model.js';
 import { price } from '../wire/market-model.js';
-import { t, th, tn } from '../i18n/words.js';
+import { t, th } from '../i18n/words.js';
 
 const JOURNAL_ROWS = 20;
 const LATEST_FIELDS = 12;
@@ -42,23 +43,10 @@ function latest(body) {
   return sec(t('channel.latestBacktest'), `<div class="chan-row"><span class="chan-row-name mono">${esc(l.file)}</span></div>${rows.length ? kv(rows) : ''}`);
 }
 
-// the Lunhui research runs (modules spec §5.11): the latest sealed run with an artifact — its line, a chip per module,
-// the expectation card, the previous card's review, each artifact whole in a collapsed details — then a dim line per run and the omitted count;
+// the Lunhui research runs (modules spec §5.11), drawn by render/strategy-record.js runsLinesHtml from runsView's answer;
 // drawn only for a channel whose overview lists a run
 function researchRuns(body) {
-  if (!Array.isArray(body?.runs) || body.runs.length === 0) return '';
-  const v = runsView(body);
-  const l = v.latest;
-  const head = l ? `<div class="chan-row"><span class="chan-row-name mono">${esc([l.run, t('channel.run.asOf', { asOf: l.asOf ?? '—' }), l.session && t('channel.run.session', { session: l.session }), l.snapshotId && t('channel.run.snapshot', { id: l.snapshotId }), l.marketRun && t('channel.run.marketRun', { run: l.marketRun })].filter(Boolean).join(' · '))}</span></div>` + // words-order: a run's facts under the visual separator
-    (l.chips.length ? `<div class="btn-row">${l.chips.map(c => chip(c.text)).join('')}</div>` : '') +
-    (l.expectation ? kv(l.expectation.map(([k, w]) => [k, esc(w)])) : '') +
-    (l.review ? `<div class="dsec-line">${esc(l.review)}</div>` : '') +
-    l.details.map(d => `<details class="acct-shown"><summary>${esc(d.module)}</summary><div class="dsec-line mono">${esc(d.json)}</div></details>`).join('') : '';
-  const runLines = v.rows.map(r => {
-    const arts = r.artifacts.length ? tn('channel.count.artifactsNamed', r.artifacts.length, { names: r.artifacts.join(t('common.list.sep')) }) : tn('channel.count.artifacts', 0);
-    return `<div class="chan-row dim"><span class="chan-row-name mono">${esc(r.run)}</span><span class="chan-row-meta">${esc([t('channel.run.asOf', { asOf: r.asOf ?? '—' }), arts, bytesWord(r.bytes), !r.sealed && t('channel.run.unsealed')].filter(Boolean).join(' · '))}</span></div>`; // words-order: a run's facts under the visual separator
-  }).join('');
-  return sec(t('channel.researchRuns'), head + (v.empty ? none(v.empty) : '') + runLines + (v.omitted > 0 ? none(t('channel.run.omitted', { n: v.omitted })) : ''));
+  return Array.isArray(body?.runs) && body.runs.length ? sec(t('channel.researchRuns'), runsLinesHtml(runsView(body))) : '';
 }
 
 function rows(label, list, toLine) {

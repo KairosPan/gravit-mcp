@@ -951,8 +951,60 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .mp-act-symbol { font: 600 calc(13px * var(--fm)) var(--font-mono); overflow-wrap: anywhere; }
 .mp-act-said { margin: 0; font-size: calc(13px * var(--fs)); color: var(--down); white-space: pre-wrap; overflow-wrap: anywhere; }
 .mp-act-done { margin: 0; font-weight: 600; color: var(--up); }
+/* the Desk's Memory Strategies tab (render/desk-strategies.js): the intro, then a card per strategy two to a row - its top
+   row (the name in mono, the status chip, the newest date at the right), the title, the labelled lines, the numbers as small
+   mono chips, the Record line and the foot with Open record › at the right */
+.sg-list { display: flex; flex-direction: column; gap: 12px; }
+.sg-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.sg-card { min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface); }
+.sg-top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.sg-name { font: 600 calc(13px * var(--fm)) var(--font-mono); color: var(--text); overflow-wrap: anywhere; }
+.sg-when { margin-left: auto; font-size: calc(12px * var(--fs)); color: var(--dim); white-space: nowrap; }
+.sg-title { margin: 0; font-size: calc(16px * var(--fs)); font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+.sg-part { display: flex; flex-direction: column; gap: 2px; }
+.sg-label { font-size: calc(11px * var(--fs)); font-weight: 700; letter-spacing: .04em; color: var(--dim); }
+.sg-text { margin: 0; font-size: calc(14px * var(--fs)); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sg-nums { display: flex; flex-wrap: wrap; gap: 6px; }
+.sg-num { padding: 2px 8px; border-radius: var(--radius-pill); background: var(--surface-2); font: calc(11px * var(--fm)) var(--font-mono); color: var(--dim); overflow-wrap: anywhere; }
+.sg-record { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.sg-record-v { font-size: calc(13px * var(--fs)); }
+.sg-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); }
+.sg-foot-line { font-size: calc(12px * var(--fs)); color: var(--dim); }
+.sg-open { margin-left: auto; font-size: calc(13px * var(--fs)); font-weight: 600; color: var(--text); white-space: nowrap; }
+/* a strategy's record (render/strategy-record.js): its own scroll, as the Desk's; the head, then two columns (1.45fr and 1fr),
+   each section a card with its h2 and what stands beside it; the folds, the versions, the notes clamped to three lines */
+.main.dk.sr { overflow-y: auto; }
+.sr-page { box-sizing: border-box; width: 100%; max-width: 1240px; padding: 16px 30px 120px; display: flex; flex-direction: column; gap: 16px; }
+.sr-head { display: flex; flex-direction: column; gap: 6px; }
+.sr-titles { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.sr-title { margin: 0; font-size: calc(24px * var(--fs)); font-weight: 700; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.sr-name { color: var(--dim); overflow-wrap: anywhere; }
+.sr-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.sr-left, .sr-right { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.sr-sec { min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface); }
+.sr-sec-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; }
+.sr-h2 { margin: 0; font-size: calc(15px * var(--fs)); font-weight: 700; }
+.sr-aside { font-size: calc(12px * var(--fs)); color: var(--dim); }
+.sr-md { min-width: 0; font-size: calc(14px * var(--fs)); line-height: 1.55; overflow-wrap: anywhere; }
+.sr-label { font-size: calc(11px * var(--fs)); font-weight: 700; letter-spacing: .04em; color: var(--dim); }
+.sr-fold { display: flex; flex-direction: column; gap: 8px; }
+.sr-fold > summary { cursor: pointer; font-size: calc(13px * var(--fs)); font-weight: 600; color: var(--dim); }
+.sr-version { display: flex; flex-direction: column; gap: 6px; padding: 10px 0 0; border-top: 1px solid var(--border); }
+.sr-version-head { font-size: calc(13px * var(--fs)); font-weight: 600; color: var(--dim); }
+.sr-replaced { margin: 0; font-size: calc(13px * var(--fs)); color: var(--warn-text); overflow-wrap: anywhere; }
+.sr-note { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 0 0; border-top: 1px solid var(--border); }
+.sr-note-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.sr-by { font-size: calc(12px * var(--fs)); color: var(--dim); }
+.sr-text { margin: 0; font-size: calc(14px * var(--fs)); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sr-clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.sr-more { padding: 0; border: 0; background: none; font-size: calc(13px * var(--fs)); font-weight: 600; color: var(--dim); cursor: pointer; }
+.sr-tasks { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: calc(14px * var(--fs)); overflow-wrap: anywhere; }
+.sr-folder { overflow-wrap: anywhere; }
+.sr-positions { margin: 0; padding: 0 4px; font-size: calc(13px * var(--fs)); color: var(--dim); }
 @media (max-width: 900px) {
   .head.dk-head { padding-left: 16px; padding-right: 16px; }
+  .sg-grid, .sr-grid { grid-template-columns: minmax(0, 1fr); }
+  .sr-page { padding: 16px 16px 96px; }
   .dk-body { padding: 16px 16px 96px; }
   .mp-diff { grid-template-columns: minmax(0, 1fr); }
   .mp-tabs { padding: 16px 16px 0; }
