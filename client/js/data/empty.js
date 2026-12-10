@@ -143,6 +143,14 @@ export function emptyState() {
     // the owner's act open in its drawer (host/memory-acts.js): null, or { act, subject, words, status, show, prepared,
     // message, done } - status 'reading' | 'words' | 'preparing' | 'ready' | 'signing' | 'done' | 'refused'
     memoryPage: { lessons: { ...MEMORY_READ }, decisions: { ...MEMORY_READ }, waiting: { ...MEMORY_READ }, health: { ...MEMORY_READ }, open: {}, diff: {}, symbol: '', before: '', act: null },
+    // the Desk's Memory strategies (host/desk-strategies.js, reducers/strategies.js): the list of cards and the record open
+    // (by its name, and whether the source refused it as no strategy), each as last answered, with the words of its last
+    // failure; the record's notes opened by id
+    strategies: {
+      list: { status: 'idle', data: null, at: null, message: null },
+      record: { name: null, status: 'idle', data: null, at: null, message: null, missing: false },
+      open: {},
+    },
     // the list's search (host/search.js): the box, the content read's phase, its items
     search: { query: '', contentPhase: 'idle', content: [], hasMore: false },
     // the open conversation's background jobs (host/jobs.js): the one watched, its rows, the job open in Details, the finished

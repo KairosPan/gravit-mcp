@@ -22,5 +22,6 @@ import { reducers as memoryGate } from './memory-gate.js';
 import { reducers as memoryLunhui } from './memory-lunhui.js';
 import { reducers as box } from './box.js';
 import { reducers as memoryPage } from './memory-page.js';
+import { reducers as strategies } from './strategies.js';
 
-export const reducers = { ...messages, ...discover, ...account, ...controls, ...markets, ...host, ...channels, ...traces, ...owner, ...trade, ...runSheet, ...lunhui, ...desk, ...deskPage, ...search, ...jobs, ...identity, ...tasks, ...analog, ...memoryGate, ...memoryLunhui, ...box, ...memoryPage };
+export const reducers = { ...messages, ...discover, ...account, ...controls, ...markets, ...host, ...channels, ...traces, ...owner, ...trade, ...runSheet, ...lunhui, ...desk, ...deskPage, ...search, ...jobs, ...identity, ...tasks, ...analog, ...memoryGate, ...memoryLunhui, ...box, ...memoryPage, ...strategies };
