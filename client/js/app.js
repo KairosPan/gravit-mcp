@@ -2452,11 +2452,10 @@ export function boot(win, host = {}) {
     pending = false;
   });
 
-  // the drawers that can stand over the right column, closed (the owner sheet is not one: ⌥⌘K does nothing under it)
+  // the drawers ⌥⌘K closes over the right column: Details, the stock drawer and Settings. Never the run sheet, a phone's
+  // connect sheet or Sell many: closing those drops a pending connection or stops a running sale, so they stand
+  const searchCovers = s => !!(s.detailsOpen || s.lunhui?.stock || s.settingsOpen);
   function closeDrawers() {
-    if (store.get().runSheet) runSheet.close();
-    if (store.get().identity?.connect) identity.close();
-    if (store.get().sellMany) sellMany.close();
     if (store.get().lunhui?.stock) store.dispatch('lunhuiStockClose');
     if (store.get().detailsOpen) store.dispatch('toggleDetails');
     if (store.get().settingsOpen) store.dispatch('closeSettings');
@@ -2464,15 +2463,15 @@ export function boot(win, host = {}) {
   // ⌥⌘K (Ctrl+Alt+K off a Mac) focuses the right column's search box from anywhere: matched on the key's place, since ⌥
   // changes the character a Mac reports. The column stands right of the screen, where the drawers open: from 861 px Details
   // and the stock drawer take its side (app.css), on a narrow window they lie over it, and Settings lies over it at every
-  // width — so an open drawer closes first and the box takes focus once drawn. Off the column's screens it goes to Messages,
-  // closing any drawer on the way, in the same press
+  // width — so an open one closes first and the box takes focus once drawn. Off the column's screens it goes to Messages,
+  // closing those on the way, in the same press (a run sheet, a connect sheet or Sell many stays up, as it was)
   function focusSearch() {
     const s = store.get();
     const onColumn = COLUMN_SCREENS.has(s.route.screen);
-    if (onColumn && overlayOf(s) === 'drawer') {
+    if (onColumn && searchCovers(s)) {
       searchFocus = true;
       closeDrawers();
-      // a render took the focus there; none ran (a drawer this key does not close): the box now
+      // a render took the focus there; none ran: the box now
       if (searchFocus) { searchFocus = false; doc.getElementById('cq')?.focus(); }
       return;
     }

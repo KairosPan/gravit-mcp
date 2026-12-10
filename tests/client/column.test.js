@@ -170,3 +170,24 @@ test("a hit's title and snippet are masked, and the match still marks the same c
   assert.ok(over.includes(`x <mark>${SK_MASKED}</mark> the zz end`));
   for (const x of [byTitle, h, over]) assert.doesNotMatch(x, /aB3dE6fG9h/);
 });
+
+// a page with the column draws each id once: the column's task line beside a task's own page leaves its gate to the page
+// (render/tasks.js), so an answer field is never read from a second copy
+test('no column page of the corpus draws an id twice', async () => {
+  const { corpus, pageHtml } = await import('./helpers/screens.js');
+  // and a task's page whose own worker asks a question with options (fields with ids), a second task asking beside it
+  const ask = (id, convId) => ({ id, seq: 1.5, at: NOW, from: 'gravit', kind: 'question', text: '', data: { eventId: id, sessionId: convId, questions: [{ id: 'q1', question: 'Which venue?', options: [{ label: 'Paper' }, { label: 'Live' }] }] } });
+  const waiting = id => task(id, { state: 'waiting', group: 'you', waitingFor: { kind: 'question', id: 'c', tool: 'ask' } });
+  let asking = listed([conv('c'), conv('t1', { loaded: true }), conv('t2', { loaded: true })], { conversation: 'c', tasks: [waiting('t1'), waiting('t2')] });
+  asking = R.hostGate(R.hostGate(asking, { convId: 't1', message: ask('ev-1', 't1') }), { convId: 't2', message: ask('ev-2', 't2') });
+  const onTask = R.nav(asking, { screen: 'task', id: 't1' });
+  const extra = pageHtml(onTask);
+  assert.match(extra, /Which venue\?[\s\S]*<aside class="conv-side"/, 'the page draws its own question');
+  const pages = [...corpus().filter(([, html]) => html.includes('<aside class="conv-side"')), ['task page asking', extra]];
+  assert.ok(pages.length > 50, `the corpus draws the column (${pages.length})`);
+  for (const [name, html] of pages) {
+    const seen = new Map();
+    for (const m of html.matchAll(/\sid="([^"]+)"/g)) seen.set(m[1], (seen.get(m[1]) ?? 0) + 1);
+    assert.deepEqual([...seen].filter(([, n]) => n > 1).map(([id]) => id), [], name);
+  }
+});

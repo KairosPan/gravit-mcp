@@ -5474,6 +5474,40 @@ test('a click that moves the caret off the token closes the menu, and Enter then
   store.timers.clear();
 });
 
+test('⌥⌘K never closes Sell many or a phone\'s connect sheet: off the column it goes to Messages with both standing; on it the box takes focus, no drop, no close', async () => {
+  const f = fakeWindow({ hash: '#/discover' });
+  f.win.navigator = { platform: 'MacIntel' };
+  f.win.matchMedia = q => ({ matches: q.startsWith('(min-width: 861px)') });
+  const cq = searchBox(f);
+  const posts = [];
+  const h = host({ rows: [row('s1')] });
+  const store = started(f, h, { ownerPost: async (path, body) => { posts.push([path, body]); return { ok: true }; } });
+  await h.ready();
+  const it = asset => ({ asset, venue: 'ex', venueName: 'Stand-in Exchange', action: 'sell', symbol: `${asset}/USDT`, held: 2, sellQty: 2, usd: 20, ready: true });
+  const running = { status: 'running', venue: '', items: [it('SOL')], hidden: 0, missing: [], picked: [0], qtys: {}, legs: [{ item: it('SOL'), state: 'signing' }], full: false };
+  store.dispatch('sellManySet', running);
+  store.dispatch('identityConnectOpen', 'telegram');
+  store.dispatch('identityConnectSet', { step: 2, pending: { id: 'p1', network: 'telegram', state: 'waiting' } });
+  await settle();
+  const before = { sellMany: store.get().sellMany, connect: store.get().identity.connect };
+  assert.equal(before.sellMany.status, 'running');
+  assert.equal(before.connect.pending.id, 'p1');
+  f.fire('doc', 'keydown', keyK({ metaKey: true }));
+  await settle();
+  assert.equal(store.get().route.screen, 'messages', 'off the column: Messages');
+  assert.equal(store.get().sellMany, before.sellMany, 'Sell many stands, its run untouched');
+  assert.equal(store.get().identity.connect, before.connect, 'the connect sheet stands, its connection pending');
+  // on the column with both still up: the box takes focus, and still nothing closes
+  f.doc.activeElement = f.body;
+  f.fire('doc', 'keydown', keyK({ metaKey: true }));
+  await settle();
+  assert.equal(f.doc.activeElement, cq);
+  assert.equal(store.get().sellMany, before.sellMany);
+  assert.equal(store.get().identity.connect, before.connect);
+  assert.deepEqual(posts.filter(([path]) => /\/identity\/pending\/drop/.test(path)), [], 'no pending connection dropped');
+  store.timers.clear();
+});
+
 test('⌥⌘K with the stock drawer open on any window closes it first, then focuses the box', async () => {
   for (const wide of [true, false]) {
     const { f, store, open } = await stockAnswer();
@@ -8679,6 +8713,9 @@ test('on a narrow window a link followed in the column folds its disclosure, and
   await h.ready();
   say.value = 'Unsent research question';
   f.fire('root', 'input', { target: say });
+  // a link outside the column (one in the thread): the fold stays as it is
+  f.fire('root', 'click', { target: { tagName: 'A', dataset: {}, closest: sel => (sel === '.conv-side a[href]' ? null : sel.includes('[data-action]') ? null : { tagName: 'A', dataset: {} }) }, preventDefault() {} });
+  assert.equal(fold.open, true, 'a link outside the column leaves the fold open');
   f.click({ tagName: 'A', dataset: {} });            // the History row, or a hit: inside .conv-side
   assert.equal(fold.open, false, 'following a link folds the column');
   assert.equal(say.value, 'Unsent research question');
