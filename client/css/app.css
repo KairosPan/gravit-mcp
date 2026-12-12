@@ -1598,18 +1598,19 @@ button.tk-at:hover { border-color: var(--dim); }
   .drawer-head { min-height: 64px; }
   .drawer-body { padding: 20px; }
 }
-/* a phone: the Desk's four positions (Feed, Routines, Following, Memory) fit a 390-wide window */
+/* a phone: the Desk's four positions (Feed, Routines, Following, Memory) tighter; a switch still wider than the screen (a
+   badge and counts beside the words) scrolls sideways, each position keeping its width, so none is cut off */
 @media (max-width: 479px) {
-  .dk-tab { padding: 0 11px; gap: 5px; }
+  .dk-tabs { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow-x: auto; }
+  .dk-tab { flex: none; padding: 0 11px; gap: 5px; }
 }
 @media (max-width: 370px) {
   .rail, .rail.mini { padding-left: 8px; padding-right: 8px; gap: 2px; }
   .rail .brand { margin-right: 2px; }
   .rail .rail-group { gap: 1px; }
   .rail .nav-item, .rail .account, .rail .rail-lines .line-key { width: 38px; }
-  /* the Desk's switch fits a 360-wide window; on a narrower one it scrolls sideways, so no position is cut off */
-  .dk-tabs { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow-x: auto; }
-  .dk-tab { flex: none; padding: 0 8px; gap: 4px; }
+  /* the Desk's switch tighter still (it scrolls sideways as under 480 px) */
+  .dk-tab { padding: 0 8px; gap: 4px; }
 }
 /* the display face (kairos-studio's titles): the brand, the page heads, the big numbers, in Instrument Serif at its one weight */
 .brand-name, .list-title, .empty-title, .plug-name, .disc-head .head-title, .acct-head .head-title, .mk-head .head-title, .tp-head .head-title, .mk-who .head-title, .networth, .mk-big { font-family: var(--font-display); font-weight: 400; letter-spacing: -0.01em; }

@@ -3,13 +3,12 @@
 // with its count, Following with its follows' count (followed-news plan 3 Task 10: render/desk-following.js) and Memory last
 // (strategies-in-memory plan 1 Task 6), with none; under it the notice line (host/desk-page-view.js deskNoticeOf: the desk off,
 // paused, muted, its watch stopped, no prices, its status unavailable), then the tab's panel: the Feed (render/desk-feed.js),
-// Following, Routines (desk-page
-// plan 2 Task 7: the cap's line, each routine's row with its switch, opened to its instruction, when it runs, its run history,
-// Test, Edit with gravit and Delete; then the standing orders as read-only rows, made in a terminal; the foot saying where
-// routines are created and that each run's report lands in the Feed) or Memory (render/memory-page.js renderMemoryPanel). The
-// tab is the route's id (R1). A strategy's record (#/desk/memory/strategy/<name>) is a page of its own, with no switch
-// (render/strategy-record.js). Every text from the ledgers is drawn escaped, as
-// written; the words are host/desk-page-view.js's and the table's.
+// Following, Routines (desk-page plan 2 Task 7: the cap's line, each routine's row with its switch, opened to its
+// instruction, when it runs, its run history, Test, Edit with gravit and Delete; then the standing orders as read-only rows,
+// made in a terminal; the foot saying where routines are created and that each run's report lands in the Feed) or Memory
+// (render/memory-page.js renderMemoryPanel). The tab is the route's id (R1). A strategy's record
+// (#/desk/memory/strategy/<name>) is a page of its own, with no switch (render/strategy-record.js). Every text from the
+// ledgers is drawn escaped, as written; the words are host/desk-page-view.js's and the table's.
 import { esc } from '../html.js';
 import { t, th, tn, rawHtml, sayOf } from '../i18n/words.js';
 import { routinesViewOf, deskNoticeOf, routineCountOf } from '../host/desk-page-view.js';

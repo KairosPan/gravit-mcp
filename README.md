@@ -3627,9 +3627,9 @@ desk never looks quiet. A quiet Feed with no notice means a quiet market. **The 
 resuming are a terminal's (`npm run desk -- pause|resume`) and the phone's, and a timed pause still ends by itself
 (`POST /data/desk/pause` stays, reachable from loopback, with no caller in the page: the phone's `/pause` goes through the
 bridge). The panel under the notice is at most 900 px wide, and full width
-on a narrow window. On a phone the switch's four positions tighten to fit (`client/css/app.css`): narrower under 480 px,
-narrower still under 370 px, so all four fit a 360-wide window, and on a narrower one the switch scrolls sideways rather
-than cut one off.
+on a narrow window. On a phone the switch's four positions are tighter (`client/css/app.css`): narrower under 480 px,
+narrower still under 370 px; under 480 px a switch still wider than the screen (a badge and counts beside the words)
+scrolls sideways, each position keeping its width, so none is cut off.
 
 **The Feed** is gravit's own output as cards, newest first under New York's day headings (the weekday and date), read from
 `GET /data/desk/feed` at once when the Desk shows (any of its tabs) and every 15 s while it is on screen in a
