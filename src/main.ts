@@ -150,6 +150,23 @@ let stopFollowingAnswers: (() => void) | undefined;
 /** The memory's reconcile clock (src/memory-clock.ts), unless `FACE_MEMORY_RECONCILE=0`: both exits clear its timers
  * first, before anything is torn down, and wait for no run. */
 let memoryClock: MemoryClock | undefined;
+/** The `phone-sent` lines' writer (desk.ts phoneSentRecorder), once the account's client is built: both exits wait for
+ * the lines it was handed - bounded by {@link PHONE_SENT_WAIT_MS} - so `process.exit` drops no count of a text the
+ * account took. */
+let phoneSent: { settled(): Promise<void> } | undefined;
+/** The longest an exit waits for the `phone-sent` lines still being written: one second, inside the release's 2 s. */
+const PHONE_SENT_WAIT_MS = 1_000;
+/** The `phone-sent` lines handed so far written or their failure logged, waited for at most `ms`: a ledger that does
+ * not answer must not hold an exit. Never rejects. */
+async function phoneSentSettled(ms: number): Promise<void> {
+  if (phoneSent === undefined) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    phoneSent.settled().catch(() => undefined),
+    new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); timer.unref?.(); }),
+  ]);
+  clearTimeout(timer);
+}
 
 /** Tear the tree down, then leave with `code`. A dispose that rejects still
  * exits, and says why: a signal the process has already acknowledged must not
@@ -163,6 +180,8 @@ async function shutdown(code: number): Promise<void> {
     await desk?.quiesce();
     await tasks?.dispose();
     await conversation?.dispose();
+    /* the counts of what the conversation's last answers sent, before the ledger's shutdown line */
+    await phoneSentSettled(PHONE_SENT_WAIT_MS);
     await desk?.dispose(code);
     disposeRoom?.();
     disposeData?.();
@@ -176,6 +195,8 @@ async function shutdown(code: number): Promise<void> {
     console.error(`${BIN}: dispose failed during shutdown:`, err);
     code ||= 1;
   }
+  /* and of whatever the desk's own dispose still sent */
+  await phoneSentSettled(PHONE_SENT_WAIT_MS);
   process.exit(code);
 }
 
@@ -202,6 +223,7 @@ installFailLoud(BIN, process, async () => {
   await desk?.quiesce();
   await tasks?.dispose();
   await conversation?.dispose();
+  await phoneSentSettled(PHONE_SENT_WAIT_MS);
   await desk?.dispose(1);
   disposeRoom?.();
   disposeData?.();
@@ -554,6 +576,7 @@ registerAbilityRoutes(booted.ctx.webServer, {
  * notices - so each one the account takes is one `phone-sent` line in the desk's ledger (desk.ts phoneSentRecorder),
  * which the status counts as `phoneToday`. */
 const onSent = phoneSentRecorder(dshHome, { log: (line) => { console.error(line); } });
+phoneSent = onSent;
 const phone = seatRow === undefined ? createPhoneClient({ url: seatUrl(), onSent }) : seatRow.disabled ? undefined : createPhoneClient({ url: seatRow.url, onSent });
 cardPhone = phone;
 const deskRoute = deskEnabled

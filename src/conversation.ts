@@ -28,13 +28,14 @@
  * (a paused post refuses with the paused line), then the fence, then the key - the message's id - checked against the
  * conversation's log, its inbox and what this handle sent, so a text the bridge sends twice opens one turn; then the
  * message, its provenance line first, and the log flushed. Texts close together are one turn's: a text posted while
- * an earlier phone text still waits on the inbox's next-turn list - a turn runs and has not claimed it - is folded
- * into the latest such message, in its place (dsh-agent's `Inbox.replace`, a durable splice; {@link phoneTexts}): one
- * message under the newest text's key, its content each text's own parts in order - its provenance line, with its time
- * and network, and an alert reply's context - and its source the newest text's network and id with `texts`, every
- * text's key, network, id, time and count of parts. A text for an idle conversation still opens its turn at once, and
- * one whose predecessor a turn has claimed - or posted where the inbox has no `replace` - is a message of its own; no
- * timer waits for more. Every folded key is checked as a message's id is (the log, the inbox, `sent`), the
+ * an earlier phone text still waits on the inbox's next-turn list - a turn runs and has not claimed it, or one failed
+ * and left it there - is folded with the latest such message ({@link phoneTexts}): that message taken off the inbox
+ * and one followed up in its stead, at the end of the list, so it wakes an idle conversation as any followup does -
+ * one message under the newest text's key, its content each text's own parts in order - its provenance line, with its
+ * time and network, and an alert reply's context - and its source the newest text's network and id with `texts`,
+ * every text's key, network, id, time and count of parts. A text for an idle conversation with nothing waiting still
+ * opens its turn at once, and one whose predecessor a turn has claimed is a message of its own; no timer waits for
+ * more. Every folded key is checked as a message's id is (the log, the inbox, `sent`), the
  * requeue and `/stop` move the folded message whole, and a carry names each text. Its turn's answer goes to the newest
  * text's network alone, when the texts came through several. A phone text's turn is the operator's, as the browser's is
  * ({@link OPERATOR_SOURCES}); a schedule, alert or routine line injected into the conversation ({@link INJECTED_KINDS}) never
@@ -513,16 +514,8 @@ const REQUEUED: ReadonlySet<string> = new Set([TASK_KIND, "telegram"]);
  * agent's id and its status. The payload is checked, never trusted: a bus that hands it something else is ignored. */
 type StatusOn = (name: "agent/status", listener: (payload: unknown) => void) => () => unknown;
 
-/** dsh-agent's `Agent.inbox`, its two lists, its `remove` and - for folding a phone text into one still waiting - its
- * `replace`, one pending message swapped in place by a durable splice. */
-type InboxAware = {
-  inbox?: {
-    readonly nextTurn: readonly MessageLike[];
-    readonly nextStep?: readonly MessageLike[];
-    remove(id: string): boolean;
-    replace?(id: string, message: MessageLike): boolean;
-  };
-};
+/** dsh-agent's `Agent.inbox`, its two lists and its `remove`, as src/desk-session.ts reads it. */
+type InboxAware = { inbox?: { readonly nextTurn: readonly MessageLike[]; readonly nextStep?: readonly MessageLike[]; remove(id: string): boolean } };
 
 /** Whether `t` is a {@link FoldedPhoneText} as the face writes one. */
 function isFoldedText(t: unknown): t is FoldedPhoneText {
@@ -926,15 +919,19 @@ export function installConversation(deps: ConversationDeps): ConversationHandle 
     }
   };
 
-  /** Fold a phone text - its `content`, its logged `source`, its {@link FoldedPhoneText} `text` - into the latest phone
-   * message still waiting on `agent`'s next-turn list, in that message's place, by dsh-agent's `Inbox.replace` (the
-   * module header's THE PHONE): one message under the text's key, the waiting one's content then this one's, its source
-   * this text's with `texts` - the waiting message's texts, their times from {@link atOf} when it stood alone, then this
-   * one. `false`, and nothing changed, when no phone message waits there, the inbox has no `replace`, or the one found
-   * was taken by a turn first. Synchronous: no turn claims between the look and the replace. */
+  /** Fold a phone text - its `content`, its logged `source`, its {@link FoldedPhoneText} `text` - with the latest phone
+   * message still waiting on `agent`'s next-turn list (the module header's THE PHONE): that message taken off the
+   * inbox (`remove`) and one message followed up in its stead - under the text's key, the waiting one's content then
+   * this one's, its source this text's with `texts`, the waiting message's texts, their times from {@link atOf} when it
+   * stood alone, then this one. A followup, not dsh-agent's bare `Inbox.replace`: it wakes an idle conversation - one a
+   * failed turn left with the text still waiting - and latches the wake behind a turn a cut aborted, so the fold is
+   * never stranded; and it lands at the end of the list, behind whatever was queued after the waiting text. `false`,
+   * and nothing changed, when no phone message waits there or the one found was taken by a turn first; a followup that
+   * throws, once the waiting text is off the inbox, is one line naming the texts lost, and throws on. Synchronous: no
+   * turn claims between the look and the followup. */
   const foldInto = (agent: AgentLike, content: readonly { type: "text"; text: string }[], logged: object, text: FoldedPhoneText): boolean => {
     const inbox = (agent as AgentLike & InboxAware).inbox;
-    if (inbox === undefined || typeof inbox.replace !== "function") return false;
+    if (inbox === undefined) return false;
     const into = [...inbox.nextTurn].reverse().find((message) => phoneTexts(message) !== undefined);
     if (into === undefined) return false;
     const earlier = phoneTexts(into)!.map((t) => {
@@ -946,7 +943,14 @@ export function installConversation(deps: ConversationDeps): ConversationHandle 
       content: [...((into.content ?? []) as { type: "text"; text: string }[]), ...content],
       source: { ...logged, texts: [...earlier, text] } as unknown as MessageSource,
     }) as unknown as MessageLike;
-    return inbox.replace.call(inbox, into.id, merged);
+    if (!inbox.remove(into.id)) return false;
+    try {
+      agent.followup(merged);
+    } catch (err) {
+      log(`${BIN}: conversation: the phone text(s) ${earlier.map((t) => t.key).join(", ")}, taken off the inbox to fold ${text.key} in, could not be queued again, and are lost: ${errText(err)}`);
+      throw err;
+    }
+    return true;
   };
 
   /** {@link ConversationHandle.post}'s work, in its turn. */

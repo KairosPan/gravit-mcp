@@ -13,7 +13,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  ANSWER_WAIT_MS, CONVERSATION_DEADLINE_MS, HELD_MAX, INJECTED_KINDS, LINE_OWED_MS, LINE_RETRY_MS, LINE_UNANSWERED_MAX, conversationFenceRefusalLine, OPERATOR_SOURCES, conversationDir, conversationFence, ensureConversation, installConversation, noteMessage,
+  ANSWER_WAIT_MS, CONVERSATION_DEADLINE_MS, HELD_MAX, INJECTED_KINDS, LINE_OWED_MS, LINE_RETRY_MS, LINE_UNANSWERED_MAX, conversationFenceRefusalLine, phoneTexts, OPERATOR_SOURCES, conversationDir, conversationFence, ensureConversation, installConversation, noteMessage,
   type ConversationCtxLike, type ConversationDeps,
 } from "../src/conversation.ts";
 import { appendEvent, clearOff, readEvents, writeOff, type DeskEvent } from "../src/desk.ts";
@@ -872,21 +872,19 @@ test("turnOrigin is phone with its network in a phone turn and web otherwise", a
 
 /* ---------- phone texts close together: one turn ---------- */
 
-/** `agent`'s inbox with dsh-agent's `replace`, and its followups landing on the next-turn list, as they do while a turn
- * runs. */
-function foldingInbox(agent: FakeConvAgent, nextTurn: MessageLike[] = []): NonNullable<FakeConvAgent["inbox"]> & { replace(id: string, message: MessageLike): boolean } {
-  const inbox = Object.assign(inboxOf(nextTurn), {
-    replace(id: string, message: MessageLike): boolean {
-      const at = inbox.nextTurn.findIndex((m) => m.id === id);
-      if (at < 0) return false;
-      inbox.nextTurn.splice(at, 1, message);
-      return true;
-    },
-  });
+/** `agent`'s inbox over `nextTurn`, its followups landing at the end of the list as dsh-agent's do - and, on an idle
+ * agent, waking it (dsh-agent-loop `wakeDriver`: the agent runs from there, its turn claiming what waits), each wake's
+ * message id in `woke`. Nothing claims here: a test takes a message off the list itself, as a turn would. */
+function foldingInbox(agent: FakeConvAgent, nextTurn: MessageLike[] = []): NonNullable<FakeConvAgent["inbox"]> & { woke: string[] } {
+  const inbox = Object.assign(inboxOf(nextTurn), { woke: [] as string[] });
   agent.inbox = inbox;
   agent.followup = (message) => {
     agent.followups.push(message);
     inbox.nextTurn.push(message);
+    if (agent.status === "idle") {
+      inbox.woke.push(message.id);
+      agent.status = "running";
+    }
   };
   return inbox;
 }
@@ -902,7 +900,7 @@ const QUICK = [
   textFrom("telegram", 3, "forget it, AMD first", AT),
 ];
 
-test("phone texts posted while an earlier one waits on the inbox fold into it, in place: one message for one turn, each text whole with its own provenance, under the latest key", async (t) => {
+test("phone texts posted while an earlier one waits on the inbox fold into it: one message for one turn, followed up again behind what waits, each text whole with its own provenance, under the latest key", async (t) => {
   const home = await scratch("fold");
   const tree = new FakeConversationTree();
   const handle = install(t, deps(tree, home, []));
@@ -916,9 +914,10 @@ test("phone texts posted while an earlier one waits on the inbox fold into it, i
   inbox.nextTurn.push(report);
   assert.deepEqual(await handle.post(b), { opened: true, sessionId });
   assert.deepEqual(await handle.post(c), { opened: true, sessionId });
-  assert.deepEqual(agent.followups.map((m) => m.id), [a.key], "only the first was followed up");
-  assert.deepEqual(inbox.nextTurn.map((m) => m.id), [c.key, "task-x"], "folded where the first waited, ahead of the report queued after it");
-  const folded = inbox.nextTurn[0]!;
+  assert.deepEqual(agent.followups.map((m) => m.id), [a.key, b.key, c.key], "each fold followed up again, so it wakes what a bare splice would not");
+  assert.deepEqual(inbox.nextTurn.map((m) => m.id), ["task-x", c.key], "one message, at the end: behind the report queued after the first text");
+  assert.deepEqual(inbox.woke, [], "a turn runs: nothing to wake");
+  const folded = inbox.nextTurn[1]!;
   assert.deepEqual(folded.source, {
     kind: "telegram", network: "telegram", messageId: "telegram:3", texts: [
       { key: a.key, network: "telegram", messageId: "telegram:1", at: AT - 120_000, parts: 1 },
@@ -936,7 +935,7 @@ test("phone texts posted while an earlier one waits on the inbox fold into it, i
   for (const p of QUICK) assert.deepEqual(await handle.post(p), { opened: true, sessionId, duplicate: true }, `${p.key}: found again`);
 
   /* the turn claims it: the next text is a message of its own, never folded into what a turn holds */
-  inbox.nextTurn.splice(0, 1);
+  inbox.nextTurn.splice(1, 1);
   const d = textFrom("telegram", 4, "and INTC", AT);
   await handle.post(d);
   assert.deepEqual(inbox.nextTurn.map((m) => m.id), ["task-x", d.key]);
@@ -948,18 +947,24 @@ test("phone texts posted while an earlier one waits on the inbox fold into it, i
   assert.deepEqual(inbox.nextTurn.map((m) => m.id), ["telegram:9", e.key]);
 });
 
-test("an idle conversation's text is followed up at once; with no inbox replace, every text is its own message", async (t) => {
+test("an idle conversation's text wakes it at once; one a failed turn left stranded on the inbox is folded with the next text and followed up again, so a turn opens with both", async (t) => {
   const home = await scratch("fold-idle");
   const tree = new FakeConversationTree();
   const handle = install(t, deps(tree, home, []));
   const { sessionId } = await handle.ensure();
   const agent = tree.agent(sessionId);
-  /* an inbox without replace (an older dsh): no folding */
-  agent.inbox = inboxOf([]);
-  const followup = agent.followup.bind(agent);
-  agent.followup = (m) => { followup(m); agent.inbox!.nextTurn.push(m); };
-  for (const p of QUICK) await handle.post(p);
-  assert.deepEqual(agent.followups.map((m) => m.id), QUICK.map((p) => p.key));
+  const inbox = foldingInbox(agent);
+  const [a, b] = QUICK;
+  await handle.post(a);
+  assert.deepEqual(inbox.woke, [a.key], "an idle conversation's text opens its turn at once");
+  /* that turn failed before it claimed the text (a model error, a pre-step reject, the fence's cut keeping the inbox):
+   * the driver retired, the conversation is idle, and the text still waits on the next-turn list */
+  agent.status = "idle";
+  assert.deepEqual(await handle.post(b), { opened: true, sessionId });
+  assert.deepEqual(inbox.woke, [a.key, b.key], "the fold's followup wakes the idle conversation: a turn opens");
+  assert.deepEqual(inbox.nextTurn.map((m) => m.id), [b.key]);
+  assert.deepEqual(phoneTexts(inbox.nextTurn[0]!)?.map((x) => x.key), [a.key, b.key], "with both texts");
+  assert.deepEqual(await handle.post(a), { opened: true, sessionId, duplicate: true });
 });
 
 test("folded texts survive a restart one by one: the log and the inbox find every key, the requeue sends the message whole, and the carry names each text", async (t) => {
