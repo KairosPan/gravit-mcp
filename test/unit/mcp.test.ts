@@ -9,7 +9,6 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { createAkshare } from "../../src/live/akshare.ts";
 import type { CnIfind, IfindPicker } from "../../src/live/cn-ifind.ts";
-import type { CnRelay } from "../../src/live/cn-relay.ts";
 import { createWencai } from "../../src/live/cn-wencai.ts";
 import { createMarketCore } from "../../src/core.ts";
 import { mountProtocol } from "../../src/protocol.ts";
@@ -42,8 +41,7 @@ const picker: IfindPicker = {
     return { answer: { kind: "upstream", status: 200, contentType: "application/json", bytes: new TextEncoder().encode(JSON.stringify(SHAPE)) }, asked: 1 };
   },
 };
-const relay: CnRelay = async () => ({ kind: "refused", word: "unreachable" });
-const ifind: CnIfind = { configured: () => true, ask: async () => ({ kind: "refused", word: "unreachable" }) };
+const ifind: CnIfind = { configured: () => true, pick: async () => ({ answer: { kind: "refused", word: "unreachable" }, asked: 0 }) };
 
 let srv: MarketServerHandle;
 let client: Client;
@@ -53,7 +51,7 @@ beforeAll(async () => {
     sources: [fakeSource()],
     china: fakeChina(),
     akshare: createAkshare({ command: process.execPath, args: [FIXTURE] }),
-    cn: { relay, ifind, wencai: createWencai({ picker, configured: () => true, perDay: 2 }) },
+    cn: { ifind, wencai: createWencai({ picker, configured: () => true, perDay: 2 }) },
   });
   let endStream: (() => void) | undefined;
   srv = await startMarketServer({

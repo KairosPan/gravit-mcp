@@ -405,24 +405,23 @@ describe("the Market's start lines", () => {
     const url = "http://127.0.0.1:4821";
     const env = { MARKET_AKSHARE_BIN: "/opt/akshare/bin/akshare-mcp" };
     const core = createMarketCore({});
-    // what the Market printed before the keyed readers (server.ts at 95d9834f), the news keys' line since put fourth
+    // what the Market prints without the keyed readers (main's server.ts at 4b10f943), the news keys' line put third
     const before = [
       `market at ${url} · keyless public data · Ctrl-C to stop`,
-      "Lunhui's reach: /api/cn/relay (Tencent, Eastmoney) · iFinD not configured (IFIND_REFRESH_TOKEN or IFIND_ACCESS_TOKEN in this process's environment)",
-      "问财: off (MARKET_WENCAI_PER_DAY=0, or iFinD not configured)",
+      "China: Tencent's reads (/api/china/…) · 问财: off (MARKET_WENCAI_PER_DAY=0, or iFinD not configured) · iFinD not configured (IFIND_REFRESH_TOKEN or IFIND_ACCESS_TOKEN in this process's environment)",
       "AKShare: /opt/akshare/bin/akshare-mcp · started on first use (/api/akshare/tools, /api/akshare/call)",
     ];
-    const withKeysLine = (keysLine: string) => [...before.slice(0, 3), keysLine, ...before.slice(3)];
+    const withKeysLine = (keysLine: string) => [...before.slice(0, 2), keysLine, ...before.slice(2)];
     expect(startLines(url, core, env)).toEqual(withKeysLine(newsKeysLine({})));
-    expect(startLines(url, core, env)[3]).toBe("news keys: Benzinga (Alpaca) not set (NEWS_ALPACA_KEY_ID and NEWS_ALPACA_SECRET_KEY in ../.env.news) · Finnhub not set (NEWS_FINNHUB_KEY in ../.env.news)");
+    expect(startLines(url, core, env)[2]).toBe("news keys: Benzinga (Alpaca) not set (NEWS_ALPACA_KEY_ID and NEWS_ALPACA_SECRET_KEY in ../.env.news) · Finnhub not set (NEWS_FINNHUB_KEY in ../.env.news)");
     // keys set but not usable read no source: the first line stays keyless, the keys' line says why
     const unusable = startLines(url, core, { ...env, NEWS_ALPACA_KEY_ID: KEYS.NEWS_ALPACA_KEY_ID!, NEWS_FINNHUB_KEY: "abc def ghi" });
     expect(unusable[0]).toBe(before[0]);
-    expect(unusable[3]).toContain("Benzinga (Alpaca) set but not usable (NEWS_ALPACA_SECRET_KEY in ../.env.news: not set, and the pair is used only whole)");
-    expect(unusable[3]).toContain("Finnhub set but not usable (NEWS_FINNHUB_KEY in ../.env.news: not a key: it holds a space, a quote or a character outside printable ASCII)");
+    expect(unusable[2]).toContain("Benzinga (Alpaca) set but not usable (NEWS_ALPACA_SECRET_KEY in ../.env.news: not set, and the pair is used only whole)");
+    expect(unusable[2]).toContain("Finnhub set but not usable (NEWS_FINNHUB_KEY in ../.env.news: not a key: it holds a space, a quote or a character outside printable ASCII)");
     // with keys: the first line names keyed news, the keys' line says both set, and no line holds a value
     const keyed = startLines(url, core, { ...env, ...KEYS });
-    expect(keyed).toEqual([`market at ${url} · public data and keyed news · Ctrl-C to stop`, ...before.slice(1, 3), "news keys: Benzinga (Alpaca) set · Finnhub set", before[3]]);
+    expect(keyed).toEqual([`market at ${url} · public data and keyed news · Ctrl-C to stop`, before[1], "news keys: Benzinga (Alpaca) set · Finnhub set", before[2]]);
     expect(startLines(url, core, { ...env, NEWS_FINNHUB_KEY: KEYS.NEWS_FINNHUB_KEY! })[0]).toBe(keyed[0]);
     for (const v of VALUES) for (const line of [...keyed, ...unusable]) expect(line).not.toContain(v);
   });

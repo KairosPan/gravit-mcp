@@ -223,13 +223,13 @@ describe("the news keys", () => {
       }
   });
 
-  it("the Market says its keys at its start, after the 问财 line", () => {
+  it("the Market says its keys at its start, after the China line (问财 and iFinD's)", () => {
     // server.ts's startLines, which its main prints in order (news-keyed-core.test.ts pins the lines themselves)
     const src = readFileSync(new URL("../../src/server.ts", import.meta.url), "utf8");
     const said = src.indexOf("newsKeysLine(keys),");
-    expect(said).toBeGreaterThan(src.indexOf("`问财: "));
+    expect(said).toBeGreaterThan(src.indexOf("`China: Tencent's reads (/api/china/…) · 问财: "));
     expect(said).toBeLessThan(src.indexOf("`AKShare: "));
-    expect(src.indexOf("`问财: ")).toBeGreaterThan(0);
+    expect(src.indexOf("`China: Tencent's reads (/api/china/…) · 问财: ")).toBeGreaterThan(0);
     expect(src).toContain("for (const line of startLines(srv.url, core, process.env)) console.log(line);");
   });
 

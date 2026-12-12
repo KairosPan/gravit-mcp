@@ -8,7 +8,7 @@
  *   GET  /api/health                  {ok: true, service: "market", sources, china, akshare, ifind, wencai, news} (protocol.ts; no
  *                                     token named; news: each news source's word alone)
  *   the source protocol               protocol.ts: the sources, the hub, China and a price, for the account's adapters
- *   Lunhui's reach and AKShare        routes-cn.ts: /api/cn/relay, /api/cn/ifind, /api/cn/wencai, /api/akshare/tools, /api/akshare/call
+ *   问财 and AKShare                  routes-cn.ts: /api/cn/wencai, /api/akshare/tools, /api/akshare/call
  *   the public reads                  reads.ts: /api/explore, /api/quotes, /api/candles, /api/book, /api/trades (for the face, plan A2),
  *                                     /api/news, /api/news/bus (the news bus) and /api/news/names (a US share's names)
  *   the stream                        follows.ts: GET /api/stream, POST /api/stream/markets (a followed market's quote, book and trades)
@@ -57,15 +57,14 @@ export interface MarketServerHandle {
   close(): Promise<void>;
 }
 
-/** What the market prints once it listens at `url`: where, then whether iFinD is configured (never the token), 问财's budget, which news
- * keys `env` holds (live/news-keys.ts newsKeysLine: set, set but not usable and why, or not set; never a value) and the AKShare command. The
- * first line says "keyless public data" while no keyed news source is read, as it did before the keyed readers */
+/** What the market prints once it listens at `url`: where, then China's reads, 问财's budget and whether iFinD is configured (never the
+ * token), which news keys `env` holds (live/news-keys.ts newsKeysLine: set, set but not usable and why, or not set; never a value) and the
+ * AKShare command. The first line says "keyless public data" while no keyed news source is read, as it did before the keyed readers */
 export function startLines(url: string, core: Pick<MarketCore, "cn">, env: Readonly<Record<string, string | undefined>>): string[] {
   const keys = newsKeys(env);
   return [
     `market at ${url} · ${keys.alpaca || keys.finnhub !== undefined ? "public data and keyed news" : "keyless public data"} · Ctrl-C to stop`,
-    `Lunhui's reach: /api/cn/relay (Tencent, Eastmoney) · ${core.cn?.ifind.configured() ? "iFinD configured" : "iFinD not configured (IFIND_REFRESH_TOKEN or IFIND_ACCESS_TOKEN in this process's environment)"}`,
-    `问财: ${core.cn?.wencai?.enabled() ? `/api/cn/wencai · ${core.cn.wencai.budget().cap} a day` : "off (MARKET_WENCAI_PER_DAY=0, or iFinD not configured)"}`,
+    `China: Tencent's reads (/api/china/…) · 问财: ${core.cn?.wencai?.enabled() ? `/api/cn/wencai · ${core.cn.wencai.budget().cap} a day` : "off (MARKET_WENCAI_PER_DAY=0, or iFinD not configured)"} · ${core.cn?.ifind.configured() ? "iFinD configured" : "iFinD not configured (IFIND_REFRESH_TOKEN or IFIND_ACCESS_TOKEN in this process's environment)"}`,
     newsKeysLine(keys),
     `AKShare: ${akshareCommand(env)} · started on first use (/api/akshare/tools, /api/akshare/call)`,
   ];
