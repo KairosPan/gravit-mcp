@@ -710,10 +710,18 @@ export function boot(win, host = {}) {
     const docAt = doc.scrollingElement?.scrollTop ?? null;
     const scrolls = { main: root.querySelector('main')?.scrollTop, rows: root.querySelector('.tasks-body')?.scrollTop, results: root.querySelector('.conv-results')?.scrollTop, drawer: root.querySelector('.drawer-body')?.scrollTop, waiting: root.querySelector('.gbox-waiting')?.scrollTop };
     if (scrolls.rows != null) rowsAt = scrolls.rows;
-    // the Desk's switch where it scrolls sideways (a phone's width): where it stood, and the position it showed
+    // the Desk's switch where it scrolls sideways (a phone's width): where it stood, the position it showed, and whether that
+    // position stood whole in its visible part. tabCut: how far the position is cut on each side (above 0: cut)
     const tabs0 = root.querySelector('.dk-tabs');
     const tabsAt = tabs0 && tabs0.scrollWidth > tabs0.clientWidth ? tabs0.scrollLeft : null;
     const deskOn = s.route.screen !== 'desk' ? null : DESK_TABS.includes(s.route.id) ? s.route.id : 'feed';
+    const tabCut = box => {
+      const at = doc.getElementById(`dk-tab-${deskOn}`)?.getBoundingClientRect();
+      const left = box.getBoundingClientRect().left + box.clientLeft;
+      return at ? { left: left - at.left, right: at.right - (left + box.clientWidth) } : null;
+    };
+    const cut0 = tabsAt !== null && deskOn === last.deskOn ? tabCut(tabs0) : null;
+    const tabsWhole = cut0 !== null && cut0.left <= 0 && cut0.right <= 0;
     // a disclosure the person opened (its Raw, a trace; tool calls are stored but not drawn) is the page's, not the store's: open again by its id
     // (a job's disclosure is the store's: open while it is the job open, never kept open by the page)
     const opened = [...root.querySelectorAll('details[id][open]')].map(el => el.id).filter(id => !id.startsWith('jobd-'));
@@ -830,18 +838,16 @@ export function boot(win, host = {}) {
     const strip = root.querySelector('.gbox-waiting');
     if (strip && scrolls.waiting != null) strip.scrollTop = scrolls.waiting;
     // the Desk's switch, only where it scrolls sideways: on the same position it stays where the operator scrolled it, or every
-    // redraw would put it back at its left end; a position pressed or arrived at (or a switch that did not scroll before) is
-    // brought whole into its visible part
+    // redraw would put it back at its left end, and brought back whole if it stood whole before (a badge or a count that landed
+    // or went before it moved it), else left where the operator scrolled it; a position pressed or arrived at (or a switch
+    // that did not scroll before) is brought whole into its visible part, by whole pixels so no fraction is left cut
     const tabs = root.querySelector('.dk-tabs');
     if (tabs && tabs.scrollWidth > tabs.clientWidth) {
-      if (tabsAt !== null && deskOn === last.deskOn) tabs.scrollLeft = tabsAt;
-      else {
-        const at = doc.getElementById(`dk-tab-${deskOn}`)?.getBoundingClientRect();
-        const left = tabs.getBoundingClientRect().left + tabs.clientLeft;
-        const right = left + tabs.clientWidth;
-        if (at && at.left < left) tabs.scrollLeft -= left - at.left;
-        else if (at && at.right > right) tabs.scrollLeft += at.right - right;
-      }
+      const same = tabsAt !== null && deskOn === last.deskOn;
+      if (same) tabs.scrollLeft = tabsAt;
+      const cut = !same || tabsWhole ? tabCut(tabs) : null;
+      if (cut && cut.left > 0) tabs.scrollLeft -= Math.ceil(cut.left);
+      else if (cut && cut.right > 0) tabs.scrollLeft += Math.ceil(cut.right);
     }
     // a section asked for (a pill's Usage): scrolled to after the drawer's own keep, once
     if (detailsAt !== null) {

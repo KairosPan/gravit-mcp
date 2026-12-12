@@ -1067,6 +1067,102 @@ test('a switch that does not scroll sideways is never scrolled', async () => {
   store.timers.clear();
 });
 
+// the switch as the page grows it: each position's width follows what the markup draws in it (the Feed's badge and a count
+// make it wider), so the Desk's reads landing one by one after the first draw widen the switch under the selected position;
+// the scroll keeps whole pixels, as the browser did (a scroll of 8 where 8.2 was asked)
+function growingSwitchRig(f, width) {
+  const W = { feed: 60, routines: 95, following: 100, memory: 85.2 };
+  const ids = Object.keys(W);
+  const rowOf = () => {
+    const out = {};
+    let x = 3;
+    for (const id of ids) {
+      const inner = new RegExp(`id="dk-tab-${id}"[^>]*>(.*?)</button>`).exec(f.html())?.[1] ?? '';
+      const w = W[id] + (inner.includes('dk-badge') ? 28 : 0) + (inner.includes('dk-count') ? 16 : 0);
+      out[id] = [x, x + w];
+      x += w + 2;
+    }
+    out.total = x - 2 + 3;
+    return out;
+  };
+  let left = 0;
+  const tabs = f.withSelector('.dk-tabs', { presentIf: /class="dk-tabs"/, clientWidth: width, clientLeft: 1, getBoundingClientRect: () => ({ left: 10, right: 12 + width }) });
+  Object.defineProperty(tabs, 'scrollWidth', { get: () => Math.ceil(Math.max(width, rowOf().total)) });
+  Object.defineProperty(tabs, 'scrollLeft', { get: () => left, set: v => { left = Math.max(0, Math.floor(v)); }, configurable: true });
+  for (const id of ids) {
+    f.withId(`dk-tab-${id}`, { presentIf: new RegExp(`id="dk-tab-${id}"`), getBoundingClientRect: () => { const [x0, x1] = rowOf()[id]; return { left: 11 + x0 - left, right: 11 + x1 - left }; } });
+  }
+  return tabs;
+}
+// the Desk's four reads held, each landed on its own (a render each), as they answer in the page
+function heldDeskReads(h) {
+  const bodies = {
+    '/data/desk/status': deskPageStatus({ news: followingNews() }),
+    '/data/desk/feed': deskFeed(),
+    '/data/desk/routines': deskRoutines(),
+    '/data/desk/follows': deskFollows({ follows: [FOLLOWING.OPENAI, FOLLOWING.TENCENT].map(deskFollow) }),
+  };
+  const waiting = {};
+  for (const path of Object.keys(bodies)) h.inventory[path] = () => new Promise(r => { (waiting[path] ??= []).push(r); });
+  return async path => {
+    h.inventory[path] = bodies[path];
+    for (const r of waiting[path] ?? []) r(bodies[path]);
+    delete waiting[path];
+    await settle();
+  };
+}
+const lastReads = ['/data/desk/status', '/data/desk/feed', '/data/desk/routines', '/data/desk/follows'];
+// a seen mark older than the Feed's cards, so the Feed's badge counts them from the other positions
+const seenBefore = () => { const storage = memoryStorage(); storage.setItem(PREFS_KEY, JSON.stringify({ feedSeen: '2026-11-01T00:00:00.000Z' })); return storage; };
+
+test('arriving on #/desk/memory, Memory stays whole in view while the badge and the counts land and widen the switch', async () => {
+  // 340: the switch overflows at its first draw; 360: it fits until the badge lands
+  for (const width of [340, 360]) {
+    const f = fakeWindow({ hash: '#/desk/memory', storage: seenBefore() });
+    growingSwitchRig(f, width);
+    const h = host({ rows: [row('s1')] });
+    const land = heldDeskReads(h);
+    const timers = new HeldTimers(() => true);
+    const store = deskBoot(f, h, timers);
+    await h.ready();
+    await settle();
+    assert.match(f.html(), /id="dk-tab-memory" aria-selected="true"/);
+    assert.ok(inView(f, 'memory', width), `${width}: Memory in view at the first draw`);
+    for (const path of lastReads) {
+      await land(path);
+      assert.ok(inView(f, 'memory', width), `${width}: Memory whole in view after ${path} landed`);
+    }
+    assert.match(f.html(), /class="dk-badge"/, 'the badge drawn');
+    assert.equal((f.html().match(/class="dk-count"/g) ?? []).length, 2, 'both counts drawn');
+    deskPolls(timers);
+    await settle();
+    assert.ok(inView(f, 'memory', width), `${width}: and after a poll`);
+    store.timers.clear();
+  }
+});
+
+test('the badge and the counts landing leave alone a switch the operator scrolled away from the selected position', async () => {
+  const f = fakeWindow({ hash: '#/desk/memory', storage: seenBefore() });
+  const tabs = growingSwitchRig(f, 340);
+  const h = host({ rows: [row('s1')] });
+  const land = heldDeskReads(h);
+  const timers = new HeldTimers(() => true);
+  const store = deskBoot(f, h, timers);
+  await h.ready();
+  await settle();
+  assert.ok(tabs.scrollLeft > 0 && inView(f, 'memory', 340), 'Memory brought in at the first draw');
+  tabs.scrollLeft = 0;   // the operator scrolled back to look at the Feed
+  assert.equal(inView(f, 'memory', 340), false);
+  for (const path of lastReads) {
+    await land(path);
+    assert.equal(tabs.scrollLeft, 0, `the scroll where they left it after ${path} landed`);
+  }
+  deskPolls(timers);
+  await settle();
+  assert.equal(tabs.scrollLeft, 0, 'and after a poll');
+  store.timers.clear();
+});
+
 // R3: a poll's arrivals enter while the Feed shows at its top (main scrolled at most FEED_TOP_PX), else wait behind the pill
 test('an arrival while the Feed is scrolled waits behind the pill; at the top it enters', async () => {
   const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
