@@ -300,8 +300,9 @@ function deskLine(m, conv) {
   const label = chip(Object.hasOwn(DESK_CHIP, line) ? DESK_CHIP[line]() : String(line ?? ''));
   const body = m.text ?? '';
   if (body.trim() === '') return `<div class="sysline desk-line">${label}</div>`;
-  // masked whole, then clipped: a key the cut falls inside is hidden before any piece of it is kept
-  const first = maskExcerpt(body.split('\n').find(l => l.trim() !== '') ?? '');
+  // masked whole, then clipped: a key the cut falls inside is hidden before any piece of it is kept; markdown's bold
+  // markers leave the summary (the Feed drill, 2026-11-26: a line noted before the face took them out of headlines)
+  const first = maskExcerpt((body.split('\n').find(l => l.trim() !== '') ?? '').replaceAll('**', ''));
   const clipped = first.length > DESK_SUMMARY_MAX ? `${first.slice(0, DESK_SUMMARY_MAX - 1)}…` : first;
   return `<details class="sysline ctx desk-line" id="desk-${esc(conv.id)}-${esc(m.id)}"><summary>${label} <span class="desk-text">${esc(clipped)}</span></summary><pre>${esc(maskExcerpt(body))}</pre></details>`;
 }

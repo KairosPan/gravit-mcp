@@ -1200,8 +1200,8 @@ export type FiringRouteCtx = Parameters<typeof resolveFiringRoute>[0];
 const hasRoutes = (ctx: Partial<FiringRouteCtx>): ctx is FiringRouteCtx => ctx.agentDefaultModel !== undefined && ctx.llm !== undefined;
 
 /**
- * The face's builtin producers over the Market's one quote source: `report`, src/report.ts `reportProducer` on the
- * schedule's clock, and `brief`, src/brief.ts `briefProducer`.
+ * The face's builtin producers over the Market's one quote source, both on the schedule's clock: `report`,
+ * src/report.ts `reportProducer`, and `brief`, src/brief.ts `briefProducer`.
  * @param opts - `quotes` the source, src/market-quotes.ts `unwiredMarketQuotes()` when there is none - then each
  *   builtin answers `quotes unavailable: <its reason>`, asking nothing; `root` the repository root; `home` the harness
  *   home the brief's watch blocks read; `memory` the brief's reader of the memory (src/memory-brief.ts), none when
@@ -1216,7 +1216,7 @@ export function deskBuiltins(
 ): Record<BuiltinName, BuiltinProducer> {
   const quotes = opts.quotes ?? unwiredMarketQuotes();
   const builtins: Record<BuiltinName, BuiltinProducer> = {
-    brief: briefProducer({ quotes, root: opts.root, home: opts.home, ...(opts.memory === undefined ? {} : { memory: opts.memory }) }),
+    brief: briefProducer({ quotes, root: opts.root, home: opts.home, now: opts.now, ...(opts.memory === undefined ? {} : { memory: opts.memory }) }),
     report: reportProducer({ quotes, now: opts.now, ...(opts.strategyStatus === undefined ? {} : { strategy: opts.strategyStatus }) }),
   };
   for (const name of Object.keys(builtins) as BuiltinName[]) {

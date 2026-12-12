@@ -37,14 +37,15 @@ export const PREVIEW_UA = "Mozilla/5.0 (compatible; LinkPreview/1.0)";
 /** market/src/live/public-markets.ts PUBLIC_HOSTS, copied entry for entry (a test pins it equal). */
 export const MARKET_PUBLIC_HOSTS: readonly string[] = ["external-api.kalshi.com", "gamma-api.polymarket.com", "clob.polymarket.com", "data-api.polymarket.com", "gateway.polymarket.us", "api.robinhood.com", "api.nasdaq.com", "www.nasdaqtrader.com", "api.xstocks.fi", "li.quest", "api.exchange.coinbase.com", "www.okx.com", "api.gateio.ws", "futures.kraken.com", "www.deribit.com", "api-futures.kucoin.com", "contract.mexc.com", "www.nasdaq.com", "fapi.binance.com", "api.bybit.com"];
 
-/** Every other host the Market's source reads, and the whole of nasdaq.com and sec.gov (the watch's filings). The one
+/** Every other host the Market's source reads, and the whole of nasdaq.com, nasdaqtrader.com (the Market's symbol
+ * directory; the Feed drill of 2026-11-26 saw m.nasdaqtrader.com asked) and sec.gov (the watch's filings). The one
  * place in the face's source or client that names these hosts (tests/no-market-hosts.test.ts cuts this literal out). */
 export const NEVER_READ_HOSTS: readonly string[] = [
   "qt.gtimg.cn", "smartbox.gtimg.cn", "web.ifzq.gtimg.cn", "stock.gtimg.cn", "proxy.finance.qq.com",
   "quantapi.51ifind.com", "polling.finance.naver.com", "m.stock.naver.com", "api.stock.naver.com", "ac.stock.naver.com",
   "openapi.twse.com.tw", "mis.twse.com.tw", "www.twse.com.tw", "data.ornn.com", "api.ornnai.com", "api.hyperliquid.xyz",
   "advanced-trade-ws.coinbase.com", "ws.kraken.com", "ws.okx.com", "api.elbstream.com", "assets.kalshi.com", "www.google.com",
-  "polymarket-upload.s3.us-east-2.amazonaws.com", "nasdaq.com", "sec.gov", "eastmoney.com",
+  "polymarket-upload.s3.us-east-2.amazonaws.com", "nasdaq.com", "nasdaqtrader.com", "sec.gov", "eastmoney.com",
 ];
 
 /** Whether a host is one the Market or the watch reads: equal to an entry of either list, or a subdomain of one. */

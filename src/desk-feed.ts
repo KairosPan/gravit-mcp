@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { ANNOTATED_TEXT_MAX, NO_CHECK } from "./annotator.ts";
 import { ALERTS_FILE, deskDir, EVENTS_FILE, readEvents, readRecords } from "./desk.ts";
 import type { PictureStore } from "./desk-pictures.ts";
-import { causeOf, readReply } from "./desk-reply.ts";
+import { causeOf, readReply, unbold } from "./desk-reply.ts";
 import { SOURCES_MAX, splitSources, type SourceRef } from "./desk-sources.ts";
 import { etDate } from "./et.ts";
 import { fencedGet, HttpError, isTrustedDataRequest } from "./http.ts";
@@ -563,9 +563,10 @@ function build(input: FeedInput): { items: FeedItem[]; turnsAt: number } {
     items.push({
       kind: "report", id: `report:${g.routine}:${g.day}`, t: first.r.t, updatedAt: last.r.t,
       routine: { id: g.routine, name: last.r.name },
-      headline: last.r.headline, body: split.body,
+      // a headline stored before the run's split took bold out of it is unbolded here
+      headline: unbold(last.r.headline), body: split.body,
       sources: refs.slice(0, SOURCES_MAX).map((ref) => feedSourceOf(ref, pictures)),
-      earlier: runs.slice(0, -1).reverse().map((x) => ({ t: x.r.t, headline: x.r.headline })),
+      earlier: runs.slice(0, -1).reverse().map((x) => ({ t: x.r.t, headline: unbold(x.r.headline) })),
     });
   }
   const tMs = (t: string): number => {

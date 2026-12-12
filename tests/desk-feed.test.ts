@@ -436,6 +436,17 @@ test("a report card per routine per New York day: t the first run, updatedAt the
   assert.deepEqual(fri.earlier.map((e) => e.headline), ["fri-3", "fri-2", "fri-1"]);
 });
 
+// the Feed drill (2026-11-26): a report stored with a bold headline drew its ** on the card
+test("a stored report's headline and its earlier runs' lose markdown's bold markers", () => {
+  const items = buildFeed({
+    records: [], fetches: [], now: FRIDAY,
+    reports: [report("r-a", "2026-11-13T14:00:00.000Z", "**fri-1**"), report("r-a", "2026-11-13T17:00:00.000Z", "**4 candidates: none actio…")],
+  });
+  const card = reports(items)[0]!;
+  assert.equal(card.headline, "4 candidates: none actio…");
+  assert.deepEqual(card.earlier.map((e) => e.headline), ["fri-1"]);
+});
+
 test("a report's sources: the record's, else its body's 来源 block, which leaves the body", () => {
   const body = "**bold** text\n来源：Reuters 10:22 ET · CNBC 10:20 ET";
   const items = buildFeed({

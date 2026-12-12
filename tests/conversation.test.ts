@@ -39,12 +39,16 @@ async function scratch(label: string): Promise<string> {
 async function settle(): Promise<void> {
   for (let i = 0; i < 50; i++) await new Promise<void>((r) => setImmediate(r));
 }
+/** Wait for `cond`, yielding to the event loop, for up to UNTIL_MS of wall time. Not a count of event-loop turns: a turn
+ * takes microseconds, and the fence's fs reads finish on libuv's thread pool, so on a busy machine 400 turns (a few
+ * milliseconds on the CI's Ubuntu runner, 2026-11-25) ended before the reads did and different tests failed on each run. */
+const UNTIL_MS = 5_000;
 async function until(cond: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 400; i++) {
-    if (cond()) return;
+  const deadline = Date.now() + UNTIL_MS;
+  while (!cond()) {
+    if (Date.now() >= deadline) assert.fail(`timed out waiting for ${what}`);
     await new Promise<void>((r) => setImmediate(r));
   }
-  assert.fail(`timed out waiting for ${what}`);
 }
 
 /* ---------- the fake tree ---------- */
@@ -598,9 +602,9 @@ test("a folder deleted while the face runs is made again at the next turn's star
   const dir = conversationDir(home);
   await rm(dir, { recursive: true });
   startTurn(tree.bus, sessionId, 1, { kind: "user", rpcId: "r1" });
+  await until(() => existsSync(dir), "the fence to make the folder again");
   await settle();
   assert.deepEqual(tree.agent(sessionId).cancels, [], "the turn is not refused");
-  assert.ok(existsSync(dir), "the fence made the folder again");
   tree.bus.emit(sessionId, "turn/end", { turn: 1, reason: { kind: "completed" } });
   await settle();
   assert.deepEqual(lines, []);
@@ -800,10 +804,14 @@ test("dispose waits for a post under way", async (t) => {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
   const flush = tree.ctx.sessionPersistence!.flush;
-  tree.ctx.sessionPersistence!.flush = async () => { await gate; await flush(); };
+  let flushing = false;
+  tree.ctx.sessionPersistence!.flush = async () => { flushing = true; await gate; await flush(); };
   const order: string[] = [];
   const posted = handle.post(phonePost()).then(() => { order.push("post"); });
-  await settle();
+  /* the post reaches the gated flush only after its pause, directory and fence reads, real file I/O on libuv's thread
+   * pool that settle()'s turns do not wait for: a dispose before then has the post refused at ensure() rather than
+   * waited for, and both end before the check (CI, 2026-12-12) */
+  await until(() => flushing, "the post's flush");
   const disposed = handle.dispose().then(() => { order.push("dispose"); });
   await settle();
   assert.deepEqual(order, [], "dispose waits");

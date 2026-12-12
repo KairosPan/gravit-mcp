@@ -36,6 +36,7 @@ import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { appendEvent, appendRecord, deskTime, readRecords, type TurnUsage } from "./desk.ts";
 import type { DeskLine } from "./conversation.ts";
 import { fenceData } from "./data-fence.ts";
+import { unbold } from "./desk-reply.ts";
 import { splitSources, type SourceRef } from "./desk-sources.ts";
 import {
   deskJournalDir, deskTurnEvent, fenceRefusalLine, findChainViolation, formatDuration, provenanceLine, superviseDeskTurns,
@@ -205,14 +206,14 @@ export async function lastReport(home: string, id: string): Promise<ReportRecord
 }
 
 /**
- * An answer split as {@link ROUTINE_RULES} asks for it: its first line with words, trimmed, is the headline; what
- * follows, its leading blank lines and its trailing white space dropped, is the body - `""` for a one-line answer. Line
- * ends are read as `\n` whatever they were.
+ * An answer split as {@link ROUTINE_RULES} asks for it: its first line with words, trimmed and {@link unbold}ed, is the
+ * headline; what follows, its leading blank lines and its trailing white space dropped, is the body, as written - `""`
+ * for a one-line answer. Line ends are read as `\n` whatever they were.
  * @param text - the turn's final text.
  */
 export function splitAnswer(text: string): { headline: string; body: string } {
   const lines = text.replace(/\r\n?/g, "\n").replace(/^\s+/, "").split("\n");
-  const headline = (lines[0] ?? "").trim();
+  const headline = unbold(lines[0] ?? "").trim();
   const body = lines.slice(1).join("\n").replace(/^(?:[ \t]*\n)+/, "").trimEnd();
   return { headline, body };
 }
