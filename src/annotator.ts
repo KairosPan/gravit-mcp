@@ -52,7 +52,10 @@
  *
  * SHUTDOWN ({@link Annotator.dispose}). A turn under way is cancelled as `shutdown`; its run sends nothing and notes
  * nothing, records the cut turn when the supervisor reports it before the agent is let go, and lets the agent go; a
- * post that has not made its agent yet makes none. The dispose waits for the runs at most src/firing.ts
+ * post that has not made its agent yet makes none. The phone was promised a reply all the same: the next face's watch
+ * closes each such pass at its ledger's first read, with one line under its alert and an `annotated` record of outcome
+ * `restart` (src/watch.ts THE CUT REASONS) - after a crash too, so the stop adds nothing to its exit budget for it.
+ * The dispose waits for the runs at most src/firing.ts
  * `FIRING_DISPOSE_MS` and a two-second margin - 12 s, inside launchd's 20 s `ExitTimeOut` - and then resolves whatever
  * is still under way (src/desk.ts `installDesk` disposes the annotator before the conversation). What that bound cuts
  * off goes on alone and can land after the conversation's dispose: a delivery under way, an agent's dispose that does

@@ -187,7 +187,7 @@ export function batchText(hits: readonly AlertHit[], now: number): string {
   return `${head}: ${items.join(", ")}${rest > 0 ? `, and ${rest} more` : ""}`;
 }
 
-/** The most orphans the lost line names (spec §16 H2); the rest are counted. */
+/** The most alerts the lost line and the cut reason's line name (spec §16 H2); the rest are counted. */
 const LOST_ITEMS_MAX = 5;
 
 /** Why an alert went late or never: a restart came between its decision and its send (spec §16 H2), or its send failed
@@ -228,6 +228,23 @@ export function lostAlertsLine(hits: readonly AlertHit[], now: number, cause: La
     ? `${hits.length} ${one ? "alert" : "alerts"} could not be sent in ${ALERT_REPLAY_MS / 60_000} minutes`
     : one ? "1 alert raised before a restart was never sent" : `${hits.length} alerts raised before a restart were never sent`;
   return cut(`${head}: ${items.join(", ")}${rest > 0 ? `, and ${rest} more` : ""}`);
+}
+
+/**
+ * The line for a reason a restart cut (src/watch.ts THE CUT REASONS), sent as a reply under its first alert: `a restart
+ * cut the desk's reason for <SYMBOL> <label> <time>, …[, and <k> more]; reply to the alert to ask again` - `check of`
+ * for a plan check, `an alert` to reply to for several - at most {@link LOST_ITEMS_MAX} named; `for an alert` (or `of
+ * an alert`) when none is known.
+ * @param hits - the pass's alerts, in the post's order.
+ * @param why - whether a why turn was to follow, else a plan check.
+ * @param now - the time the line goes, for the items' dates.
+ */
+export function cutReasonLine(hits: readonly AlertHit[], why: boolean, now: number): string {
+  const at = new Date(now);
+  const items = hits.slice(0, LOST_ITEMS_MAX).map((h) => `${h.symbol} ${h.label} ${deskTime(new Date(h.t), at)}`);
+  const rest = hits.length - items.length;
+  const named = items.length === 0 ? "an alert" : `${items.join(", ")}${rest > 0 ? `, and ${rest} more` : ""}`;
+  return cut(`a restart cut the desk's ${why ? "reason for" : "check of"} ${named}; reply to ${hits.length > 1 ? "an" : "the"} alert to ask again`);
 }
 
 /**

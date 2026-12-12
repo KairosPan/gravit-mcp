@@ -6,7 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  BATCH_ITEMS_MAX, WATCH_LINES, WHY_FIELD_MAX, WHY_INSTRUCTIONS, WHY_OUTSIDE_LINE, WHY_POST_MAX, alertText, annotationPost, batchText, lateAlertText, lostAlertsLine,
+  BATCH_ITEMS_MAX, WATCH_LINES, WHY_FIELD_MAX, WHY_INSTRUCTIONS, WHY_OUTSIDE_LINE, WHY_POST_MAX, alertText, annotationPost, batchText, cutReasonLine, lateAlertText, lostAlertsLine,
   priceStamp, stateBody, whyInstructions, whyPost, whyReadThrough, type DeskStateView, type WhyContext,
 } from "../src/alert-text.ts";
 import type { Filing } from "../src/edgar.ts";
@@ -266,6 +266,16 @@ test("lostAlertsLine names five and counts the rest", () => {
     "7 alerts raised before a restart were never sent: S0 stop 10:41 ET, S1 stop 10:41 ET, S2 stop 10:41 ET, S3 stop 10:41 ET, S4 stop 10:41 ET, and 2 more");
   assert.equal(lostAlertsLine(seven.slice(0, 5), NOW).includes("more"), false);
   assert.equal(lostAlertsLine([held("NVDA", "stop", "20:41", "2026-11-27")], NOW), "1 alert raised before a restart was never sent: NVDA stop 2026-11-27 15:41 ET");
+});
+
+test("cutReasonLine names the alerts whose reason or check a restart cut, and says a reply asks again", () => {
+  const move = hit({ symbol: "INTC", label: "watch-intc", t: "2026-11-30T15:11:00.000Z", trigger: { type: "move", rule: "watch-intc", pct: 5 } });
+  assert.equal(cutReasonLine([move], true, NOW), "a restart cut the desk's reason for INTC watch-intc 10:11 ET; reply to the alert to ask again");
+  assert.equal(cutReasonLine([NVDA_STOP], false, NOW), "a restart cut the desk's check of NVDA stop 10:21 ET; reply to the alert to ask again");
+  const seven = Array.from({ length: 7 }, (_, i) => held(`S${i}`, "stop", "15:41"));
+  assert.equal(cutReasonLine(seven, false, NOW),
+    "a restart cut the desk's check of S0 stop 10:41 ET, S1 stop 10:41 ET, S2 stop 10:41 ET, S3 stop 10:41 ET, S4 stop 10:41 ET, and 2 more; reply to an alert to ask again");
+  assert.equal(cutReasonLine([], true, NOW), "a restart cut the desk's reason for an alert; reply to the alert to ask again");
 });
 
 test("lostAlertsLine for sends that kept failing names the ten minutes", () => {

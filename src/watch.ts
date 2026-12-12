@@ -69,6 +69,20 @@
  * second copy, marked late - the risk the orphans' replay already takes. At most the hour's sends wait, none past the
  * ten minutes.
  *
+ * THE CUT REASONS. An alert that said `reason follows` or `annotation follows` promised the phone a reply, and a stop
+ * - a crash, or a graceful one: src/annotator.ts sends and notes nothing for a turn it cuts - can leave it with none.
+ * At the ledger's first read, after the orphans, src/watch-eval.ts `findCutReasons` names each such pass with no
+ * `annotated` record: one whose `annotation` was `opened`, and one never posted - an alert whose `delivered` record
+ * keeps the `note` its text ended with (sent or queued, never late), named by no `annotation`: its post was on the
+ * buffer, or waiting on the lane, when the face stopped. A refusal the lane answers once dispose has begun is left
+ * unrecorded for this, as its line could not go. Each is closed once, on the send chain: younger than
+ * src/watch-eval.ts `CUT_LINE_MS`, one line as a reply under its first alert, as the lane's reply would have gone
+ * (alert-text.ts `cutReasonLine`: `a restart cut the desk's reason for NVDA watch-nvda 10:15 ET; reply to the alert to
+ * ask again`); then, young or old, an `annotated` record of outcome `restart` - its line's ids, the line - which is the
+ * once: no later read finds it again. A reply to the line or the alert carries both (`contextFor`). An older
+ * `delivered` record names no note, so a post a stop cut before this change is not guessed at; and a turn whose reply
+ * went just before a crash, its record not yet written, gets the line after its reply.
+ *
  * A SHARES PAST THE XSHG TABLE. A failed A-share calendar answer once the Beijing date is past `XSHG_COVERED` is no
  * missing calendar: the session is 09:30-15:00 Beijing on a weekday, marked `uncovered`, said once per Beijing date.
  *
@@ -80,8 +94,8 @@ import { lstat, mkdir, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
 import {
-  alertText, annotationPost, batchText, lateAlertText, lostAlertsLine, priceStamp, stateBody, WATCH_LINES, whyPost, type DeskStateView, type LateCause, type NearView,
-  type WhyContext,
+  alertText, annotationPost, batchText, cutReasonLine, lateAlertText, lostAlertsLine, priceStamp, stateBody, WATCH_LINES, whyPost, type DeskStateView, type LateCause,
+  type NearView, type WhyContext,
 } from "./alert-text.ts";
 import { listChannelDirs } from "./channels.ts";
 import {
@@ -110,9 +124,9 @@ import type { AlertLessonsAnswer } from "./memory-alert.ts";
 import { READ_THROUGH_NEVER, type ReadThroughAsk, type ReadThroughEvent, type ReadThroughLane } from "./readthrough-lane.ts";
 import { idOf, type Market } from "./symbols.ts";
 import {
-  AFTER_HOURS_MS, ALERT_REPLAY_MS, ALERT_RETRY_MS, alertId, batchDue, batchId, CLOSE_PRINT_MS, emptyDay, evaluatePass, findOrphans, gate, isAlertRecord, isTransportFailure,
-  passId, priceKeys, REBUILD_WINDOW_MS, rebuildDay, snapOf, takeBatch, watchQuoteOf,
-  type AlertAnnotation, type AlertBatch, type AlertDelivered, type AlertHit, type AlertRecord, type Hit, type PriceKey, type WatchDay, type WatchQuote,
+  AFTER_HOURS_MS, ALERT_REPLAY_MS, ALERT_RETRY_MS, alertId, batchDue, batchId, CLOSE_PRINT_MS, emptyDay, evaluatePass, findCutReasons, findOrphans, gate, isAlertRecord,
+  isTransportFailure, passId, priceKeys, REBUILD_WINDOW_MS, rebuildDay, snapOf, takeBatch, watchQuoteOf,
+  type AlertAnnotation, type AlertBatch, type AlertDelivered, type AlertHit, type AlertRecord, type CutReason, type Hit, type PriceKey, type WatchDay, type WatchQuote,
 } from "./watch-eval.ts";
 import { XSHG_COVERED } from "./xshg-clock.ts";
 
@@ -295,13 +309,15 @@ export interface WatchStatus {
  * (`<network>:<id>`; an older record's numbers read as `telegram:<n>`) - none when the reply was held back or queued -
  * the reply, at most 2,000 characters, and `directions`, the ids of the read-through blocks appended to it - absent when
  * none. `sources` are the refs of gravit's own 来源 blocks, parsed whole before the cut - absent when none - and `cut` is
- * `true` when the reply was longer than 2,000 characters, absent otherwise. */
+ * `true` when the reply was longer than 2,000 characters, absent otherwise. The watch writes one itself, outcome
+ * `restart`, for a pass a restart cut (the module header's THE CUT REASONS): `sessionId` `""` when its post never
+ * opened, `sent` its line's ids - none when no line went - and `text` the line. */
 export type AnnotatedRecord = {
   t: string;
   kind: "annotated";
   pass: string;
   sessionId: string;
-  outcome: DeskTurnRecord["outcome"];
+  outcome: DeskTurnRecord["outcome"] | "restart";
   sent: string[];
   text: string;
   directions?: string[];
@@ -1110,6 +1126,8 @@ export function installWatch(deps: WatchDeps): WatchHandle {
         const d: AlertDelivered = {
           t: iso(done), kind: "delivered", id: rec.id, delivery: result,
           latency: { tradeMs: sent && Number.isFinite(asOf) ? done - asOf : null, receivedMs: sent && Number.isFinite(received) ? done - received : null },
+          /* what the phone was promised, for the next first read should the stop cut the post (THE CUT REASONS) */
+          ...(!("undelivered" in result) && (note === "why" || note === "follows") ? { note } : {}),
         };
         records.push(d);
         deliveries.set(rec.id, d);
@@ -1222,7 +1240,8 @@ export function installWatch(deps: WatchDeps): WatchHandle {
 
   /** One post over `entries`' hits, in order: the first entry's pass and reply, `urgent` if any entry's is - a why
    * post when any hit is a US price move, else the plan check; then one annotation record naming every alert, and a
-   * refused post's line as a reply once per ET date. A why post asks the read-through ({@link readThroughOf}) for the
+   * refused post's line as a reply once per ET date - neither for a refusal answered once dispose has begun, which the
+   * next first read closes (THE CUT REASONS). A why post asks the read-through ({@link readThroughOf}) for the
    * fallen companies with no direction on record and lists the others for the face's line; when that variant cannot be
    * built it is one line and the plain why post goes - a read-through never costs the reason. */
   async function postFolded(entries: readonly PostEntry[]): Promise<void> {
@@ -1257,6 +1276,9 @@ export function installWatch(deps: WatchDeps): WatchHandle {
     } catch (err) {
       r = { refused: "error", line: `the desk could not annotate this alert: ${errText(err)}` };
     }
+    /* a refusal answered once dispose has begun - the lane shut down behind it - goes unrecorded, as its line could not
+     * go: the next face's first read closes the pass with its own line (THE CUT REASONS) */
+    if (stopped && "refused" in r) return;
     const done = clock.now();
     const rec: AlertAnnotation = "opened" in r
       ? { t: iso(done), kind: "annotation", pass, alerts: hits.map((h) => h.id), result: "opened", sessionId: r.sessionId }
@@ -1715,6 +1737,39 @@ export function installWatch(deps: WatchDeps): WatchHandle {
     });
   }
 
+  /** The first read's reasons a restart cut (THE CUT REASONS), on the send chain after the orphans: each one line under
+   * its first alert, as the lane's reply would have gone, when it is younger than src/watch-eval.ts `CUT_LINE_MS`; then
+   * its `annotated` record `restart` - the line's ids, the line - which closes it for every later read. None once
+   * dispose has begun: the next first read finds it again. */
+  function queueCuts(cuts: readonly CutReason[]): void {
+    if (cuts.length === 0) return;
+    onSendChain(async () => {
+      for (const c of cuts) {
+        if (stopped) return;
+        const why = c.alerts.some(whyOf);
+        let text: string;
+        try {
+          text = cutReasonLine(c.alerts, why, clock.now());
+        } catch {
+          text = cutReasonLine([], why, clock.now());   // an alert whose time cannot be read: named by none
+        }
+        let sent: string[] = [];
+        if (c.line) {
+          const kind = kindOfHits(c.alerts);
+          try {
+            const r = await deps.deliver(text, c.replyTo === undefined ? kind : { ...kind, replyTo: c.replyTo });
+            if ("sent" in r) sent = r.sent;
+          } catch (err) {
+            fail("cut reason line", err);
+          }
+        }
+        const rec: AnnotatedRecord = { t: iso(clock.now()), kind: "annotated", pass: c.pass, sessionId: c.sessionId, outcome: "restart", sent, text };
+        records.push(rec);
+        alerts.append(rec);
+      }
+    });
+  }
+
   async function ledgersStep(at: number): Promise<void> {
     if (!alertsRead) {
       try {
@@ -1731,6 +1786,7 @@ export function installWatch(deps: WatchDeps): WatchHandle {
         alertsRead = true;
         ledgerError = undefined;
         queueOrphans(orphans);
+        queueCuts(findCutReasons(merged, at));
       } catch (err) {
         ledgerError = reasonOf(err);
         sayOnce(`ledger:${ledgerError}`, `the alert ledger ${join(dir, ALERTS_FILE)} cannot be read (${ledgerError}), so the watch sends nothing until it can`, { ever: true, at });
@@ -2073,12 +2129,18 @@ export function installWatch(deps: WatchDeps): WatchHandle {
         const text = hit === undefined ? undefined : textOf(hit);
         if (hit === undefined || text === undefined) continue;
         const post = live.find((p): p is AlertAnnotation => p.kind === "annotation" && Array.isArray(p.alerts) && p.alerts.includes(hit.id));
-        parts = [text, ...noteOf(post === undefined ? undefined : annotatedOf(post.pass)), ...lessonsOf(hit.id)];
+        /* with no post named it, its own pass's annotation when that pass has no post at all: one a restart cut before
+         * it opened (THE CUT REASONS), an older record */
+        const pass = post?.pass ?? (live.some((p) => p.kind === "annotation" && p.pass === hit.pass) ? undefined : hit.pass);
+        parts = [text, ...noteOf(pass === undefined ? undefined : annotatedOf(pass)), ...lessonsOf(hit.id)];
         break;
       }
       if (r.kind === "annotated" && sentIt(r.sent)) {
         const post = live.find((p): p is AlertAnnotation => p.kind === "annotation" && p.pass === r.pass);
-        const ids = Array.isArray(post?.alerts) ? post.alerts : [];
+        /* a pass with no post of its own - one a restart cut before it opened, an older record - gives its sent
+         * alerts, in order */
+        const ids = Array.isArray(post?.alerts) ? post.alerts
+          : live.flatMap((h) => (h.kind === "alert" && h.pass === r.pass && h.decision === "send" ? [h.id] : [])).reverse();
         const texts = ids.flatMap((id) => { const hit = hitOf(id); const text = hit === undefined ? undefined : textOf(hit); return text === undefined ? [] : [text]; });
         parts = [...texts, ...noteOf(r)];
         break;

@@ -54,7 +54,9 @@ export interface FeedReportItem {
 export interface FeedAnswer { items: Array<FeedAlertItem | FeedReportItem>; hasMore: boolean }
 export type FeedItem = FeedAlertItem | FeedReportItem;
 
-/** How long a pass with no reply stays pending, from its first alert: a check a restart cut off ends after this. */
+/** How long a pass with no reply stays pending, from its first alert: a check a restart cut off ends after this, unless
+ * the next face closes it first with its `annotated` record of outcome `restart` (src/watch.ts THE CUT REASONS), which
+ * the Feed reads as any reply - its `reason.outcome` `restart`, its `sessionId` empty for a post that never opened. */
 export const PENDING_MAX_MS = 1_800_000;
 
 /** Why the gate held an alert back, as its `suppressed` says. */

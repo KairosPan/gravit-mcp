@@ -1727,8 +1727,9 @@ export interface DeskLines { scheduled: ScheduledLine[]; lines: DeskRailLine[] }
 /** An annotation line's text is cut to this many characters. */
 export const RAIL_TEXT_MAX = 600;
 
-/** Outcomes (a firing's, a turn's) the rail reads as a failure. */
-const FAILED_OUTCOMES: ReadonlySet<string> = new Set(["failed", "error", "timed-out", "refused", "fence"]);
+/** Outcomes (a firing's, a turn's, and the watch's `restart` for an annotation a restart cut) the rail reads as a
+ * failure. */
+const FAILED_OUTCOMES: ReadonlySet<string> = new Set(["failed", "error", "timed-out", "refused", "fence", "restart"]);
 
 type RailAlert = { kind: "alert"; pass: string; symbol: string };
 type RailAnnotated = { kind: "annotated"; t: string; pass: string; sessionId: string; outcome: string; text: string };

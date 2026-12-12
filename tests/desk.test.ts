@@ -2232,3 +2232,12 @@ test("rail: an annotation line carries its text, cut", async () => {
   assert.equal(got?.lines[0]?.text, undefined);
   assert.equal(got?.lines[1]?.sessionId, "s-p1");
 });
+
+test("rail: an annotation a restart cut, closed by the watch's record, reads failed", async () => {
+  const h = await home();
+  const line = "a restart cut the desk's reason for NVDA x 11:00 ET; reply to the alert to ask again";
+  await mkdir(deskDir(h), { recursive: true });
+  await writeFile(join(deskDir(h), ALERTS_FILE), `${JSON.stringify({ t: "2026-11-10T16:05:00.000Z", kind: "annotated", pass: "p1", sessionId: "", outcome: "restart", sent: [], text: line })}\n`);
+  const got = await deskLines({ home: h, standing: () => railStanding(), now: () => RAIL_NOW });
+  assert.deepEqual(got?.lines.map((l) => [l.id, l.state, l.text]), [["annotation:p1", "failed", line]]);
+});

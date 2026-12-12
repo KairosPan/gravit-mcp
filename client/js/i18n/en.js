@@ -1351,6 +1351,7 @@ export const EN = Object.freeze({
   'desk.feed.outcomeRefused': "gravit's check stopped at the desk's fence",
   'desk.feed.outcomeCancelled': "gravit's check of this one was cancelled",
   'desk.feed.outcomeFailed': "gravit's check of this one failed",
+  'desk.feed.outcomeRestart': "a restart cut gravit's check of this one",
   'desk.feed.outcomeOther': "gravit couldn't check this one",
   'desk.feed.cut': 'This reply was cut at 2,000 characters; the whole of it is in its session.',
   'desk.feed.folded': { one: '{n} more alert that day, at {time}', other: '{n} more alerts that day, the last at {time}' },

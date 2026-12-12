@@ -71,6 +71,7 @@ export function outcomeWordOf(reason) {
     case 'refused': return t('desk.feed.outcomeRefused');
     case 'cancelled': return t('desk.feed.outcomeCancelled');
     case 'failed': return t('desk.feed.outcomeFailed');
+    case 'restart': return t('desk.feed.outcomeRestart');
     default: return t('desk.feed.outcomeOther');
   }
 }

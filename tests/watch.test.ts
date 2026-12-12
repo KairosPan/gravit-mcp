@@ -698,7 +698,8 @@ test("a restart over the same ledger fires no second gap and keeps the cooldown 
   await wall.advance(20_000);
   await until("the second poll", () => source.calls.length === 2);
   await wall.advance(0);
-  assert.equal(second.sent.length, 0, "no second gap, and C0's crossing is inside its cooldown");
+  /* the first face's check never answered (its post is a fake): the restart cut it, and the second face says so */
+  assert.equal(second.sent.filter((s) => !s.text.startsWith("a restart cut the desk's check of ")).length, 0, "no second gap, and C0's crossing is inside its cooldown");
   assert.equal(second.watch.status().markets.us.today.repeats, 1);
   assert.equal(second.watch.status().pending, 1);
   await second.watch.dispose();
@@ -1263,6 +1264,132 @@ test("a batch whose send failed is tried again and recorded once", async () => {
   for (let i = 0; i < 6; i++) await h.wall.advance(5_000);
   assert.equal(h.sent.length, 2);
   await h.watch.dispose();
+});
+
+/* ---------- a reason a restart cut: closed at the first read with one line under its alert ---------- */
+
+/** An alert of `pass` like {@link orphan}'s, from a US move rule: it gets a why turn. */
+const moveHit = (id: string, t: string, pass = PASS): Record<string, unknown> =>
+  ({ ...orphan(id, t), pass, key: "rule:watch-nvda:NVDA", label: "watch-nvda", trigger: { type: "move", rule: "watch-nvda", pct: 5 } });
+/** The annotated records in the ledger, each without its `t`. */
+const annotatedOf = async (h: Harness): Promise<Record<string, unknown>[]> =>
+  (await h.alertRecords()).filter((r) => r.kind === "annotated").map(({ t: _t, ...r }) => r);
+
+test("a check a restart cut is closed at the first read: one line under its alert, an annotated record restart, and only once", async () => {
+  const hit = orphan("a-1", "2026-11-30T15:00:45.000Z");
+  const h = await overLedger([hit, deliveredLine("a-1", "2026-11-30T15:00:46.000Z", [555]), annotationLine(["a-1"], "2026-11-30T15:00:47.000Z")]);
+  await read(h);
+  await until("the line", () => h.sent.length === 1);
+  const line = "a restart cut the desk's check of NVDA stop 10:00 ET; reply to the alert to ask again";
+  assert.deepEqual(h.sent[0], { text: line, opts: { kind: "alert", replyTo: "telegram:555" } });
+  await until("the record", async () => (await annotatedOf(h)).length === 1);
+  assert.deepEqual(await annotatedOf(h), [{ kind: "annotated", pass: PASS, sessionId: "session-annotation-1", outcome: "restart", sent: ["telegram:100"], text: line }]);
+  const alone = alertText(hit as unknown as AlertHit, h.wall.now(), "none");
+  assert.equal(h.watch.contextFor("telegram:100"), `${alone}\n\nannotation:\n${line}`, "a reply to the line carries its alert");
+  assert.equal(h.watch.contextFor("telegram:555"), `${alone}\n\nannotation:\n${line}`, "and a reply to the alert the line");
+  assert.deepEqual([h.posts, h.notes], [[], []], "nothing posted, nothing noted");
+  await h.watch.dispose();
+
+  const again = await harness({ start: "2026-11-30T15:22:00Z", home: h.home, root: h.root, pid: 4343 });
+  again.source.tables.us.set("NVDA", us(175, "2026-11-30T15:21:59Z"));
+  await read(again);
+  await again.wall.advance(5_000);
+  assert.deepEqual(again.sent, [], "once a pass: its record is the idempotence");
+  assert.equal((await annotatedOf(again)).length, 1);
+  await again.watch.dispose();
+});
+
+test("a why turn a restart cut says reason; one cut over an hour ago gets its record alone, no line", async () => {
+  const h = await overLedger([
+    moveHit("a-0", "2026-11-30T13:00:45.000Z", "p-000000000000"), deliveredLine("a-0", "2026-11-30T13:00:46.000Z", [400]),
+    { t: "2026-11-30T13:00:47.000Z", kind: "annotation", pass: "p-000000000000", alerts: ["a-0"], result: "opened", sessionId: "session-old" },
+    moveHit("a-1", "2026-11-30T15:05:45.000Z"), deliveredLine("a-1", "2026-11-30T15:05:46.000Z", [555]), annotationLine(["a-1"], "2026-11-30T15:05:47.000Z"),
+  ]);
+  await read(h);
+  await until("both records", async () => (await annotatedOf(h)).length === 2);
+  assert.deepEqual(h.sent, [{ text: "a restart cut the desk's reason for NVDA watch-nvda 10:05 ET; reply to the alert to ask again", opts: { kind: "alert", replyTo: "telegram:555" } }]);
+  assert.deepEqual((await annotatedOf(h)).map((r) => [r.pass, r.sessionId, r.outcome, r.sent]), [
+    ["p-000000000000", "session-old", "restart", []],
+    [PASS, "session-annotation-1", "restart", ["telegram:100"]],
+  ]);
+  await h.watch.dispose();
+});
+
+test("a post a stop cut before it opened - a delivered alert that promised a reason, named by no annotation - is closed the same way", async () => {
+  const hit = moveHit("a-1", "2026-11-30T15:15:45.000Z");
+  const h = await overLedger([hit, { ...deliveredLine("a-1", "2026-11-30T15:15:46.000Z", [555]), note: "why" }]);
+  await read(h);
+  await until("the line", () => h.sent.length === 1);
+  const line = "a restart cut the desk's reason for NVDA watch-nvda 10:15 ET; reply to the alert to ask again";
+  assert.deepEqual(h.sent[0], { text: line, opts: { kind: "alert", replyTo: "telegram:555" } });
+  await until("the record", async () => (await annotatedOf(h)).length === 1);
+  assert.deepEqual(await annotatedOf(h), [{ kind: "annotated", pass: PASS, sessionId: "", outcome: "restart", sent: ["telegram:100"], text: line }]);
+  const both = `${alertText(hit as unknown as AlertHit, h.wall.now(), "none")}\n\nannotation:\n${line}`;
+  assert.equal(h.watch.contextFor("telegram:100"), both, "with no annotation record, a reply to the line finds the alert by its pass");
+  assert.equal(h.watch.contextFor("telegram:555"), both, "and a reply to the alert the line");
+  await h.watch.dispose();
+});
+
+test("a delivered alert whose record names no note is not guessed at: nothing is sent or recorded", async () => {
+  const h = await overLedger([moveHit("a-1", "2026-11-30T15:15:45.000Z"), deliveredLine("a-1", "2026-11-30T15:15:46.000Z", [555])]);
+  await read(h);
+  await h.wall.advance(5_000);
+  assert.deepEqual(h.sent, []);
+  assert.deepEqual(await annotatedOf(h), []);
+  await h.watch.dispose();
+});
+
+test("a delivered record keeps the note its alert ended with: why before a why turn, follows before a plan check, none for neither", async () => {
+  const h = await harness({
+    start: "2026-11-30T15:20:45Z",
+    files: {
+      "desk/levels.yml": level("NVDA", "stop", 170, "cross_down"),
+      "desk/rules.yml": "- id: amd-move\n  kind: move_pct\n  symbols: [AMD]\n  move_pct: 4\n- id: intc-quiet\n  kind: move_pct\n  symbols: [INTC]\n  move_pct: 4\n  annotate: false\n",
+    },
+  });
+  h.source.tables.us.set("NVDA", us(171, "2026-11-30T15:20:44Z", 172));
+  h.source.tables.us.set("AMD", us(100, "2026-11-30T15:20:44Z", 100));
+  h.source.tables.us.set("INTC", us(20, "2026-11-30T15:20:44Z", 20));
+  await h.wall.advance(0);
+  await until("the first poll", () => h.source.calls.length === 1);
+  h.source.tables.us.set("NVDA", us(169, "2026-11-30T15:21:03Z", 172));
+  h.source.tables.us.set("AMD", us(90, "2026-11-30T15:21:03Z", 100));
+  h.source.tables.us.set("INTC", us(18, "2026-11-30T15:21:03Z", 20));
+  await h.wall.advance(20_000);
+  await until("three delivered records", async () => (await h.alertRecords()).filter((r) => r.kind === "delivered").length === 3);
+  const records = await h.alertRecords();
+  const noteOf = (symbol: string): unknown => {
+    const id = records.find((r) => r.kind === "alert" && r.symbol === symbol)?.id;
+    return records.find((r) => r.kind === "delivered" && r.id === id)?.note;
+  };
+  assert.deepEqual([noteOf("NVDA"), noteOf("AMD"), noteOf("INTC")], ["follows", "why", undefined]);
+  await h.watch.dispose();
+});
+
+test("a refused post answered once dispose has begun is not recorded, and the next face closes its pass with the line", async () => {
+  let refuse!: (r: PostResult) => void;
+  const first = await harness({
+    start: "2026-11-30T15:20:45Z", files: { "desk/levels.yml": level("NVDA", "stop", 170, "cross_down") },
+    post: () => new Promise<PostResult>((done) => { refuse = done; }),
+  });
+  first.source.tables.us.set("NVDA", us(169, "2026-11-30T15:20:44Z"));
+  await first.wall.advance(0);
+  await until("the post", () => first.posts.length === 1);
+  const disposed = first.watch.dispose();
+  refuse({ refused: "error", line: "the desk could not annotate this alert: the desk is shut down" });
+  await disposed;
+  await new Promise((done) => setTimeout(done, 50));
+  const records = await first.alertRecords();
+  assert.deepEqual(records.filter((r) => r.kind === "annotation"), [], "the refusal the stop brought is not recorded");
+  assert.equal(records.find((r) => r.kind === "delivered")?.note, "follows");
+  assert.equal(first.sent.length, 1, "nor its line sent");
+
+  const second = await harness({ start: "2026-11-30T15:22:00Z", home: first.home, root: first.root, pid: 4343 });
+  second.source.tables.us.set("NVDA", us(169, "2026-11-30T15:21:59Z"));
+  await read(second);
+  await until("the line", () => second.sent.length === 1);
+  assert.deepEqual(second.sent[0], { text: "a restart cut the desk's check of NVDA stop 10:20 ET; reply to the alert to ask again", opts: { kind: "alert", replyTo: "telegram:100" } });
+  await second.watch.dispose();
 });
 
 /* ---------- the lease ---------- */

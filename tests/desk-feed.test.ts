@@ -174,6 +174,22 @@ test("a check a restart cut off is pending for 30 minutes from its alert, then e
   assert.deepEqual(alerts(own).map((i) => [i.id, i.pending]), [["pr", true], ["pa", false]]);
 });
 
+test("a check the watch closed as cut by a restart is answered at once with outcome restart; one closed with no annotation line joins its pass", () => {
+  const t = "2026-11-13T18:00:00.000Z";
+  const line = "a restart cut the desk's reason for NVDA watch-nvda 13:00 ET; reply to the alert to ask again";
+  const records = [
+    alert("NVDA", t, { id: "r-1", pass: "pr" }), delivered("r-1", { sent: ["imessage:r"] }), annotation("pr", ["r-1"], "2026-11-13T18:00:10.000Z"),
+    annotated("pr", "2026-11-13T18:04:00.000Z", line, { outcome: "restart" }),
+    alert("AMD", t, { id: "q-1", pass: "pq" }), delivered("q-1", { sent: ["imessage:q"] }, { note: "why" }),
+    annotated("pq", "2026-11-13T18:04:00.000Z", line, { outcome: "restart", sessionId: "" }),
+  ];
+  const items = buildFeed({ records, fetches: [], now: Date.parse(t) + 5 * 60_000 });
+  for (const [id, alertId, sessionId] of [["pr", "r-1", "s-pr"], ["pq", "q-1", ""]]) {
+    const card = byId(items, id);
+    assert.deepEqual([card.pending, card.alerts.map((r) => r.id), card.reason?.outcome, card.reason?.sessionId], [false, [alertId], "restart", sessionId], id);
+  }
+});
+
 test("later alerts of a symbol with nothing of their own fold into that day's latest card; a pending one never folds", () => {
   const now = Date.parse("2026-11-13T16:15:00.000Z");
   const records = [

@@ -494,7 +494,10 @@ export type AlertHit = {
  * late one. `replayed` marks an alert sent late: an orphan at the ledger's first read ({@link findOrphans}), or one
  * whose send failed in transport and was tried again ({@link isTransportFailure}) - then `retried` holds the last
  * failure's reason. `lost` marks one that never reached the phone and was named in the lost line - an orphan too old
- * to replay, or a send that failed for {@link ALERT_REPLAY_MS}: it spends none of the hour's cap ({@link rebuildDay}). */
+ * to replay, or a send that failed for {@link ALERT_REPLAY_MS}: it spends none of the hour's cap ({@link rebuildDay}).
+ * `note` is what the text the outlet took promised, its last line: `why` (`reason follows`) before a why turn,
+ * `follows` (`annotation follows`) before a plan check - absent when it promised neither, on a late send, and on an
+ * older record, which cannot say ({@link findCutReasons}). */
 export type AlertDelivered = {
   t: string;
   kind: "delivered";
@@ -504,6 +507,7 @@ export type AlertDelivered = {
   replayed?: true;
   retried?: string;
   lost?: true;
+  note?: "why" | "follows";
 };
 
 /** One batch of capped alerts: sent, or dropped when it fell due under OFF or MUTE. */
@@ -600,6 +604,75 @@ export function findOrphans(records: readonly unknown[], now: number): { replay:
     (now - at < ALERT_REPLAY_MS ? replay : lost).push(r);
   }
   return { replay, lost };
+}
+
+/** How old a reason a restart cut may be - from its post's opening, else its first alert's delivery - and still get
+ * its line at the ledger's first read: an hour. An older one is closed with its record alone. */
+export const CUT_LINE_MS = HOUR_MS;
+
+/** A pass whose reason - a why turn or a plan check - the phone was promised and a restart cut ({@link findCutReasons}):
+ * its alerts in the post's order, the session its turn ran on (`""` for a post that never opened), the message its
+ * line replies to - its first alert's first sent id, none when the outlet queued that alert - when the promise was
+ * last carried (`at`: the post's opening, else the first alert's delivery), and whether that is recent enough for a
+ * line ({@link CUT_LINE_MS}). */
+export type CutReason = { pass: string; alerts: AlertHit[]; sessionId: string; replyTo?: string; at: number; line: boolean };
+
+/**
+ * The reasons a restart cut, in `alerts.jsonl` as a restart left it - each pass, once, with no `annotated` record:
+ * - **opened:** an `annotation` record `opened` - its turn was under way, and its run's end never noted;
+ * - **never opened:** an alert whose `delivered` record says its text promised a reason or a check (its `note`), which
+ *   reached the phone (sent or queued, never late), and which no `annotation` record names - its post was waiting on
+ *   the buffer or the lane when the face stopped. An older record names no note and is never taken for one.
+ * The opened ones first, then the others by their pass, each in the ledger's order.
+ * @param records - the file's lines, parsed; anything not a record is skipped.
+ * @param now - the time of the read.
+ */
+export function findCutReasons(records: readonly unknown[], now: number): CutReason[] {
+  const hits = new Map<string, AlertHit>();
+  const delivered = new Map<string, AlertDelivered>();
+  const answered = new Set<string>();
+  const named = new Set<string>();
+  const opened: AlertAnnotation[] = [];
+  for (const r of records) {
+    if (isRecord(r) && r.kind === "annotated" && isText(r.pass)) {
+      answered.add(r.pass);
+      continue;
+    }
+    if (!isAlertRecord(r)) continue;
+    if (r.kind === "alert") hits.set(r.id, r);
+    else if (r.kind === "delivered") delivered.set(r.id, r);
+    else if (r.kind === "annotation") {
+      for (const id of r.alerts) named.add(id);
+      if (r.result === "opened") opened.push(r);
+    }
+  }
+  const replyOf = (id: string | undefined): string | undefined => {
+    const d = id === undefined ? undefined : delivered.get(id)?.delivery;
+    const first: unknown = d !== undefined && "sent" in d && Array.isArray(d.sent) ? d.sent[0] : undefined;
+    return isText(first) ? first : undefined;
+  };
+  const out: CutReason[] = [];
+  const add = (pass: string, alerts: AlertHit[], sessionId: string, at: number): void => {
+    const replyTo = replyOf(alerts[0]?.id);
+    out.push({ pass, alerts, sessionId, ...(replyTo === undefined ? {} : { replyTo }), at, line: now - at < CUT_LINE_MS });
+  };
+  const cut = new Set<string>();
+  for (const a of opened) {
+    if (answered.has(a.pass) || cut.has(a.pass)) continue;
+    cut.add(a.pass);
+    add(a.pass, a.alerts.flatMap((id) => hits.get(id) ?? []), a.sessionId ?? "", Date.parse(a.t));
+  }
+  const waiting = new Map<string, { alerts: AlertHit[]; at: number }>();
+  for (const h of hits.values()) {
+    if (h.pass === "" || named.has(h.id) || answered.has(h.pass) || cut.has(h.pass)) continue;
+    const d = delivered.get(h.id);
+    if (d === undefined || (d.note !== "why" && d.note !== "follows") || d.replayed === true || "undelivered" in d.delivery) continue;
+    const w = waiting.get(h.pass);
+    if (w === undefined) waiting.set(h.pass, { alerts: [h], at: Date.parse(d.t) });
+    else w.alerts.push(h);
+  }
+  for (const [pass, w] of waiting) add(pass, w.alerts, "", w.at);
+  return out;
 }
 
 /**

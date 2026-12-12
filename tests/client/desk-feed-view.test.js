@@ -117,6 +117,7 @@ test('R6: each outcome\'s word, in both languages; an unknown one the fallback; 
     ['refused', "gravit's check stopped at the desk's fence", 'gravit 的检查碰到值守台的边界，已停下'],
     ['cancelled', "gravit's check of this one was cancelled", 'gravit 对这一条的检查被取消了'],
     ['failed', "gravit's check of this one failed", 'gravit 查这一条时出错了'],
+    ['restart', "a restart cut gravit's check of this one", '一次重启打断了 gravit 对这一条的检查'],
     ['later', "gravit couldn't check this one", 'gravit 没能查这一条'],
   ];
   for (const [outcome, en, zh] of words) {

@@ -1344,6 +1344,7 @@ export const ZH = Object.freeze({
   'desk.feed.outcomeRefused': 'gravit 的检查碰到值守台的边界，已停下',
   'desk.feed.outcomeCancelled': 'gravit 对这一条的检查被取消了',
   'desk.feed.outcomeFailed': 'gravit 查这一条时出错了',
+  'desk.feed.outcomeRestart': '一次重启打断了 gravit 对这一条的检查',
   'desk.feed.outcomeOther': 'gravit 没能查这一条',
   'desk.feed.cut': '这条回复在 2,000 个字符处被截断；完整内容在其会话中。',
   'desk.feed.folded': '当天另有 {n} 条提醒，最后一条在 {time}',

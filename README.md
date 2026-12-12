@@ -3813,7 +3813,14 @@ fall whose names cross on different polls is one reply, at most one turn late. I
 as a reply to the first alert, within its 240 s deadline (90 s until the why-it-moved plan), and
 goes `urgent`, through quiet hours, when its alerts did. Its own failures come as replies too:
 `timed out after 4 min; a card or a long tool was pending`, `the desk could not annotate this
-alert: <error>`, `the desk's check of this alert ended with no text`. Alerts the hourly cap holds
+alert: <error>`, `the desk's check of this alert ended with no text`. A check a restart cut — its
+turn under way, or its post still waiting, when the face stopped or crashed — is answered by the
+next face as soon as it reads the ledger: `a restart cut the desk's reason for NVDA watch-nvda
+10:15 ET; reply to the alert to ask again` (`check of` for a plan check), as a reply under the
+alert while the cut is under an hour old, and an `annotated` record of outcome `restart` either
+way, so it is said once and the Feed stops showing it as running. A post that never opened is
+found by the alert's `delivered` record, which keeps what its last line promised (`note`: `why` or
+`follows`); a record written before that field is not guessed at. Alerts the hourly cap holds
 for the batch get no turn — by then the reason is late; reply to ask. The budget stops annotations, never alerts; a paused desk sends neither, and each
 alert is still recorded (`suppressed: off`). Before each of your phone texts, while the desk
 session is idle, the face adds `[desk · state · <HH:MM ET>]` — every holding, the levels within
@@ -3952,7 +3959,8 @@ second face on another home reading the same account would watch too — start i
 
 **The ledgers.** `$DSH_HOME/face/desk/alerts.jsonl` holds every alert with its gate's decision, its
 delivery and latency, each batch and each annotation, with the lane's `annotated` record of each
-check (its reply cut at 2,000 characters, `cut: true` when it was longer, and the `sources` of gravit's own
+check (its reply cut at 2,000 characters, `cut: true` when it was longer, outcome `restart` when the next face closed
+a check a restart cut, and the `sources` of gravit's own
 `来源` blocks parsed whole before the cut: outlet, time, title and link, at most twelve); `filings.jsonl` the filings' baseline and
 every filing seen; `pictures.jsonl` and `pictures/` the links' pictures ("The links' pictures", under the desk's
 routes); `events.jsonl` each mute, each file load and each page a desk turn opened. A
@@ -7561,6 +7569,34 @@ the date, the commit, step 1's two times, step 2's lines and step 3's line and i
 
 **Not yet run.** The automated half passes 2026-11-02; launchd, the phone and a real model are the
 operator's.
+
+### After the silent-loss fixes: a send the account missed, a check a restart cut
+
+**The automated half.** `npm test` runs the cases in `watch`, `watch-eval`, `alert-text`,
+`desk-feed`, `desk` and the client's `desk-feed-view`. What only this drill checks: a real account
+that stops answering and comes back, and a real why turn a real restart cuts.
+
+1. **A send the account missed.** Put a level a hair from its price, then freeze the account for
+   a minute — `kill -STOP <pid>`, the pid of `com.buyer-agent-demo.account` (`launchctl list | grep
+   buyer-agent`) — and let the level cross; then `kill -CONT <pid>`. PASS: within about 20 s of the
+   account answering, the phone gets `late: the first send of this alert failed (raised <time>)`
+   over the alert's text, and nothing follows it; `alerts.jsonl` has one `delivered` record for the
+   alert, with `"replayed":true` and `"retried":"send failed: …"`. Once, keep it frozen past ten
+   minutes: PASS: the record says `"lost":true` with the last reason, and the Desk shows the alert
+   undelivered (the lost line went into the same frozen account, so the phone may get nothing).
+2. **A check a restart cut.** Let a US move rule cross (its alert ends `reason follows`) and,
+   inside the why turn's first minute, `npm run service -- restart`; do it again with `kill -9
+   <pid>`. PASS each time: soon after the boot, a reply under the alert, `a restart cut the desk's
+   reason for <SYMBOL> <rule> <time>; reply to the alert to ask again`; `alerts.jsonl` has the
+   pass's `annotated` record with `"outcome":"restart"`; the Desk's card says `a restart cut
+   gravit's check of this one`; a reply to the alert gets the reason; another restart sends
+   nothing more.
+
+**PASS is steps 1 and 2.** Record the date, the commit and the lines in `DEVELOPMENT.md` §7.4's
+**Desk** rows.
+
+**Not yet run.** The automated half passes 2026-12-12; the account, the phone and a real model are
+the operator's.
 
 ### After plan B1a: the phone through the account
 
