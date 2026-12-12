@@ -4069,7 +4069,10 @@ turn's restart line. A crash — a `kill -9`, an out-of-memory kill, a power los
 the texts still queued are sent again from the inbox dsh kept, and the turn it cut while a phone
 text was in it gets `a restart cut your message of <time> before it was answered; send it again`
 once, on the network that text came through, recorded in `events.jsonl` as a `desk-turn` with
-`"cancel":"restart"` and `"wallMs":0` — the one `desk-turn` the conversation writes.
+`"cancel":"restart"` and `"wallMs":0` — the one `desk-turn` the conversation writes — once the line
+went. When the Account is not answering yet (the Mac rebooted, the Account restarting), a restart
+line is tried again every minute for an hour after the boot, one line in the face's log saying so;
+past the hour it is given up with one more line.
 
 **What to ask it.** A question — "what is AAPL at", "what does <name>'s status say" (`<name>` a strategy the
 memory holds) — it answers itself. A piece of work — "check <name>'s levels against today's prices

@@ -13,7 +13,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  ANSWER_WAIT_MS, CONVERSATION_DEADLINE_MS, HELD_MAX, INJECTED_KINDS, conversationFenceRefusalLine, OPERATOR_SOURCES, conversationDir, conversationFence, ensureConversation, installConversation, noteMessage,
+  ANSWER_WAIT_MS, CONVERSATION_DEADLINE_MS, HELD_MAX, INJECTED_KINDS, LINE_OWED_MS, LINE_RETRY_MS, LINE_UNANSWERED_MAX, conversationFenceRefusalLine, OPERATOR_SOURCES, conversationDir, conversationFence, ensureConversation, installConversation, noteMessage,
   type ConversationCtxLike, type ConversationDeps,
 } from "../src/conversation.ts";
 import { appendEvent, clearOff, readEvents, writeOff, type DeskEvent } from "../src/desk.ts";
@@ -1350,6 +1350,15 @@ async function crashed(label: string, sessionId: string, log: EventLike[]): Prom
 }
 /** The ledger's `desk-turn` events. */
 const deskTurns = async (home: string) => (await readEvents(home)).events.filter((e) => e.kind === "desk-turn");
+/** Wait until the ledger holds `n` `desk-turn` events: a record that follows a delivery is a locked file write, which a
+ * fixed number of turns of the loop may not cover. */
+async function untilTurns(home: string, n: number): Promise<void> {
+  for (let i = 0; i < 400; i++) {
+    if ((await deskTurns(home)).length >= n) return;
+    await new Promise<void>((r) => setImmediate(r));
+  }
+  assert.fail(`timed out waiting for ${n} desk-turn record(s)`);
+}
 /** The record a crash's cut turn `turn` on `sessionId` gets. */
 const restartRecord = (sessionId: string, turn: number) =>
   ({ t: new Date(AT).toISOString(), kind: "desk-turn", sessionId, source: "telegram", turn, outcome: "cancelled", wallMs: 0, cancel: "restart" });
@@ -1417,6 +1426,7 @@ test("a crash's cut the first open finds after the carry pass ran is answered th
   await handle.ensure();
   await until(() => sent.length === 1, "the line, once the open found the cut");
   assert.deepEqual(sent, [{ text: CUT_LINE, opts: { kind: "chat", network: "telegram" } }]);
+  await untilTurns(home, 1); // the record follows the line the outlet took
   assert.deepEqual(await deskTurns(home), [restartRecord("session-l", 3)]);
   /* disposed under the face: the next ensure resumes it again, and the turn that open would find is one this handle saw */
   tree.live.delete("session-l");
@@ -1496,7 +1506,7 @@ test("a resumed conversation whose log cannot be read still wakes what was left,
   ]);
 });
 
-test("a crash's restart line goes through deliver: a pause holds it in silence, a failed send is one line, and with no deliver nothing is sent or recorded", async (t) => {
+test("a crash's restart line a deliberate hold or the account's own answer keeps back is final: the pause in silence, the account's hold or refusal or no phone one line, recorded all the same; with no deliver nothing is sent or recorded", async (t) => {
   /* no deliver (the desk off): nothing recorded, so a later boot with a phone still owes it */
   const off = await crashed("crash-cut-off", "session-o", cutLog(3, "slack"));
   const offLines: string[] = [];
@@ -1506,20 +1516,194 @@ test("a crash's restart line goes through deliver: a pause holds it in silence, 
   assert.deepEqual(await deskTurns(off.home), []);
   assert.deepEqual(offLines, []);
 
-  const cases: [string, ConversationDeps["deliver"], string | undefined][] = [
-    ["paused", async () => ({ undelivered: "paused" }), undefined],
-    ["failed", async () => ({ undelivered: "send failed: boom" }), "gravit-face: conversation: the restart line for turn 3 on session-failed could not be delivered: send failed: boom"],
-    ["threw", async () => { throw new Error("the outlet is gone"); }, "gravit-face: conversation: the restart line for turn 3 on session-threw could not be delivered: the outlet is gone"],
+  const cases: [string, string, string | undefined][] = [
+    ["paused", "paused", undefined],
+    ["quiet", "quiet hours", "gravit-face: conversation: the restart line for turn 3 on session-quiet could not be delivered: quiet hours"],
+    ["nophone", "no phone", "gravit-face: conversation: the restart line for turn 3 on session-nophone could not be delivered: no phone"],
+    /* an answer the account gave is final, a refusal included: the same words would come back */
+    ["refused", "send failed: Telegram refused the message (Forbidden: bot was blocked by the user): it was not sent, and it is not kept.",
+      "gravit-face: conversation: the restart line for turn 3 on session-refused could not be delivered: send failed: Telegram refused the message (Forbidden: bot was blocked by the user): it was not sent, and it is not kept."],
+    ["noanswer", "send failed: the account answered HTTP 502 with no send's answer",
+      "gravit-face: conversation: the restart line for turn 3 on session-noanswer could not be delivered: send failed: the account answered HTTP 502 with no send's answer"],
   ];
-  for (const [label, deliver, line] of cases) {
+  for (const [label, reason, line] of cases) {
     const h = await crashed(`crash-cut-${label}`, `session-${label}`, cutLog(3, "slack"));
     const lines: string[] = [];
-    const handle = install(t, { ...deps(h.tree, h.home, lines), deliver });
+    let calls = 0;
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const handle = install(t, { ...deps(h.tree, h.home, lines), deliver: async () => { calls += 1; return { undelivered: reason }; } });
+      await handle.ensure();
+      await handle.carry();
+      mock.timers.tick(LINE_RETRY_MS);
+      await settle();
+      await handle.dispose();
+    } finally {
+      mock.timers.reset();
+    }
+    assert.equal(calls, 1, `${label}: never tried again`);
+    assert.deepEqual(lines, line === undefined ? [] : [line], label);
+    assert.deepEqual(await deskTurns(h.home), [restartRecord(`session-${label}`, 3)], `${label}: recorded, so no later boot sends it twice`);
+  }
+});
+
+/** A deliver that fails in transport `failures` times - its reasons in turn, a string an `undelivered`, an Error a
+ * throw - then takes every text; `sent` holds what it took. */
+function flaky(failures: (string | Error)[], sent: Delivered[]): { deliver: NonNullable<ConversationDeps["deliver"]>; calls: () => number } {
+  let calls = 0;
+  return {
+    calls: () => calls,
+    deliver: async (text, opts) => {
+      const failure = failures[calls];
+      calls += 1;
+      if (failure instanceof Error) throw failure;
+      if (failure !== undefined) return { undelivered: failure };
+      sent.push({ text, opts });
+      return { sent: ["x:1"] };
+    },
+  };
+}
+
+test("a crash's restart line whose send fails in transport stays owed: no record, tried again a minute later, recorded once the outlet takes it; a carry that names the turn sends no second", async (t) => {
+  const { home, tree } = await crashed("crash-cut-retry", "session-y", cutLog(2, "slack"));
+  await appendEvent(home, { t: "2026-11-08T17:58:00.000Z", kind: "desk-carry", sessionId: "session-y", queued: [], cut: { turn: 2, key: "slack:2#1@x", at: new Date(WROTE).toISOString() } });
+  const lines: string[] = [];
+  const sent: Delivered[] = [];
+  const outlet = flaky(["send failed: the account could not be asked: connect ECONNREFUSED 127.0.0.1:4820", new Error("the outlet is gone")], sent);
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const handle = install(t, { ...deps(tree, home, lines), deliver: outlet.deliver });
     await handle.ensure();
     await handle.carry();
-    assert.deepEqual(lines, line === undefined ? [] : [line], label);
-    assert.deepEqual(await deskTurns(h.home), [restartRecord(`session-${label}`, 3)], `${label}: recorded all the same, so no later boot sends it twice`);
+    assert.equal(outlet.calls(), 1, "one try at the carry pass; the carry naming the turn sends nothing of its own");
+    assert.deepEqual(await deskTurns(home), [], "the turn stays owed: no record");
+    assert.equal((await readEvents(home)).events.filter((e) => e.kind === "desk-carried").length, 1, "the carry itself is done");
+    assert.deepEqual(lines.filter((l) => l.includes("restart line")), [
+      "gravit-face: conversation: the restart line for turn 2 on session-y could not be delivered (send failed: the account could not be asked: connect ECONNREFUSED 127.0.0.1:4820); it is tried again every minute, until an hour after the boot at most",
+    ]);
+    mock.timers.tick(LINE_RETRY_MS - 1);
+    await settle();
+    assert.equal(outlet.calls(), 1, "not before the minute");
+    mock.timers.tick(1);
+    await until(() => outlet.calls() === 2, "the second try");
+    await settle();
+    assert.deepEqual(await deskTurns(home), [], "a throw leaves it owed too");
+    assert.equal(lines.filter((l) => l.includes("restart line")).length, 1, "the first failure alone is a line");
+    mock.timers.tick(LINE_RETRY_MS);
+    await until(() => sent.length === 1, "the third try, taken");
+    await untilTurns(home, 1);
+    assert.deepEqual(sent, [{ text: CUT_LINE, opts: { kind: "chat", network: "slack" } }]);
+    assert.deepEqual(await deskTurns(home), [restartRecord("session-y", 2)], "recorded once the outlet took it");
+    mock.timers.tick(LINE_RETRY_MS * 3);
+    await settle();
+    assert.equal(outlet.calls(), 3, "settled: never tried again");
+    await handle.dispose();
+  } finally {
+    mock.timers.reset();
   }
+});
+
+test("a restart line still failing an hour after the boot is given up with one line and no record, and a later boot sends it once", async (t) => {
+  const { home, tree } = await crashed("crash-cut-giveup", "session-g", cutLog(3, "telegram"));
+  let now = AT;
+  const lines: string[] = [];
+  const outlet = flaky(Array.from({ length: 10 }, () => "send failed: the account could not be asked: connect ECONNREFUSED 127.0.0.1:4820"), []);
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const first = install(t, { ...deps(tree, home, lines), now: () => now, deliver: outlet.deliver });
+    await first.ensure();
+    await first.carry();
+    now = AT + LINE_OWED_MS - 1;
+    mock.timers.tick(LINE_RETRY_MS);
+    await until(() => outlet.calls() === 2, "a try inside the hour");
+    await settle();
+    assert.ok(!lines.some((l) => l.includes("given up")), "still owed");
+    now = AT + LINE_OWED_MS;
+    mock.timers.tick(LINE_RETRY_MS);
+    await until(() => outlet.calls() === 3, "the try at the hour");
+    await settle();
+    assert.deepEqual(lines.filter((l) => l.includes("given up")), [
+      "gravit-face: conversation: the restart line for turn 3 on session-g was not delivered within an hour of the boot (send failed: the account could not be asked: connect ECONNREFUSED 127.0.0.1:4820); it is given up",
+    ]);
+    mock.timers.tick(LINE_RETRY_MS * 3);
+    await settle();
+    assert.equal(outlet.calls(), 3, "never tried again");
+    assert.deepEqual(await deskTurns(home), [], "given up is not answered");
+    await first.dispose();
+  } finally {
+    mock.timers.reset();
+  }
+
+  /* the next boot, the Account up: the log still ends on that turn, so it is sent - once */
+  const sent: Delivered[] = [];
+  const second = install(t, delivering(tree, home, [], sent));
+  await second.ensure();
+  await second.carry();
+  assert.deepEqual(sent, [{ text: CUT_LINE, opts: { kind: "chat", network: "telegram" } }]);
+  await second.dispose();
+  const third = install(t, delivering(tree, home, [], sent));
+  await third.ensure();
+  await third.carry();
+  assert.equal(sent.length, 1);
+  assert.deepEqual(await deskTurns(home), [restartRecord("session-g", 3)]);
+});
+
+test("a restart line the account did not answer is tried at most LINE_UNANSWERED_MAX times: each may have reached the phone; then one line, no record", async (t) => {
+  const { home, tree } = await crashed("crash-cut-unanswered", "session-u2", cutLog(3, "slack"));
+  const lines: string[] = [];
+  const outlet = flaky(Array.from({ length: 10 }, () => "send failed: the account could not be asked: the account did not answer in 30 s"), []);
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const handle = install(t, { ...deps(tree, home, lines), deliver: outlet.deliver });
+    await handle.ensure();
+    await handle.carry();
+    for (let tries = 2; tries <= LINE_UNANSWERED_MAX; tries++) {
+      mock.timers.tick(LINE_RETRY_MS);
+      await until(() => outlet.calls() === tries, `try ${tries}`);
+      await settle();
+    }
+    mock.timers.tick(LINE_RETRY_MS * 5);
+    await settle();
+    assert.equal(outlet.calls(), LINE_UNANSWERED_MAX, "never a fourth copy");
+    await handle.dispose();
+  } finally {
+    mock.timers.reset();
+  }
+  assert.equal(LINE_UNANSWERED_MAX, 3);
+  assert.deepEqual(lines.filter((l) => l.includes("restart line")), [
+    "gravit-face: conversation: the restart line for turn 3 on session-u2 could not be delivered (send failed: the account could not be asked: the account did not answer in 30 s); it is tried again every minute, until an hour after the boot at most",
+    "gravit-face: conversation: the restart line for turn 3 on session-u2 went unanswered 3 times (send failed: the account could not be asked: the account did not answer in 30 s); it may have reached the phone, and it is given up",
+  ]);
+  assert.deepEqual(await deskTurns(home), [], "given up is not answered");
+});
+
+test("a carry's cut line whose send fails in transport is tried again too, its desk-carried written at once; a shutdown ends the tries with one line", async (t) => {
+  const home = await scratch("carry-cut-retry");
+  await appendEvent(home, { t: "2026-11-08T17:58:00.000Z", kind: "desk-carry", sessionId: "desk-s9", queued: [], cut: { turn: 4, key: "slack:4#1@x", at: new Date(WROTE).toISOString() } });
+  const tree = new FakeConversationTree();
+  const lines: string[] = [];
+  const outlet = flaky(["send failed: the account could not be asked: fetch failed", "send failed: the account could not be asked: fetch failed", "send failed: the account could not be asked: fetch failed"], []);
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const handle = install(t, { ...deps(tree, home, lines), deliver: outlet.deliver });
+    await handle.ensure();
+    await handle.carry();
+    assert.equal(outlet.calls(), 1);
+    assert.equal((await readEvents(home)).events.filter((e) => e.kind === "desk-carried").length, 1, "the texts are done: never posted twice");
+    mock.timers.tick(LINE_RETRY_MS);
+    await until(() => outlet.calls() === 2, "tried again");
+    await settle();
+    await handle.dispose();
+    mock.timers.tick(LINE_RETRY_MS * 3);
+    await settle();
+    assert.equal(outlet.calls(), 2, "no try after the shutdown");
+  } finally {
+    mock.timers.reset();
+  }
+  assert.deepEqual(lines.filter((l) => l.includes("restart line")), [
+    "gravit-face: conversation: the restart line for turn 4 on desk-s9 could not be delivered (send failed: the account could not be asked: fetch failed); it is tried again every minute, until an hour after the boot at most",
+    "gravit-face: conversation: the restart line for turn 4 on desk-s9 was still owed at the shutdown (send failed: the account could not be asked: fetch failed); it is not sent",
+  ]);
 });
 
 /* ---------- plan 3: the desk's lines ---------- */
