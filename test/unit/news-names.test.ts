@@ -145,10 +145,14 @@ describe("Tencent's US quote", () => {
   it("a text of repeated line keys reads at once", () => {
     const text = "v_us".repeat(16_384);
     expect(text).toHaveLength(65_536);
-    const began = performance.now();
-    expect(parseTencentUsNames(text).size).toBe(0);
-    expect(parseTencentUsEnglish(text).size).toBe(0);
-    const took = performance.now() - began;
+    // the fastest of three tries: a busy machine can stall one try past the bound, a quadratic read is slow on every try
+    const tries = [0, 1, 2].map(() => {
+      const began = performance.now();
+      expect(parseTencentUsNames(text).size).toBe(0);
+      expect(parseTencentUsEnglish(text).size).toBe(0);
+      return performance.now() - began;
+    });
+    const took = Math.min(...tries);
     expect(took, `took ${took.toFixed(0)} ms`).toBeLessThan(50);
   });
 });

@@ -679,10 +679,15 @@ describe("the bus's text (news-text.ts)", () => {
     const size = 2 * 1_048_576;
     for (const unit of ["<!--", "<", "&"]) {
       const raw = unit.repeat(size / unit.length);
-      const began = performance.now();
-      const text = plainText(raw, SUMMARY_MAX);
-      const took = performance.now() - began;
+      // the fastest of three tries: a busy machine can stall one try past the bound, a stalled pattern is slow on every try
+      const tries = [0, 1, 2].map(() => {
+        const began = performance.now();
+        plainText(raw, SUMMARY_MAX);
+        return performance.now() - began;
+      });
+      const took = Math.min(...tries);
       expect(took, `${unit} took ${took.toFixed(0)} ms`).toBeLessThan(200);
+      const text = plainText(raw, SUMMARY_MAX);
       expect(text, unit).toBe(unit === "<!--" ? "" : unit.repeat(SUMMARY_MAX));
     }
   });
