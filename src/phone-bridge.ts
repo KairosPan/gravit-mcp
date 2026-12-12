@@ -478,11 +478,13 @@ export function installPhoneBridge(deps: PhoneBridgeDeps): PhoneBridgeHandle {
     .catch((err: unknown) => { log(`${BIN}: phone: the bridge stopped: ${reasonOf(err)}`); })
     .finally(() => { polling = false; });
 
-  /* The desk's outlet: every send goes to the account as its kind, which routes it; ids come back `<network>:<id>`. */
+  /* The desk's outlet: every send goes to the account as its kind, which routes it; ids come back `<network>:<id>`.
+   * The sender's `what` goes to the client, which counts what the account took and never sends it on. */
   const outlet: DeskOutlet = {
     send: (text, opts) => send(opts.kind, text, {
       ...(opts.replyTo === undefined ? {} : { replyTo: opts.replyTo }),
       ...(opts.network === undefined ? {} : { network: opts.network }),
+      ...(opts.what === undefined ? {} : { what: opts.what }),
     }),
   };
   conversation.setOutlet(outlet);

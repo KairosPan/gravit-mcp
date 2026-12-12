@@ -786,8 +786,9 @@ export function installConversation(deps: ConversationDeps): ConversationHandle 
   };
 
   /** How turn `r`'s answer goes ({@link ConversationDeps.deliver}): a turn that logged a phone text (`phone`, the last
-   * one's network) - whatever message named it - to that network; a phone task's report to that task's; else
-   * `undefined`. */
+   * one's network) - whatever message named it - to that network; a phone task's report to that task's, told as a
+   * `report` (src/phone.ts `PhoneWhat`; every other send of this module is an answer, as main.ts wires it, or a
+   * restart line, `line`); else `undefined`. */
   const answerOpts = async (r: DeskTurnRecord, phone: { network?: PhoneNetwork } | undefined): Promise<DeliverOpts | undefined> => {
     if (phone !== undefined || r.source === "telegram") {
       const network = phone !== undefined ? phone.network : r.message?.network;
@@ -795,7 +796,7 @@ export function installConversation(deps: ConversationDeps): ConversationHandle 
     }
     if (r.source !== TASK_KIND || r.message?.form !== "report" || typeof r.message.task !== "string") return undefined;
     const network = await taskNetwork(r.message.task, r.sessionId);
-    return network === undefined ? undefined : { kind: "chat", network };
+    return network === undefined ? undefined : { kind: "chat", network, what: "report" };
   };
 
   /* a turn's answer, in turn order; the chain never rejects */
@@ -1189,7 +1190,7 @@ export function installConversation(deps: ConversationDeps): ConversationHandle 
     const network = isPhoneNetwork(prefix) ? prefix : "telegram";
     const at = [cut.at, carry.t].map((x) => (x === undefined ? NaN : Date.parse(x))).find(Number.isFinite) ?? nowMs();
     lined.add(key);
-    await sendLine(key, { where: `turn ${cut.turn} on ${carry.sessionId}`, at: new Date(at), opts: { kind: "chat", network }, left: "it is not sent" });
+    await sendLine(key, { where: `turn ${cut.turn} on ${carry.sessionId}`, at: new Date(at), opts: { kind: "chat", network, what: "line" }, left: "it is not sent" });
     return true;
   };
 
@@ -1222,7 +1223,7 @@ export function installConversation(deps: ConversationDeps): ConversationHandle 
     await sendLine(key, {
       where,
       at: new Date(cut.at),
-      opts: isPhoneNetwork(cut.network) ? { kind: "chat", network: cut.network } : { kind: "chat" },
+      opts: isPhoneNetwork(cut.network) ? { kind: "chat", network: cut.network, what: "line" } : { kind: "chat", what: "line" },
       left: "a later boot sends it while the log still ends on that turn",
       record: () => appendEvent(deps.home, {
         t: new Date(nowMs()).toISOString(), kind: "desk-turn", sessionId: cut.sessionId, source: "telegram", turn: cut.turn,

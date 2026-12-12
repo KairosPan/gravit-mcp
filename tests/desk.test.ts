@@ -9,13 +9,13 @@ import { fileURLToPath } from "node:url";
 import { withFileLock } from "@deepseek-ai/dsh-atomic-write";
 import {
   ALERTS_FILE, ASLEEP_THRESHOLD_MS, ASLEEP_TICK_MS, EVENTS_FILE, FILINGS_FILE, FIRINGS_FILE, LEDGER_ROTATE_BYTES, MUTE_FILE, MUTE_USAGE, OFF_FILE,
-  ALERT_DEADLINE_MS, WATCH_LEASE_FILE, deskLines, RAIL_TEXT_MAX, appendChain, appendEvent, appendRecord, appendRecordOnce, budgetLine, budgetPhoneLine, budgetReplyLine, budgetState, clearMute, clearOff, deskDir, deskStatus, deskStatusLines, deskTime, installAsleepWatch, installDesk, lastConversation, lastDeskSession, noteBudgetSpent,
-  muteReplyLine, parseDuration, phoneLine, readBudget, readEvents, readMuteState, readOffState, readRecords, registerDeskRoutes, runsOf, standingLines, watchLines, writeMute,
+  ALERT_DEADLINE_MS, WATCH_LEASE_FILE, deskLines, RAIL_TEXT_MAX, appendChain, appendEvent, appendRecord, appendRecordOnce, budgetLine, budgetPhoneLine, budgetReplyLine, budgetState, clearMute, clearOff, deliverAs, deskDir, deskStatus, deskStatusLines, deskTime, installAsleepWatch, installDesk, lastConversation, lastDeskSession, noteBudgetSpent,
+  muteReplyLine, parseDuration, phoneLine, phoneSentRecorder, readBudget, readEvents, readMuteState, readOffState, readRecords, registerDeskRoutes, runsOf, standingLines, watchLines, writeMute,
   writeOff,
   type BudgetState, type DeskEvent, type DeskStatus, type PhoneStatus, type TurnUsage,
 } from "../src/desk.ts";
 import type { PhoneClient } from "../src/phone.ts";
-import type { DeskConversationCtxLike } from "../src/desk-conversation.ts";
+import type { DeliverOpts, DeskConversationCtxLike } from "../src/desk-conversation.ts";
 import type { DeskLine } from "../src/conversation.ts";
 import { DESK_PRESET } from "../src/desk-names.ts";
 import type { DeskGuardCtxLike, DeskToolDefinition } from "../src/desk-tools.ts";
@@ -678,6 +678,62 @@ test("deskStatus reports off, the desk session and today's desk turns", async ()
   const empty = await deskStatus({ home: await home(), bootedAt: now(), enabled: true, now });
   assert.deepEqual(empty.turnsToday, { count: 0, usage: { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } });
   for (const key of ["off", "deskSession", "phone", "ledgerError"]) assert.equal(Object.hasOwn(empty, key), false, key);
+});
+
+test("phoneSentRecorder writes one phone-sent line per text the account took, its what the sender's or, with none, its kind's", async () => {
+  const h = await home();
+  let at = Date.parse("2026-11-07T15:00:00.000Z");
+  const record = phoneSentRecorder(h, { now: () => at });
+  record({ kind: "alert", what: "alert", queued: false });
+  at += 1_000;
+  record({ kind: "chat", what: "answer", queued: true });
+  record({ kind: "card", queued: false });
+  record({ kind: "chat", queued: false });
+  record({ kind: "brief", queued: false });
+  await record.settled();
+  assert.deepEqual((await readEvents(h)).events, [
+    { t: "2026-11-07T15:00:00.000Z", kind: "phone-sent", what: "alert", as: "alert" },
+    { t: "2026-11-07T15:00:01.000Z", kind: "phone-sent", what: "answer", as: "chat", queued: true },
+    { t: "2026-11-07T15:00:01.000Z", kind: "phone-sent", what: "card", as: "card" },
+    { t: "2026-11-07T15:00:01.000Z", kind: "phone-sent", what: "other", as: "chat" },
+    { t: "2026-11-07T15:00:01.000Z", kind: "phone-sent", what: "firing", as: "brief" },
+  ]);
+});
+
+test("deskStatus counts what reached the phone today by what, none from yesterday; deskStatusLines says it under the phone line", async () => {
+  const h = await home();
+  const now = () => Date.parse("2026-11-07T21:00:00Z"); // 16:00 ET: the ET day began at 05:00 UTC (EST)
+  const sent = (t: string, what: string, as: string, queued?: true): DeskEvent => ({ t, kind: "phone-sent", what, as, ...(queued ? { queued } : {}) } as DeskEvent);
+  await appendEvent(h, sent("2026-11-07T04:59:59.999Z", "alert", "alert")); // 23:59 ET on the 6th
+  for (const [what, as] of [["alert", "alert"], ["alert", "urgent"], ["check", "alert"], ["line", "alert"], ["lessons", "alert"], ["notice", "alert"],
+    ["firing", "brief"], ["card", "card"], ["answer", "chat"], ["answer", "chat"], ["report", "chat"], ["other", "chat"]] as const) {
+    await appendEvent(h, sent("2026-11-07T15:00:00.000Z", what, as));
+  }
+  await appendEvent(h, sent("2026-11-07T15:01:00.000Z", "alert", "alert", true));
+  await appendEvent(h, sent("2026-11-07T15:02:00.000Z", "lost-in-a-later-face", "alert"));
+  const s = await deskStatus({ home: h, bootedAt: now() - 60_000, enabled: true, now, phone: () => ({ configured: true, polling: true, networks: [], queued: 0, strangers: 0 }) });
+  assert.deepEqual(s.phoneToday, {
+    date: "2026-11-07", total: 14, queued: 1,
+    by: { alert: 3, check: 1, line: 1, lessons: 1, notice: 1, firing: 1, card: 1, answer: 2, report: 1, other: 2 },
+  }, "a what this face does not know counts as other");
+  const phoneLines = (status: DeskStatus): string[] => deskStatusLines(status, new Date(now())).filter((l) => l.startsWith("phone"));
+  assert.deepEqual(phoneLines(s), [
+    "phone: nothing connected (Account › Identity)",
+    "phone today: 14 sent (1 still queued) - 3 alerts, 1 check, 1 lost/cut/restart line, 1 lessons note, 1 watch notice, 1 firing, 1 card notice, 2 answers, 1 task report, 2 other",
+  ]);
+  const empty = await deskStatus({ home: await home(), bootedAt: now(), enabled: true, now, phone: () => ({ configured: true, polling: true, networks: [], queued: 0, strangers: 0 }) });
+  assert.deepEqual(empty.phoneToday, { date: "2026-11-07", total: 0, queued: 0, by: { alert: 0, check: 0, line: 0, lessons: 0, notice: 0, firing: 0, card: 0, answer: 0, report: 0, other: 0 } });
+  assert.deepEqual(phoneLines(empty), ["phone: nothing connected (Account › Identity)", "phone today: none sent"]);
+  const noBridge = await deskStatus({ home: await home(), bootedAt: now(), enabled: true, now });
+  assert.deepEqual(phoneLines(noBridge), [], "no phone and nothing sent: no line");
+});
+
+test("deliverAs tags a sender's sends with its what, unless the send names its own", async () => {
+  const got: DeliverOpts[] = [];
+  const deliver = deliverAs("alert", async (_text, opts) => { got.push(opts); return { sent: ["x:1"] }; });
+  await deliver("an alert", { kind: "alert" });
+  await deliver("a lessons note", { kind: "alert", replyTo: "telegram:1", what: "lessons" });
+  assert.deepEqual(got, [{ kind: "alert", what: "alert" }, { kind: "alert", replyTo: "telegram:1", what: "lessons" }]);
 });
 
 test("deskStatus lists today's desk-fetch lines newest first, at most 50, none from yesterday", async () => {

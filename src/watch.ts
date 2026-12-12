@@ -413,6 +413,9 @@ const CONTEXT_MAX = 4_000;
  * and the watch's own lines as `alert`. */
 const ALERT: DeliverOpts = { kind: "alert" };
 const URGENT: DeliverOpts = { kind: "urgent" };
+/* What the desk counts each send as (src/phone.ts PhoneWhat): an alert and a batch line are the watch's wiring's
+ * `alert` (src/desk.ts deliverAs); its own lines, the lessons under an alert and a lost or cut line say so here. */
+const NOTICE: DeliverOpts = { ...ALERT, what: "notice" };
 /** How a send carrying `hits` goes - a batch, a late send: `urgent` when any of them is an urgent rule's, else
  * `alert`. */
 const kindOfHits = (hits: readonly AlertHit[]): DeliverOpts => (hits.some((h) => h.urgent === true) ? URGENT : ALERT);
@@ -665,7 +668,7 @@ export function installWatch(deps: WatchDeps): WatchHandle {
     const replyTo = opts.replyTo;
     onSendChain(async () => {
       if (stopped) return;
-      await deps.deliver(text, replyTo === undefined ? ALERT : { ...ALERT, replyTo });
+      await deps.deliver(text, replyTo === undefined ? NOTICE : { ...NOTICE, replyTo });
     });
   };
   const track = (work: Promise<void>): void => {
@@ -1212,7 +1215,7 @@ export function installWatch(deps: WatchDeps): WatchHandle {
           }
           let sent: DeliverResult;
           try {
-            sent = await deps.deliver(phone, replyTo === undefined ? kind : { ...kind, replyTo });
+            sent = await deps.deliver(phone, { ...kind, what: "lessons", ...(replyTo === undefined ? {} : { replyTo }) });
           } catch (err) {
             fail("lessons", err);
             return;
@@ -1579,7 +1582,8 @@ export function installWatch(deps: WatchDeps): WatchHandle {
         case "lost": text = lostAlertsLine(u.hits, now, u.cause); break;
         case "cut": text = cutText(u.cut, now); break;
       }
-      const opts = u.kind === "alert" ? kindOfHits([u.hit]) : u.kind === "batch" ? kindOfHits(u.held) : u.kind === "lost" ? ALERT : kindOfHits(u.cut.alerts);
+      const opts: DeliverOpts = u.kind === "alert" ? kindOfHits([u.hit]) : u.kind === "batch" ? kindOfHits(u.held)
+        : { ...(u.kind === "lost" ? ALERT : kindOfHits(u.cut.alerts)), what: "line" };
       const replyTo = u.kind === "cut" ? u.cut.replyTo : undefined;
       result = await deps.deliver(text, replyTo === undefined ? opts : { ...opts, replyTo });
     } catch (err) {

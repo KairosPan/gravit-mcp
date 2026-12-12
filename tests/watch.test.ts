@@ -90,7 +90,7 @@ interface Harness {
   wall: WallClock;
   watch: WatchHandle;
   source: FakeSource;
-  sent: { text: string; opts: { kind: string; replyTo?: string } }[];
+  sent: { text: string; opts: { kind: string; replyTo?: string; what?: string } }[];
   posts: Parameters<NonNullable<HarnessOpts["post"]>>[0][];
   logs: string[];
   home: string;
@@ -1040,6 +1040,7 @@ test("an orphan older than ten minutes is one line and a delivered record 'lost 
   assert.equal(h.sent.length, 2);
   assert.ok(h.sent[0].text.startsWith("late: the face restarted before this alert was sent (raised 10:15 ET)"), "the replay first");
   assert.equal(h.sent[1].text, "1 alert raised before a restart was never sent: NVDA stop 09:50 ET");
+  assert.deepEqual([h.sent[0].opts.what, h.sent[1].opts.what], [undefined, "line"], "the replay is the watch's alert; the lost line a line (src/phone.ts PhoneWhat)");
   const [d] = await deliveredOf(h, "a-old");
   assert.deepEqual(d.delivery, { undelivered: "lost to a restart" });
   assert.equal(d.replayed, undefined);
@@ -1442,7 +1443,7 @@ test("a check a restart cut is closed at the first read: one line under its aler
   await read(h);
   await until("the line", () => h.sent.length === 1);
   const line = "a restart cut the desk's check of NVDA stop 10:00 ET; reply to the alert to ask again";
-  assert.deepEqual(h.sent[0], { text: line, opts: { kind: "alert", replyTo: "telegram:555" } });
+  assert.deepEqual(h.sent[0], { text: line, opts: { kind: "alert", replyTo: "telegram:555", what: "line" } });
   await until("the record", async () => (await annotatedOf(h)).length === 1);
   assert.deepEqual(await annotatedOf(h), [{ kind: "annotated", pass: PASS, sessionId: "session-annotation-1", outcome: "restart", sent: ["telegram:100"], text: line }]);
   const alone = alertText(hit as unknown as AlertHit, h.wall.now(), "none");
@@ -1492,7 +1493,7 @@ test("a why turn a restart cut says reason; one cut over an hour ago gets its re
   ]);
   await read(h);
   await until("both records", async () => (await annotatedOf(h)).length === 2);
-  assert.deepEqual(h.sent, [{ text: "a restart cut the desk's reason for NVDA watch-nvda 10:05 ET; reply to the alert to ask again", opts: { kind: "alert", replyTo: "telegram:555" } }]);
+  assert.deepEqual(h.sent, [{ text: "a restart cut the desk's reason for NVDA watch-nvda 10:05 ET; reply to the alert to ask again", opts: { kind: "alert", replyTo: "telegram:555", what: "line" } }]);
   assert.deepEqual((await annotatedOf(h)).map((r) => [r.pass, r.sessionId, r.outcome, r.sent]), [
     ["p-000000000000", "session-old", "restart", []],
     [PASS, "session-annotation-1", "restart", ["telegram:100"]],
@@ -1506,7 +1507,7 @@ test("a post a stop cut before it opened - a delivered alert that promised a rea
   await read(h);
   await until("the line", () => h.sent.length === 1);
   const line = "a restart cut the desk's reason for NVDA watch-nvda 10:15 ET; reply to the alert to ask again";
-  assert.deepEqual(h.sent[0], { text: line, opts: { kind: "alert", replyTo: "telegram:555" } });
+  assert.deepEqual(h.sent[0], { text: line, opts: { kind: "alert", replyTo: "telegram:555", what: "line" } });
   await until("the record", async () => (await annotatedOf(h)).length === 1);
   assert.deepEqual(await annotatedOf(h), [{ kind: "annotated", pass: PASS, sessionId: "", outcome: "restart", sent: ["telegram:100"], text: line }]);
   const both = `${alertText(hit as unknown as AlertHit, h.wall.now(), "none")}\n\nannotation:\n${line}`;
@@ -1573,7 +1574,7 @@ test("a refused post answered once dispose has begun is not recorded, and the ne
   second.source.tables.us.set("NVDA", us(169, "2026-11-30T15:21:59Z"));
   await read(second);
   await until("the line", () => second.sent.length === 1);
-  assert.deepEqual(second.sent[0], { text: "a restart cut the desk's check of NVDA stop 10:20 ET; reply to the alert to ask again", opts: { kind: "alert", replyTo: "telegram:100" } });
+  assert.deepEqual(second.sent[0], { text: "a restart cut the desk's check of NVDA stop 10:20 ET; reply to the alert to ask again", opts: { kind: "alert", replyTo: "telegram:100", what: "line" } });
   await second.watch.dispose();
 });
 
@@ -1658,6 +1659,7 @@ test("levels.yml edited while the face runs is reloaded on the next tick; a brok
   await h.wall.advance(5_000);
   await until("the changed line", () => h.sent.length === 1);
   assert.equal(h.sent[0].text, `desk/levels.yml changed (sha256 ${sha(edited).slice(0, 8)}): 4 loaded`);
+  assert.deepEqual(h.sent[0].opts, { kind: "alert", what: "notice" }, "the watch's own line");
 
   await writeFile(path, "- symbol: NVDA\n\tkind: stop\n");
   await utimes(path, new Date(), new Date(Date.now() + 20_000));
@@ -1751,7 +1753,7 @@ test("a refused annotation post sends its line once a day as a reply", async () 
   h.source.tables.us.set("NVDA", us(169, "2026-11-30T15:21:00Z"));
   await h.wall.advance(20_000);
   await until("the line", () => h.sent.length === 2);
-  assert.deepEqual(h.sent[1], { text: line, opts: { kind: "alert", replyTo: "telegram:100" } });
+  assert.deepEqual(h.sent[1], { text: line, opts: { kind: "alert", replyTo: "telegram:100", what: "notice" } });
   h.source.tables.us.set("AMD", us(99, "2026-11-30T15:21:20Z"));
   await h.wall.advance(20_000);
   await until("the second post", () => h.posts.length === 2);
@@ -2644,7 +2646,7 @@ test("a held name's move alert: lessons is asked after its delivery, its block g
   assert.equal(call.hit.id, alert?.id);
   assert.deepEqual([call.hit.symbol, call.hit.decision, call.hit.trigger.type], ["NVDA", "send", "move"]);
   assert.deepEqual([call.sentBefore, call.outcome], [1, "sent"], "asked once the alert was sent and its delivery recorded");
-  assert.deepEqual(h.sent[1], { text: BLOCK, opts: { kind: "alert", replyTo: "telegram:7" } });
+  assert.deepEqual(h.sent[1], { text: BLOCK, opts: { kind: "alert", replyTo: "telegram:7", what: "lessons" } });
   assert.deepEqual(h.notes[1], { kind: "alert", alert: alert?.id, symbol: "NVDA", lessons: true, text: NOTE });
   await until("the post", () => h.posts.length === 1);
   assert.equal(h.posts[0].replyTo, "telegram:7", "the annotation post still replies to the alert");
@@ -2657,7 +2659,7 @@ test("an urgent rule's block goes urgent; an alert the outlet queued gets its bl
   const u = await moveHarness(nvdaRule("nvda-move", 4, "  urgent: true\n"), { lessons: urgent, deliver: telegram7 });
   await u.wall.advance(0);
   await until("the block", () => u.sent.length === 2);
-  assert.deepEqual(u.sent[1].opts, { kind: "urgent", replyTo: "telegram:7" });
+  assert.deepEqual(u.sent[1].opts, { kind: "urgent", replyTo: "telegram:7", what: "lessons" });
   await until("the note", () => u.notes.length === 2);
   await u.watch.dispose();
 
@@ -2665,7 +2667,7 @@ test("an urgent rule's block goes urgent; an alert the outlet queued gets its bl
   const q = await moveHarness(nvdaRule("nvda-move", 4), { lessons: queued, deliver: () => ({ queued: true }) });
   await q.wall.advance(0);
   await until("the block", () => q.sent.length === 2);
-  assert.deepEqual(q.sent[1], { text: BLOCK, opts: { kind: "alert" } });
+  assert.deepEqual(q.sent[1], { text: BLOCK, opts: { kind: "alert", what: "lessons" } });
   await until("the note", () => q.notes.length === 2);
   assert.equal(q.notes[1].kind === "alert" && q.notes[1].lessons, true, "a queued block is not refused: noted");
   await q.watch.dispose();
@@ -2700,7 +2702,7 @@ test("one block per key a day: a refused block is not marked and the next hit se
   await r.watch.dispose();
   assert.equal(refusedFirst.calls.length, 2);
   assert.deepEqual(r.sent.slice(2).map((s) => s.text), [BLOCK, BLOCK], "the refused block, then the second hit's");
-  assert.deepEqual(r.sent[3].opts, { kind: "alert", replyTo: "telegram:101" }, "under the second alert");
+  assert.deepEqual(r.sent[3].opts, { kind: "alert", replyTo: "telegram:101", what: "lessons" }, "under the second alert");
   const rNotes = r.notes.filter((x) => x.kind === "alert" && x.lessons === true);
   assert.deepEqual(rNotes.map((x) => x.kind === "alert" && x.alert), [refusedFirst.calls[1].hit.id], "noted once, for the block that went");
 

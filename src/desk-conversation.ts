@@ -120,7 +120,7 @@ import type { BudgetState, DeskEvent, OffState } from "./desk.ts";
 import type {
   DeskClock, DeskSessionCtxLike, DeskSessionDeps, DeskSource, DeskStateMessageSource, DeskSupervision, DeskTurnRecord, SessionEventsOn,
 } from "./desk-session.ts";
-import type { PhoneKind } from "./phone.ts";
+import type { PhoneKind, PhoneWhat } from "./phone.ts";
 import type { AgentLike } from "./room.ts";
 import type { EventLike, MessageLike } from "./room-rules.ts";
 import { fenceData } from "./data-fence.ts";
@@ -185,8 +185,10 @@ function deliverOptsOf(r: Pick<DeskTurnRecord, "source" | "message">): DeliverOp
 const JOURNAL = "desk/journal";
 
 /** How a desk text is sent: its `kind` (src/phone.ts - the account routes by it, so each caller names its own), the
- * message it replies to (`<network>:<id>`), and for a `chat` reply the network the operator's text came from. */
-export type DeliverOpts = { kind: PhoneKind; replyTo?: string; network?: string };
+ * message it replies to (`<network>:<id>`), for a `chat` reply the network the operator's text came from, and `what`,
+ * the face's own word for it (src/phone.ts `PhoneWhat`), which the desk counts when the account takes it and the
+ * account never sees - set by each sender's wiring (src/desk.ts `deliverAs`), or by the sender itself for a finer one. */
+export type DeliverOpts = { kind: PhoneKind; replyTo?: string; network?: string; what?: PhoneWhat };
 
 /** Where a turn's answer goes when it should leave the face: the phone bridge. `send` resolves the ids of the messages
  * it sent, each `<network>:<id>` - with `queued: true` when some of it waits to go - `{ queued: true }` when all of it

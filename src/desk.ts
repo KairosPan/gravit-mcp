@@ -80,7 +80,7 @@ import type { IncomingMessage } from "node:http";
 import { basename, extname, join } from "node:path";
 import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
 import { createAnnotator, type Annotator } from "./annotator.ts";
-import { createDeskConversation, type ClaimsOn, type DeskConversation, type DeskConversationCtxLike } from "./desk-conversation.ts";
+import { createDeskConversation, type ClaimsOn, type DeliverOpts, type DeskConversation, type DeskConversationCtxLike } from "./desk-conversation.ts";
 import { registerDeskFeedRoute } from "./desk-feed.ts";
 import { createPictureStore, registerDeskMediaRoute, type PictureStore } from "./desk-pictures.ts";
 import { linksOf } from "./desk-sources.ts";
@@ -101,7 +101,7 @@ import type { StandingStatus } from "./standing.ts";
 import type { RouteRegistrar } from "./static.ts";
 import type { PhoneBridgeHandle, PhoneConversation } from "./phone-bridge.ts";
 import type { DeskLine } from "./conversation.ts";
-import type { AccountPhoneStatus, PhoneClient } from "./phone.ts";
+import type { AccountPhoneStatus, PhoneClient, PhoneKind, PhoneSent, PhoneWhat } from "./phone.ts";
 import { DSH_PIN } from "./version.ts";
 import type { DeskCalendars } from "./market-clock.ts";
 import type { EdgarFetch } from "./edgar.ts";
@@ -201,7 +201,8 @@ export type DeskEvent =
     cut?: { turn: number; key?: string; at?: string };
   }
   | { t: string; kind: "desk-carried"; of: string; posted: number; skipped: number }
-  | { t: string; kind: "desk-fetch"; sessionId: string; url: string };
+  | { t: string; kind: "desk-fetch"; sessionId: string; url: string }
+  | { t: string; kind: "phone-sent"; what: PhoneWhat; as: PhoneKind; queued?: true };
 
 /** Every kind {@link DeskEvent} has, and only those. A record over the union rather than a list,
  * so a kind added to the type and not here fails to compile instead of reading back as skipped. */
@@ -224,6 +225,7 @@ const KINDS: Readonly<Record<DeskEvent["kind"], true>> = {
   "desk-carry": true,
   "desk-carried": true,
   "desk-fetch": true,
+  "phone-sent": true,
 };
 
 /** What a failure is reported as - in the append's failure line and the status's `ledgerError`:
@@ -1170,9 +1172,10 @@ export interface PhoneStatus {
  * state, present only when a provider is passed - {@link installDesk} always passes one, so the route
  * and `desk_state` always carry it; `fetchesToday`, today's `desk-fetch` lines ({@link fetchesSince}) -
  * optional in the type as `budget` is, always set by {@link deskStatus}, and left out of `desk_state`'s answer
- * (src/desk-tools.ts). `ledgerError` is present only when the ledger could not be
+ * (src/desk-tools.ts); `phoneToday`, what reached the phone today ({@link phoneSince}) - optional in the type as
+ * `budget` is, always set by {@link deskStatus}. `ledgerError` is present only when the ledger could not be
  * read - its code, or its message when it has none - and `asleep`, `runs` and `fetchesToday` are then empty,
- * `turnsToday` zero, and the budget zeros and not spent, its `error` the same: an unreadable ledger is
+ * `turnsToday` and `phoneToday` zero, and the budget zeros and not spent, its `error` the same: an unreadable ledger is
  * named, never passed off as an empty one. */
 export interface DeskStatus {
   ok: true;
@@ -1191,6 +1194,7 @@ export interface DeskStatus {
   phone?: PhoneStatus;
   watch?: WatchStatus;
   fetchesToday?: OpenedPage[];
+  phoneToday?: PhoneToday;
   ledgerError?: string;
 }
 
@@ -1218,6 +1222,92 @@ export function fetchesSince(events: DeskEvent[], since: string): OpenedPage[] {
     if (e.kind === "desk-fetch" && e.t >= since) fetches.push({ t: e.t, sessionId: e.sessionId, url: e.url });
   }
   return fetches;
+}
+
+/** Every {@link PhoneWhat}, in the order the status lists them: a record over the union, so a word added to the type
+ * and not here fails to compile (phone.ts is a type import here: src/phone-bridge.ts and phone.ts load on first use). */
+const WHAT_ORDER: Readonly<Record<PhoneWhat, true>> = {
+  alert: true, check: true, line: true, lessons: true, notice: true, firing: true, card: true, answer: true, report: true, other: true,
+};
+const PHONE_WHATS = Object.keys(WHAT_ORDER) as PhoneWhat[];
+
+/** What reached the phone on one New York day, as `GET /data/desk/status` lists it in `phoneToday`: the `date`, how many
+ * texts the account took (`total`), how many of those it still holds all of in its outbox (`queued`), and how many of
+ * each {@link PhoneWhat} - every one present, zero or not. */
+export interface PhoneToday {
+  date: string;
+  total: number;
+  queued: number;
+  by: Record<PhoneWhat, number>;
+}
+
+/**
+ * Today's `phone-sent` lines - those whose `t` is at or after `since` - counted ({@link PhoneToday}). One line is one
+ * text the account took, written by {@link phoneSentRecorder} where every text the face sends the phone passes (the
+ * account's client, main.ts): the watch's, the annotation lane's, the standing orders', the conversation's, Gate 2's card
+ * notices and the bridge's own replies alike. A line whose `what` this face does not know counts as `other`. The
+ * watchdog (scripts/watchdog.ts) sends through the account directly and is not counted, nor is a text the account held
+ * back (the pause holds it before the account is asked).
+ * @param events - the ledger's events in file order, as {@link readEvents} returns them.
+ * @param since - the start of today in New York, as an ISO-8601 UTC string.
+ * @param date - today's New York date.
+ */
+export function phoneSince(events: readonly DeskEvent[], since: string, date: string): PhoneToday {
+  const by = Object.fromEntries(PHONE_WHATS.map((what) => [what, 0])) as Record<PhoneWhat, number>;
+  let total = 0;
+  let queued = 0;
+  for (const e of events) {
+    if (e.kind !== "phone-sent" || e.t < since) continue;
+    total += 1;
+    if (e.queued === true) queued += 1;
+    by[(PHONE_WHATS as readonly string[]).includes(e.what) ? e.what : "other"] += 1;
+  }
+  return { date, total, queued, by };
+}
+
+/** The word for a send that named no {@link PhoneWhat}, by its kind: Gate 2's `card` and a firing's `brief`, else `other`. */
+const whatOfKind = (kind: PhoneKind): PhoneWhat => (kind === "card" ? "card" : kind === "brief" ? "firing" : "other");
+
+/**
+ * The one writer of `phone-sent` lines (main.ts hands it to the account's client as `onSent`): each text the account
+ * took is one line in `events.jsonl` - `what`, the sender's word or, with none, its kind's (`card`, `brief` as
+ * `firing`, else `other`); `as`, the kind it was sent as; `queued` when all of it waits in the account's outbox - through
+ * one {@link appendChain}, so a burst of sends never contends for the file's lock with itself. Never throws; a write
+ * that fails is the chain's one line. `settled` resolves once every line handed so far is written or its failure logged.
+ * @param home - the harness home.
+ * @param opts - `now`, the clock a line is stamped with (`Date.now`); `log`, where a failed write's line goes.
+ */
+export function phoneSentRecorder(home: string, opts: { now?: () => number; log?: (line: string) => void } = {}): ((sent: PhoneSent) => void) & { settled(): Promise<void> } {
+  const chain = appendChain(home, EVENTS_FILE, opts.log === undefined ? {} : { log: opts.log });
+  const now = opts.now ?? Date.now;
+  const record = (sent: PhoneSent): void => {
+    chain.append({ t: new Date(now()).toISOString(), kind: "phone-sent", what: sent.what ?? whatOfKind(sent.kind), as: sent.kind, ...(sent.queued ? { queued: true } : {}) });
+  };
+  return Object.assign(record, { settled: () => chain.settled() });
+}
+
+/** Each {@link PhoneWhat} as the phone-today line counts it: one, and more than one. */
+const PHONE_WORDS: Record<PhoneWhat, [string, string]> = {
+  alert: ["alert", "alerts"], check: ["check", "checks"], line: ["lost/cut/restart line", "lost/cut/restart lines"],
+  lessons: ["lessons note", "lessons notes"], notice: ["watch notice", "watch notices"], firing: ["firing", "firings"],
+  card: ["card notice", "card notices"], answer: ["answer", "answers"], report: ["task report", "task reports"], other: ["other", "other"],
+};
+/** The phone-today line ({@link deskStatusLines}): `phone today: none sent`, else how many texts reached the phone
+ * today - how many of them all queued at the account - and of what, in {@link PHONE_WHATS}' order, each non-zero one. */
+function phoneTodayLine(p: PhoneToday): string {
+  if (p.total === 0) return "phone today: none sent";
+  const queued = p.queued === 0 ? "" : ` (${p.queued} still queued)`;
+  const parts = PHONE_WHATS.filter((what) => p.by[what] > 0).map((what) => `${p.by[what]} ${PHONE_WORDS[what][p.by[what] === 1 ? 0 : 1]}`);
+  return `phone today: ${p.total} sent${queued} - ${parts.join(", ")}`;
+}
+
+/** A sender's `deliver` (src/desk-conversation.ts `DeskConversation.deliver`, as {@link installDesk} and main.ts wire it),
+ * its sends told as `what` unless a send names its own (src/phone.ts `PhoneWhat`) - so each sender is counted as what it
+ * is without a word in its own code, and a finer one where it says it.
+ * @param what - the sender's word.
+ * @param deliver - the deliver it wraps. */
+export function deliverAs<R>(what: PhoneWhat, deliver: (text: string, opts: DeliverOpts) => R): (text: string, opts: DeliverOpts) => R {
+  return (text, opts) => deliver(text, { what, ...opts });
 }
 
 /**
@@ -1276,6 +1366,7 @@ export async function deskStatus(deps: {
   const dayStart = new Date(etDayStart(at)).toISOString();
   const today = turnsSince(events, dayStart);
   const fetchesToday = fetchesSince(events, dayStart);
+  const phoneToday = phoneSince(events, dayStart, etDate(new Date(at)));
   const { uncachedInputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = today.used;
   const turnsToday = { count: today.count, usage: { uncachedInputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } };
   const budget = budgetOf(today.used, deps.dailyTokens?.(), ledgerError);
@@ -1299,6 +1390,7 @@ export async function deskStatus(deps: {
     ...(deps.phone === undefined ? {} : { phone: deps.phone() }),
     ...(watch === undefined ? {} : { watch }),
     fetchesToday,
+    phoneToday,
     ...(ledgerError === undefined ? {} : { ledgerError }),
   };
 }
@@ -1446,6 +1538,7 @@ export function deskStatusLines(status: DeskStatus, now: Date): string[] {
   const lines = [`up ${hours}h ${minutes}m since ${status.bootedAt} · desk ${status.desk.enabled ? "on" : "off (FACE_DESK=0)"}`];
   if (status.off !== undefined) lines.push(offLine(status.off, now));
   if (status.phone !== undefined) lines.push(phoneLine(status.phone, now));
+  if (status.phoneToday !== undefined && (status.phone !== undefined || status.phoneToday.total > 0)) lines.push(phoneTodayLine(status.phoneToday));
   if (status.budget !== undefined) lines.push(budgetLine(status.budget));
   if (status.standing !== undefined) lines.push(...standingLines(status.standing, now));
   if (status.watch !== undefined) lines.push(...watchLines(status.watch, now));
@@ -2054,7 +2147,7 @@ export function installDesk(
       home,
       root: wiring.root,
       on: wiring.on,
-      deliver: (text, opts) => conversation.deliver(text, opts),
+      deliver: deliverAs("check", (text, opts) => conversation.deliver(text, opts)),
       note,
       budget: () => readBudget(home, now(), schedule?.dailyTokens()),
       deadlineMs: deps.alertDeadlineMs ?? ALERT_DEADLINE_MS,
@@ -2141,7 +2234,7 @@ export function installDesk(
         session: wiring.session,
         sessionCtx: wiring.sessionCtx,
         on: wiring.on,
-        deliver: (text, opts) => conversation.deliver(text, opts),
+        deliver: deliverAs("firing", (text, opts) => conversation.deliver(text, opts)),
         note,
         log,
         /* the schedule's clock reads the same now as the conversation's, unless a test hands it a clock of its own */
@@ -2177,7 +2270,7 @@ export function installDesk(
         quotes,
         calendars,
         clock: watchRow.clock ?? watchClock(now),
-        deliver: (text, opts) => conversation.deliver(text, opts),
+        deliver: deliverAs("alert", (text, opts) => conversation.deliver(text, opts)),
         note,
         post: (input) => annotator.post(input),
         idle: () => annotator.idle(),

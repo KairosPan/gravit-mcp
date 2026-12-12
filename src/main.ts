@@ -43,7 +43,7 @@ import { registerMemoryActsRoutes } from "./memory-acts-routes.ts";
 import { priceFacts } from "./memory-facts.ts";
 import { composedSeatRow, seatUrl, type SeatEntryLike } from "./account-seat.ts";
 import { registerSeatRoute } from "./seat.ts";
-import { claimsOf, deskDir, installDesk, type DeskHandle } from "./desk.ts";
+import { claimsOf, deliverAs, deskDir, installDesk, phoneSentRecorder, type DeskHandle } from "./desk.ts";
 import type { DeliverOpts, DeskConversationCtxLike } from "./desk-conversation.ts";
 import { resolveDeskRoute } from "./desk-session.ts";
 import { conversationDir, conversationFence, installConversation, type ConversationCtxLike, type ConversationHandle } from "./conversation.ts";
@@ -549,8 +549,12 @@ registerAbilityRoutes(booted.ctx.webServer, {
  * With the desk on, the standing orders' clock (schedule.ts) runs on that
  * conversation too, loaded on first use: `standing.yml` beside the ledger, fired
  * on the XNYS calendar (src/market-clock.ts). */
-/* The account's inbox and send for the desk's phone: the same URL the proxy reads, and none when the row is disabled. */
-const phone = seatRow === undefined ? createPhoneClient({ url: seatUrl() }) : seatRow.disabled ? undefined : createPhoneClient({ url: seatRow.url });
+/* The account's inbox and send for the desk's phone: the same URL the proxy reads, and none when the row is disabled. Every
+ * text the face sends the phone goes through this one client - the desk's outlet, the bridge's own replies, Gate 2's card
+ * notices - so each one the account takes is one `phone-sent` line in the desk's ledger (desk.ts phoneSentRecorder),
+ * which the status counts as `phoneToday`. */
+const onSent = phoneSentRecorder(dshHome, { log: (line) => { console.error(line); } });
+const phone = seatRow === undefined ? createPhoneClient({ url: seatUrl(), onSent }) : seatRow.disabled ? undefined : createPhoneClient({ url: seatRow.url, onSent });
 cardPhone = phone;
 const deskRoute = deskEnabled
   ? await resolveDeskRoute(booted.ctx as unknown as RoomContextLike, process.env.FACE_DESK_MODEL, console.log)
@@ -606,8 +610,9 @@ if (routerEnabled(process.env)) {
       route: routerRoute,
       installModelSelection: routerInstall,
       /* the desk's deliver, the pause's choke point: a phone turn's answer and a phone task's report go back to the
-       * phone through it; with the desk off there is none, and nothing is sent */
-      ...(deskConversation === undefined ? {} : { deliver: (text: string, opts: DeliverOpts) => deskConversation.deliver(text, opts) }),
+       * phone through it, counted as answers unless the conversation names a report or a restart line; with the desk off
+       * there is none, and nothing is sent */
+      ...(deskConversation === undefined ? {} : { deliver: deliverAs("answer", (text: string, opts: DeliverOpts) => deskConversation.deliver(text, opts)) }),
       /* what a turn claimed and has not logged, for the carry over a shutdown */
       onClaimed: claimsOf(booted.ctx),
     }),

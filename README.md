@@ -340,8 +340,8 @@ phone bridge stops reading first, so the one conversation takes no text it
 would then refuse, and its claimed and queued phone texts are written as one
 `desk-carry` for the next boot. The ledger also records each pause and its
 lift, the one conversation, each desk session the face opens (the phone's only
-with `FACE_ROUTER=0`), each desk turn and each turn it refused ("The desk"
-below).
+with `FACE_ROUTER=0`), each desk turn and each turn it refused, and each text
+the account took for the phone, `phone-sent` ("The desk" below).
 
 **A second face uses a scratch home.** A face beside the service — a terminal
 `npm start`, a drill face — runs on its own home and port with the desk off and
@@ -3067,7 +3067,7 @@ own, in any letter case, with or without `@<bot>` after them — **on Slack type
 
 | Command | What it does, and the reply |
 |---|---|
-| `/status` | `npm run service -- status`'s desk, pause and phone lines — with the budget, standing-order and watch lines after them — then `conversation <id>`, `tasks: <n> running, <m> waiting for you` and `desk turns today <n> (firings, annotations)`; with `FACE_ROUTER=0`, `desk session <id>` and `turns today <n>` instead |
+| `/status` | `npm run service -- status`'s desk, pause and phone lines — the phone's with what reached it today — with the budget, standing-order and watch lines after them — then `conversation <id>`, `tasks: <n> running, <m> waiting for you` and `desk turns today <n> (firings, annotations)`; with `FACE_ROUTER=0`, `desk session <id>` and `turns today <n>` instead |
 | `/pause` | pauses the desk until a terminal resumes it: `paused; a terminal resumes it: npm run desk -- resume` — what a pause stops is "The pause" below |
 | `/pause 30m` (`Nm`, `Nh`, `Nd`) | pauses it for that long: `paused until 14:33 ET; …`; any other argument pauses nothing and says how to write one |
 | `/mute 30m` (`Nm`, `Nh`, `Nd`) | silences the watch's alerts for that long ("The watch" below): `alerts muted until 14:33 ET; detection and the ledger go on. A terminal lifts it: npm run desk -- unmute`; no or a bad duration mutes nothing and says `mute needs a duration: /mute 30m, /mute 2h or /mute 1d` |
@@ -3121,6 +3121,18 @@ Cut it off at once. Rotating the token does not stop it. End that device's sessi
 Disconnect… Telegram in Account › Identity until you can. Rotate the token — @BotFather's
 `/revoke`, then connect again with the new one — only when the token itself leaked: whoever holds it can read what you send the bot, through `getUpdates` or a
 webhook of their own, which the face sees only as a 409 (`conflict at …`).
+
+**What reached the phone today.** Every text the face sends the phone goes through the account's one client, and
+each one the account takes — sent, or all of it queued in its outbox — is a `phone-sent` line in `events.jsonl`
+saying what it was: `alert` (late ones too), `check` (an alert's why or annotation), `line` (a lost, cut or restart
+line), `lessons`, `notice` (the watch's own lines), `firing` (a standing order's brief or report, and its clock's
+lines), `card` (Gate 2's notice), `answer` (gravit's answer to a phone text), `report` (a task's report to the phone
+that asked), `other` (the bridge's own replies — `/status`, the paused line — and, with `FACE_ROUTER=0`, the desk
+session's answers). `GET /data/desk/status` counts today's, New York's day, as `phoneToday` — `{date, total, queued,
+by}` — and `npm run service -- status` and `/status` say it under the phone line: `phone today: 14 sent (1 still
+queued) - 3 alerts, 1 check, 2 answers, …`, or `phone today: none sent`. A text the pause or the account held back is
+not counted, nor are the watchdog's messages, which the account sends itself. It only counts: nothing is capped. The
+Desk screen does not show it.
 
 **The pause.** The switch is a file, `$DSH_HOME/face/desk/OFF`. While it is there a phone text
 opens no turn and gets `paused since 14:03 ET by telegram until 16:03 ET; a terminal resumes it:

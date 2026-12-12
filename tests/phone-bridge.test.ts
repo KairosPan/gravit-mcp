@@ -890,6 +890,56 @@ test("the bridge is the conversation's outlet until dispose: each send goes to t
   assert.deepEqual(r.conversation.outlets, [outlet, undefined]);
 });
 
+test("the client says what the account took - each text sent or queued, its kind and the face's what, never on the wire; a hold, a refusal or no answer says nothing", async () => {
+  const acc = await account();
+  const took: unknown[] = [];
+  const phone = createPhoneClient({ url: acc.url, secrets: [], onSent: (s) => { took.push(s); } });
+  await phone.send("alert", "an alert", { what: "alert" });
+  await phone.send("chat", "an answer", { network: "slack", what: "answer" });
+  await phone.send("card", "a card");
+  acc.sendAnswer = () => ({ status: 200, body: { ok: true, queued: true } });
+  await phone.send("report", "a report", { what: "report" });
+  acc.sendAnswer = () => ({ status: 200, body: { ok: true, sent: ["telegram:9"], queued: true } });
+  await phone.send("alert", "partly", { what: "alert" });
+  acc.sendAnswer = () => ({ status: 200, body: { ok: true, held: "quiet hours" } });
+  await phone.send("brief", "held", { what: "firing" });
+  acc.sendAnswer = () => ({ status: 502, body: { ok: false, error: "Telegram refused the message (HTTP 403): it was not sent, and it is not kept." } });
+  await assert.rejects(phone.send("alert", "refused", { what: "alert" }));
+  acc.sendAnswer = () => "drop";
+  await assert.rejects(phone.send("alert", "dead", { what: "alert" }));
+  assert.deepEqual(took, [
+    { kind: "alert", what: "alert", queued: false },
+    { kind: "chat", what: "answer", queued: false },
+    { kind: "card", queued: false },
+    { kind: "report", what: "report", queued: true },
+    { kind: "alert", what: "alert", queued: false },
+  ]);
+  assert.ok(acc.sends.every((s) => !Object.hasOwn(s, "what")), JSON.stringify(acc.sends));
+  /* a recorder that throws costs the send nothing */
+  const other = await account();
+  const loud = createPhoneClient({ url: other.url, secrets: [], onSent: () => { throw new Error("the disk is full"); } });
+  assert.deepEqual(await loud.send("chat", "still sent", { what: "answer" }), { sent: ["telegram:501"] });
+});
+
+test("the bridge's outlet hands the face's what to the client with the send, and its own replies carry none", async () => {
+  const acc = await account();
+  const took: { kind: string; what?: string }[] = [];
+  const conversation = new FakeConversation();
+  const bridge = installPhoneBridge({
+    phone: createPhoneClient({ url: acc.url, secrets: [], onSent: (s) => { took.push(s); } }),
+    home: await freshHome("outlet-what"), conversation, clock: new Clock(NOW), status: async () => STATUS, log: () => {},
+  });
+  try {
+    const outlet = conversation.outlets[0]!;
+    await outlet.send("a check", { kind: "alert", replyTo: "telegram:77", what: "check" });
+    await outlet.send("untagged", { kind: "chat" });
+    assert.deepEqual(took, [{ kind: "alert", what: "check", queued: false }, { kind: "chat", queued: false }]);
+    assert.deepEqual(acc.sends, [{ kind: "alert", text: "a check", replyTo: "telegram:77" }, { kind: "chat", text: "untagged" }]);
+  } finally {
+    await bridge.dispose();
+  }
+});
+
 test("the client takes every secret out of what it sends", async () => {
   const acc = await account();
   const phone = createPhoneClient({ url: acc.url, secrets: ["made-up-phone-secret-0042"] });

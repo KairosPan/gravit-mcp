@@ -1124,7 +1124,7 @@ test("a relay turn for a phone-started task answers that task's network", async 
   workerLog(tree, "session-w1", sessionId, { origin: "phone", network: "slack" });
   wholeTurn(tree.bus, sessionId, 1, { kind: "task", form: "report", task: "session-w1", status: "ready" }, "the task is done");
   await until(() => sent.length === 1, "the delivery");
-  assert.deepEqual(sent, [{ text: "the task is done", opts: { kind: "chat", network: "slack" } }]);
+  assert.deepEqual(sent, [{ text: "the task is done", opts: { kind: "chat", network: "slack", what: "report" } }]);
   /* a brief another conversation wrote is not this conversation's task: nothing goes */
   workerLog(tree, "session-w2", "session-other", { origin: "phone", network: "telegram" });
   wholeTurn(tree.bus, sessionId, 2, { kind: "task", form: "report", task: "session-w2", status: "ready" }, "not ours");
@@ -1365,7 +1365,7 @@ test("a ledger that cannot be read for a carry's cut writes no desk-carried: a l
   const second = install(t, delivering(tree, home, [], sent));
   await second.ensure();
   await second.carry();
-  assert.deepEqual(sent, [{ text: "a restart cut your message of 13:01 ET before it was answered; send it again", opts: { kind: "chat", network: "slack" } }]);
+  assert.deepEqual(sent, [{ text: "a restart cut your message of 13:01 ET before it was answered; send it again", opts: { kind: "chat", network: "slack", what: "line" } }]);
   const carried = (await readEvents(home)).events.filter((e) => e.kind === "desk-carried");
   assert.deepEqual(carried.map((e) => [(e as { posted: number }).posted, (e as { skipped: number }).skipped]), [[0, 1]], "the text in the log is skipped");
 });
@@ -1419,7 +1419,7 @@ test("a phone turn under way at shutdown is carried as a cut, and the next boot 
   const second = install(t, delivering(tree, home, [], sent));
   await second.ensure();
   await second.carry();
-  assert.deepEqual(sent, [{ text: "a restart cut your message of 13:03 ET before it was answered; send it again", opts: { kind: "chat", network: "slack" } }]);
+  assert.deepEqual(sent, [{ text: "a restart cut your message of 13:03 ET before it was answered; send it again", opts: { kind: "chat", network: "slack", what: "line" } }]);
   assert.equal(tree.agent(sessionId).followups.length, 0, "the logged text is not posted again");
   await second.carry();
   assert.equal(sent.length, 1, "once");
@@ -1464,7 +1464,7 @@ test("a desk's carry from before the one entry has its cut answered, unless the 
   const handle = install(t, delivering(tree, home, [], sent));
   await handle.ensure();
   await handle.carry();
-  assert.deepEqual(sent, [{ text: "a restart cut your message of 13:01 ET before it was answered; send it again", opts: { kind: "chat", network: "telegram" } }]);
+  assert.deepEqual(sent, [{ text: "a restart cut your message of 13:01 ET before it was answered; send it again", opts: { kind: "chat", network: "telegram", what: "line" } }]);
   assert.equal((await readEvents(home)).events.filter((e) => e.kind === "desk-carried").length, 2, "both answered");
 });
 
@@ -1535,7 +1535,7 @@ test("a phone turn a crash cut is found at the resume and answered by the carry,
   assert.deepEqual(sent, [], "nothing before the carry: the outlet may not be set yet");
   assert.deepEqual(await deskTurns(home), [], "and nothing recorded");
   await first.carry();
-  assert.deepEqual(sent, [{ text: CUT_LINE, opts: { kind: "chat", network: "slack" } }]);
+  assert.deepEqual(sent, [{ text: CUT_LINE, opts: { kind: "chat", network: "slack", what: "line" } }]);
   assert.deepEqual(await deskTurns(home), [restartRecord("session-k", 3)]);
   await first.carry();
   assert.equal(sent.length, 1, "once per handle");
@@ -1557,7 +1557,7 @@ test("a phone turn a crash cut is found at the resume and answered by the carry,
   const third = install(t, delivering(tree, home, [], sent));
   await third.ensure();
   await third.carry();
-  assert.deepEqual(sent[1], { text: CUT_LINE, opts: { kind: "chat", network: "imessage" } });
+  assert.deepEqual(sent[1], { text: CUT_LINE, opts: { kind: "chat", network: "imessage", what: "line" } });
   assert.deepEqual((await deskTurns(home)).map((e) => e.turn), [3, 5]);
 });
 
@@ -1570,7 +1570,7 @@ test("a crash's cut the first open finds after the carry pass ran is answered th
   assert.deepEqual(sent, [], "nothing found yet");
   await handle.ensure();
   await until(() => sent.length === 1, "the line, once the open found the cut");
-  assert.deepEqual(sent, [{ text: CUT_LINE, opts: { kind: "chat", network: "telegram" } }]);
+  assert.deepEqual(sent, [{ text: CUT_LINE, opts: { kind: "chat", network: "telegram", what: "line" } }]);
   await untilTurns(home, 1); // the record follows the line the outlet took
   assert.deepEqual(await deskTurns(home), [restartRecord("session-l", 3)]);
   /* disposed under the face: the next ensure resumes it again, and the turn that open would find is one this handle saw */
@@ -1592,7 +1592,7 @@ test("a crash's cut turn a desk-carry names gets one restart line, never two", a
   const a = install(t, delivering(aborted.tree, aborted.home, [], sent));
   await a.ensure();
   await a.carry();
-  assert.deepEqual(sent, [{ text: CUT_LINE, opts: { kind: "chat", network: "slack" } }], "one line, the carry's");
+  assert.deepEqual(sent, [{ text: CUT_LINE, opts: { kind: "chat", network: "slack", what: "line" } }], "one line, the carry's");
   assert.deepEqual(await deskTurns(aborted.home), [], "the crash's answer stood aside");
 
   /* the resume closed it `interrupted` and a carry names it too: the crash's answer goes first, and the carry sends no second */
@@ -1602,7 +1602,7 @@ test("a crash's cut turn a desk-carry names gets one restart line, never two", a
   const b = install(t, delivering(closed.tree, closed.home, [], sentToo));
   await b.ensure();
   await b.carry();
-  assert.deepEqual(sentToo, [{ text: CUT_LINE, opts: { kind: "chat", network: "slack" } }], "one line");
+  assert.deepEqual(sentToo, [{ text: CUT_LINE, opts: { kind: "chat", network: "slack", what: "line" } }], "one line");
   assert.deepEqual(await deskTurns(closed.home), [restartRecord("session-e", 2)]);
   assert.equal((await readEvents(closed.home)).events.filter((e) => e.kind === "desk-carried").length, 1, "and the carry is done");
 });
@@ -1625,7 +1625,7 @@ test("only a turn that logged a phone text is a crash's cut: a browser's sends n
     const handle = install(t, delivering(h.tree, h.home, [], got));
     await handle.ensure();
     await handle.carry();
-    assert.deepEqual(got, [{ text: CUT_LINE, opts: { kind: "chat", network: "imessage" } }], label);
+    assert.deepEqual(got, [{ text: CUT_LINE, opts: { kind: "chat", network: "imessage", what: "line" } }], label);
     assert.deepEqual(await deskTurns(h.home), [restartRecord(`session-${label}`, 6)], label);
   }
 });
@@ -1737,7 +1737,7 @@ test("a crash's restart line whose send fails in transport stays owed: no record
     mock.timers.tick(LINE_RETRY_MS);
     await until(() => sent.length === 1, "the third try, taken");
     await untilTurns(home, 1);
-    assert.deepEqual(sent, [{ text: CUT_LINE, opts: { kind: "chat", network: "slack" } }]);
+    assert.deepEqual(sent, [{ text: CUT_LINE, opts: { kind: "chat", network: "slack", what: "line" } }]);
     assert.deepEqual(await deskTurns(home), [restartRecord("session-y", 2)], "recorded once the outlet took it");
     mock.timers.tick(LINE_RETRY_MS * 3);
     await settle();
@@ -1784,7 +1784,7 @@ test("a restart line still failing an hour after the boot is given up with one l
   const second = install(t, delivering(tree, home, [], sent));
   await second.ensure();
   await second.carry();
-  assert.deepEqual(sent, [{ text: CUT_LINE, opts: { kind: "chat", network: "telegram" } }]);
+  assert.deepEqual(sent, [{ text: CUT_LINE, opts: { kind: "chat", network: "telegram", what: "line" } }]);
   await second.dispose();
   const third = install(t, delivering(tree, home, [], sent));
   await third.ensure();

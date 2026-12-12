@@ -26,6 +26,18 @@ import { deskSecrets, secretSpellings } from "./desk-tools.ts";
 /** What a desk send is, as the account routes it (the account's `PHONE_KINDS`). */
 export type PhoneKind = "chat" | "alert" | "urgent" | "brief" | "report" | "card" | "fill" | "watchdog";
 
+/** What a text the face sends is, as the desk counts what reached the phone today (src/desk.ts `phoneSince`) - the
+ * face's own word, never sent: `alert` (a watch alert or batch line, late ones included), `check` (an alert's why or
+ * annotation reply), `line` (a lost, cut or restart line), `lessons` (the owner's lessons under an alert), `notice` (the
+ * watch's own lines), `firing` (a standing order's brief or report, and its clock's lines), `card` (Gate 2's notice),
+ * `answer` (the conversation's answer to a phone text), `report` (a task's report to the phone that asked), `other`. */
+export type PhoneWhat = "alert" | "check" | "line" | "lessons" | "notice" | "firing" | "card" | "answer" | "report" | "other";
+
+/** A text the account took (src/phone.ts {@link createPhoneClient}'s `onSent`): its kind, the sender's
+ * {@link PhoneWhat} when it named one, and whether all of it waits in the account's outbox (`queued`) rather than any
+ * of it sent. */
+export type PhoneSent = { kind: PhoneKind; what?: PhoneWhat; queued: boolean };
+
 /** One message of the operator's, as the account's inbox keeps it: `id`, the account's own number for it - it grows
  * by one at each message and is never reused on that home; `network`; `messageId`, `<network>:<the network's id>`;
  * `replyTo`, the message it answers, when it answers one; `text`; `at`, when the operator wrote it (ISO). */
@@ -53,9 +65,10 @@ export type PhoneSendResult = { sent: string[]; queued?: true } | { queued: true
 
 /** The account's inbox and send, as the face uses them. */
 export interface PhoneClient {
-  /** Send `text` as `kind`; `replyTo`, the message it answers; `network`, a `chat` reply's network. Rejects when the
-   * account refused it (its own words) or did not answer (why). */
-  send(kind: PhoneKind, text: string, opts?: { replyTo?: string; network?: string }): Promise<PhoneSendResult>;
+  /** Send `text` as `kind`; `replyTo`, the message it answers; `network`, a `chat` reply's network; `what`, the face's
+   * word for it ({@link PhoneWhat}), kept in the face. Rejects when the account refused it (its own words) or did not
+   * answer (why). */
+  send(kind: PhoneKind, text: string, opts?: { replyTo?: string; network?: string; what?: PhoneWhat }): Promise<PhoneSendResult>;
   /** The messages numbered above `after`, waiting up to `waitS` seconds when there are none; `last`, the account's
    * highest number; `status`, its phone. Rejects when the account did not answer, or answered something else. */
   inbox(after: number, waitS: number, signal?: AbortSignal): Promise<{ messages: InboxMessage[]; last: number; status: AccountPhoneStatus }>;
@@ -130,13 +143,16 @@ function redactorOf(secrets: readonly string[]): (text: string) => string {
  * - `send` posts `{kind, text, replyTo?, network?}` - the text redacted of `secrets` first - cut at 30 s, and reads the
  *   body: `{ok: true, sent, queued?}`, `{ok: true, queued: true}` and `{ok: true, held}` are its answers; `{ok: false,
  *   error}` rejects with the account's words; anything else - no answer, a body that is none of these, whatever its
- *   status - rejects with why.
+ *   status - rejects with why. A text the account took - sent, all or part, or all of it queued - is told to `onSent`
+ *   ({@link PhoneSent}: its kind, the sender's `what`, whether it is all queued) before the send resolves; a hold, a
+ *   refusal and no answer are not. `what` never goes on the wire, and an `onSent` that throws costs the send nothing.
  * - `inbox` reads `?after=<after>&wait=<waitS>`, cut at `waitS` + 10 s or at `signal`; a message that is not one is
  *   left out (the caller's cursor still moves past it, to `last`).
  * @param o - `url`; `fetch`, the global one by default; `secrets`, the values redacted, src/desk-tools.ts `deskSecrets`
- *   of `process.env` taken now unless given.
+ *   of `process.env` taken now unless given; `onSent`, where each text the account took is told (src/desk.ts
+ *   `phoneSentRecorder`, in main.ts: every text the face sends the phone goes through this one client).
  */
-export function createPhoneClient(o: { url: string; fetch?: typeof fetch; secrets?: readonly string[] }): PhoneClient {
+export function createPhoneClient(o: { url: string; fetch?: typeof fetch; secrets?: readonly string[]; onSent?: (sent: PhoneSent) => void }): PhoneClient {
   const base = o.url.replace(/\/+$/, "");
   const fetchImpl = o.fetch ?? fetch;
   const redact = redactorOf(o.secrets ?? deskSecrets(process.env));
@@ -183,12 +199,24 @@ export function createPhoneClient(o: { url: string; fetch?: typeof fetch; secret
         throw new Error(`the account could not be asked: ${reasonOf(err)}`);
       }
       const b = answer.body;
+      /* the account took it: told, and a teller that throws is the teller's own failure */
+      const took = (queued: boolean): void => {
+        try {
+          o.onSent?.({ kind, ...(opts.what === undefined ? {} : { what: opts.what }), queued });
+        } catch {
+          /* the send stands: what the phone got never waits on its count */
+        }
+      };
       if (isRecord(b) && b.ok === true) {
         if (typeof b.held === "string") return { held: b.held };
         if (Array.isArray(b.sent) && b.sent.every((id) => typeof id === "string")) {
+          took(false);
           return { sent: b.sent as string[], ...(b.queued === true ? { queued: true as const } : {}) };
         }
-        if (b.queued === true) return { queued: true };
+        if (b.queued === true) {
+          took(true);
+          return { queued: true };
+        }
       }
       if (isRecord(b) && b.ok === false && typeof b.error === "string") throw new Error(b.error);
       throw new Error(`the account answered HTTP ${answer.status} with no send's answer`);
