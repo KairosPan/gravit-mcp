@@ -27,7 +27,16 @@
  * conversation's post (src/desk-conversation.ts) without its budget and its desk state: one at a time, the pause first
  * (a paused post refuses with the paused line), then the fence, then the key - the message's id - checked against the
  * conversation's log, its inbox and what this handle sent, so a text the bridge sends twice opens one turn; then the
- * message, its provenance line first, and the log flushed. A phone text's turn is the operator's, as the browser's is
+ * message, its provenance line first, and the log flushed. Texts close together are one turn's: a text posted while
+ * an earlier phone text still waits on the inbox's next-turn list - a turn runs and has not claimed it - is folded
+ * into the latest such message, in its place (dsh-agent's `Inbox.replace`, a durable splice; {@link phoneTexts}): one
+ * message under the newest text's key, its content each text's own parts in order - its provenance line, with its time
+ * and network, and an alert reply's context - and its source the newest text's network and id with `texts`, every
+ * text's key, network, id, time and count of parts. A text for an idle conversation still opens its turn at once, and
+ * one whose predecessor a turn has claimed - or posted where the inbox has no `replace` - is a message of its own; no
+ * timer waits for more. Every folded key is checked as a message's id is (the log, the inbox, `sent`), the
+ * requeue and `/stop` move the folded message whole, and a carry names each text. Its turn's answer goes to the newest
+ * text's network alone, when the texts came through several. A phone text's turn is the operator's, as the browser's is
  * ({@link OPERATOR_SOURCES}); a schedule, alert or routine line injected into the conversation ({@link INJECTED_KINDS}) never
  * names a turn and never makes one someone else's.
  *
@@ -98,7 +107,7 @@ import {
 import { CONVERSATION_PRESET, INJECTED_KINDS } from "./desk-names.ts";
 import {
   cancelKeepingQueue, cutOffLine, cutPhoneTurn, cutPhoneTurnLine, findFenceViolation, formatDuration, provenanceLine, readSessionEvents, superviseDeskTurns,
-  type DeskSessionCtxLike, type DeskTurnRecord, type OpenTurnView, type SessionEventsOn,
+  type DeskSessionCtxLike, type DeskTurnRecord, type FoldedPhoneText, type OpenTurnView, type SessionEventsOn,
 } from "./desk-session.ts";
 import type { AgentLike, MemberSetup, RoomDeps, SessionLike } from "./room.ts";
 import type { EventLike, MessageLike } from "./room-rules.ts";
@@ -439,8 +448,9 @@ export interface ConversationHandle {
    * message named the turn - with the last such text's network, `telegram` when it names none it knows; else
    * `{ kind: "web" }`. */
   turnOrigin(): TaskOrigin;
-  /** Post a phone text (the module header's THE PHONE): `{ opened, sessionId }`, `duplicate` when its key was
-   * already there and nothing was sent; else the refusal and the line the phone gets - `paused`, `fence` (with the
+  /** Post a phone text (the module header's THE PHONE): `{ opened, sessionId }` - the text followed up, or folded into
+   * a phone message still waiting for a turn - `duplicate` when its key was already there and nothing was sent; else
+   * the refusal and the line the phone gets - `paused`, `fence` (with the
    * violation's path), or `error` (disposed, no session persistence, the log unreadable, the open or followup
    * failing). Posts run one at a time. Never rejects. */
   post(input: PhonePost): Promise<PostResult>;
@@ -503,8 +513,67 @@ const REQUEUED: ReadonlySet<string> = new Set([TASK_KIND, "telegram"]);
  * agent's id and its status. The payload is checked, never trusted: a bus that hands it something else is ignored. */
 type StatusOn = (name: "agent/status", listener: (payload: unknown) => void) => () => unknown;
 
-/** dsh-agent's `Agent.inbox`, its two lists and its `remove`, as src/desk-session.ts reads it. */
-type InboxAware = { inbox?: { readonly nextTurn: readonly MessageLike[]; readonly nextStep?: readonly MessageLike[]; remove(id: string): boolean } };
+/** dsh-agent's `Agent.inbox`, its two lists, its `remove` and - for folding a phone text into one still waiting - its
+ * `replace`, one pending message swapped in place by a durable splice. */
+type InboxAware = {
+  inbox?: {
+    readonly nextTurn: readonly MessageLike[];
+    readonly nextStep?: readonly MessageLike[];
+    remove(id: string): boolean;
+    replace?(id: string, message: MessageLike): boolean;
+  };
+};
+
+/** Whether `t` is a {@link FoldedPhoneText} as the face writes one. */
+function isFoldedText(t: unknown): t is FoldedPhoneText {
+  const x = t as Partial<Record<keyof FoldedPhoneText, unknown>> | null;
+  return x !== null && typeof x === "object" && typeof x.key === "string" && typeof x.network === "string" && typeof x.messageId === "string"
+    && (x.at === undefined || (typeof x.at === "number" && Number.isFinite(x.at))) && typeof x.parts === "number" && Number.isSafeInteger(x.parts) && x.parts > 0;
+}
+
+/** The phone texts `message` carries (the module header's THE PHONE): its source's `texts` when it is a fold the face
+ * wrote - every entry well formed, their parts adding up to its content - else the message alone, its key its id, when
+ * its source is the account inbox's (a `network` and a string `messageId`); `undefined` for any other message, the
+ * retired Telegram bridge's included. */
+export function phoneTexts(message: MessageLike): FoldedPhoneText[] | undefined {
+  const source = message.source as { kind?: unknown; network?: unknown; messageId?: unknown; texts?: unknown } | undefined;
+  if (source?.kind !== "telegram" || typeof source.network !== "string" || typeof source.messageId !== "string") return undefined;
+  const parts = (message.content ?? []).length;
+  const texts = source.texts;
+  if (Array.isArray(texts) && texts.length > 0 && texts.every(isFoldedText) && texts.reduce((n, t) => n + t.parts, 0) === parts) return [...texts];
+  return [{ key: message.id, network: source.network, messageId: source.messageId, parts }];
+}
+
+/** Every delivery key `message` answers for: each folded text's ({@link phoneTexts}), else its id. */
+function keysOf(message: MessageLike): string[] {
+  return phoneTexts(message)?.map((t) => t.key) ?? [message.id];
+}
+
+/** The delivery keys a session log event holds: a `user/message`'s ({@link keysOf}); none for any other event. */
+function loggedKeys(event: EventLike): string[] {
+  const id = loggedId(event);
+  return id === undefined ? [] : keysOf(event.data as unknown as MessageLike);
+}
+
+/** Whether a message waiting on `agent`'s inbox - either list - answers for delivery key `key`. */
+function pendingKey(agent: AgentLike, key: string): boolean {
+  const inbox = (agent as AgentLike & InboxAware).inbox;
+  return [...(inbox?.nextTurn ?? []), ...(inbox?.nextStep ?? [])].some((message) => keysOf(message).includes(key));
+}
+
+/** A phone message's texts one by one, for a carry: each text's key, the operator's own words (its content parts
+ * read as src/desk-conversation.ts `operatorText` reads a message's) and, when the fold kept it, when it was written. A
+ * message no {@link phoneTexts} reads is one text under its id. */
+function unfold(message: MessageLike): { key: string; words: string; at?: number }[] {
+  const texts = phoneTexts(message);
+  if (texts === undefined) return [{ key: message.id, words: operatorText(message) }];
+  let from = 0;
+  return texts.map((t) => {
+    const own = { ...message, content: (message.content ?? []).slice(from, from + t.parts) } as MessageLike;
+    from += t.parts;
+    return { key: t.key, words: operatorText(own), ...(t.at === undefined ? {} : { at: t.at }) };
+  });
+}
 
 /**
  * The resume's wake for the conversation: when `agent` is idle, take each `task` message and phone text waiting on its
@@ -856,6 +925,29 @@ export function installConversation(deps: ConversationDeps): ConversationHandle 
     }
   };
 
+  /** Fold a phone text - its `content`, its logged `source`, its {@link FoldedPhoneText} `text` - into the latest phone
+   * message still waiting on `agent`'s next-turn list, in that message's place, by dsh-agent's `Inbox.replace` (the
+   * module header's THE PHONE): one message under the text's key, the waiting one's content then this one's, its source
+   * this text's with `texts` - the waiting message's texts, their times from {@link atOf} when it stood alone, then this
+   * one. `false`, and nothing changed, when no phone message waits there, the inbox has no `replace`, or the one found
+   * was taken by a turn first. Synchronous: no turn claims between the look and the replace. */
+  const foldInto = (agent: AgentLike, content: readonly { type: "text"; text: string }[], logged: object, text: FoldedPhoneText): boolean => {
+    const inbox = (agent as AgentLike & InboxAware).inbox;
+    if (inbox === undefined || typeof inbox.replace !== "function") return false;
+    const into = [...inbox.nextTurn].reverse().find((message) => phoneTexts(message) !== undefined);
+    if (into === undefined) return false;
+    const earlier = phoneTexts(into)!.map((t) => {
+      const at = t.at ?? atOf.get(t.key);
+      return at === undefined ? t : { ...t, at };
+    });
+    const merged = freezeMessage({
+      id: MessageId(text.key), role: "user",
+      content: [...((into.content ?? []) as { type: "text"; text: string }[]), ...content],
+      source: { ...logged, texts: [...earlier, text] } as unknown as MessageSource,
+    }) as unknown as MessageLike;
+    return inbox.replace.call(inbox, into.id, merged);
+  };
+
   /** {@link ConversationHandle.post}'s work, in its turn. */
   const postNow = async (input: PhonePost): Promise<PostResult> => {
     if (disposed) return failed("the conversation is disposed");
@@ -888,14 +980,18 @@ export function installConversation(deps: ConversationDeps): ConversationHandle 
       await persistence.flush();
       const seen = new Set<string>(sent);
       for (const event of await readSessionEvents(deps.ctx, sessionId)) {
-        const id = loggedId(event);
-        if (id !== undefined) seen.add(id);
+        for (const key of loggedKeys(event)) seen.add(key);
       }
       if (disposed) return failed("the conversation is disposed");
-      if (seen.has(input.key) || waiting(agent, input.key)) return { opened: true, sessionId, duplicate: true };
+      if (seen.has(input.key) || pendingKey(agent, input.key)) return { opened: true, sessionId, duplicate: true };
       const content = phoneContent(provenanceLine(source, new Date(clock())), input.text, input.context);
-      const message = freezeMessage({ id: MessageId(input.key), role: "user", content, source: logged as MessageSource });
-      agent.followup(message as unknown as MessageLike);
+      const text: FoldedPhoneText = {
+        key: input.key, network: msg.network, messageId: msg.messageId, ...(input.source.at === undefined ? {} : { at: input.source.at }), parts: content.length,
+      };
+      /* from the duplicate check to the fold or the followup, no await: the inbox read is the one acted on */
+      if (!foldInto(agent, content, logged, text)) {
+        agent.followup(freezeMessage({ id: MessageId(input.key), role: "user", content, source: logged as MessageSource }) as unknown as MessageLike);
+      }
       sent.add(input.key);
       if (input.source.at !== undefined) {
         atOf.delete(input.key);
@@ -1202,18 +1298,22 @@ export function installConversation(deps: ConversationDeps): ConversationHandle 
     const seenHere = new Set<string>();
     let dropped = 0;
     for (const message of [...held, ...(inbox?.nextTurn ?? []), ...(inbox?.nextStep ?? [])]) {
-      if (message.source?.kind !== "telegram" || seenHere.has(message.id)) continue;
-      seenHere.add(message.id);
-      if (queued.length >= CARRY_MAX) {
-        dropped += 1;
-        continue;
+      if (message.source?.kind !== "telegram") continue;
+      /* a folded message is carried text by text, each under its own key */
+      for (const one of unfold(message)) {
+        if (seenHere.has(one.key)) continue;
+        seenHere.add(one.key);
+        if (queued.length >= CARRY_MAX) {
+          dropped += 1;
+          continue;
+        }
+        const at = one.at ?? atOf.get(one.key);
+        queued.push({
+          key: one.key,
+          text: cutText(one.words, CARRY_TEXT_MAX),
+          ...(at === undefined ? {} : { at: new Date(at).toISOString() }),
+        });
       }
-      const at = atOf.get(message.id);
-      queued.push({
-        key: message.id,
-        text: cutText(operatorText(message), CARRY_TEXT_MAX),
-        ...(at === undefined ? {} : { at: new Date(at).toISOString() }),
-      });
     }
     if (dropped > 0) log(`${BIN}: conversation: ${dropped} phone text(s) queued past the first ${CARRY_MAX} are not carried over the shutdown`);
     let cut: Carry["cut"];

@@ -628,6 +628,25 @@ test("a telegram bubble keeps its network", () => {
   assert.match(String(fenced.data.content[1].text), /^the message this replies to:\n<<<desk-data [0-9a-f]{16}>>>\n/);
   assert.equal(mapFrame({ type: "session/event", sessionId: "desk", event: fenced }).said, "sell half", "found past the fence");
   assert.equal(Object.hasOwn(v, "said"), false, "one part: nothing kept apart");
+  // texts close together, folded into one message (src/conversation.ts THE PHONE): each text's own words, in order, a
+  // blank line apart - no provenance line, no context - and the bubble's network the latest text's
+  const folded = { ...event, data: { ...event.data, id: "telegram:3#1@x",
+    source: { kind: "telegram", network: "telegram", messageId: "telegram:3", texts: [
+      { key: "telegram:1#1@x", network: "telegram", messageId: "telegram:1", parts: 1 },
+      { key: "slack:2#1@x", network: "slack", messageId: "slack:2", parts: 3 },
+      { key: "telegram:3#1@x", network: "telegram", messageId: "telegram:3", parts: 1 },
+    ] },
+    content: [
+      { type: "text", text: "[telegram · operator · 13:01 ET]\nNVDA?" },
+      ...phoneContent("[slack · operator · 13:02 ET]", "and AMD", "AMD +5% 13:02 ET"),
+      { type: "text", text: "[telegram · operator · 13:03 ET]\nforget it, AMD first\nnow" },
+    ] } };
+  const both = mapFrame({ type: "session/event", sessionId: "desk", event: folded });
+  assert.equal(both.said, "NVDA?\n\nand AMD\n\nforget it, AMD first\nnow");
+  assert.equal(both.network, "telegram");
+  // parts that do not add up to the content are no fold the face wrote: nothing kept apart
+  const off = { ...folded, data: { ...folded.data, content: folded.data.content.slice(1) } };
+  assert.equal(Object.hasOwn(mapFrame({ type: "session/event", sessionId: "desk", event: off }), "said"), false);
 });
 
 test("a firing of the desk's clock or watch is a desk line with its fields, as a round's end is a room line", () => {

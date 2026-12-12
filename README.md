@@ -4065,9 +4065,11 @@ right column reads `Nothing under way`); History and the strategies' records sti
 **The phone and the desk's lines** (since plan 3, `../docs/superpowers/plans/2026-11-09-one-entry-3-desk.md`).
 Your phone reaches this conversation too ("The desk" above): a text arrives as your own bubble under
 a `Phone · Telegram` (手机) chip, it is your turn as a browser prompt is — so it may start a task,
-whose line names the phone as its origin — and gravit's answer goes back to that phone. A text sent
-while a turn runs waits for it and is answered once, after it; the bridge's retries never open a
-second turn (the message's id is the key). A task asked for from the phone reports to that phone as
+whose line names the phone as its origin — and gravit's answer goes back to that phone. Texts sent
+while a turn runs wait for it and are answered together, in one turn after it — "NVDA?", "and AMD",
+"forget it, AMD first" get one reply, not three — as one bubble holding each text, and the reply goes
+to the network the last of them came through; a text sent while nothing runs is answered at once.
+The bridge's retries never open a second turn (each text's id is its key). A task asked for from the phone reports to that phone as
 well as here. What the desk sent the phone — a firing's brief or report, an alert, an annotation — is
 a line here too, under a `Scheduled` (定时) or `Watch` (盯盘) chip, its first line as the summary and
 the rest folded under it: it starts no turn, it is quoted between `<<<desk-data …>>>` fences that

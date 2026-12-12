@@ -293,10 +293,16 @@ export function provenanceLine(source: DeskSource, now: Date): string {
  * `Record<string, unknown>`, and `MessageLike.source` is one. */
 /** A text from the operator's phone: the network it came through and its id there, `<network>:<id>`, as the account's
  * inbox hands it over (src/phone-bridge.ts) - or, in a desk session an older face wrote, the Telegram sender, the chat
- * and the message's number there (the retired src/telegram.ts). */
+ * and the message's number there (the retired src/telegram.ts). `texts`, when the conversation folded texts that
+ * arrived close together into one message (src/conversation.ts THE PHONE): every text in it, in order, the last the
+ * one the message's id, network and messageId name. */
 export type TelegramMessageSource =
-  | { kind: "telegram"; network: string; messageId: string }
+  | { kind: "telegram"; network: string; messageId: string; texts?: readonly FoldedPhoneText[] }
   | { kind: "telegram"; from: number; chat: number; messageId: number };
+/** One text of a folded phone message: its delivery key (the message's id when it stood alone), its network and id
+ * there, when the operator wrote it (ms since the epoch, when known), and how many of the message's content parts are
+ * its - one, or three for a reply to an alert (src/desk-conversation.ts `phoneContent`). */
+export type FoldedPhoneText = { key: string; network: string; messageId: string; at?: number; parts: number };
 /** A standing order's firing: the order, the firing's key and the trading date it fires for. */
 export type ScheduleMessageSource = { kind: "schedule"; order: string; firing: string; date: string };
 /** An alert the face has already sent: the alert's id - or the pass's, for several - its symbol or symbols, and its pass. */

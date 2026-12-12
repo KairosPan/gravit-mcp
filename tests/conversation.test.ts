@@ -870,6 +870,151 @@ test("turnOrigin is phone with its network in a phone turn and web otherwise", a
   await settle();
 });
 
+/* ---------- phone texts close together: one turn ---------- */
+
+/** `agent`'s inbox with dsh-agent's `replace`, and its followups landing on the next-turn list, as they do while a turn
+ * runs. */
+function foldingInbox(agent: FakeConvAgent, nextTurn: MessageLike[] = []): NonNullable<FakeConvAgent["inbox"]> & { replace(id: string, message: MessageLike): boolean } {
+  const inbox = Object.assign(inboxOf(nextTurn), {
+    replace(id: string, message: MessageLike): boolean {
+      const at = inbox.nextTurn.findIndex((m) => m.id === id);
+      if (at < 0) return false;
+      inbox.nextTurn.splice(at, 1, message);
+      return true;
+    },
+  });
+  agent.inbox = inbox;
+  agent.followup = (message) => {
+    agent.followups.push(message);
+    inbox.nextTurn.push(message);
+  };
+  return inbox;
+}
+/** A phone post from `network`, keyed `<network>:<n>#1@x`, written at `at`. */
+const textFrom = (network: string, n: number, text: string, at: number, context?: string): PhonePost => ({
+  text, key: `${network}:${n}#1@x`, source: { kind: "telegram", network, at },
+  message: { kind: "telegram", network, messageId: `${network}:${n}` }, ...(context === undefined ? {} : { context }),
+});
+/** The three texts of the brief: two quick questions and the correction. */
+const QUICK = [
+  textFrom("telegram", 1, "NVDA?", AT - 120_000),
+  textFrom("slack", 2, "and AMD", AT - 60_000, "AMD +5% 13:02 ET"),
+  textFrom("telegram", 3, "forget it, AMD first", AT),
+];
+
+test("phone texts posted while an earlier one waits on the inbox fold into it, in place: one message for one turn, each text whole with its own provenance, under the latest key", async (t) => {
+  const home = await scratch("fold");
+  const tree = new FakeConversationTree();
+  const handle = install(t, deps(tree, home, []));
+  const { sessionId } = await handle.ensure();
+  const agent = tree.agent(sessionId);
+  const inbox = foldingInbox(agent);
+  agent.status = "running"; // a turn runs: what is posted waits for it
+  const [a, b, c] = QUICK;
+  await handle.post(a);
+  const report = { id: "task-x", role: "user", content: [{ type: "text", text: "report" }], source: { kind: "task", form: "report" } } as unknown as MessageLike;
+  inbox.nextTurn.push(report);
+  assert.deepEqual(await handle.post(b), { opened: true, sessionId });
+  assert.deepEqual(await handle.post(c), { opened: true, sessionId });
+  assert.deepEqual(agent.followups.map((m) => m.id), [a.key], "only the first was followed up");
+  assert.deepEqual(inbox.nextTurn.map((m) => m.id), [c.key, "task-x"], "folded where the first waited, ahead of the report queued after it");
+  const folded = inbox.nextTurn[0]!;
+  assert.deepEqual(folded.source, {
+    kind: "telegram", network: "telegram", messageId: "telegram:3", texts: [
+      { key: a.key, network: "telegram", messageId: "telegram:1", at: AT - 120_000, parts: 1 },
+      { key: b.key, network: "slack", messageId: "slack:2", at: AT - 60_000, parts: 3 },
+      { key: c.key, network: "telegram", messageId: "telegram:3", at: AT, parts: 1 },
+    ],
+  });
+  const texts = textsOf(folded);
+  assert.equal(texts.length, 5);
+  assert.equal(texts[0], "[telegram · operator · 13:01 ET]\nNVDA?");
+  assert.equal(texts[1], "[slack · operator · 13:02 ET]");
+  assert.match(texts[2]!, /^the message this replies to:\n<<<desk-data [0-9a-f]{16}>>>\nAMD \+5% 13:02 ET\n<<<end [0-9a-f]{16}>>>$/, "its alert's context kept");
+  assert.equal(texts[3], "and AMD");
+  assert.equal(texts[4], "[telegram · operator · 13:03 ET]\nforget it, AMD first");
+  for (const p of QUICK) assert.deepEqual(await handle.post(p), { opened: true, sessionId, duplicate: true }, `${p.key}: found again`);
+
+  /* the turn claims it: the next text is a message of its own, never folded into what a turn holds */
+  inbox.nextTurn.splice(0, 1);
+  const d = textFrom("telegram", 4, "and INTC", AT);
+  await handle.post(d);
+  assert.deepEqual(inbox.nextTurn.map((m) => m.id), ["task-x", d.key]);
+  /* nor into a phone message the face did not build (the retired bridge's integer ids) */
+  const old = { id: "telegram:9", role: "user", content: [{ type: "text", text: "old" }], source: { kind: "telegram", from: 42, chat: 42, messageId: 9 } } as unknown as MessageLike;
+  inbox.nextTurn.splice(0, inbox.nextTurn.length, old);
+  const e = textFrom("telegram", 5, "and TSM", AT);
+  await handle.post(e);
+  assert.deepEqual(inbox.nextTurn.map((m) => m.id), ["telegram:9", e.key]);
+});
+
+test("an idle conversation's text is followed up at once; with no inbox replace, every text is its own message", async (t) => {
+  const home = await scratch("fold-idle");
+  const tree = new FakeConversationTree();
+  const handle = install(t, deps(tree, home, []));
+  const { sessionId } = await handle.ensure();
+  const agent = tree.agent(sessionId);
+  /* an inbox without replace (an older dsh): no folding */
+  agent.inbox = inboxOf([]);
+  const followup = agent.followup.bind(agent);
+  agent.followup = (m) => { followup(m); agent.inbox!.nextTurn.push(m); };
+  for (const p of QUICK) await handle.post(p);
+  assert.deepEqual(agent.followups.map((m) => m.id), QUICK.map((p) => p.key));
+});
+
+test("folded texts survive a restart one by one: the log and the inbox find every key, the requeue sends the message whole, and the carry names each text", async (t) => {
+  const home = await scratch("fold-restart");
+  const tree = new FakeConversationTree();
+  const first = install(t, deps(tree, home, []));
+  const { sessionId } = await first.ensure();
+  const agent = tree.agent(sessionId);
+  const inbox = foldingInbox(agent);
+  agent.status = "running";
+  for (const p of QUICK) await first.post(p);
+  const folded = inbox.nextTurn[0]!;
+  await first.dispose();
+  const carry = (await readEvents(home)).events.find((e) => e.kind === "desk-carry") as Extract<DeskEvent, { kind: "desk-carry" }>;
+  assert.deepEqual(carry.queued, [
+    { key: QUICK[0]!.key, text: "NVDA?", at: new Date(AT - 120_000).toISOString() },
+    { key: QUICK[1]!.key, text: "and AMD", at: new Date(AT - 60_000).toISOString() },
+    { key: QUICK[2]!.key, text: "forget it, AMD first", at: new Date(AT).toISOString() },
+  ], "each text its own entry, in order");
+
+  /* a crash instead: the durable inbox keeps the folded message, and the resume sends it again whole */
+  tree.queued.set(sessionId, [folded]);
+  const second = install(t, deps(tree, home, []));
+  await second.ensure();
+  const resumed = tree.agent(sessionId);
+  assert.deepEqual(resumed.followups.map((m) => [m.id, textsOf(m).length]), [[QUICK[2]!.key, 5]]);
+  /* back on the inbox, waiting: the bridge sending any of the three again opens nothing */
+  const back = foldingInbox(resumed, [folded]);
+  resumed.status = "running";
+  for (const p of QUICK) assert.deepEqual(await second.post(p), { opened: true, sessionId, duplicate: true }, `${p.key} on the inbox`);
+  assert.equal(back.nextTurn.length, 1);
+  await second.dispose();
+
+  /* claimed and logged by its turn: the log finds every key */
+  tree.queued.delete(sessionId);
+  tree.logs.set(sessionId, [{ type: "user/message", seq: 1, data: { id: folded.id, role: "user", content: folded.content, source: folded.source } } as EventLike]);
+  const third = install(t, deps(tree, home, []));
+  await third.ensure();
+  for (const p of QUICK) assert.deepEqual(await third.post(p), { opened: true, sessionId, duplicate: true }, `${p.key} in the log`);
+});
+
+test("a turn that logged a folded message answers the latest text's network", async (t) => {
+  const home = await scratch("fold-answer");
+  const tree = new FakeConversationTree();
+  const sent: Delivered[] = [];
+  const handle = install(t, delivering(tree, home, [], sent));
+  const { sessionId } = await handle.ensure();
+  wholeTurn(tree.bus, sessionId, 1, {
+    kind: "telegram", network: "telegram", messageId: "telegram:3",
+    texts: [{ key: "slack:2#1@x", network: "slack", messageId: "slack:2", parts: 1 }, { key: "telegram:3#1@x", network: "telegram", messageId: "telegram:3", parts: 1 }],
+  }, "AMD first, then");
+  await until(() => sent.length === 1, "the answer");
+  assert.deepEqual(sent, [{ text: "AMD first, then", opts: { kind: "chat", network: "telegram" } }]);
+});
+
 /* ---------- plan 3 task 2: answers go back to the phone ---------- */
 
 type Delivered = { text: string; opts: DeliverOpts };

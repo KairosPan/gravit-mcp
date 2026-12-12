@@ -386,10 +386,25 @@ const CONTEXT_HEAD = "the message this replies to:"; // en-kept: the face's wire
 
 /** A phone reply's own words (src/desk-conversation.ts `phoneContent`): a text that replies to an alert is three text
  * parts - the provenance line, the context headed {@link CONTEXT_HEAD}, then the operator's words - kept here as `said`,
- * since the joined text no longer says where the context ends. Any other shape keeps nothing.
+ * since the joined text no longer says where the context ends. Texts the conversation folded into one message
+ * (src/conversation.ts THE PHONE: the source's `texts`, each with its count of parts) keep each text's own words, in
+ * order, a blank line apart - its one part after its provenance line, or a reply's third part. Any other shape keeps
+ * nothing.
  * @param {unknown} message @returns {{said?: string}} */
 function phoneSaid(message) {
   const parts = isObject(message) && Array.isArray(message.content) ? message.content.filter((b) => isObject(b) && b.type === "text" && typeof b.text === "string") : [];
+  const texts = isObject(message) && isObject(message.source) && Array.isArray(message.source.texts) ? message.source.texts : [];
+  const counts = texts.map((t) => (isObject(t) && Number.isSafeInteger(t.parts) && t.parts > 0 ? t.parts : 0));
+  if (texts.length > 1 && !counts.includes(0) && counts.reduce((n, c) => n + c, 0) === parts.length) {
+    let from = 0;
+    const words = counts.map((count) => {
+      const own = parts.slice(from, from += count);
+      if (count === 3 && own[1].text.startsWith(`${CONTEXT_HEAD}\n`)) return own[2].text.trim();
+      const text = own[own.length - 1].text;
+      return count === 1 && text.includes("\n") ? text.slice(text.indexOf("\n") + 1) : text;
+    });
+    return { said: words.join("\n\n") };
+  }
   if (parts.length !== 3 || !parts[1].text.startsWith(`${CONTEXT_HEAD}\n`)) return {};
   return { said: parts[2].text.trim() };
 }
