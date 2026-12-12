@@ -3337,7 +3337,15 @@ route, behind the instruction-chain fence, under the turn's 10-minute deadline. 
 confirmed, the face's rules — the first line a headline of at most 80 characters with its number
 (`1 idea: long AMD`, `No ideas`), then a blank line and the report, every figure with its source
 and time, ending with its sources under `来源：`, one a line, each with its link (none for
-`desk_quotes` or a desk file) — and the desk's state while the watch runs. Its message's source is `routine`, so its
+`desk_quotes` or a desk file); and, when the last report is quoted, what is new since it, in one
+line when nothing is —, then the routine's last report, and the desk's state while the watch runs.
+Each run is a fresh agent, so its last report is all it knows of the runs before: the latest
+`report` line of that routine in `routines.jsonl` (the current file; a rotation carries today's
+runs alone), headed `Your last report, written <time>:`, its headline, a blank line and its body
+cut together at 1,000 characters and quoted as data (`<<<desk-data …>>>`, every line starting `[`
+or `<<<` given a leading space, so a page the report quoted can neither close the quote nor pass
+for a head). A routine with no report yet is woken without one, and so is a run whose ledger
+cannot be read, with one line. Its message's source is `routine`, so its
 `desk-turn` in `events.jsonl` carries `source: "routine"`, which the cap counts. A one-line answer
 is the headline alone; a longer one is a report too — a `report` line in `routines.jsonl` (its
 body cut at 8,000 characters, and its `sources` parsed from the whole body before the cut: outlet, time,

@@ -8,7 +8,9 @@
  * 2. a fresh desk agent in `desk/journal` (made when missing) on the desk's route, the route and the create together
  *    bounded by the turn's deadline;
  * 3. the wake ({@link routineWake}), supervised under the deadline with the fence at the turn's start, its source
- *    `{ kind: "routine", routine, slot, date }`; a watchdog {@link RUN_SLACK_MS} past the deadline cancels the turn
+ *    `{ kind: "routine", routine, slot, date }`; it quotes the routine's last report ({@link lastReport}), read from
+ *    the ledger under the same bound as the desk's state - a ledger that cannot be read, or does not answer in time,
+ *    is one line, and the run wakes without it; a watchdog {@link RUN_SLACK_MS} past the deadline cancels the turn
  *    (`desk deadline`) and the run ends without its record;
  * 4. at the turn's end its `desk-turn` event in `events.jsonl`, so its tokens count against the day's caps, then
  *    `finished`: `ended` for an answer, `no-answer` for an empty one, the supervisor's outcome otherwise - a turn the
@@ -31,8 +33,9 @@
  */
 import { relative, resolve, sep } from "node:path";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
-import { appendEvent, appendRecord, type TurnUsage } from "./desk.ts";
+import { appendEvent, appendRecord, deskTime, readRecords, type TurnUsage } from "./desk.ts";
 import type { DeskLine } from "./conversation.ts";
+import { fenceData } from "./data-fence.ts";
 import { splitSources, type SourceRef } from "./desk-sources.ts";
 import {
   deskJournalDir, deskTurnEvent, fenceRefusalLine, findChainViolation, formatDuration, provenanceLine, superviseDeskTurns,
@@ -125,15 +128,22 @@ export function isRunRecord(x: unknown): x is RoutineRunRecord {
 export const HEADLINE_MAX = 80;
 /** The longest report body a `report` record keeps, in characters: past it, cut with an ellipsis. */
 export const REPORT_BODY_MAX = 8_000;
+/** The most of the routine's last report a wake quotes, in characters - its headline, a blank line and its body -: past
+ * it, cut with an ellipsis. */
+export const LAST_REPORT_MAX = 1_000;
 /** The longest a run waits past its turn's deadline for the supervisor to report the turn's end: then the watchdog
  * cancels it and the run ends without it. */
 export const RUN_SLACK_MS = 60_000;
 /** The longest a run waits for its session's dispose before it ends without it, the dispose going on alone. */
 export const RUN_DISPOSE_MS = 10_000;
 
-/** The face's rules for a routine's answer, after the instruction in every wake. */
+/** The face's rules for a routine's answer, after the instruction in every wake. Each run is a fresh agent: the last
+ * report the wake quotes is what it knows of the runs before, and a run with nothing new answers in one line, which
+ * is recorded with its headline and posts nothing. */
 export const ROUTINE_RULES = "Read and report; do nothing else. Your first line is a headline of at most 80 characters with its number "
-  + "(\"1 idea: long AMD\", \"No ideas\"). With nothing to report, that line is your whole answer. Otherwise leave a blank line "
+  + "(\"1 idea: long AMD\", \"No ideas\"). With nothing to report, that line is your whole answer. When your last report is "
+  + "quoted below, the operator has read it: say what is new since then, and with nothing new, one line saying so is your "
+  + "whole answer. Otherwise leave a blank line "
   + "and write the report: every figure with its source and time. A source you cannot read: say so, and let no older figure "
   + "stand in. End the report with its sources, one a line, each with the link of the page, "
   + "headline or filing you read (a source with no link, such as desk_quotes or a desk file, is written without one):\n"
@@ -143,14 +153,24 @@ export const ROUTINE_RULES = "Read and report; do nothing else. Your first line 
 /**
  * The message that wakes a routine's turn: its provenance line, `[routine · <name> · <date> <HH:MM> ET]` at the slot's
  * instant; the time the face cancels the turn, `deadlineMs` after `firedAt`, to the second in New York; a blank line;
- * the instruction as confirmed; a blank line; {@link ROUTINE_RULES}; and, given a non-empty `state`, a blank line, the
- * state's provenance line at `firedAt` and the state. Lines are joined with `\n`.
+ * the instruction as confirmed; a blank line; {@link ROUTINE_RULES}; given the routine's `last` report, a blank line,
+ * `Your last report, written <time>:` - its `t` as src/desk.ts `deskTime` shows it at `firedAt`, dated when it falls on
+ * another New York date - and its headline, a blank line and its body, together cut at {@link LAST_REPORT_MAX} and
+ * quoted as data between `<<<desk-data NONCE>>>` and `<<<end NONCE>>>` (src/data-fence.ts `fenceData`, every line
+ * starting `[` or `<<<` given a leading space: a report can quote a web page, so it can neither close the quote nor pass
+ * for an instruction's head); and, given a non-empty `state`, a blank line, the state's provenance line at `firedAt` and
+ * the state. The stable text comes first and what changes each run last. Lines are joined with `\n`.
  * @param item - the run.
  * @param firedAt - when it is woken, in ms since the epoch.
  * @param deadlineMs - the turn's deadline.
  * @param state - the desk's state as the face sees it (src/desk-tools.ts), when there is one.
+ * @param last - the routine's last report ({@link lastReport}), when there is one; its `t` must parse.
+ * @param nonce - the fence's nonce; a fresh one when omitted (tests pass their own).
  */
-export function routineWake(item: RunItem, firedAt: number, deadlineMs: number, state?: string): string {
+export function routineWake(
+  item: RunItem, firedAt: number, deadlineMs: number, state?: string,
+  last?: Pick<ReportRecord, "t" | "headline" | "body">, nonce?: string,
+): string {
   const lines = [
     provenanceLine({ kind: "routine", name: item.routine.name, slot: item.slot }, new Date(item.at)),
     `The face cancels this turn at ${etClock(new Date(firedAt + deadlineMs))} ET.`,
@@ -159,8 +179,29 @@ export function routineWake(item: RunItem, firedAt: number, deadlineMs: number, 
     "",
     ROUTINE_RULES,
   ];
+  if (last !== undefined) {
+    const text = cut(last.body === "" ? last.headline : `${last.headline}\n\n${last.body}`, LAST_REPORT_MAX);
+    lines.push(
+      "",
+      `Your last report, written ${deskTime(new Date(last.t), new Date(firedAt))}:`,
+      fenceData(text, { tag: "desk-data", heads: ["["], ...(nonce === undefined ? {} : { nonce }) }),
+    );
+  }
   if (state !== undefined && state !== "") lines.push("", provenanceLine({ kind: "state" }, new Date(firedAt)), state);
   return lines.join("\n");
+}
+
+/**
+ * The routine `id`'s last report: the latest `report` line of `routines.jsonl` it wrote, in file order, whose `t`
+ * parses; `undefined` when it has none. Reads the current file alone, as src/desk.ts `readRecords` does - a rotation
+ * carries only today's runs' lines - and rejects when the file exists but cannot be read.
+ * @param home - the harness home.
+ * @param id - the routine's id.
+ */
+export async function lastReport(home: string, id: string): Promise<ReportRecord | undefined> {
+  const mine = (x: unknown): x is ReportRecord =>
+    isRunRecord(x) && x.kind === "report" && x.routine === id && !Number.isNaN(Date.parse(x.t));
+  return (await readRecords(home, ROUTINES_LEDGER, mine)).records.at(-1);
 }
 
 /**
@@ -407,6 +448,20 @@ async function run(deps: RunDeps, item: RunItem, signal: AbortSignal, log: (line
   let offBus: (() => void) | undefined;
   let watchdog: unknown;
   try {
+    /* the routine's last report, bounded as the state is: one that cannot be read is absent, and the run goes on */
+    let last: ReportRecord | undefined;
+    const lastFailed = (why: string): void => {
+      log(`${BIN}: desk: the routine's last report could not be read for routine run ${key}: ${why}; it wakes without it`);
+    };
+    try {
+      const read = await bounded(Promise.resolve().then(() => lastReport(home, routine.id)), signal, clock, openBy);
+      if (read === LATE) lastFailed(`it did not answer in ${formatDuration(deadlineMs)}`);
+      else if (read !== ABORTED) last = read;
+    } catch (err) {
+      lastFailed(errText(err));
+    }
+    if (signal.aborted) return;
+
     let state: string | undefined;
     if (deps.state !== undefined) {
       /* bounded by the open's deadline: a state that does not answer in time is absent */
@@ -439,7 +494,7 @@ async function run(deps: RunDeps, item: RunItem, signal: AbortSignal, log: (line
         onTurnEnd,
       });
       const firedAt = clock.now();
-      const text = routineWake(item, firedAt, deadlineMs, state);
+      const text = routineWake(item, firedAt, deadlineMs, state, last);
       const message = createUserMessage({ content: [{ type: "text", text }], source: { kind: "routine", routine: routine.id, slot: item.slot, date: item.date } });
       session.agent.followup(message as unknown as MessageLike);
       woken = true;
