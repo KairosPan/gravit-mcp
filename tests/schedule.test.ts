@@ -1543,7 +1543,7 @@ test("status carries each order's market and levelsHash, and each market's calen
   await r.schedule.dispose();
 });
 
-test("deskBuiltins: both builtins over the one source, a seam replaces only its names", async () => {
+test("deskBuiltins: both builtins over the one source and the schedule's clock, a seam replaces only its names", async () => {
   const fx = await strategyFixture();
   const quotes: MarketQuoteSource = { snapshot: () => Promise.reject(new Error("asked")) };
   const now = () => Date.parse("2026-11-30T13:00:05Z");
@@ -1563,6 +1563,16 @@ test("deskBuiltins: both builtins over the one source, a seam replaces only its 
   assert.equal(unwired.ok, false);
   assert.equal(!unwired.ok && unwired.error, `quotes unavailable: ${unwiredMarketQuotes().unavailable}`);
   assert.equal(JSON.parse(unwired.text ?? "{}").takenAt, "08:00:05 ET", "the report reads the schedule's clock");
+
+  const briefInput: ProducerInput = {
+    order: "preclose", firing: "preclose:2026-11-30", date: "2026-11-30", dir: "desk",
+    session: { open: "2026-11-30T14:30:00Z", close: "2026-11-30T21:00:00Z", early: false },
+  };
+  const brief = await deskBuiltins({ root: fx.root, home: fx.home, now }).brief(briefInput, new AbortController().signal);
+  assert.equal(!brief.ok && brief.error, `quotes unavailable: ${unwiredMarketQuotes().unavailable}`);
+  const taken = JSON.parse(brief.text ?? "{}") as { takenAt?: string; alerts?: { since?: string } };
+  assert.deepEqual([taken.takenAt, taken.alerts?.since], ["08:00:05 ET", "2026-11-27 00:00 ET"],
+    "the brief reads the schedule's clock too: its time, and its watch blocks' three dates back from it");
 });
 
 /* ---------- P4 Task 4: the cut-off at start, held lines across a restart ---------- */

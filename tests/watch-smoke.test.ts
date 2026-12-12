@@ -47,11 +47,12 @@
  * watch's, the brief's and the desk state's. Both market calendars are fakes holding 2026-11-30 and 2026-12-01; the
  * watch and the clock row run on one WallClock (tests/desk-fakes.ts) that moves only when told, each with a day-long
  * tick, so only the test's own `tick()` calls tick. SEC is a fake `EdgarFetch` serving a ticker map and NVDA's
- * submissions. The read-through is wired as main.ts wires it, over the same source and the fixture's root, its
- * record under the harness home, and the re-installed watch of case 3 is given its lane as installDesk gives it. The
- * phone is a recorder set as the conversation's outlet. A long tool is `mcp__smoke__daily_bars`, a
- * global stand-in the desk's `mcp__*__daily_bars` admits, which answers nothing but its call's abort. AKShare is off,
- * the Account URL points at a closed port, `ALPHA_EDGAR_USER_AGENT` is unset. Nothing leaves the machine.
+ * submissions. The read-through is wired as main.ts wires it, over the same source and the fixture's root and on
+ * the same WallClock, its record under the harness home, and the re-installed watch of case 3 is given its lane as
+ * installDesk gives it. The phone is a recorder set as the conversation's outlet. A long tool is
+ * `mcp__smoke__daily_bars`, a global stand-in the desk's `mcp__*__daily_bars` admits, which answers nothing but its
+ * call's abort. AKShare is off, the Account URL points at a closed port, `ALPHA_EDGAR_USER_AGENT` is unset. Nothing
+ * leaves the machine.
  *
  * WHY CASE 7 IS TWO A SHARES. The cases run in order on one clock that only moves forward, and case 6 is at 09:30
  * Beijing on 2026-12-01 while case 9 is at 07:00 ET that day: between them only the A-share afternoon is in session,
@@ -89,7 +90,7 @@ import {
 import type { DeskConversationCtxLike } from "../src/desk-conversation.ts";
 import { deskJournalDir, type DeskSessionDeps } from "../src/desk-session.ts";
 import { EDGAR_SUBMISSIONS, EDGAR_TICKERS_URL, type EdgarFetch } from "../src/edgar.ts";
-import { bjDate, etDate } from "../src/et.ts";
+import { bjDate } from "../src/et.ts";
 import { isFilingRecord, type FilingRecord } from "../src/filings.ts";
 import { isFiringRecord, type FiringRecord } from "../src/firing.ts";
 import type { MarketSession } from "../src/market-clock.ts";
@@ -500,7 +501,7 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
       log: (line) => { faceLog.push(line); },
       lessons,
     });
-    wireReadThrough(ctx, { quotes, root: ROOT });
+    wireReadThrough(ctx, { quotes, root: ROOT, now: () => wall.now() });
     const conversation = desk.conversation;
     assert.ok(conversation !== undefined, "an enabled desk with a root, a route and the root context has a conversation");
     const annotator = desk.annotator;
@@ -875,11 +876,8 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     const [reason, blank, ...block] = rtReply.text.split("\n");
     assert.deepEqual([rtReply.replyTo, reason, blank], [rtAt, RT_REASON, ""], `a reply under the alert: the reason, a blank line; saw ${JSON.stringify(rtReply.text)}`);
     assert.equal(block[0], "推演 · gravit 的推断，不是下单 · 确定度 中", "then the block's head");
-    /* the read-through service keeps the wall clock here (its row's `now` is test-only config, which a patch cannot
-     * carry), and a print of another New York day than its now is dated */
-    const stampDay = etDate(new Date()) === "2026-12-01" ? "" : "12-01 ";
-    assert.equal(block.find((l) => l.startsWith("· 盘面：")), `· 盘面：${RT} −6.0% · ${RIVAL} +2.1% · SPY −0.4%（ROBINHOOD ${stampDay}09:45 ET）`,
-      "its tape names the company, the rival and SPY");
+    assert.equal(block.find((l) => l.startsWith("· 盘面：")), `· 盘面：${RT} −6.0% · ${RIVAL} +2.1% · SPY −0.4%（ROBINHOOD 09:45 ET）`,
+      "its tape names the company, the rival and SPY, undated: the service's clock is the file's, on their New York day");
     heard([phone[expected.length], rtReply], "the alert, then the reason with its block");
     const rtSession = await annotationSession(rt.id);
     await waitFor("the direction's sent line", async () => (await lines()).some((l) => l.kind === "sent"));
@@ -904,7 +902,7 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     assert.equal(againReply.replyTo, againAt, "its reply is under its alert");
     const last = againReply.text.split("\n").at(-1)!;
     assert.ok(last.startsWith("推演（") && last.includes("已给）：做多"), `it ends with the face's line for the direction given; saw ${JSON.stringify(againReply.text)}`);
-    assert.match(last, new RegExp(`^推演（\\d{2}:\\d{2} ET 已给）：做多 ${RIVAL}，此后 \\+1\\.0%$`), "the rival re-priced from its recorded print");
+    assert.equal(last, `推演（09:45 ET 已给）：做多 ${RIVAL}，此后 +1.0%`, "the rival re-priced from its recorded print, given at 09:45 ET on the file's clock");
     heard([phone[expected.length], againReply], "the alert, then the reply with the face's line");
     await waitFor("the second annotated record", async () => (await annotated()).some((r) => r.pass === again.pass));
     assert.equal((await annotated()).find((r) => r.pass === again.pass)?.directions, undefined, "it carried no block");

@@ -296,6 +296,33 @@ test("sent writes one line an id", async (t) => {
   assert.ok((await createRecord(recordDir).all()).some((e: any) => e.kind === "sent" && e.id === id && e.sent === true));
 });
 
+test("mounted as the face mounts it, with no now of its own, the service runs on the clock it is wired with", async (t) => {
+  const recordDir = join(await mkdtemp(join(tmpdir(), "readthrough-rows-")), "readthrough");
+  t.after(() => rm(join(recordDir, ".."), { recursive: true, force: true }));
+  const scope = fakeScope();
+  serviceRow.apply(scope.ctx, { recordDir, universe: ["NVDA", "AMD"] });   // src/readthrough.ts `readThroughPatches`: no now
+  const service = scope.provided.get("readThrough") as any;
+  const clock = { now: AT };
+  const rows: Record<string, { price: number; changePct: number; asOf: string }> = {
+    NVDA: { price: 173.07, changePct: -7.27, asOf: AT }, AMD: { price: 473.39, changePct: 5.42, asOf: AT }, SPY: { price: 740, changePct: -0.4, asOf: AT },
+  };
+  service.wire({
+    prices: async (symbols: string[]) => symbols.map((symbol) => ({ symbol, feed: "robinhood", ...rows[symbol]! })),
+    deskSymbols: async () => [], usSessionOn: () => true, now: () => Date.parse(clock.now),
+  });
+  service.open("s-1", RUN);
+  const { id, block } = await service.propose(ARGS, { sessionId: "s-1", desk: true });
+  assert.match(id, /^rt-20261109-/, "the id carries the wired clock's New York date");
+  assert.equal(block.split("\n")[3], "· 盘面：NVDA −7.3% · AMD +5.4% · SPY −0.4%（ROBINHOOD 04:03 ET）", "prints of the wired clock's day are not dated");
+  clock.now = "2026-11-09T09:03:40.000Z";
+  await service.sent([id], true);
+  const lines = (await createRecord(recordDir).all()) as { kind: string; t: string }[];
+  assert.deepEqual(lines.map((l) => [l.kind, l.t]), [["direction", AT], ["sent", "2026-11-09T09:03:40.000Z"]], "each line stamped on the wired clock");
+  rows.AMD = { price: 502.8, changePct: 12, asOf: LATER };
+  assert.deepEqual(await service.later([{ symbol: "NVDA", ref: "2026-11-06" }]), ["推演（04:03 ET 已给）：做多 AMD，此后 +6.2%"],
+    "a print a minute after the direction, on the wired clock, re-prices the rival");
+});
+
 test("a direction sent false is not given: later is silent and a new run may give one", async (t) => {
   const { service } = await mounted(t);
   service.open("s-1", RUN);
