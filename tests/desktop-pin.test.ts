@@ -1,7 +1,7 @@
 // face/tests/desktop-pin.test.ts — the desktop shell (`desktop/`) repeats three facts of the face's: the plist
-// `servicePlan` writes, the sign-in link `lastTokenUrl` takes from the log, and the page's ground colours. Its own
-// tests run on fixtures; this file holds those fixtures and colours to the face's code. It boots no face and opens
-// no memory.
+// `servicePlan` writes, the sign-in link `lastTokenUrl` takes from the log, and the page's ground colours, which
+// its status page's stylesheet holds too. Its own tests run on fixtures; this file holds those fixtures and colours
+// to the face's code. It boots no face and opens no memory.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -9,6 +9,7 @@ import { lastTokenUrl, servicePlan } from "../scripts/service.ts";
 
 const FIXTURES = new URL("../../desktop/core/tests/fixtures/", import.meta.url);
 const TOKENS = new URL("../client/css/tokens.css", import.meta.url);
+const STATUS_CSS = new URL("../../desktop/ui/status.css", import.meta.url);
 const fx = (name: string): Promise<string> => readFile(new URL(name, FIXTURES), "utf8");
 
 interface Expect {
@@ -50,4 +51,12 @@ test("the shell's two ground colours are the page's --bg in cream and in black",
   const other = "change desktop/core/tests/fixtures/expect.json, desktop/core/src/look.rs and desktop/ui/status.css with it";
   assert.equal(bgOf(tokens, "cream"), expect.ground.light, `the cream --bg: ${other}`);
   assert.equal(bgOf(tokens, "black"), expect.ground.dark, `the black --bg: ${other}`);
+});
+
+test("the status page's stylesheet holds both ground colours", async () => {
+  const expect = await expectOf();
+  const css = (await readFile(STATUS_CSS, "utf8")).toLowerCase();
+  const other = "change desktop/ui/status.css with desktop/core/tests/fixtures/expect.json";
+  assert.ok(css.includes(`--bg: ${expect.ground.light};`), `the light --bg: ${other}`);
+  assert.ok(css.includes(`--bg: ${expect.ground.dark};`), `the dark --bg: ${other}`);
 });
