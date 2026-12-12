@@ -11,8 +11,8 @@ import { prefsOf, initialState, PREFS_KEY } from '../../client/js/app.js';
 const NOW = new Date(2026, 10, 16, 10, 0).getTime();
 const conv = (id, over = {}) => ({ id, title: 'T ' + id, kind: 'gravit', members: ['gravit'], memberSessions: [], channel: null, preset: 'gravit', running: false, live: false, updatedAt: 0, created: null, messages: [], loaded: false, preview: null, usage: null, thinking: null, lastSeen: 0, ...over });
 const task = (id, over = {}) => ({ id, title: `Task ${id}`, origin: 'web', state: 'running', group: 'running', steps: [], startedAt: NOW, lastEventAt: NOW, lastSeq: 1, ...over });
-// the tasks naming 'conv' loaded, then the screen navigated to (a strategy's page needs a name, or it lands on Messages)
-const at = (screen, id = screen === 'strategy' ? 'cn-market' : null, { convs = [conv('conv')], tasks = [] } = {}) => {
+// the tasks naming 'conv' loaded, then the screen navigated to
+const at = (screen, id = null, { convs = [conv('conv')], tasks = [] } = {}) => {
   const s = R.tasksLoaded(R.hostList(emptyState(), { conversations: convs, channels: [] }), { conversation: 'conv', tasks, at: NOW });
   return R.nav(s, { screen, id });
 };
@@ -24,8 +24,10 @@ const waitingAt = screen => {
   return R.hostGate(s, { convId: 't1', message: { id: 'ev-1', seq: 1.5, at: NOW, from: 'gravit', kind: 'card', text: 'Buy 1 NVDA', data: { eventId: 'ev-1', sessionId: 't1', title: 'Buy 1 NVDA', venue: 'paper' } } });
 };
 
-test('the box stands on the eight screens that show no conversation', () => {
-  for (const screen of ['desk', 'markets', 'trade', 'discover', 'plugin', 'module', 'account', 'strategy']) assert.equal(boxShown(at(screen)), true, screen);
+test('the box stands on the six screens that show no conversation, the Desk\'s Memory and a record among the Desk\'s', () => {
+  for (const screen of ['desk', 'markets', 'trade', 'discover', 'plugin', 'account']) assert.equal(boxShown(at(screen)), true, screen);
+  assert.equal(boxShown(R.nav(at('desk'), { screen: 'desk', id: 'memory', tab: 'lessons' })), true, 'a Memory tab');
+  assert.equal(boxShown(R.nav(at('desk'), { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'cn-market' })), true, 'a record');
   for (const screen of ['messages', 'task', 'history']) assert.equal(boxShown(at(screen, 'x')), false, screen);
 });
 

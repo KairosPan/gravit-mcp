@@ -14,20 +14,21 @@ import { NO_MEMORY_HERE, memoryOpener, type MemoryStanding } from "../src/memory
 function status(over: Partial<Status> = {}): Status {
   return {
     home: "/memory/home", version: 1,
-    lines: { "decisions.jsonl": 0, "recalls.jsonl": 0, "outcomes.jsonl": 0, "proposals.jsonl": 0, "owner.jsonl": 0 },
+    lines: { "decisions.jsonl": 0, "recalls.jsonl": 0, "outcomes.jsonl": 0, "proposals.jsonl": 0, "owner.jsonl": 0, "strategies.jsonl": 0 },
     partial: [],
     chains: [
       { file: "decisions.jsonl", ok: true }, { file: "recalls.jsonl", ok: true }, { file: "outcomes.jsonl", ok: true },
-      { file: "proposals.jsonl", ok: true }, { file: "owner.jsonl", ok: true },
+      { file: "proposals.jsonl", ok: true }, { file: "owner.jsonl", ok: true }, { file: "strategies.jsonl", ok: true },
     ],
-    cards: [], facts: [], tags: [], prices: { url: "" },
+    cards: [], facts: [], tags: [], prices: { url: "" }, strategies: [],
     ...over,
   };
 }
 
 /** A review as the package gives it: nothing since ever but what a test names. */
 function review(over: Partial<Review> = {}): Review {
-  return { since: "", measured: [], cards: [], tags_shared: [], past_horizon: [], without_wrong_if: 0, voided: [], proposals: [], ...over };
+  return { since: "", measured: [], cards: [], tags_shared: [], past_horizon: [], without_wrong_if: 0, voided: [], proposals: [],
+    strategies: [], without_falsification: [], ...over };
 }
 
 /** A connected standing whose memory answers `status` and `review` as given, noting each call; its `reconcile`

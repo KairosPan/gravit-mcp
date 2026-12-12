@@ -75,13 +75,15 @@ test("a scratch harness home with no memory home named composes no row; the defa
   assert.deepEqual(docker.config.args.slice(-2), ["--home", named], "a home named by GRAVIT_MEMORY_HOME, as the docker box names it");
 });
 
-test("the seven tools, under the server's prefix", () => {
+test("the door's eight tools, memory_strategy among them, under the server's prefix", () => {
   assert.equal(MEMORY_ROW_ID, "mcp-memory");
   assert.equal(MEMORY_SERVER, "memory");
   assert.equal(MEMORY_TOOL_PREFIX, "mcp__memory__");
   assert.deepEqual([...MEMORY_TOOLS], [
     "memory_recall", "memory_record", "memory_amend", "memory_propose", "memory_reconcile", "memory_review", "memory_status",
+    "memory_strategy",
   ]);
+  assert.equal(MEMORY_TOOLS.length, 8);
 });
 
 test("a boot that forgot the helper is refused", () => {

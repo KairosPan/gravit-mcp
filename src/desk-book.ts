@@ -72,7 +72,7 @@
  * symbol is. A filing rule lists no A share -
  * filings are SEC's - but `holdings` or `levels` may hold one, and filings.ts skips it. At most {@link RULES_MAX}.
  *
- * TWO READS FOR P4. {@link readDeskFile} reads any one desk file - a strategy's `status.yaml`, the `levels.yml` a
+ * TWO READS FOR P4. {@link readDeskFile} reads any one desk file - the `levels.yml` a
  * firing verifies against its pin - on producer.ts's descriptor read (no link followed, no FIFO waited on, the size
  * capped), and {@link parseLevels} is {@link loadLevels} on text already read, so the report quotes exactly the bytes
  * the firing checked. {@link levelsPin} is the pin `arm` and `rearm` take on the same read.

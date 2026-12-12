@@ -55,6 +55,7 @@ import {
   type Action, type OrderLine, type Position,
 } from "./memory-order.ts";
 import { AGENT_MEMORY_NAME, FACE_MEMORY_NAME, memoryFaultWords, type MemoryStanding } from "./memory.ts";
+import { STRATEGY_NAME } from "./strategy-memory.ts";
 import type { UpstreamAnswer, UpstreamRouteRead } from "./upstream-proxy.ts";
 
 /** The whole check's bound, the Account reads' and the price facts'; and how many calls are kept. */
@@ -120,6 +121,10 @@ export interface MemoryGateDeps {
   facts: (symbol: string, market: "US", opts: { readMs: number }) => Promise<Facts>;
   account: GateAccount;
   log: (line: string) => void;
+  /** The strategy the session `sessionId` works under, one the memory has opened (src/strategy-memory.ts
+   * `callStrategy`); asked as an answer is written, under {@link GATE_CHECK_MS}. A name off the strategy's shape, a
+   * throw or a late answer is none. */
+  strategyOf?: (sessionId: string) => Promise<string | undefined>;
   now?: () => number; setTimer?: (run: () => void, ms: number) => unknown; clearTimer?: (timer: unknown) => void;
 }
 
@@ -217,6 +222,18 @@ interface Reread { read: boolean; value?: Position | null; closed: boolean; end?
 /** A line waiting on the Account's card: the card, its expiry when the seat gave one, and when the watch gives up. */
 interface Watched { entry: Entry; i: number; card: string; expiresAt?: number; deadline: number }
 
+/** `v` when it is a strategy's name, else undefined. */
+const strategyName = (v: unknown): string | undefined => (typeof v === "string" && STRATEGY_NAME.test(v) ? v : undefined);
+/** The codes gravit-memory's `record` throws only before it writes a line (its input, a recall or a strategy not in the
+ * memory; decisions.ts and log.ts throw them ahead of the append). Any other rejection - E_LOCKED, an fsync's EIO
+ * after the line was appended - may follow a written line, so it is never retried: a retry would write it twice. */
+const BEFORE_WRITE = new Set(["E_NOT_FOUND", "E_INPUT"]);
+/** Whether `error` is a refusal gravit-memory gives before any write, by its code (its MemoryError is not exported, and
+ * a re-pointed install loads another class: the code is the contract). */
+const refusedBeforeWrite = (error: unknown): boolean => {
+  const code = error instanceof Error ? (error as { code?: unknown }).code : undefined;
+  return typeof code === "string" && BEFORE_WRITE.has(code);
+};
 /** A plain object, not an array and not null. */
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -516,9 +533,10 @@ export function createMemoryGate(deps: MemoryGateDeps): MemoryGate {
     return input;
   }
 
-  /** gravit's own decision on `symbol` within GATE_OWN_CALL_MS of now, by id; undefined on anything else. An item that
-   * is not a decision's view, or that throws as it is read, is skipped. Never throws or rejects. */
-  async function ownCall(memory: MemoryStanding & { connected: true }, symbol: string): Promise<string | undefined> {
+  /** gravit's own decision on `symbol` within GATE_OWN_CALL_MS of now: its id, and its strategy when that is a
+   * strategy's name; undefined on anything else. An item that is not a decision's view, or that throws as it is read,
+   * is skipped. Never throws or rejects. */
+  async function ownCall(memory: MemoryStanding & { connected: true }, symbol: string): Promise<{ id: string; strategy?: string } | undefined> {
     try {
       const read = await within(() => memory.memory.decisions({ symbol, limit: OWN_CALL_LOOK }), GATE_CHECK_MS);
       const items = read.kind === "ok" ? (read.value as { items?: unknown } | null)?.items : undefined;
@@ -531,7 +549,9 @@ export function createMemoryGate(deps: MemoryGateDeps): MemoryGate {
           if (line.by !== AGENT_MEMORY_NAME || line.whose !== "agent" || line.symbol !== symbol) continue;
           const age = now() - (typeof line.t === "string" ? Date.parse(line.t) : Number.NaN);
           if (!(age >= 0 && age <= GATE_OWN_CALL_MS)) continue;
-          if (typeof line.id === "string" && DECISION_ID.test(line.id)) return line.id;
+          if (typeof line.id !== "string" || !DECISION_ID.test(line.id)) continue;
+          const strategy = strategyName(line.strategy);
+          return strategy === undefined ? { id: line.id } : { id: line.id, strategy };
         } catch {
           /* an item that throws as it is read is no decision */
         }
@@ -542,9 +562,23 @@ export function createMemoryGate(deps: MemoryGateDeps): MemoryGate {
     return undefined;
   }
 
-  /** Writes `input` for `line` as FACE_MEMORY_NAME, through the face's own handle; an approval looks for gravit's
-   * own call first. A memory not connected, or a write that fails, leaves the line not registered with why. */
+  /** The strategy `entry`'s session works under, from `deps.strategyOf` under GATE_CHECK_MS; none without it, and
+   * none on a throw, a late answer or a name off the strategy's shape. Never rejects. */
+  async function sessionStrategy(entry: Entry): Promise<string | undefined> {
+    const strategyOf = deps.strategyOf;
+    if (strategyOf === undefined) return undefined;
+    const read = await within(() => strategyOf(entry.call.sessionId), GATE_CHECK_MS);
+    return read.kind === "ok" ? strategyName(read.value) : undefined;
+  }
+
+  /** Writes `input` for `line` as FACE_MEMORY_NAME, through the face's own handle, under the strategy the session
+   * works under - else, for an approval, the strategy of gravit's own call, which is looked for first. A memory not
+   * connected, or a write that fails, leaves the line not registered with why; a write refused before any write
+   * (E_NOT_FOUND, E_INPUT) while it named a strategy is made once more without it, with one log line once that write succeeds. A cwd strategy
+   * other than the linked call's - or the linked call naming none - leaves the pair under different strategies, so it
+   * is counted twice (pre-flight F16, accepted). */
   async function write(entry: Entry, line: LineEntry, input: Record<string, unknown>, approval: boolean): Promise<void> {
+    const named = sessionStrategy(entry);
     const opened = await within(() => deps.open(), GATE_CHECK_MS);
     if (disposed) return;
     const standing = valueOf(opened);
@@ -552,13 +586,25 @@ export function createMemoryGate(deps: MemoryGateDeps): MemoryGate {
       notRegistered(entry, line, standing !== undefined ? String(standing.say) : opened.kind === "fault" ? memoryFaultWords(opened.error) : LATE);
       return;
     }
+    let linked: string | undefined;
     if (approval && typeof input.symbol === "string") {
-      const id = await ownCall(standing, input.symbol);
+      const own = await ownCall(standing, input.symbol);
       if (disposed) return;
-      if (id !== undefined) (input.evidence as string[]).push(`decision ${id}`);
+      if (own !== undefined) {
+        (input.evidence as string[]).push(`decision ${own.id}`);
+        linked = own.strategy;
+      }
     }
+    const strategy = (await named) ?? linked;
+    if (disposed) return;
     try {
-      await standing.memory.record(FACE_MEMORY_NAME, input);
+      try {
+        await standing.memory.record(FACE_MEMORY_NAME, strategy === undefined ? input : { ...input, strategy });
+      } catch (error) {
+        if (strategy === undefined || disposed || !refusedBeforeWrite(error)) throw error;
+        await standing.memory.record(FACE_MEMORY_NAME, input);
+        say(`${entry.call.callId}: ${line.view.order}: registered without its strategy: ${memoryFaultWords(error)}`);
+      }
     } catch (error) {
       notRegistered(entry, line, memoryFaultWords(error));
       return;

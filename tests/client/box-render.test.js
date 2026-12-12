@@ -14,8 +14,8 @@ const NOW = new Date(2026, 10, 16, 10, 0).getTime();
 const conv = (id, over = {}) => ({ id, title: 'T ' + id, kind: 'gravit', members: ['gravit'], memberSessions: [], channel: null, preset: 'gravit', running: false, live: false, updatedAt: 0, created: null, messages: [], loaded: false, preview: null, usage: null, thinking: null, lastSeen: 0, ...over });
 const task = (id, over = {}) => ({ id, title: `Task ${id}`, origin: 'web', state: 'running', group: 'running', steps: [], startedAt: NOW, lastEventAt: NOW, lastSeq: 1, ...over });
 const m = (id, over = {}) => ({ id, seq: 1, at: NOW, from: 'gravit', kind: 'text', text: 'hello', data: {}, ...over });
-// the tasks naming 'conv' loaded, then the screen navigated to (a strategy's page needs a name, or it lands on Messages)
-const at = (screen, id = screen === 'strategy' ? 'cn-market' : null, { convs = [conv('conv')], tasks = [] } = {}) => {
+// the tasks naming 'conv' loaded, then the screen navigated to
+const at = (screen, id = null, { convs = [conv('conv')], tasks = [] } = {}) => {
   const s = R.tasksLoaded(R.hostList(emptyState(), { conversations: convs, channels: [] }), { conversation: 'conv', tasks, at: NOW });
   return R.nav(s, { screen, id });
 };
@@ -95,8 +95,6 @@ test('aside: a drawer, a ticket', () => {
 });
 
 // ---- Task 4: the compact thread and what waits on you
-const RUN = '20261027T201627Z-6937d208';
-const composedMessage = () => m('p7', { seq: 7, kind: 'composed', text: 'Weak day.', data: { callId: '7', strategy: 'cn-market', run: RUN, summary: 'Weak day.', blocks: [{ kind: 'ladder' }], choices: [], modules: ['environment'] } });
 const VIEW_ID = 'an-20261112-0a1b2c3d';
 const reportWithView = () => m('e70', { seq: 70, from: 'system', kind: 'task', text: '', data: { form: 'report', task: 't1', status: 'ready', title: 'Read the tape', body: `see ${VIEW_ID}`, views: [VIEW_ID] } });
 const convWith = messages => conv('conv', { messages, loaded: true });
@@ -108,17 +106,16 @@ const waitingWith = (screen, id, specs) => {
   return s;
 };
 
-test('compact: a composed answer and an event table are one line to Messages', () => {
-  const h = renderThread(convWith([composedMessage(), reportWithView()]), state, NOW, { compact: true });
-  assert.equal((h.match(/class="gbox-stub"/g) ?? []).length, 2);
-  assert.doesNotMatch(h, /class="lh-answer|class="et-/);
-  assert.match(h, /<div class="gbox-stub"><span>Composed answer<\/span><a href="#\/messages">Open in Messages ›<\/a><\/div>/);
+test('compact: an event table is one line to Messages', () => {
+  const h = renderThread(convWith([reportWithView()]), state, NOW, { compact: true });
+  assert.equal((h.match(/class="gbox-stub"/g) ?? []).length, 1);
+  assert.doesNotMatch(h, /class="et-/);
   assert.match(h, /<div class="gbox-stub"><span>Event table<\/span><a href="#\/messages">Open in Messages ›<\/a><\/div>/);
   assert.match(h, /id="relay-conv-e70"/, 'the report line itself stays');
 });
 
 test('not compact: the blocks as before', () => {
-  const h = renderThread(convWith([composedMessage(), reportWithView()]), state, NOW, {});
+  const h = renderThread(convWith([reportWithView()]), state, NOW, {});
   assert.doesNotMatch(h, /gbox-stub/);
   assert.match(h, /class="et-list"/);
 });
@@ -141,10 +138,10 @@ test('no line waiting: the strip is empty', () => {
   assert.match(renderBox(R.boxOpen(at('desk')), NOW), /<div class="gbox-waiting"><\/div>/);
 });
 
-test('on a strategy\'s page the box leaves out the page\'s own lines', () => {
-  const h = renderBox(R.boxOpen(waitingWith('strategy', 'beta', [{ id: 't3', strategy: 'beta' }, { id: 't4' }])), NOW);
-  assert.doesNotMatch(h, /data-task="t3"/); assert.match(h, /data-task="t4"/);
-  assert.match(renderBox(R.boxOpen(waitingWith('strategy', 'beta', [{ id: 't3', strategy: 'beta' }])), NOW), /<div class="gbox-waiting"><\/div>/);
+test('on a strategy\'s record the box shows every line waiting, its own too: the record draws none', () => {
+  const onRecord = specs => R.nav(waitingWith('desk', null, specs), { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'beta' });
+  const h = renderBox(R.boxOpen(onRecord([{ id: 't3', strategy: 'beta' }, { id: 't4' }])), NOW);
+  assert.match(h, /data-task="t3"/); assert.match(h, /data-task="t4"/);
 });
 
 test('a task waiting on you whose card is not loaded yet: the rail\'s words and a link to its page', () => {

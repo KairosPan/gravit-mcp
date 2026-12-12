@@ -6,17 +6,18 @@
 // last keystroke, asks the face's prepare again with them, trimmed, then the Account's. go signs the Account's preparation
 // through the owner device (host/owner.js sign) and posts `{ act, subject, words, envelope }` to `POST /data/memory/act`, the
 // same trimmed words the preparation was asked with; done, it calls afterDone(act), which reads the lessons, the waiting and
-// the decisions again, as does a refusal the face marks `changed` - each even when the drawer was closed meanwhile, for the
-// memory moved all the same. A prepare refused with no sentence of its own (the proxy's `{ unreachable }`: the Account did
-// not answer) says so in the face's words. The page computes no digest and holds no key: the draft is the face's, what to
-// sign the Account's, the signature the owner device's. One act at a time; an answer for an act closed, or for words typed
-// since, changes nothing in the drawer. And the acts a row's state allows, as the face's prepare allows them, for the keys
-// the tabs draw: none on a card whose text the read says is cut, which the face acts on at the terminal alone. Nothing here
-// touches the DOM.
+// the decisions again, and the strategy record shown (rereadAfterAct), as does a refusal the face marks `changed` - each even
+// when the drawer was closed meanwhile, for the memory moved all the same. A prepare refused with no sentence of its own (the
+// proxy's `{ unreachable }`: the Account did not answer) says so in the face's words. The page computes no digest and holds
+// no key: the draft is the face's, what to sign the Account's, the signature the owner device's. One act at a time; an
+// answer for an act closed, or for words typed since, changes nothing in the drawer. And the acts a row's state allows, as
+// the face's prepare allows them, for the keys the tabs draw: none on a card whose text the read says is cut, which the face
+// acts on at the terminal alone. Nothing here touches the DOM.
 import { refusalOf, whyOf } from './owner-view.js';
 import { said } from '../i18n/words.js';
 import { decisionMarks } from './memory-page-view.js';
 import { isId, MEMORY_ACTS, WORDED_ACTS } from '../reducers/memory-page.js';
+import { isMemoryRoute } from '../router.js';
 
 export { MEMORY_ACTS, WORDED_ACTS };
 /** How long the owner's words stay unchanged before they are prepared. */
@@ -59,6 +60,16 @@ export const decisionActs = row => (isObject(row?.view) && !decisionMarks(row.vi
 
 // an answer of the face's or the Account's taken: a 200 whose body is not a refusal
 const okAt = r => r?.status === 200 && isObject(r.body) && r.body.ok !== false;
+
+/** The afterDone the app gives startMemoryActs: the Memory's lessons, waiting and decisions read again, and, while the route
+ *  shows a strategy's record, that record (host/desk-strategies.js reread), so a decision voided from under it draws void. */
+export function rereadAfterAct({ store, memoryPage, strategies }) {
+  return () => {
+    for (const read of ['lessons', 'waiting', 'decisions']) void memoryPage.reread(read);
+    const r = store.get().route;
+    if (isMemoryRoute(r) && typeof r.strategy === 'string' && r.strategy !== '') void strategies.reread();
+  };
+}
 
 export function startMemoryActs({ store, owner, post, schedule, cancelTimer, afterDone = () => {} }) {
   let opened = 0;      // moved by open and close: an answer for an act before either changes nothing

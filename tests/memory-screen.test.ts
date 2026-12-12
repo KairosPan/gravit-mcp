@@ -181,7 +181,8 @@ test("decisions: the filter as given; a void command on a decision not void; non
 
 test("waiting: the proposals, the decisions past their horizon, the count without a wrong-if, and the review command", async () => {
   const proposals = [{ id: "p-20261101-0a0b0c0d", kind: "proposal", what: "new", lesson: "no-chasing", reason: "why" }] as unknown as ProposalLine[];
-  const review = { since: "", measured: [], cards: [], tags_shared: [], past_horizon: ["d-20260302-0f3a9c21"], without_wrong_if: 3, voided: [], proposals } as Review;
+  const review = { since: "", measured: [], cards: [], tags_shared: [], past_horizon: ["d-20260302-0f3a9c21"], without_wrong_if: 3, voided: [], proposals,
+    strategies: [], without_falsification: [] } as Review;
   const { memory, calls } = stubMemory({ review });
   const answer = await createMemoryScreen({ open: connected(memory) }).waiting();
   assert.deepEqual(answer, { connected: true, proposals, pastHorizon: ["d-20260302-0f3a9c21"], withoutWrongIf: 3, command: "npx --no gravit-memory review --home /h" });

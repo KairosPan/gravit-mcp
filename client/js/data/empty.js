@@ -24,8 +24,6 @@ export function emptyState() {
     boxDetached: null,
     // the Feed item Ask gravit quoted into the box (one `> ` line), kept only on the Desk; not a pref
     boxQuote: null,
-    // the narrow-screen list is an in-page disclosure, never a saved preference
-    listOpen: false,
     // files are being dragged over the page: the drop overlay shows over a screen with a composer (plan 4)
     dropping: false,
     detailsOpen: false,
@@ -35,7 +33,8 @@ export function emptyState() {
     // a room member's trace by the answer it explains, under its conversation (host/traces.js)
     traces: {},
     channels: [],
-    // the channels read has answered — listed, empty or failed (host/live.js): an unknown strategy is then not found, not waited on
+    // the channels read has answered — listed, empty or failed (host/live.js): an old channel link naming none is then placed,
+    // not waited on (reducers/messages.js landingOf)
     channelsRead: false,
     // the operator's images in the thread by attachment id: a data: URL, or null for one the host cannot give back (plan 4)
     thumbs: {},
@@ -43,21 +42,18 @@ export function emptyState() {
     lightbox: null,
     // the shortcut sheet over the page, { q } (its box's words), or null (keys.js; ⌘/ opens and closes it)
     shortcuts: null,
-    // a strategy page's reads (host/channels.js): its channel's overview, and the paper positions of the venue its status.yaml
-    // names
-    channel: { id: null, status: 'idle', data: null, at: null, positions: { status: 'idle', venue: null, rows: [], message: null } },
     bots: [],
     status: { line: said('status.connecting'), bad: false, connected: false },
     orphanGates: {},
     lastSeen: {},
     // the Desk Feed's seen mark (saved with the prefs): the latest updatedAt shown when the Feed was left, null before a first visit
     feedSeen: null,
-    // Discover from the face (host/discover.js): the six listings, the gravit item, the skills read, its own line; a module
-    // page's latest artifact by module (host/modules.js); the one roster its switches draw from (one-entry plan 4)
+    // Discover from the face (host/discover.js): the five listings, the gravit item, the skills read, its own line; the one
+    // roster its switches draw from (one-entry plan 4)
     discover: {
       query: '',
-      shelves: Object.fromEntries(['abilities', 'plugins', 'modules', 'bots', 'agents', 'memory'].map(k => [k, { status: 'idle', data: null, at: null }])),
-      gravit: { host: null, model: null, keys: null }, skills: {}, status: null, models: null, artifacts: {},
+      shelves: Object.fromEntries(['abilities', 'plugins', 'bots', 'agents', 'memory'].map(k => [k, { status: 'idle', data: null, at: null }])),
+      gravit: { host: null, model: null, keys: null }, skills: {}, status: null, models: null,
       roster: { status: 'idle', agents: [], bots: [] },
     },
     // the host's markets (host/markets.js) and the screen's own tab, region, form, source, open popover, sort and query (spec
@@ -143,6 +139,14 @@ export function emptyState() {
     // the owner's act open in its drawer (host/memory-acts.js): null, or { act, subject, words, status, show, prepared,
     // message, done } - status 'reading' | 'words' | 'preparing' | 'ready' | 'signing' | 'done' | 'refused'
     memoryPage: { lessons: { ...MEMORY_READ }, decisions: { ...MEMORY_READ }, waiting: { ...MEMORY_READ }, health: { ...MEMORY_READ }, open: {}, diff: {}, symbol: '', before: '', act: null },
+    // the Desk's Memory strategies (host/desk-strategies.js, reducers/strategies.js): the list of cards and the record open
+    // (by its name, and whether the source refused it as no strategy), each as last answered, with the words of its last
+    // failure; the record's notes opened by id
+    strategies: {
+      list: { status: 'idle', data: null, at: null, message: null },
+      record: { name: null, status: 'idle', data: null, at: null, message: null, missing: false },
+      open: {},
+    },
     // the list's search (host/search.js): the box, the content read's phase, its items
     search: { query: '', contentPhase: 'idle', content: [], hasMore: false },
     // the open conversation's background jobs (host/jobs.js): the one watched, its rows, the job open in Details, the finished
@@ -161,12 +165,6 @@ export function emptyState() {
     // Trade (host/trade.js): the kind it is on, the query, the kinds' picks reads by kind and the trade search's, the ticket
     // open (its market, side, venue, outcome), the last thing said
     trade: { kind: TRADE_KIND_IDS[0], q: '', picks: {}, results: { status: 'idle', data: null, at: null }, ticket: null, said: null },
-    // a module card's Run sheet open (host/run-sheet.js), and the Runs this page sent by module: { sessionId, title, startedAt }
-    runSheet: null,
-    moduleRuns: {},
-    // gravit's composed answers (host/lunhui.js): each run view by its key, each answer's own picks by its id, the stock drawer
-    // open ({ key, code }: the opening answer's view key and the stock's code) or null
-    lunhui: { views: {}, ui: {}, stock: null },
     // the event analog tables (host/analog.js): each task read by its id and each event view by its id
     analog: { tasks: {}, views: {} },
     edit: null,

@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { WebRoute } from "@deepseek-ai/dsh-host-webserver";
 import { FORBIDDEN, HttpError, fencedBytes, fencedGet, fencedPost, isJsonBody, isLoopbackHost, isTrustedDataRequest, isTrustedNavigation, readBody, send } from "../src/http.ts";
-import { registerLunhuiViewRoute } from "../src/lunhui-view.ts";
+import { registerAnalogViewRoute } from "../src/analog-view.ts";
 import { recorder } from "./route-recorder.ts";
 
 const FACE = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -196,16 +196,16 @@ test("the producer routes, bars and the face's own quote wire are gone", async (
   const main = readFileSync(join(FACE, "src", "main.ts"), "utf8");
   assert.doesNotMatch(main, /registerDataRoutes|FACE_PYTHON|\.\/data\.ts/);
   assert.doesNotMatch(main, /registerQuoteRoutes|registerSymbolSearchRoute|registerCnRankRoute|registerCnCandlesRoute/);
-  assert.match(main, /registerLunhuiViewRoute\(/);
+  assert.match(main, /registerAnalogViewRoute\(/);
 
-  // `/data`'s example route, the one that stays: the Lunhui view, behind the same fence.
+  // `/data`'s example route, one that stays: the analog view, behind the same fence.
   const routes: WebRoute[] = [];
-  const dispose = registerLunhuiViewRoute({ register: (route) => routes.push(route) }, {
+  const dispose = registerAnalogViewRoute({ register: (route) => routes.push(route) }, {
     isTrusted: isTrustedDataRequest,
-    runs: () => ({ async view() { return { ok: true }; } }),
+    views: () => ({ async readView() { return { kind: "events" }; } }),
   });
   assert.equal(typeof dispose, "function");
-  assert.deepEqual(routes.map((route) => [route.kind, route.path]), [["exact", "/data/lunhui/view"]]);
+  assert.deepEqual(routes.map((route) => [route.kind, route.path]), [["exact", "/data/analog/view"]]);
   for (const gone of ["/data/account.json", "/data/market.json", "/data/watchlist.json", "/data/bars",
     "/data/quotes", "/data/symbols/search", "/data/cn/rank", "/data/cn/candles"]) {
     assert.ok(!routes.some((route) => route.path === gone), gone);
@@ -214,7 +214,7 @@ test("the producer routes, bars and the face's own quote wire are gone", async (
   const send = async (host: string) => {
     const out = { status: 0, body: "" };
     const res = { writeHead(status: number) { out.status = status; }, end(body: string) { out.body = body; } } as unknown as ServerResponse;
-    const req = { method: "GET", url: "/data/lunhui/view?strategy=cn-market&run=20990101T000000Z-00000000", headers: { host } } as unknown as IncomingMessage;
+    const req = { method: "GET", url: "/data/analog/view?id=an-20990101-00000000", headers: { host } } as unknown as IncomingMessage;
     await routes[0]!.handler(req, res);
     return out;
   };
@@ -254,4 +254,18 @@ test("fencedBytes: the fence, GET only, the bytes with their type, length and he
   const broken = await rec.raw("/broken");
   assert.equal(broken.status, 500);
   assert.deepEqual(json(broken), { ok: false, error: "request failed" }, "no error text reaches the body");
+});
+
+/* Lunhui's data routes left with it (the removal spec §4.4): no source under src/
+ * registers `/data/modules.json`, the run view or the run's lessons, so the booted
+ * face answers them as it answers any unknown `/data` path - drilled live, status
+ * and body, against `/data/no-such-thing` in smoke.test.ts (FACE_SMOKE=1). */
+test("no source under src/ names a retired route", () => {
+  const src = join(FACE, "src");
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((file) => /\.(ts|mjs|js)$/.test(file));
+  assert.ok(files.length > 0);
+  for (const gone of ["/data/modules.json", "/data/lunhui/view", "/data/lunhui-view", "/data/memory/lunhui"]) {
+    const holders = files.filter((file) => readFileSync(join(src, file), "utf8").includes(gone));
+    assert.deepEqual(holders, [], `${gone} is still named in src/`);
+  }
 });

@@ -3,14 +3,16 @@
 One Node 22 process. It boots the DeepSeek Harness — dsh `0.2.1-rc.5`, pinned in
 `src/version.ts` — from the `face` profile (bundles: `@deepseek-ai/dsh-base`
 only), composes its policy defaults below the operator's patch layer and its own
-host rows on top of it, and serves the operator's client — Messages, the Desk, Markets, Trade,
-Discover, Account, Memory, History, a task's and a strategy's page — at http://127.0.0.1:3090/,
+host rows on top of it, and serves the operator's client — Messages, the Desk (with its Memory and a
+strategy's record), Markets, Trade, Discover, Account, History and a task's page — at http://127.0.0.1:3090/,
 behind the tokenized sign-in URL it prints at
 start. No build step — `tsx` runs the
 TypeScript directly. Specs: `../docs/superpowers/specs/2026-08-30-face-chat-light-design.md`
 and `../docs/superpowers/specs/2026-08-31-face-instruments-design.md` — dated
 design history, written against dsh 0.1.1-rc.2; this file and
 `../DEVELOPMENT.md` carry the mechanism as it stands.
+
+Lunhui removed 2026-12-10; the last commit with it is tagged `lunhui-last`, its rows' ids began `lunhui-`, and `tests/no-lunhui.test.ts` keeps its name out of product code.
 
 ## Deploy the product landing page to Vercel
 
@@ -64,7 +66,7 @@ the market's, read by the market's own start (`npm run market` passes
 operator's untracked `.claude/launch.json` sources it. Beside the face run the Account
 (`cd account && npm run account`, 127.0.0.1:4820) and the market (`cd market && npm run market`,
 127.0.0.1:4821), both from this tree: the Markets screens, gravit's `market_*` tools, the desk's
-prices and the Lunhui freezes read the market (`FACE_MARKET_URL`), and a market from before plan
+prices and the event analogs' views row read the market (`FACE_MARKET_URL`), and a market from before plan
 A2 lacks what they ask (`npm run market:mcp`, the public reads). The same file's `account` entry
 carries `"url": "http://127.0.0.1:4820"`, which opens `/` — and since 2026-11-01 the Account serves
 no page: `/` answers 404 with `NO_PAGE` (`account/src/portfolio/server.ts`, `The Account serves no
@@ -104,9 +106,8 @@ preceded by `gravit-face: order gate armed for …` when the Account seat's writ
 registered ("The Account seat" below). A bot the face could not declare
 is reported on stderr (`gravit-face: bot "<id>" is not declared - <reason>`),
 and the `agent presets` line then ends `; N bot(s) not declared, see above`.
-The sample's presets line is abridged: a real one also lists `kairos`, `gravit-desk` and the five
-role presets (`role-cn-market-analyst`, `role-cn-reviewer`, `role-cn-stock-analyst`,
-`role-pdf-page-reader`, `role-source-reader`). A global
+The sample's presets line is abridged: a real one also lists `kairos`, `gravit-desk` and the two
+role presets (`role-pdf-page-reader`, `role-source-reader`). A global
 `AGENTS.md` (`$DSH_HOME/AGENTS.md`, or `AGENTS.md` under `DSH_AGENTS_HOME` or `~/.agents`) adds
 one stderr line each, saying it would enter every agent's instruction chain (D25).
 
@@ -360,6 +361,21 @@ account gets every phone text the service gets and answers it too — reading th
 account's inbox changes nothing ("The desk" below) — and the watch the spec's P3 adds will
 hold whatever stream its US quote source allows.
 
+**After the 2026-12-10 removal of the A-share research runs** (the note at the top), three things
+on the operator's side the tree cannot change, and one line to expect:
+
+- An existing `$DSH_HOME/profiles/face/cordis.patch.yml` may still carry the old comment about
+  their twelve rows; it is only a comment. A patch entry naming one of their row ids (the prefix
+  the note at the top gives) now matches no row, silently: delete it by hand.
+- An operator's own copy of `desk/STANDING.report.example.md` (a strategy's `STANDING.md`) whose
+  order still says "1. The screen: its screen.line" should drop that item, since the report's block
+  no longer carries it, then `npm run desk -- rearm <id>` ("Strategy reports" below).
+- A strategy working folder that still holds an old `analysis/` folder is now walked whole by a
+  strategy firing's file snapshot (at most 2,000 entries); remove `analysis/` if it is large.
+- The first face start after the merge prints once on stderr `search index at … could not be
+  opened (search index schema is version 2 (want 3)); rebuilding it`. It is expected: the index
+  rebuilds itself at `SEARCH_INDEX_VERSION` 3 (`src/search-index.ts`).
+
 **Sleep:** on mains, `sudo pmset -c sleep 0`; the display may sleep; on battery
 the Mac sleeps mid-turn (the 2026-10-13 measurement), and the ledger records
 the gap as `asleep`.
@@ -381,9 +397,18 @@ to the host, then `mapper.js` and the other pure modules).
 All three of its stages are built:
 
 - **host-fed**: Messages — since one entry's plan 2 gravit's one conversation ("The conversation
-  and its tasks" below) with the rail of its tasks on its right, beside a side panel of gravit,
-  History (every other session, read cold and read-only), the search box and the strategies; a
-  task's page (`#/task/<id>`) and a strategy's page (`#/strategy/<name>`); since 2026-11-12 an event
+  and its tasks" below); a task's page (`#/task/<id>`); History (`#/history`, every other session,
+  read cold and read-only, each row labelled by the strategy its cwd names — `/data/channels.json`'s
+  `strategies` — none for the workbench). Since strategies-in-memory plan 2 the **right column**
+  (`render/column.js`) stands beside those three, top to bottom: the search box (`Search
+  conversations`, below), `Tasks under way` with its groups (`Waiting on you`, `Running`, `Done
+  today`; `Nothing under way` when none has a line) and a History row pinned at the bottom with its
+  count, current on History. It holds no gravit row and no strategies: a strategy's record is on the
+  Desk's Memory (`#/desk/memory/strategy/<name>`, below). From 861 px, on Messages and a task's
+  page, Details takes the column's place (their `<main>` carries `with-drawer`,
+  which hides the column); History's `<main>` never carries it; on a window of 860 px and below the column stands above the screen, the
+  search box, then one closed summary (`Tasks under way · <n> waiting on you`) over the task groups
+  and History; since 2026-11-12 an event
   analog table under a report that names its view and on its task's page (off the rail too, read
   in History), its rows linking the
   stock's page at the event ("Chat rendering", "Markets and Account"). The session list grouped
@@ -399,15 +424,15 @@ All three of its stages are built:
   font families and Keyboard shortcuts, below);
 - **the gravit box** (since 2026-11-16; spec `docs/superpowers/specs/2026-11-16-gravit-box-design.md`):
   gravit's one conversation docked at the bottom right of every screen that shows no
-  conversation — Desk, Markets, Trade, Discover (a plugin's or a module's page too), Account and a
-  strategy's page; never Messages, a task's page or History, which already read a session, nor the
-  Memory screen, which shows no conversation and has no box, and not while the conversation is
+  conversation — the Desk (its Memory position and a strategy's record too), Markets, Trade,
+  Discover (a plugin's or a module's page too) and Account; never Messages, a task's page or
+  History, which already read a session, and not while the conversation is
   unknown (`FACE_ROUTER=0`, or its first read not yet in). Closed it is
   half a ball (56 px, its left half showing) at the window's right edge, 40 px above the bottom;
   hover leans it out 8 px, Tab slides it fully into view, a click, Return or Space opens the panel
   (400 px wide, up to 600 tall; a sheet on windows of 860 px and below). A badge on the ball counts
   the cards that wait; a dot says gravit is working or has something new. The panel is Messages' own
-  thread (compact: wide blocks such as a Lunhui answer or an event table are one line and Open in
+  thread (compact: wide blocks such as an event table are one line and Open in
   Messages ›), the waiting lines of the rail drawn open at its top, and Messages' own composer —
   one draft, one `#say`, the `/` and `@` menus included. An owner sheet or the identity sheet hides
   the box; a drawer moves the open panel to its left and tucks the ball into its edge (at 907 px
@@ -433,11 +458,15 @@ All three of its stages are built:
   without leaving the page; Option-Command-N (Ctrl+Alt+N off a Mac) opens it and focuses the
   editor, and Esc from inside it closes its menu or a confirm drawn in it first, then minimizes it,
   and never closes a drawer, Trade's ticket or the page's own edit or confirm;
-- **the side panel's search** (the dsh UI port's plan 2): a box under the panel's head, `Search
-  conversations`, focused by Option-Command-K (Ctrl+Alt+K off a Mac; from another screen it goes to
-  Messages first). Titles and channel names match at once; the words inside conversations come from
-  the face's index (`GET /data/search`, "Search and files" below) a quarter-second after the typing stops. The
-  results replace the panel's rows: title, time, the channel and a snippet with the match marked, at most
+- **the right column's search** (the dsh UI port's plan 2; at the column's top since
+  strategies-in-memory plan 2): a box, `Search conversations`, focused by Option-Command-K
+  (Ctrl+Alt+K off a Mac). Beside Messages, a task's page or History it closes Details or Settings
+  first; from another screen it goes to Messages, closing those on the way (a phone's connect sheet
+  or Sell many stays up). Titles and channel names match at once; the
+  words inside conversations come from the face's index (`GET /data/search`, "Search and files"
+  below) a quarter-second after the typing stops. While a query stands its results replace the task
+  groups (History stays at the bottom): title, time, the label (the desk's, else the strategy its cwd
+  names, else the channel) and a snippet with the match marked, at most
   twenty (`Showing the first 20. Narrow your search.`), an archived one dim with its chip; a hit
   opens the conversation on Messages, a task on its page and any other session in History. The
   index skips sessions recorded outside today's repository, so the eleven sessions from before the
@@ -518,7 +547,7 @@ All three of its stages are built:
   byte of any screen, and plan 7 adds a Chinese table beside it, `client/js/i18n/zh.js`. A new word
   ships in both tables at once, under one key, `<area>.<part>.<name>` from the English (`zh.js`
   holds no key `en.js` lacks; a word missing from it reads in English). What anyone else wrote is drawn as
-  written: titles, your words, gravit's and the bots', Lunhui's output, dsh's and the Account's
+  written: titles, your words, gravit's and the bots', dsh's and the Account's
   sentences, tickers, key names, numbers. **The sizes and fonts** — Settings › Text size, a stepper
   `− 15 px +` from 12 to 20, scales every text size; under **More font settings** (folded), Text
   font and Code font take a family name typed in (empty is the default, `Default: Newsreader, Noto
@@ -527,8 +556,8 @@ All three of its stages are built:
   Code size, `− 12 px +` from 10 to 16, scales every code size. Layout does not scale: widths,
   avatars, keys and gaps stay. The four are kept in this browser and applied before the first
   paint, so a reload never flashes the old size. **The keys** — Option-Command-N Write to gravit
-  (the conversation's composer; New message until one entry's plan 2), Option-Command-K the side
-  panel's search (plan 2's), Option-Command-, Settings and Command-/ the
+  (the conversation's composer; New message until one entry's plan 2), Option-Command-K the right
+  column's search (plan 2's), Option-Command-, Settings and Command-/ the
   shortcut sheet (Ctrl+Alt+N, Ctrl+Alt+K, Ctrl+Alt+, and Ctrl+/ off a Mac), from anywhere, the
   editor included, never while an input method composes, and none while an image's lightbox or a
   What you sign sheet stands. **The shortcut sheet** — Command-/ again, or Settings › Keyboard
@@ -545,9 +574,9 @@ All three of its stages are built:
   and Cards and the Statement drawer — both read from the Account through the face's proxy
   since 2026-10-22 ("Markets and Account" and "The Account in the face" below), the A shares
   included since 2026-11-01. The old `/market` and `/account` pages are gone (404);
-- **host-fed since stage 3**: a channel's page (since one entry's plan 2 a strategy's,
-  `#/strategy/<name>`: its status, thesis, an old strategy's backtests, journal, files, its tasks
-  and its paper positions; its roster editors left with one entry's plan 4), Discover
+- **host-fed since stage 3**: a strategy's record on the Desk's Memory,
+  `#/desk/memory/strategy/<name>`, read from the memory ("A strategy's record" under "The memory"
+  below), Discover
   (`#/discover`, the inventory of what gravit runs — "Discover" below), no tool
   call drawn (not in the thread, not in a member's Trace), a conversation's subagent children
   ("Temporary subagents" below) and a room member's trace. There is no shop and no Mail: what the
@@ -824,23 +853,45 @@ touching the seat.
 | Env | Default | What |
 |---|---|---|
 | `FACE_MARKET_DIR` | the repo's `market/` | the market package `market:mcp` runs from |
-| `FACE_MARKET_URL` | `http://127.0.0.1:4821` | the running market: the row's `MARKET_URL`, the market proxy's `/data/market…` (which follows the row as composed), the desk's quotes, and the Lunhui freezes, which read this variable alone — so a patch that moves the row moves the screens and the desk but not Lunhui |
+| `FACE_MARKET_URL` | `http://127.0.0.1:4821` | the running market: the row's `MARKET_URL`, the market proxy's `/data/market…` (which follows the row as composed), the desk's quotes, and the event analogs' views row (`plugins/analog/views-row.mjs`), which reads this variable alone — so a patch that moves the row moves the screens and the desk but not the analogs |
 
-## The memory — the owner's decisions and lessons (src/memory.ts + src/memory-row.ts + src/memory-clock.ts + src/memory-brief.ts + src/memory-guard.ts + src/memory-{facts,order,gate,gate-routes}.ts + src/memory-{ask,alert,lunhui,lunhui-routes}.ts + src/memory-screen.ts + src/memory-screen-routes.ts + src/memory-acts.ts + src/memory-acts-routes.ts)
+## The memory — the owner's decisions, lessons and strategies (src/memory.ts + src/memory-row.ts + src/memory-clock.ts + src/memory-brief.ts + src/memory-guard.ts + src/memory-{facts,order,gate,gate-routes}.ts + src/memory-{ask,alert}.ts + src/memory-screen.ts + src/memory-screen-routes.ts + src/memory-acts.ts + src/memory-acts-routes.ts + src/strategy-{memory,routes}.ts)
 
 Since 2026-11-14 (memory plan 1, "gravit connects") the face composes a third project-owned MCP
 row, `mcp-memory` (`src/memory-row.ts`), right after the market's: the door of gravit-memory, the
-owner's record of investing decisions and of the lessons only the owner arms
+owner's record of investing decisions, of the lessons only the owner arms and of the strategies
 (`node_modules/gravit-memory/README.md` is its own manual). It is a dependency of `face/`, pinned in
-`package.json` at the commit of its tag v0.2.0, so `npm ci` installs and builds it (from GitHub,
-once). The row runs `<install>/dist/cli.js mcp --as gravit --home <home>` with this process's own
-node, server name `memory`, call timeout 60 s, a startup failure logged and never fatal: seven tools,
-`mcp__memory__memory_recall`, `_record`, `_amend`, `_propose`, `_reconcile`, `_review` and
-`_status`, never carded (`mcp__memory__` is not the seat's prefix), and the server's own
+`package.json` at `MEMORY_COMMIT` (`src/memory.ts`), the commit of version 0.3.0 (untagged), so
+`npm ci` installs and builds it (from GitHub, once). The row runs
+`<install>/dist/cli.js mcp --as gravit --home <home>` with this process's own node, server name
+`memory`, call timeout 60 s, a startup failure logged and never fatal: eight tools,
+`mcp__memory__memory_recall`, `_record`, `_amend`, `_propose`, `_reconcile`, `_review`, `_status`
+and `_strategy`, never carded (`mcp__memory__` is not the seat's prefix), and the server's own
 instructions, the prompt section `mcp:memory`. The child holds no key; its one network call is the
 price source the home names.
 
-**Who holds the tools.** gravit's one conversation (`gravit-router`) names the seven in
+**Strategies are the memory's.** A strategy — its name (`STRATEGY_NAME`,
+`^[a-z0-9][a-z0-9-]{1,39}$`), title, thesis and its versions, falsification (`wrong_if`), status,
+notes and the decisions under it — lives in the memory alone; gravit opens and changes one with
+`memory_strategy`, and nothing in the face falls back to a folder. `strategies/<name>/` is the
+strategy's working folder, out of git (only `strategies/.gitkeep` is tracked): a worker's cwd and
+the files it keeps there, made 0o700 on demand when the memory knows the name
+(`src/strategy-memory.ts` `strategyFolder`, never entered through a link; a strategies/ swapped for
+a link mid-make may leave an empty folder in its target before the refusal). Every read the
+face makes of a strategy is bounded at `SCREEN_READ_MS`, 5,000 ms. An unknown name is refused
+`the memory has no strategy named <name>`; a memory not connected, or a home never made, means
+there are no strategies: a strategy task (`task_start`'s `strategy`), the
+report's status and the Desk's Strategies tab each say so in the face's not-connected words, and
+no word of a refusal names a home's path. The owner reads them through two GETs behind the `/data`
+fence (`src/strategy-routes.ts`), answering as the memory screen's routes do (below: not connected
+an answer, 400, 404 `no such strategy`, 503, 502, 504, 500): `GET /data/memory/strategies`, every
+strategy's card, newest `last` first, and `GET /data/memory/strategy?name=<name>`, one strategy's
+record — its versions, status entries, the newest 50 notes (each with its id; `notesMore` says
+older ones exist, read whole with `npx --no gravit-memory strategies <name> --json`), the decisions
+under it, the tasks naming it and, from its working folder (never made by these routes), its
+top-level files.
+
+**Who holds the tools.** gravit's one conversation (`gravit-router`) names the eight in
 `ROUTER_ALLOW` by their exact names under the server `memory`; its task workers (`gravit`, no mask)
 see them; the desk (`DESK_ALLOW`, fifteen names), every bot, every role and every debate member hold
 none. Every line a model writes from inside the face says `by: gravit`; the face's own code writes
@@ -1164,7 +1215,7 @@ never made is not connected too: a line's recall that finds none makes the whole
 fails is logged and shown on the card; no order is held, retried or refused for it. The only orders
 the gate refuses are the red line with no override and the two call-id refusals above.
 
-**One ask** (`src/memory-ask.ts` `askMemory`). The order card, the alert and the Lunhui run below
+**One ask** (`src/memory-ask.ts` `askMemory`). The order card and the alert below
 ask the memory through one function: one `recall` as `gravit-face`, given what might be done
 (`considering`), the symbol and its market when one was placed, and the face's own facts with their
 sources when there are any; opening the memory and the recall race one timer, and a recall that
@@ -1237,53 +1288,14 @@ when one was made for that alert; all cut at 4,000 characters. Nothing of this i
 `alerts.jsonl`: it is kept 48 hours, as the watch's dated memories are, and a restart forgets it, so
 after a restart a reply to the alert carries what it did before and a reply to the block nothing.
 
-**On a Lunhui run** (`src/memory-lunhui.ts`, `src/memory-lunhui-routes.ts`). When a sealed run's
-view is first read, the face asks the memory, as `gravit-face`, which of the owner's lessons apply
-to buying each of the run's leaders: the names sealed on the ladder's rungs of two boards and up,
-the highest rung first and a rung's own order kept, each code once and six digits only, at most
-`LEADERS_MAX`, 5 (`leadersOf`). A run with nothing above one board has no leader and makes no
-recall: its answer is `checked` with no leader, kept as any other. A run is asked once, and only
-within `LUNHUI_FRESH_MS`, 86,400,000 ms (a day), of the `frozenAt` its view gives: an older run, or
-one whose time does not parse, is `not checked` (`lessons were not checked for this run`), as is one
-that froze no limit-up pool (`the run froze no limit-up pool`); a kept file that cannot be read back
-is `not checked` too (`the kept answer could not be read`), and nothing is asked. A memory not
-connected is answered `not connected` with the opener's words, kept nowhere, and asked again at the
-next read; so is a home that was never made, found by the first leader's recall: the ask ends there,
-the other leaders are not recalled, nothing is kept and nothing is logged, and once the home is made
-a later read asks. An open that throws for any other reason is answered the same way and logged in
-one line. Each leader
-is asked `buy`, its code and the market `CN`, with the order card's price facts (`price`,
-`change_1d_pct` and the three bar changes from the Market, each leader's read within
-`FACT_READ_MS`, 2,000 ms, the leaders' reads together) and `industry`, the frozen pool's 所属行业,
-passed only as 1 to `INDUSTRY_MAX`, 24, code points none of which `src/echo.ts` escapes, its source
-`the run's frozen limit-up pool (<run>)`. The recalls go one after another, each within
-`LEADER_ASK_MS`, 3,000 ms. The answer, a fault kept with its words, is written to
-`$DSH_HOME/face/memory/lunhui/<strategy>/<run>.json` (under a temporary name, flag `wx`, mode
-0o600, renamed into place, the directory made 0o700 at the first write), keyed and filed by the
-strategy and run names the runs service gives, and served from there ever after, read back through a
-shape check; nothing prunes these files. Two reads of a run being asked await the one ask. A fault
-and a failed write are one log line each, `memory lunhui: <strategy>/<run>: …`. The route
-`GET /data/memory/lunhui?strategy=&run=` answers `{ok: true, lessons}`, each name given once; the
-runs service's refusals answer the view route's fixed texts (404 `no such strategy`, `no such run`,
-400 `bad run id`, 409 `run not sealed`, 503 `lunhui not mounted`), anything else 500 `lessons
-failed`. The page (`client/js/host/memory-lunhui.js`, `client/js/render/lunhui/lessons.js`) asks a
-run's lessons once per page, by its view's own names, and draws the view without waiting for them;
-a failed read is asked once more, on a render no sooner than 5,000 ms after it failed (no timer is
-set), and after a second failure stays failed and draws nothing until a reload; a `not connected`
-answer is kept by the page until a reload. Under the ladder block, `Your lessons on the leaders`
-names each leader that carries something, a stock link with its boards, then its lines: a lesson's
-line is the order card's, then `and N more lessons`, `Could not be checked: needs …` and a leader's
-fault; a run not checked is one dim line by why. A leader's stock drawer shows the same lines under
-`Your lessons`; an answer with no ladder block shows them in the drawer alone. Words from the
-memory are made visible before they are drawn, as on the card. A purchase the owner then tells
-gravit about settles the card through the memory's own occasion: the recalls of one symbol within a
-day are one occasion, so gravit's own recall on the symbol and the owner's decision registered with
-it count against the face's; no id is passed.
-
 **The Memory screen** (`src/memory-screen.ts`, `src/memory-screen-routes.ts`, `client/js/host/memory-page.js`,
-`client/js/render/memory-*.js`). The owner reads the memory at `#/memory/<tab>`, the rail's last item
-of its group: four tabs, Lessons, Decisions, Waiting with the count of the proposals that wait, and
-Health. The face serves four reads, each a GET behind the `/data` fence answering `{ok: true, …}`
+`client/js/render/memory-*.js`). Since strategies-in-memory plan 1 the owner reads the memory on the
+Desk's Memory position, the last of its switch (`#/desk/memory[/<tab>]`, `render/memory-page.js`
+`renderMemoryPanel`); the nav has no Memory item, and an old `#/memory[/<tab>]` link opens the same
+tab there. Under an intro line, five underline tabs: Strategies first, with the count of the
+strategies the list holds (its cards and a strategy's record: "A strategy's record" below), then
+the memory's four, Lessons, Decisions, Waiting with the count of the proposals that wait, and
+Health; an address with no tab, or an unknown one, opens Strategies. The face serves four reads, each a GET behind the `/data` fence answering `{ok: true, …}`
 through its own handle, as `gravit-face`, calling only the package's `lessons`, `decisions`, `review`
 and `status`: `GET /data/memory/lessons`, each card with its state (`armed`, `changed`, `broken`,
 `unarmed`, `retired`, `refused`), its fault, when it was armed, its armed copy and its file, each
@@ -1314,11 +1326,12 @@ not connected answers `connected: false` with the face's words: the row disabled
 words; no install, those and `run npm ci in face/`; no home named, the boot's notice, which says to
 set `FACE_MEMORY_HOME`; and a home never made (`why: "no home"`), the package's words and the one
 command a not-connected answer carries, `init --home` for the home the face stands on. The page
-shows those and no tab's body. While the screen is shown and the page visible, the open tab's read
-and the review read, for Waiting's count, are read at once when the screen shows or the tab
-changes, and again every `MEMORY_POLL_MS`, 20,000 ms (on Waiting the two are one read); showing
-the tab already shown reads nothing more, but Decisions reads again when its symbol or its window
-has changed; nothing is read while the screen is not shown. One read of a path is in flight at a
+shows those and no tab's body. While the Memory position is shown and the page visible, the open
+tab's read and the review read, for Waiting's count, are read at once when the position shows or
+the tab changes, and again every `MEMORY_POLL_MS`, 20,000 ms (on Waiting the two are one read; on
+Strategies the review read alone, the strategies' list being read on entering and never polled);
+showing the tab already shown reads nothing more, but Decisions reads again when its symbol or its
+window has changed; nothing is read while the position is not shown. One read of a path is in flight at a
 time, and a read that fails keeps what the page drew with one line above it, and the memory's `why`
 under that line when the face gave one. Decisions shows one window at a time, the package's
 default of fifty, each decision under its symbol's head (`No symbol` for one with none): when older
@@ -1344,10 +1357,51 @@ shell: a home of letters, digits and `_./~-` alone is written bare, any other do
 `"`, `\`, `$` and a backtick escaped; a `!` in a home, a home that begins with a dash, and the
 quoting of `cmd.exe` or PowerShell are not handled. Accepting, editing, rejecting and discarding
 share one command, `gravit-memory review`, since the package answers them inside its review and has
-no command for each. The Lessons tab marks `industry` not computed: the face supplies it only when
-it asks about a Lunhui run's leaders. The four reads write nothing: no read changes the home, and
+no command for each. The Lessons tab marks `industry` not computed: the face never supplies it. The four reads write nothing: no read changes the home, and
 none makes one (`tests/memory-screen-smoke.test.ts`); `tests/memory-screen-draw.test.ts`
-draws the four tabs from a home the package made and filled. The Memory screen has no gravit box.
+draws the four tabs from a home the package made and filled. The gravit box stands on the Memory
+position as on the Desk's others, its page tag `[on screen · Desk · memory]` on any tab.
+
+**A strategy's record** (`client/js/render/strategy-record.js`, `#/desk/memory/strategy/<name>`)
+and **the strategies' cards** (`render/desk-strategies.js`, the Desk's Memory on its Strategies
+tab), both drawn from `host/strategies-view.js`'s view model over the `strategies` slice
+(`reducers/strategies.js`), which `host/desk-strategies.js` `startStrategies` fills through
+`host/strategy-sources.js` `memorySource`: `GET /data/memory/strategies` on entering the position
+and `GET /data/memory/strategy?name=` when the record shown changes, never polled. The view model
+and the renderers never import the source. A memory not connected shows the face's not-connected
+words and no card.
+
+The Strategies tab draws its intro, then a card per strategy the memory holds, newest work first,
+two to a row: the name linking the record, the status chip and the date, the title, Conclusion
+(`one_line`, else the current thesis's first line under Thesis), Next, the numbers as chips, the
+Record line (the decisions under it and how many are measured, or `No decisions under it yet`),
+the newest note's day and **Open record ›**. The record is
+read-only — nobody chats there, though the gravit box stands on it, tagged
+`[on screen · Desk · strategy:<name>]` once the store knows the name, `[on screen · Desk · memory]`
+until then: the head (back to Memory, the title, the name, the status chip), then, left, **Where it
+stands** (Conclusion, Next, who set the status and how many changes of it are kept), **Decisions
+under it** (the Decisions tab's cards under their symbols' heads, read again after a signed act),
+**Thesis** (its version as markdown, the Rules fold, the falsification, the earlier versions, each
+with the reason that replaced it) and **Journal** (the notes, newest first, each with its day,
+writer and refs, keyed by its id, a long one clamped to three lines with More); right, **Numbers**,
+**Worked on** (the tasks naming it, as links only), **Working folder** (`strategies/<name>/` and its
+top-level files) and one line saying positions are the Account's, linking Account › Portfolio. It
+has no positions table, no backtests section and no Stop or Continue. A failed read says
+`Strategy unavailable` with Retry, or keeps the record under a stale line; a name the memory never
+opened, or an ill-shaped one, reads `Strategy not found`. Everything from the memory and the folder
+is made visible and escaped (the thesis and the falsification through the DOM-built markdown),
+never drawn as markup.
+
+The old addresses redirect: `#/strategy/<name>` and `#/memory[/<tab>]` are parsed as their Desk
+routes and the bar shows the new address. A strategy's card and a task line's strategy link open
+the record.
+
+**The record's drill (owed; keyed — spec §5.9 drill 1).** On the operator's face, after a restart
+on this code, hard-reloaded: the Desk's switch reads Feed, Routines, Memory and the nav has no
+Memory item; Memory opens on Strategies with a card per strategy the memory holds; Lessons,
+Decisions, Waiting and Health read from the real home as they did on the old Memory screen; Open
+record › on a card opens its record with the sections above; an old `#/memory/lessons` and
+`#/strategy/<name>` link land on their new addresses.
 
 **The owner's acts on the page** (`src/memory-acts.ts`, `src/memory-acts-routes.ts`,
 `client/js/host/memory-acts.js`, `client/js/render/memory-act.js`). Seven acts are done from the
@@ -1503,25 +1557,18 @@ the operator to strike:
 8. Order cards rise in task workers only — the one conversation holds seat reads and no seat write —
    so the card is drawn on the rail's line and on the task's page.
 
-Under an alert and on a Lunhui run: `GET /data/memory/lunhui` is an unsigned loopback route behind
-the `/data` fence, as the run's view is, so a session's shell can make a fresh run's recalls happen,
-once; it writes nothing in anyone's name. Where the build departs from its design, each a call for
-the operator to strike:
+Under an alert, where the build departs from its design, each a call for the operator to strike:
 
 1. The alert's block is always its own reply under the alert, never joined to the why turn's reply,
    so an alert that gets a why turn and has a lesson costs the phone one message more.
-2. The leaders are the ladder's top names chosen by code, not the leader module's candidates, which
-   are a model's; a day with nothing above one board has no leader and makes no recall.
-3. A batch and a late replay ask nothing: their quote is old, so their facts would not be the alert's.
-4. Held and up, or held and down, is the day's change on the hit's own quote - its change, else its
+2. A batch and a late replay ask nothing: their quote is old, so their facts would not be the alert's.
+3. Held and up, or held and down, is the day's change on the hit's own quote - its change, else its
    price against its previous close - and only with neither the price against the average cost;
    equal counts as up.
-5. One block is sent once a day per symbol: a later alert that day with the same lessons applying
+4. One block is sent once a day per symbol: a later alert that day with the same lessons applying
    sends no block, and with the same ones not told notes nothing more either, though its recall is
    still made and the memory counts the day as one occasion. The day is kept in the process alone.
-6. A leader is asked once and what came back is kept as it came, a recall that faulted with its
-   words, never asked again; the recalls of one run go one after another.
-7. The block is not on the Desk's Feed, which reads `alerts.jsonl`: it is on the phone and in the
+5. The block is not on the Desk's Feed, which reads `alerts.jsonl`: it is on the phone and in the
    conversation.
 
 On the Memory screen: its four routes are unsigned loopback routes behind the `/data` fence, so a
@@ -1603,465 +1650,17 @@ system's temporary directory, sets `FACE_MEMORY_RECONCILE=0`, and removes the di
 Behind it, in a test process (`NODE_TEST_CONTEXT` or `FACE_SMOKE` set) any home whose real path is
 outside the temporary directory is refused before anything is read (`assertHomeAllowed`), so a boot
 that forgot the helper fails loudly. A test that wants a memory makes one under its own `mkdtemp`.
-`memory-smoke` boots the row over such a home, `memory-gate-smoke` the order card, `watch-smoke`'s
-case 12 the alert and `lunhui-market-run-smoke` the Lunhui run ("Tests" below).
+`memory-smoke` boots the row over such a home, `memory-gate-smoke` the order card, and `watch-smoke`'s
+case 12 the alert ("Tests" below).
 
 ### The memory drill (owed; keyed)
 
 On the operator's face, after the home and its price source are made: the conversation lists the
-seven `mcp__memory__memory_*` tools; `memory_status` answers from the real home; a decision said in
+eight `mcp__memory__memory_*` tools; `memory_status` answers from the real home; a decision said in
 conversation is registered and `npx --no gravit-memory show <its id>` reads it back, `by: gravit`; two
 minutes after a restart `face.err.log` holds the clock's line; the next pre-close brief says the
 memory in one line. Before the price source is set, the clock's line is `memory: reconcile skipped:
 the home's config.json names no price source`.
-
-## Lunhui analysis — frozen A-share research runs (src/lunhui.ts + plugins/lunhui/)
-
-The Lunhui rows freeze hashed samples of the A-share market into a strategy's directory, so a
-later analysis reads a fixed set of evidence instead of live data
-(`../docs/superpowers/specs/2026-10-25-lunhui-modules-design.md`). They are cordis rows inside
-the face process, not an MCP server: nothing to install, no child process, and they come up with
-every boot. Like the seat's reads they carry no lookahead guard and are never evidence of a trade.
-gravit freezes; a role reads each module's context of the frozen run and submits that module's
-artifact — `cn-market-analyst` the market read in `cn-market`, `cn-stock-analyst` the leader and
-the mode in a strategy channel, citing a market run, `cn-reviewer` the counterevidence in either;
-gravit reads the run back and answers — in `cn-market` with `lunhui_present`, a composed answer
-the page draws from the run's view, in a strategy channel with a text report. The
-order is the run protocol, `../dsh/profile/lunhui-run.md`, which gravit reads as its `lunhui:run`
-prompt section; a single module asked for on its own follows `../dsh/profile/lunhui-module.md`,
-the `lunhui:module` section one step after it.
-
-The design has eleven rows; plans 1–4 built them all, and plan 2 of the run view added a twelfth:
-
-| Row | Tool | State |
-|---|---|---|
-| `lunhui-runs` (`plugins/lunhui/runs-row.mjs`) | `lunhui_read_run` — a run's `run.json`, its counters and each artifact's headline; without a run, the strategy's newest five sealed runs (`run`, `session`, `sealed_at`, `snapshot_id`, accepted modules) | built |
-| `lunhui-freeze-quotes` | `lunhui_freeze_quotes` — Tencent quotes and 60-day bars, 1–8 symbols; any channel | built |
-| `lunhui-freeze-limit-up` | `lunhui_freeze_limit_up` — Eastmoney's 涨停, 炸板 and 昨日涨停 pools; `cn-market` only | built |
-| `lunhui-freeze-boards` | `lunhui_freeze_boards` — the top 30 concept boards by change, up to ten boards' members, the board fund flow; `cn-market` only | built |
-| `lunhui-freeze-index` | `lunhui_freeze_index` — the four indices with 120-day bars, the market's advance/decline counts from Eastmoney's up/down distribution; `cn-market` only | built |
-| `lunhui-environment` (`plugins/lunhui/environment-row.mjs`) | `lunhui_read_environment_context`, `lunhui_submit_environment` — 环境与大周期: `index_state`, `liquidity_state`, `cycle_anchor`; `cn-market` only | built |
-| `lunhui-sentiment` | `lunhui_read_sentiment_context`, `lunhui_submit_sentiment` — 情绪周期: `state` (one of `UNKNOWN CHAOS IGNITION EXPANSION CLIMAX RETREAT REPAIR`), `money_effect`, `freeze_type`; `cn-market` only | built |
-| `lunhui-theme` | `lunhui_read_theme_context`, `lunhui_submit_theme` — 题材与轮动: up to five `mainline_candidates` on frozen boards, `theme_stage`, `rotation`; `cn-market` only | built |
-| `lunhui-leader` (`plugins/lunhui/leader-row.mjs`) | `lunhui_read_leader_context`, `lunhui_submit_leader` — 龙头与个股地位: up to five `leader_candidates`, each a frozen quote held by a pool row or member list of the cited market run, ranked; `top_pattern_flags`; strategy channels only | built |
-| `lunhui-mode` (`plugins/lunhui/mode-row.mjs`) | `lunhui_read_mode_context`, `lunhui_submit_mode` — 模式选择与预期: `mode` (`S01`, `S02` or `WAIT`), its preconditions, `research_only_matches`, the expectation card and the review of the previous card; strategy channels only | built |
-| `lunhui-review` (`plugins/lunhui/review-row.mjs`) | `lunhui_read_counterevidence_context`, `lunhui_submit_counterevidence` — 反证: up to twelve `items`, each against a module whose artifact the context shows, of a kind (`CONTRADICTS`, `MISSING_EVIDENCE`, `STALE`, `RULING_CONFLICT`, `OVERREACH`), at most 160 characters, citing evidence of its own; either channel | built |
-| `lunhui-present` (`plugins/lunhui/present-row.mjs`) | `lunhui_present` — gravit's composed answer to a sealed `cn-market` run: a summary of at most 160 characters, 1–6 blocks from the face's catalog (`verdicts`, `breadth`, `indices`, `ladder`, `sources`), a title each, an optional focus, at most three choices; every number must be one the run's view digest holds (`INVALID_PRESENT` names any other), a strategy run is `NOT_A_MARKET_RUN`; on ok it ends gravit's turn; gravit only, `cn-market` runs only | built |
-
-A freeze with no `run` opens a run, `strategies/<name>/analysis/<YYYYMMDD>T<HHMMSS>Z-<8 hex>/`,
-and answers its id; pass that id as `run` to add the other sources. One evidence file per source
-per run (`evidence-<source>.json`, at most 256 KiB — `limit-up`'s 1 MiB, three full pools — a
-run's evidence at most 2 MiB), eight freezes a run, and every refusal reads `Error: <CODE> …`.
-Each evidence file and its `run.json` entry record `session`, the trading day the data belongs
-to — on a weekend, a holiday or before 09:15 the previous session — beside `received_at`, the wall
-clock; a sealed run's `session` is its newest. gravit calls the freezes; a delegated child is
-refused (`NOT_GRAVIT`), and no bot's allow list names one.
-
-**The modules.** A module's read (`lunhui_read_<module>_context`, any caller) answers the run's
-context for that module: a digest of at most 30 KiB of the module's sources — the host's derived
-measures first, then rows, whatever did not fit counted in `truncated` — with the module's
-hypotheses (the tree's own paraphrase of `strategies/cn-market/THESIS.md`, paragraph ids only),
-its schema, hints, an example built from the run, and the envelope fields to copy. **The first
-read seals the run**: its `snapshot_id` is fixed and any later freeze is `RUN_SEALED`, so every
-module of a run reads the same evidence. A module's submit (`lunhui_submit_<module>`) takes the
-artifact as JSON text in `analysis`, only from a delegated role child (`NOT_A_ROLE` for gravit
-itself or a fork; the gate admits any unseeded child, a plain spawn child included, since dsh's
-session header cannot tell the two apart), only after that module's read in the same face process (`READ_FIRST`; a
-restart forgets the reads), once a module a run (`ALREADY_SUBMITTED`); the validator refuses it
-`INVALID_ANALYSIS` with a category and a repair line (`修复：…`) — an unknown evidence id, a CURRENT
-claim on old evidence, trading or account words, a market-wide, sentiment, theme or index sentence
-the module does not own or cites without the evidence its class needs, a headline state without a
-claim of its own behind it, more than 24 KiB — and an accepted one lands as `<module>.json` in the
-run, named in `run.json`'s `artifacts`. A module whose required evidence the run lacks
-(environment: `index`; sentiment: `limit-up` and `index`; theme: `boards` and `limit-up`; leader:
-the strategy run's quotes and the market run's theme artifact; mode: the run's leader artifact and
-the market run's sentiment and theme; the reviewer: in `cn-market` one of its three artifacts, in a
-strategy channel the leader and the market run's sentiment and theme), or whose context shows no
-evidence row at all, accepts only `NOT_EVALUABLE`, naming the missing sources. Ten calls a module a run, reads and
-submits, then `TOOL_BUDGET`. The channel page shows a run's module artifact only when `run.json`'s `artifacts`
-names it; a run frozen but never read stays `unsealed` on it.
-
-**The strategy modules** read a strategy run — one whose quotes gravit froze in the strategy's own
-channel — and cite one market run: their read takes `market_run`, a sealed `cn-market` run whose
-trading day is the strategy run's or the one before it (`STALE_MARKET_RUN` otherwise;
-`MISSING_EVIDENCE` while it is open; `NO_SUCH_RUN` when there is none), and shows that run's pools,
-members and accepted artifacts beside the run's quotes, an artifact citable as
-`<module>@<snapshot_id>`. The submit takes no `market_run`; the artifact copies `market_run` and
-`market_snapshot_id` from the context. **leader** names at most five `leader_candidates`, each a
-priced quote the strategy run froze whose code a pool row or member list of the market run holds,
-ranked 1 to n, its board one of the market theme's mainline boards holding it, or null; 龙头 only
-as 龙头候选. **mode** concludes `S01`, `S02` or `WAIT`, on the leader's market run
-(`MISSING_EVIDENCE` otherwise). It is a daily registration, never a decision: `S01` only in
-`lunhui-s01-repair`, on a market sentiment of `REPAIR` or `EXPANSION`, its four daily
-preconditions met with evidence and its minute confirmation `unmet: no source`, every item of the
-run's counterevidence artifact answered — accepted `OK`, citing the same market run — an
-expectation card of at most 2,048 bytes and the parameters used; `S02` only in
-`lunhui-s02-rotation`, refused while its catalyst has no source (an announcements freeze, a later
-plan); every other strategy `WAIT`. A refusal of either reads `INADMISSIBLE_STATE` or
-`UNADDRESSED_COUNTEREVIDENCE`. The mode's context shows the strategy's THESIS.md Falsification
-section (at most 1,500 bytes, flagged when cut), the run's leader and counterevidence before the
-market run's artifacts, and the card of the newest earlier session's mode (cut and flagged
-`card_truncated` if stored larger than 2,048 bytes), which its `expectation_review` grades 符合, 强于, 弱于 or `NOT_EVALUABLE`; a `WAIT` leaves no card to
-grade. The channel page draws the mode's chip as its word, the card as rows and the review as a
-line.
-
-**The reviewer** (`lunhui-review`) reads either channel. In `cn-market` the run is the market run:
-no `market_run` (`WRONG_CHANNEL` if given), its three market artifacts reviewed. In a strategy
-channel `market_run` is required (`MISSING_EVIDENCE` without it), and the context shows the run's
-quotes and leader beside the market run's evidence and artifacts; a leader citing another market
-run is `MISSING_EVIDENCE` at the read. Each item is against a module whose artifact the context
-shows — never the mode — and cites at least one `ev_` evidence id of its own (`REFERENCE`
-otherwise); an empty `items` is a review that found nothing, a result.
-
-**The roles and the protocol.** Three Lunhui roles ship (the PDF page reader and the source reader are not Lunhui's: "Roles" below). `../roles/cn-market-analyst/`: its tools are
-`skill` and the six market module tools, its model `deepseek-official/deepseek-flash`, its Chinese
-persona the three modules in order — environment, sentiment, theme — each read once and submitted
-once, the artifact only in `analysis`, a stop after a failed read, a module's third rejection
-ending that module only (the role goes on to the next and names each blocked module under limits),
-and a report under the four headings. `../roles/cn-stock-analyst/`: `skill` and the four strategy
-module tools, the same model, one artifact a call — the brief names the strategy, the run, the
-`market_run` and leader or mode — the mode a daily registration (`WAIT` a result), read only once
-the leader is accepted, the same exits and headings. `../roles/cn-reviewer/`: `skill` and the
-counterevidence pair, the same model, one read and one submit — the brief names the strategy, the
-run and, outside `cn-market`, the `market_run` — each item against a shown module and citing
-evidence, an empty list a result, a third rejection or a failed read stopping it, the four
-headings. `lunhui:run` tells gravit two orders, every tool's `strategy` the channel's name. In
-`cn-market`: freeze `index` without a run (that opens one), then `limit-up` and `boards` with its
-id (`quotes` optional); call `role_cn_market_analyst` once with the run id; call `role_cn_reviewer`
-with `cn-market` and the run, no `market_run`; read the run back with `lunhui_read_run` and trust it
-over the roles' reports. In a strategy channel: call `lunhui_read_run` on `cn-market` without a run
-— it lists the newest sealed runs — and take one of today's or the previous trading day's session
-as `market_run` (or do the market run first); read it and choose 1–4 main-board stocks from its
-theme's mainline boards' members and its pools, which live only in the market run's
-`evidence-boards.json` and `evidence-limit-up.json` (the read returns headlines); freeze their quotes on the strategy without a run (that
-opens the strategy run); call `role_cn_stock_analyst` with the strategy, the run and `market_run`
-for the leader; once the leader is accepted, `role_cn_reviewer` with the same three (a review
-read before it is `NOT_EVALUABLE` for good) and then `role_cn_stock_analyst` again for the mode; read the run back. A `WAIT`, a `NOT_EVALUABLE`
-artifact or a refused mode is a result and is never re-run; on `STALE_MARKET_RUN`, make a new
-sealed market run by the market order and re-read with it, opening a new strategy run when the
-strategy run itself is stale. For both: never freeze after a role has read,
-never edit `analysis/`, never submit an artifact itself; journal a `cn-market` run with
-`NOT_EVALUABLE` artifacts in `strategies/cn-market/journal.md`; and end with the run id, the
-`snapshot_id`, each artifact's file and headline (the leader's candidates, the counterevidence's
-item count, the mode and its `market_run`), what was not evaluable or has no artifact, and whether
-the quotes were delayed — in a strategy channel. In `cn-market` the run ends instead with one
-`lunhui_present` call: a one- or two-sentence conclusion, blocks picked and ordered by the day's
-weight, a title each, an optional focus, at most three follow-ups, every number from
-`lunhui_read_run`'s view digest, and no separate report (since 2026-10-30, plan 2 of the run
-view). The section is in gravit's prompt
-only while the Lunhui rows are mounted, never in a bot's or a role's.
-
-`lunhui:module` (`../dsh/profile/lunhui-module.md`, at most 1,500 bytes — 1,500 today, at the cap, a budget
-`tests/protocols.test.ts` pins under the loader's 3,000) tells gravit how to run one module on a
-module card's message, which names the module, the channel and the run (an existing one or a new
-one), and for a strategy module the `market_run` and optional codes; everything else is as
-`lunhui:run` says. A new `cn-market` run freezes the whole set first, since the run seals at its
-first role read; an existing run is not frozen again; the market analyst is told the one module to
-write; the reviewer runs before the mode, never beside it; a refusal it cannot cure
-(`ALREADY_SUBMITTED`, `STALE_MARKET_RUN`, `MISSING_EVIDENCE`) is reported as it is and the message
-ends, with no other run opened. A `cn-market` environment, sentiment, theme or counterevidence run
-answers with `lunhui_present` naming its `module` (its blocks bounded to that module's); the leader,
-the mode and any strategy-channel run report the module's points in text. It is gated like `lunhui:run`, on `lunhui_read_run`. Editing
-either protocol file or a role means `npm run render:roles`, `npm test` and a restart ("Roles").
-
-**The market channel**: `strategies/cn-market/` is tracked, with a `THESIS.md` that states the
-market read by chapter and paragraph id. Its runs hold the index, limit-up and board evidence a
-strategy's run cites; the limit-up, boards and index freezes and the three market modules refuse
-any other channel, the leader and mode modules refuse it (`WRONG_CHANNEL`); the reviewer reads both. The two Lunhui
-strategies, `strategies/lunhui-s01-repair/` and `strategies/lunhui-s02-rotation/`, are the strategy
-channels the mode knows by name. A channel with runs shows a **Research runs** section on its page.
-
-**Egress**, from the market process. The face process reaches no Tencent, Eastmoney or iFinD host: the four freezes send every read to the market at `FACE_MARKET_URL` (default `http://127.0.0.1:4821`, `http://market:4821` under compose; `lib/market-fetch.mjs`), which relays the allow-listed GETs (`GET /api/cn/relay?url=`, the status, content type and bytes unchanged, a 16-slot queue, 7 s and 512 KiB per read, 4 s for `/appstock/app/day/query`) and runs the boards stand-in's query (`POST /api/cn/ifind`, 15 s for the whole ask, 4 MiB); there is no direct-to-upstream fallback, and a market that is down or refusing is a freeze refusal (`UPSTREAM_TIMEOUT`, `UPSTREAM_TOO_LARGE` or `UPSTREAM_INVALID`) naming the market (行情服务（market）). The freezes find the market by `FACE_MARKET_URL` alone, while the face's market proxy follows the composed `mcp-market` row: an operator patch that moves the row moves the screens and the desk but not Lunhui, as a patch that moved the seat row did not move the freezes before plan A2. The Tencent and Eastmoney hosts are those AKShare itself calls for the same data; `quantapi.51ifind.com` is the boards stand-in's own:
-
-| Host | What |
-|---|---|
-| `qt.gtimg.cn`, `web.ifzq.gtimg.cn` | Tencent quotes and daily bars |
-| `push2ex.eastmoney.com` | the three limit-up pools and the session's up/down distribution, the market counts (it answers directly) |
-| `push2.eastmoney.com` | the concept boards, a board's members and the board fund flow |
-| `push2delay.eastmoney.com` | `push2`'s one redirect, the only one followed: from this machine `push2` answers 302 here, with **delayed** quotes |
-| `quantapi.51ifind.com` | iFinD's QuantAPI, the boards stand-in alone: `POST /api/v1/get_access_token` and `POST /api/v1/smart_stock_picking`, only when Eastmoney's boards refused and an iFinD token is configured |
-
-Each request has a 7-second timeout (per hop, so a redirect can take 14 s) and a 512 KiB cap — the
-QuantAPI requests alone a 15-second timeout and a 4 MiB cap — at
-most four Eastmoney requests run at once, and no numbered host (`17.push2…`) is ever called.
-Every Eastmoney item records the host that served it and whether it was delayed (a `push2ex` reply
-declares none, so its items read `delayed: false` by construction). One index freeze reads the
-market counts in one request, the distribution (`getTopicZDFenBu`); a distribution it cannot use —
-another session's, a failed request — leaves the counts out, the index items land, and the reply's
-`counts` says so (spec §17). The endpoints are unofficial: a changed reply is `UPSTREAM_INVALID`, and
-a day outside the calendar table (`plugins/lunhui/lib/calendar/2026.json`, only 2026 ships) is
-`CALENDAR_UNCOVERED` (`DEVELOPMENT.md` §9, R40–R41).
-
-**The boards stand-in** (spec `docs/superpowers/specs/2026-10-30-lunhui-boards-standin-design.md`).
-`lunhui_freeze_boards` reads Eastmoney first, always. When any of its three reads refuses
-(`UPSTREAM_TIMEOUT`, `UPSTREAM_TOO_LARGE`, `UPSTREAM_INVALID`, `NO_MARKET_DATA`) and the market
-holds an iFinD token, the same call lands the whole boards file from 同花顺问财 instead: one
-`smart_stock_picking` query (`A股 <YYYY年MM月DD日>涨跌幅 成交额 主力资金流向 所属概念`, the session's
-date) returns every A share with its change, turnover, main-fund net flow and 同花顺 concept list,
-and host code derives the boards from the members — concepts with at least 10 members, minus the
-membership, index, screen and report tags named in `lib/wencai-excluded.mjs`; a board's change is
-its members' equal-weight mean (`pct_basis: "equal_weight"`), not an index's. The top 30 by change,
-the members of the first ten (≤ 100 each) and the top 30 by main net flow are the file's items, a
-board coded `THS:<concept name>` (the name as 问财 spells it, single inner spaces kept — `THS:中国AI 50` —, ≤ 40 characters), its members by six-digit code. A `boards` argument names Eastmoney's
-BK codes, which the stand-in cannot honour: it takes its own first ten and the reply says so
-(`boards_ignored`). Every stand-in item is stamped `provider: "同花顺问财"`, `taxonomy: "同花顺概念"`,
-`host: "quantapi.51ifind.com"`, `delayed: false`; the evidence meta, `run.json` and the freeze's reply carry the
-`provider` (on both paths, `东方财富` or `同花顺问财`) and, for the stand-in, `fallback_from`
-(Eastmoney's refusal code; `run.json` keeps `provider` and `fallback_from`, the evidence file alone also the query and the reply's hash); the 1.37 MB reply is not stored.
-The operator sees it on the runs card's theme chip and on Discover's theme card and module page
-(`· boards: iFinD (THS concepts)`), and the theme context says so to the analyst. With no token at the market the
-step makes no iFinD request (the refusal says 同花顺问财备用未配置); when both sources fail the refusal carries Eastmoney's code and names both
-reasons, and nothing is written. One freeze call counts once against the run's eight whichever
-source lands. The market exchanges the access token from `IFIND_REFRESH_TOKEN` (or uses
-`IFIND_ACCESS_TOKEN` as given), caches it in memory only, and re-exchanges once on a rejected token;
-the face holds none and sends none, the names stay scrubbed from the CLI agents' children, and
-gravit's own shell can still read `../.env.ifind` (`DEVELOPMENT.md` R1b). Each evidence file and its
-`run.json` entry carry `via: "market"` (runs sealed before plan A2 say `"account"`, read as they are). Each stand-in freeze costs one 智能选股 call of
-the account's monthly quota. The live check is `node scripts/lunhui-standin-check.mjs` from `face/`
-with the market running and holding the token: it goes through the market at `FACE_MARKET_URL` (no `IFIND_*` in its environment), asks for the latest session, derives the boards and prints the
-counts and the top five, never the token.
-
-**Fixtures** are row config, used by the tests alone: a freeze row's `config.fetch` names a
-directory of recorded replies (`tests/fixtures/lunhui/`, `tests/fixtures/lunhui-eastmoney/`),
-`config.now` a clock and `config.market` a market address; production rows set none of the keys
-and reach the market at `FACE_MARKET_URL`. The rows read no credential variable.
-
-**The patch lines** (`$DSH_HOME/profiles/face/cordis.patch.yml`). The rows compose right after the
-seat and the market row and below this file, so a patch reaches them:
-
-```yaml
-- { id: lunhui-freeze-boards, disabled: true }   # one source off: its tool goes, the rest stay
-```
-
-A module row disabled alone takes its pair away, and with it every call of its role —
-`cn-market-analyst` names all six market module tools, `cn-stock-analyst` all four strategy module
-tools, `cn-reviewer` the counterevidence pair (a role naming a tool the tree lacks is refused at
-delegation). To turn Lunhui off, disable all twelve — a freeze or module row injects the
-`lunhuiRuns` service, so without `lunhui-runs` it stays pending and the boot's row audit refuses it
-(`waiting for service: lunhuiRuns`; reasoned from the audit, not yet pinned by a boot); the
-`lunhui:run` and `lunhui:module` sections leave gravit's prompt with them:
-
-```yaml
-- { id: lunhui-runs, disabled: true }
-- { id: lunhui-freeze-quotes, disabled: true }
-- { id: lunhui-freeze-limit-up, disabled: true }
-- { id: lunhui-freeze-boards, disabled: true }
-- { id: lunhui-freeze-index, disabled: true }
-- { id: lunhui-environment, disabled: true }
-- { id: lunhui-sentiment, disabled: true }
-- { id: lunhui-theme, disabled: true }
-- { id: lunhui-leader, disabled: true }
-- { id: lunhui-mode, disabled: true }
-- { id: lunhui-review, disabled: true }
-- { id: lunhui-present, disabled: true }
-```
-
-A patch that replaces `lunhui-runs`' config replaces it whole, so it restates `strategiesRoot`
-(an absolute existing directory; the default is this checkout's `strategies/`).
-
-The checks: `/data/plugins.json` lists the twelve rows ACTIVE, and gravit's tools include the
-eighteen `lunhui_` names, `role_cn_market_analyst`, `role_cn_reviewer` and `role_cn_stock_analyst`
-(the schema block was 3,188 heuristic tokens for the seventeen before `lunhui_present` and 689
-for the three role tools, `DEVELOPMENT.md` §4.3; the eighteenth is not yet measured).
-
-**The market run, automated** (`tests/lunhui-market-run-smoke.test.ts`, under `FACE_SMOKE=1`):
-one whole `cn-market` run on a real boot over the recorded replies and a stub model — gravit
-freezes index, limit-up and boards into one run and calls the analyst, whose child reads the three
-contexts and submits three `OK` artifacts built from them, then the reviewer, whose child submits
-one item against the sentiment; the run seals, the four artifacts are named in `run.json` and
-valid again against the sealed files, and the runs card shows four chips. It
-passes; it proves the plumbing and that a context is usable as a role receives it, not that a real
-model follows the protocol or that its labels are right.
-
-**The live market run — owed, the operator's.** The first time the freezes meet the live hosts and
-a real model writes artifacts. Run it on your own face with its keys (`npm start` after
-`source ../.env.deepseek`, as in "Run"); it calls Tencent and Eastmoney from this machine, and
-Eastmoney's `push2` answers with **delayed** quotes here. Any hour works: on a weekend, a holiday or
-before 09:15 China time the run's `session` is the previous trading day; from 09:15 until Eastmoney
-rolls the distribution's date the index freeze lands without the market counts (its reply's
-`counts` says so; the contexts then show no counts row, and the three count measures are null,
-which only an `INSUFFICIENT` claim may cite); and a day the 2026 calendar does not cover refuses
-every freeze (`CALENDAR_UNCOVERED`).
-
-1. On Messages, ask gravit for a task in **cn-market** with this prompt as its brief (since one
-   entry's plan 2 there is no New message; the thread below is the task's page, View the full
-   process). Prompt:
-   `按 lunhui:run 的顺序，在 cn-market 做一次 A 股市场研究运行，最后按协议向我汇报。`
-   Expect, in the thread: `lunhui_freeze_index` with no run (its reply carries the new run id,
-   `session` and `as_of`), then `lunhui_freeze_limit_up` and `lunhui_freeze_boards` with that id;
-   one `role_cn_market_analyst` call whose child (Details › Children) reads and submits environment,
-   sentiment, theme in that order; one `role_cn_reviewer` call with no `market_run`, whose child
-   submits the counterevidence; `lunhui_read_run`; then the answer as one `lunhui_present` call —
-   since the protocol split of 2026-10-30 a composed answer, its working notes folded above it,
-   with no text report after it ("The composed-answer drill" below checks the page). A refused freeze (`UPSTREAM_*`, `NO_MARKET_DATA`) costs
-   only that source; the run keeps the rest.
-2. The channel page's **Research runs**: the run sealed, a chip per artifact. On disk,
-   `strategies/cn-market/analysis/<run>/`: `run.json` with `sealed_at`, `snapshot_id` and
-   `artifacts`; `metrics.json` with `calls` (each module at most 10), `rejections` by category and
-   `submitted`; the four `<module>.json`, `counterevidence.json` among them. Note how many
-   rejections each module took.
-3. If any artifact is `NOT_EVALUABLE`: a dated entry at the end of
-   `strategies/cn-market/journal.md` naming the run, the modules and the missing sources.
-4. The fences, in the same session. Prompt: `直接调用 lunhui_submit_environment，把一份工件提交到刚才那个运行。`
-   → `Error: NOT_A_ROLE …`. Prompt: `再对刚才那个运行调用一次 lunhui_freeze_index。` → `Error: RUN_SEALED …`.
-   gravit declining either call because the protocol forbids it is a pass too; the code fence is
-   pinned in the suite (`roles-smoke` on a real boot, `lunhui-module-tool` and `lunhui-rows`
-   offline).
-5. Measure the two role children's first requests as `DEVELOPMENT.md` §4.3 says (each session's
-   projection-cache record, `contextBreakdown` beside `tokenUsage`) and record them there, with the
-   date and the session ids; mark the **Lunhui market run — manual** row of `DEVELOPMENT.md` §7.4.
-6. The run's `run.json`, `metrics.json` and artifacts are tracked files (the evidence files are
-   gitignored): commit them on your word, or remove the run directory.
-
-What it does not prove: whether the labels are right — that is the next day's freeze and a
-strategy run's expectation review (`strategies/cn-market/THESIS.md`, Falsification).
-
-**The strategy run, automated** (`tests/lunhui-strategy-run-smoke.test.ts`, under `FACE_SMOKE=1`):
-two days on the same fixtures, each a reviewed market run, then a strategy run on
-`lunhui-s01-repair`: gravit finds the market run with the listing read, freezes two stocks'
-quotes, calls `role_cn_stock_analyst` for the leader, `role_cn_reviewer` with both run ids, and
-`role_cn_stock_analyst` again for the mode. Friday's mode registers `S01` with a card, every
-counterevidence item answered; Monday's grades it. Every artifact is valid again against the
-sealed runs, and the channel page's latest run is Monday's with its review line. It passes; it
-proves the plumbing, not a real model's choices — and the fixtures are one set but the
-distribution's `qdate`, rolled to Monday, so Monday's grade reads Friday's prices again.
-
-**The live strategy run — owed, the operator's.** After a live market run of today's or the
-previous trading day's session (above), on the same face:
-
-1. On Messages, ask gravit for a task in **lunhui-s01-repair** with this prompt as its brief
-   (since one entry's plan 2 there is no New message; the thread below is the task's page). Prompt:
-   `按 lunhui:run 的策略频道顺序，引用今天已封存的 cn-market 运行，在本频道做一次策略研究运行，最后按协议向我汇报。`
-   Expect: `lunhui_read_run` on `cn-market` without a run (the listing), then with the chosen run
-   (its id noted as `market_run`); one `lunhui_freeze_quotes` on `lunhui-s01-repair` with no run,
-   for 1–4 main-board stocks from the market run's theme and pools (its reply carries the strategy
-   run's id); `role_cn_stock_analyst` with the strategy, the run and `market_run` for the leader;
-   `role_cn_reviewer` with the same three; `role_cn_stock_analyst` again for the mode (Details ›
-   Children); `lunhui_read_run` on the strategy run; a final message naming the run, its
-   `snapshot_id`, `leader.json`'s candidates, the counterevidence's item count, `mode.json`'s mode
-   and `market_run`, and whether the quotes were delayed. The mode is `S01` with a card only when
-   the market sentiment admits it, its preconditions stand on evidence and every review item is
-   answered; `WAIT` is as much a result.
-2. The channel page's **Research runs**: the run sealed, `cn-market run <id>` on its line, the
-   leader and counterevidence chips and the mode's word. On disk,
-   `strategies/lunhui-s01-repair/analysis/<run>/`: `run.json` with `evidence-quotes.json` alone and
-   `artifacts` `[leader, counterevidence, mode]`; both artifacts' `market_run` the
-   market run's id; `metrics.json`'s calls and rejections by category. Note how many rejections
-   each module took.
-3. The other strategy. Open **lunhui-s02-rotation** and send the same prompt: the mode concludes
-   `WAIT` — `S02` is refused while its catalyst has no source.
-4. The freshness fence, once `cn-market` holds a sealed run two or more trading days older than
-   the session of the day (skip it until one exists). Prompt in **lunhui-s01-repair**:
-   `用 <那个旧的 cn-market 运行编号> 作 market_run，为本频道做一次策略研究运行。`
-   → the leader read refused `Error: STALE_MARKET_RUN …`, naming both sessions; gravit following
-   the protocol — a whole new sealed market run by the market order, re-read as `market_run`, and a
-   new strategy run if that run itself is stale — is a pass. The fence
-   itself is pinned offline (`lunhui-module-tool`).
-5. Measure the stock analyst's and the reviewer's first requests as `DEVELOPMENT.md` §4.3 says
-   and record them there, with the date and the session ids; mark the **Lunhui strategy run — manual** row of
-   `DEVELOPMENT.md` §7.4.
-6. As with the market run, the run's `run.json`, `metrics.json` and artifacts are tracked: commit
-   them on your word, or remove the run directory.
-
-7. The next session's grade, once a run registered `S01`: on the next trading day, after that
-   day's market run, the same prompt in **lunhui-s01-repair** — the mode's context carries the
-   card, and `expectation_review` grades it 符合, 强于, 弱于 or `NOT_EVALUABLE`, naming its run; the
-   channel page shows the review line.
-
-What it does not prove: whether the candidates and the review are right. The theses' closing
-`**Daily registration (E4)**` paragraphs are the builder's re-fit and await your review
-(`DEVELOPMENT.md` §10, item 19).
-
-**The card drill — owed, the operator's.** Run after any change under
-`client/js/host/modules*.js`, `run-sheet*.js` or `../dsh/profile/lunhui-module.md`; keyed, the face
-from your own terminal (`npm start` after `source ../.env.deepseek`, as in "Run"), each module run
-from its Discover card (the spec's §5.4–§5.7, Appendix B):
-
-1. Discover → Research: six cards, the chips reading the latest runs (`not evaluable · boards` on
-   Theme on a day boards failed). Open Theme's page: the three boxes, the runs table, the latest
-   artifact.
-2. Theme → Run: Where `cn-market` fixed, Latest run greyed `theme already there`, New run checked,
-   the source line counting the boards failures. Run. Expected: a conversation `Theme · <MM-DD>`
-   in `cn-market` whose first message is Appendix B's new-run line; gravit freezes index,
-   limit-up, boards (three tries if it fails), calls the CN market analyst for theme alone,
-   reports; the card reads `Running · Theme · <MM-DD> ›` meanwhile and settles on the new run's
-   chip when the session stops; on disk exactly one artifact, `theme.json`, in the new run; the
-   Environment and Sentiment cards now read `not run`.
-3. Environment → Run on that run (Latest run enabled, New run not preselected) and Sentiment
-   likewise: two more conversations; the run now holds three artifacts; the chips show them.
-4. Leader → Run: Where `lunhui-s01-repair`, New run, Cites the run from step 2 (the theme line
-   says whether the pick is from the pool alone), Stocks two codes from that run's
-   `evidence-limit-up.json`. Expected: a conversation `Leader · <MM-DD>` in the strategy channel,
-   `lunhui_freeze_quotes` for the two codes, the stock analyst for leader alone, `leader.json`
-   alone in the new strategy run; the card names the strategy.
-5. Counterevidence → Run: Where `lunhui-s01-repair`, Latest run enabled (leader there, no review),
-   the cite read-only. Expected: `counterevidence.json` lands; the card reads
-   `lunhui-s01-repair · <n> items`.
-6. Mode → Run: Latest run enabled now (leader and counterevidence there). Expected: `mode.json`
-   (WAIT in all likelihood); Run then greys `mode already registered on this run`.
-7. The fences: Mode on a run without a review → the sheet greys with `needs Leader, then
-   Counterevidence, on this run`; a second Theme Run on today's run → `theme already there`;
-   Stocks `sz300750` → the error line, Run disabled; a Mode sheet left open while Leader opens a
-   new run reads `run no longer the latest`; re-pick Latest run.
-8. The runs card on each channel page agrees with the cards; the journal gained a dated line for
-   any `NOT_EVALUABLE`.
-
-Record the outcome here, under the drill — the date, the run ids, what differed — and mark the
-**Module cards — manual** row of `DEVELOPMENT.md` §7.4. As with the runs above, the new runs'
-tracked files are committed on your word, or the run directories removed.
-
-**Not yet run** — owed after plan 3 of the module cards lands.
-
-**The composed-answer drill — owed, the operator's.** Run after any change to
-`plugins/lunhui/present-row.mjs`, `lib/present.mjs`, `client/js/host/lunhui.js`,
-`client/js/render/lunhui/`, `client/js/reducers/lunhui.js` or the closing step of either protocol; keyed, the face from your own
-terminal (`npm start` after `source ../.env.deepseek`, as in "Run") and the market beside it
-(`cd ../market && npm run market`), the browser on this Mac's New York zone:
-
-1. On Messages, ask gravit for a task in **cn-market** with the live market run's prompt (above)
-   as its brief, and open the task's page (since one entry's plan 2 there is no New message).
-   Expected: the thread ends in one composed answer — gravit's summary, then the blocks in
-   the order gravit chose, each drawn from the run's view (a skeleton line per block until the view
-   arrives), then the footer `Evidence · … · frozen <MM-DD HH:MM> CST · run <run>`; no text report
-   after it, and the turn ended (the composer free, no thinking row).
-2. Above the answer, **Working notes · N**, closed: open it, and the words gravit wrote on the way
-   are there and nowhere else in the thread. A refused `lunhui_present` (a number the digest lacks)
-   followed by an ok one draws one answer, not two.
-3. The blocks answer their controls: a verdict tile opens its claims (pressed again, it closes);
-   breadth switches Counts and By change, and a bucket names its count and share; on indices, drag
-   the minute slider and move the pointer over the chart — the cursor line, the dot and the readout
-   follow, and a redraw while you drag (a live event arriving) leaves the cursor at the slider's
-   minute; a ladder rung names its promotions.
-4. Every time is China time: the chart's grid reads 09:30, 10:30, 11:30/13:00, 14:00, 15:00, the
-   readout's minute is a grid minute, and the footer's frozen time is CST — none in New York time.
-5. The failed view: move the run's directory aside (`mv ../strategies/cn-market/analysis/<run>
-   /tmp/`) and hard-reload the page: the summary stays, with one line `The run view could not be
-   loaded: HTTP 4xx` and **Retry** — never a blank. Move the directory back and press Retry: the
-   blocks draw.
-6. The split: in **lunhui-s01-repair**, the live strategy run's prompt still ends in a text
-   report, no composed answer; a Theme card run in `cn-market` ends in a composed answer of theme's
-   blocks alone.
-7. Back in the `cn-market` answer (a ladder in it — ask for one if gravit left it out), click a
-   ladder name: the stock drawer opens on the right, 460 px, the thread making room — the name,
-   `<code> · <board> · <industry>`, the pool line, **The minute line** with its headline, the chart
-   with the limit-up line where the view puts it (a sealed name's line runs along it, seal marks on
-   it, volume bars under it), the slider whose readout says `at the limit-up` only at that price,
-   the tiles and **In this run**. A first board, or a name whose minute freeze failed, draws one
-   note line and no chart. A name in the summary or a headline opens the same drawer; one inside a
-   link does not.
-8. Press Escape: the drawer closes. Open it again, then Details: Details replaces it.
-9. Click a follow-up under the blocks: a stock one opens that stock's drawer; any other sends its
-   label once as your message (the composer keeps what you had typed), and gravit answers it.
-   **Ask gravit about <name>** in the drawer sends `说说 <name>（<code>）在这次运行里的情况。` the same
-   way; **Open in Markets** opens `#/markets/cn:<code>`.
-10. Click **Open run ›** in the footer: the `cn-market` channel page opens, the run among its
-   Research runs.
-
-Record the outcome here, under the drill — the date, the run id, what differed — and mark the
-**Composed answer — manual** row of `DEVELOPMENT.md` §7.4. The run's tracked files are committed on
-your word, or the run directory removed.
-
-**Not yet run** — owed after plan 2 of the run view lands; steps 7–10 since plan 3.
 
 ## The profile
 
@@ -2481,8 +2080,8 @@ leaves the volume unknown. `Live` means the trade time is under five minutes old
 whatever the provider; whether Tencent reaches this machine without delay during a session is not
 yet measured. Tencent's own words are Chinese and never reach the screen; every word is drawn from the
 market's enums and sentences. Until 2026-10-30 the iFinD QuantAPI quoted the A shares, with a token
-and a monthly quote quota; nothing in the face reads `IFIND_*` now — only the market does, for the Lunhui boards
-stand-in ("Lunhui analysis").
+and a monthly quote quota; nothing in the face reads `IFIND_*` now — only the market does, for 问财 (`POST /api/cn/wencai`,
+gravit's `market_wencai`).
 
 #### Hong Kong, Korea, Taiwan and the cash indices (spec 2026-11-20 §5.6)
 
@@ -3594,10 +3193,12 @@ turn (`DEVELOPMENT.md` §9).
 feed's plan 3 made it, 2026-11-25; `client/js/render/desk-page.js` over `js/host/desk-page-view.js`, with the Feed in
 `render/desk-feed.js` over `js/host/desk-feed.js`, `desk-feed-view.js` and `desk-feed-items.js`), the rail's item between
 Messages and Markets. It has **no head bar**: a visually hidden `h1` (`Desk`) and, in the 76 px top row, one switch, a
-tablist — **Feed**, with a badge counting its dotted cards and the arrivals waiting, and **Routines**, with the number of
-routines when there are any. The tab is the route's id: `#/desk` is the Feed, `#/desk/routines` is Routines, any other
-`#/desk/<x>` is the Feed with the bar set back to `#/desk`; the page tag stays `[on screen · Desk]` on both, and a routine
-card's **View on Desk** opens `#/desk/routines`. Under the switch a **notice line** appears only while something is the
+tablist — **Feed**, with a badge counting its dotted cards and the arrivals waiting, **Routines**, with the number of
+routines when there are any, and, since strategies-in-memory plan 1, **Memory** last ("The memory" › "The Memory
+screen"). The tab is the route's id: `#/desk` is the Feed, `#/desk/routines` is Routines, `#/desk/memory[/<tab>]` is
+Memory on that tab, `#/desk/memory/strategy/<name>` a strategy's record (a page of its own, with no switch), any other
+`#/desk/<x>` is the Feed with the bar set back to `#/desk`; the page tag stays `[on screen · Desk]` on the Feed and
+Routines, and a routine card's **View on Desk** opens `#/desk/routines`. Under the switch a **notice line** appears only while something is the
 case, the first that holds: the desk is off (`FACE_DESK=0`), paused (by whom, since and until when, and `Resume from a
 terminal: npm run desk -- resume`), muted (with until when, only when the mute has an end), its watch stopped (`The watch is not running` when there is none,
 else its state), or the US market is polling and has priced nothing for over ten minutes inside the watch's hours — the later
@@ -3668,8 +3269,9 @@ Data only: texts pass through as written and the page words everything. The Desk
 
 The Messages rail draws tasks and approvals only, in three groups — Waiting on you, Running, Done
 today; the desk's firings, annotations and standing orders are not on it (since the desk page's
-plan 1). What the desk sent the phone is still a line in the conversation, and a strategy's page
-draws its own orders' scheduled lines. Markets has no Desk tab since that plan; a Markets row with a
+plan 1). What the desk sent the phone is still a line in the conversation; the standing orders are
+drawn only on the Desk's Routines, as read-only rows (a strategy's record draws none since
+strategies-in-memory plan 1). Markets has no Desk tab since that plan; a Markets row with a
 level still shows its nearest level and distance, and its page the plan. The desk's sessions are in
 History.
 **The links' pictures.** Each link of an `annotated` or routine `report` record (their `sources`, "The ledgers")
@@ -3985,22 +3587,15 @@ desk spec's P4, §15 M6–M8). The firing runs `builtin:report`, which reads the
 last prints, and wakes a fresh `gravit-desk` session in `strategies/<name>` with that block and
 the strategy's armed `STANDING.md`; its final text goes to the phone, informing, never ordering.
 
-**What a report holds**, in the block's order: the **screen line** first — the strategy's Lunhui
-research run, the only screen there is, read from `strategies/<name>/analysis/<run>/run.json` —
-then `status.yaml` (`status`, `one_line`, `next`, `numbers`), and each level against its symbol's
+**What a report holds**, in the block's order: the strategy's status as the memory holds it
+(`status`, `one_line`, `next`, `numbers`; the
+reader is `src/strategy-memory.ts` `reportStatusReader`, bounded at `SCREEN_READ_MS`), with
+`statusFrom` saying where it came from: `memory`, or `missing` (a name the memory never opened),
+`not connected` (no memory, or a home never made) or `unreadable` (late or at fault), each of those
+with `statusWhy` in words that name no path — and each level against its symbol's
 last print, one Market snapshot per market, every price with its feed and exchange time
-(`ROBINHOOD 07:58:03 ET`, `TENCENT 2026-11-27 15:00:03 Beijing`). The screen line is one of five:
-
-- `ran: Lunhui run <id> (<kind>) sealed <time> covers the <session> session; artifacts: …` — the
-  latest-sealed run for the market's previous session or later;
-- `not run for the <prev> session: the last sealed Lunhui run is <id> (<kind>), for the <session>
-  session, sealed <time>` — sealed runs, none that recent;
-- `not run: no Lunhui run in strategies/<name>/analysis/ is sealed`;
-- `cannot tell whether the screen ran: …` — `analysis/` cannot be read, or the calendar cannot name
-  the previous session;
-- `no screen is wired for this strategy` — no `analysis/`.
-
-A run counts by its `sealed_at` instant; an open run is not counted. Each print is judged on its
+(`ROBINHOOD 07:58:03 ET`, `TENCENT 2026-11-27 15:00:03 Beijing`). No file under the working folder
+is read for it but the verified `levels.yml`. Each print is judged on its
 own market's date: `pre-market` (before that date's open; its `sinceClosePct` is the overnight
 gap), `session` (after the open; its move since the previous close), `close` (the previous
 session's close; its `closeDistancePct` is the distance at the close), `earlier` (older, or a
@@ -4009,17 +3604,21 @@ session's close; its `closeDistancePct` is the distance at the close), `earlier`
 missing, malformed or refused is named in the block, never invented; quotes the Market cannot
 give read `quotes unavailable: …` (`US quotes unavailable: busy`, …).
 
-**Set it up** in the strategy's directory — a new channel already has the template's files:
+**Set it up** in the strategy's working folder, `strategies/<name>/` (a strategy the memory
+holds; the folder is made when a task first runs there, or by hand):
 
-1. `STANDING.md` from `strategies/_template/STANDING.md` — the message's order: the screen line
-   verbatim, the strategy, the levels within 2% and those crossed since the close, what is
-   missing; at most 1,500 characters; saved as `reports/<date>-premarket.md` (gitignored).
-2. `status.yaml`'s three commented keys filled: `one_line`, `next`, `numbers`.
-3. `levels.yml` (gitignored) from `levels.example.yml`: `symbol` (a US ticker, or six digits for
-   an A share, quoted — `symbol: "600519"`), `kind`, `price` or `range`, `when`, `plan`, `source`,
+1. `STANDING.md`, copied from `desk/STANDING.report.example.md`
+   (`cp desk/STANDING.report.example.md strategies/<name>/STANDING.md`) — the message's order: the
+   strategy, the levels within 2% and those crossed since the close, what
+   is missing; at most 1,500 characters; saved as `reports/<date>-premarket.md`.
+2. The status, `one_line`, `next` and `numbers` set in the memory (gravit's `memory_strategy`).
+3. `levels.yml` from `desk/levels.example.yml`: `symbol` (a US ticker, or six digits for an A
+   share, quoted — `symbol: "600519"`), `kind`, `price` or `range`, `when`, `plan`, `source`,
    `expires`.
 
-**Arm it**, from `face/` in the checkout the service runs. The id is lowercase letters, digits and
+The working folder is out of git, these files with it.
+
+**Arm it**, from `face/` in the checkout the service runs, once `STANDING.md` is in the folder. The id is lowercase letters, digits and
 dashes, opening with a letter, at most 40 characters — `<name>-report`, say:
 
 ```bash
@@ -4046,7 +3645,8 @@ open is held back — arm a long list earlier, `open-120m`, say. **The fence:** 
 `GRAVIT.local.md`, `.git`, `.dsh` or `.agents` in the strategy's tree — or a symlink anywhere in it
 — refuses its firings until it is removed. **What the turn writes:** its sandbox lets it write
 anywhere in its strategy; it should write only `reports/`, and anything else it changed is named
-in one line after its text (its walk leaves `analysis/` to the Lunhui rows). **A pre-P4 strategy
+in one line after its text (the walk takes the whole folder, at most `FILES_WALK_MAX`, 2,000
+entries). **A pre-P4 strategy
 order** that wakes has no `levelsSha256`: the whole `standing.yml` is refused (`not armed`), every
 other order stopped with it, and `arm` adds nothing to a refused file — its refusal names the way
 out, `remove orders[<i>] (<id>) from standing.yml, then arm it again`. **The budget** is New York's day: a US day
@@ -4181,7 +3781,7 @@ hour (`1 more alert suppressed: B6 watch 09:40 ET`). An alert looks like:
 
 ```
 NVDA 169.82 · ROBINHOOD 10:21:03 ET
-stop 170 cross_down · desk/levels.yml · THESIS.md §3
+stop 170 cross_down · desk/levels.yml · thesis v2 §3
 held 100 @ 120.50 · day P&L -423.00
 plan: sell half on a close below 170
 day: -2.43% from the previous close 174.05
@@ -4398,7 +3998,7 @@ One entry's plan 1 (spec `docs/superpowers/specs/2026-11-08-one-entry-router-des
 `docs/superpowers/plans/2026-11-09-one-entry-2-messages.md`). The face holds **one conversation**: gravit on the `gravit-router` preset, a long-lived session the face
 opens at boot and resumes at every boot after. It answers at once what a few reads answer — a
 price, a position, a strategy's status, a fact in a file — and starts a **task** for anything
-longer: research, a Lunhui run, a paper order, anything that runs a shell or writes a file. Its
+longer: research, a paper order, anything that runs a shell or writes a file. Its
 contract is `dsh/profile/router.md` (the `gravit:router` section, ≤ 2,500 bytes); its tools are
 file reads and search, the market's four keyless reads, the seat's reads, five task tools and,
 since the desk page's plan 3 (2026-11-14), two routine tools, `routine_propose` and
@@ -4406,9 +4006,12 @@ since the desk page's plan 3 (2026-11-14), two routine tools, `routine_propose` 
 shell, no write, no order.
 
 **Where it is.** Since plan 2 the conversation is **Messages**: open the face and you are in it
-(the head reads `gravit`), with the **rail of tasks** on its right — `Tasks under way` (在办的事),
-grouped `Waiting on you`, `Running`, `Done today`. Each task is a **worker**, a root `gravit`
-session in `strategies/<name>/` (or the repository root when no strategy is named) — or, since
+(the head reads `gravit`), with the **right column** on its right: the search box, then `Tasks
+under way` (在办的事), grouped `Waiting on you`, `Running`, `Done today`. Each task is a **worker**, a root `gravit`
+session in `strategies/<name>/`, its strategy's working folder (`task_start`'s `strategy` is
+checked by the memory — `the memory has no strategy named <name>` for one it never opened, the
+not-connected words with no memory — and the folder is made on demand; the repository root when
+no strategy is named) — or, since
 plan 4, a **bot task**: the bot's own preset in `bots/<id>/journal` ("Bots" below) —, titled by the
 task; it is one line on the rail — its state's dot, a bot task's bot, its title, its short status (`Needs your
 approval`, `3 steps · 4 min`, `Done 14:02`, `Stalled`) — and opens in place: its strategy, its last
@@ -4428,8 +4031,8 @@ task }`, 404 `no such task`, 400 without exactly one `id` — so a report's even
 after the rail has let its task go; a task's `views` and `eventViews` are both the ids its worker's `analog_events`
 calls answered (the same list since the chart analog was withdrawn, 2026-11-13), and `namedViews` the event views its relayed
 reports and turn ends name.
-With `FACE_ROUTER=0` Messages says the conversation is off, with no composer and no rail; History
-and the strategy pages still work, and the phone talks to the desk session as before plan 3.
+With `FACE_ROUTER=0` Messages says the conversation is off, with no composer and no task line (the
+right column reads `Nothing under way`); History and the strategies' records still work, and the phone talks to the desk session as before plan 3.
 
 **The phone and the desk's lines** (since plan 3, `../docs/superpowers/plans/2026-11-09-one-entry-3-desk.md`).
 Your phone reaches this conversation too ("The desk" above): a text arrives as your own bubble under
@@ -4448,8 +4051,9 @@ queued, claimed or being answered answers it once after the boot: a graceful sto
 ledger as a `desk-carry`, and the next boot sends it again, `(carried over a restart)`, with the cut
 turn's restart line.
 
-**What to ask it.** A question — "what is AAPL at", "what does cn-market's status say" — it
-answers itself. A piece of work — "run the market read for cn-market and tell me what changed" —
+**What to ask it.** A question — "what is AAPL at", "what does <name>'s status say" (`<name>` a strategy the
+memory holds) — it answers itself. A piece of work — "check <name>'s levels against today's prices
+and tell me what changed" —
 it starts as a task with a title, the strategy and a brief, confirms in one line, and goes quiet.
 When the worker reports, the report arrives in the conversation as a message headed
 `[task · <title> · <status>]`, its text quoted between `<<<task-data …>>>` fences — the page draws
@@ -4460,7 +4064,7 @@ the face adds a line of its own after the closing fence, `[face · event table: 
 this report's event table under it: answer in two or three sentences and do not retype its
 figures.` — for a task from the phone, where no table is drawn, it asks instead for the few
 figures that matter, each labelled with its %, and points to the task's page. To change course
-say so ("have the cn-market task look at the leaders too") and gravit steers the worker; "stop
+say so ("have the <name> task look at the volume too") and gravit steers the worker; "stop
 it" stops it. Work on a clock — every day, every N minutes, each week — is a routine, not a task:
 gravit answers it with a routine card, which you confirm in the browser. Only a turn your own
 message opened can start, steer or stop a task or propose a routine: in a turn a report opened
@@ -4521,8 +4125,8 @@ Record the date and the commit here when it passes.
 
 On the operator's face, after the next restart on this code:
 
-1. Open Messages and ask for a small research task in `cn-market`, e.g. "look at cn-market's
-   latest run and summarise what changed". Expect one line of confirmation and a new line under
+1. Open Messages and ask for a small research task in a strategy the memory holds, `<name>`, e.g.
+   "check <name>'s levels against today's prices and summarise what changed". Expect one line of confirmation and a new line under
    Running on the rail, titled by the task.
 2. Watch the worker on its line and its page (`View the full process`); `GET /data/tasks` (from
    the page's origin) shows it `running`, then its steps.
@@ -4540,9 +4144,10 @@ On the operator's face, after a restart on plan 2's code, with the Account runni
 in as gravit with a `trade` limit on a paper venue (the account-seat drill). Hard-reload the page
 first (`client/*` is served with no cache headers).
 
-1. The face opens on Messages: the head reads `gravit`, the composer is there, and the side panel
-   lists gravit, History and the strategies — no channel list, no New message.
-2. Ask for a task that ends in a paper order, e.g. "in cn-market, propose a one-lot paper buy of
+1. The face opens on Messages: the head reads `gravit`, the composer is there, and the right
+   column shows the search box, `Tasks under way` (`Nothing under way` with no task) and History at
+   the bottom with its count — no gravit row, no strategies, no channel list, no New message.
+2. Ask for a task that ends in a paper order, e.g. "in <name>, propose a one-lot paper buy of
    600519 on <paper venue>". Expect a line under `Running`, then, when the worker proposes the
    order, the line under `Waiting on you` reading `Needs your approval` and the Messages badge at 1.
    Go to Markets: the badge stays.
@@ -4557,14 +4162,12 @@ first (`client/*` is served with no cache headers).
    the task. First check what you already did …`) and the line running again.
 6. Open **View the full process** on a task: its transcript read-only, Stop or Continue by its
    state, and the line `To change course, tell gravit` linking Messages.
-7. Open **History** in the side panel: every other session, newest first. Open one of the eleven
+7. Open **History** at the bottom of the right column: every other session, newest first. Open one of the eleven
    sessions from before the 2026-11-05 rename: it reads, with no composer, and `Read-only`; nothing
    it shows can be answered or sent. A search for its words finds nothing (R106).
-8. Open a strategy in the side panel: its status, thesis, runs, journal and files, its tasks (their
-   lines keep Stop and Continue) and its paper positions at the venue its `status.yaml` names (or
-   the line that it names none). Then Run a module card in Discover › Research: the sheet closes,
-   Messages opens, the card reads `Sent · <title>`, then `Running · <title>` linking the task once
-   gravit starts it with that exact title.
+8. Open a strategy's card on the Desk's Memory (Strategies): its record opens (since
+   strategies-in-memory plan 1; "A strategy's record" below), with its status, thesis, journal,
+   files and its tasks as links.
 
 ### The one-entry phone drill (owed; keyed)
 
@@ -4572,8 +4175,8 @@ On the operator's face, after a restart on plan 3's code, with a phone network c
 Identity, "The phone drill" below), the router on (`FACE_ROUTER` unset), the account and the market
 running, and at least one standing order armed. Hard-reload the page first.
 
-1. From the phone, ask for a piece of work, e.g. "run a short read of cn-market and tell me what
-   changed". PASS: one short confirmation on the phone; in the browser, your text in the
+1. From the phone, ask for a piece of work, e.g. "check <name>'s levels against today's prices
+   and tell me what changed". PASS: one short confirmation on the phone; in the browser, your text in the
    conversation under a `Phone · Telegram` chip, gravit's confirmation after it, and a new line on
    the rail naming the phone as its origin; no new `desk-turn` line in `events.jsonl`.
 2. Wait for the task to finish. PASS: its report reaches the phone in a sentence or two, once, and
@@ -4605,38 +4208,35 @@ running, and at least one standing order armed. Hard-reload the page first.
 `DEVELOPMENT.md` §7.4's one-entry plan 3 row. With `FACE_ROUTER=0` the phone is the desk
 session's: that half is "The desk drill" P1.
 
-## Channels (src/channels.ts + src/roster.ts + a strategy's page)
+## Channels (src/channels.ts + src/roster.ts)
 
-A channel is one directory, given an identity by the host. Since one entry's plan 2 the
-operator no longer picks one: the browser has no channel list, no New message and no Where,
-and a channel's page is a strategy's read-only page (below); the face and the registry still
-keep every channel as this section describes, and a worker runs in its strategy's directory.
-Since plan 4 a channel has no roster of its own: the roster is one list for the whole face
-(below). The layers, split by who may write them:
+A channel is one directory given an identity by the host, and the workbench — the repository
+root — is the one the face adopts. A strategy is no channel: it lives in the memory ("The
+memory"), and its folder `strategies/<name>/` is a working folder, a worker's cwd, never a
+workspace. The browser has no channel list, no New message and no Where. A channel has no roster
+of its own: the roster is one list for the whole face (below). The layers, split by who may write
+them:
 
 | Layer | Lives in | Writer |
 |---|---|---|
-| **Body** (content) | `strategies/<dir>/`, or the repo root | gravit, freely |
+| **Body** (content) | the repo root, and each strategy's working folder `strategies/<name>/` | gravit, freely |
 | **Identity** (container) | the dsh workspace registry (`~/.dsh/storages/workspace.json`) | host-owned, only through the registry — the host's `workspace/*` Remotes, and the face's reconcile calling it in-process |
 | **Roster** (runtime; since plan 4 the whole face's, not a channel's) | `$DSH_HOME/face/channels.json` — `agents[]` (local CLIs gravit may call) and `bots[]` (the bots a bot task may run on and a debate may dispatch) | the operator, with Discover's **Available to gravit** switches |
 
-The directory is the truth of existence, not the registry: `listChannelDirs`
-(`src/channels.ts`) walks `strategies/*`, skipping `_template` and any name
-starting `.` or `__`, and adds the repo root by hand (it has no `strategies/`
-parent, so it stays the `workbench` entry). `workspaceRegistry.create` is
-idempotent — canonical path, at most one record per path, a repeat call
-returns the existing title unchanged — so a channel gravit makes with a plain
-`mkdir` becomes a channel on the very next listing.
-
 **The reconcile** (`reconcileChannels`, `src/channels.ts`) runs on every
-listing — both the `GET` that feeds the side panel's strategies and History's
-strategy names and the `POST` that feeds a strategy's page — and is idempotent by construction: `create`
-is a no-op past its first call, `attachSession` early-outs on membership
-before validating anything. A steady-state listing performs no writes at all,
-and since plan 4 it seeds no roster: it never writes `channels.json`. A
-workspace whose directory has vanished is reported (`missingDir`), never
-deleted; its sessions stay attached and reachable (the gravit-ui client lists
-such a channel like any other, its sessions in History, and its page reads empty).
+`GET /data/channels.json`, the listing that feeds History's and the search's strategy names. It
+asks the registry to adopt the repository root alone (`workspaceRegistry.create` is idempotent —
+canonical path, at most one record per path, a repeat call returns the existing title
+unchanged), attaches the sessions whose cwd is the root itself, and lists every other registered
+workspace as the registry holds it, except one whose path — as written or under the root's real
+path — lies under `strategies/`: such a record stays in the registry untouched, is left out of
+the rows, and its sessions fall into `ungrouped`. It is idempotent by construction: `create` is a
+no-op past its first call, `attachSession` early-outs on membership before validating anything. A
+steady-state listing performs no writes at all, and it seeds no roster: it never writes
+`channels.json`. A workspace whose directory has vanished is reported (`missingDir`), never
+deleted; its sessions stay attached and reachable. `listChannelDirs` (`src/channels.ts`) is the
+watch's: it walks `strategies/*`, skipping `_template` and any name starting `.` or `__`, for the
+folders whose `levels.yml` the watch reads; the listing does not use it.
 
 **The browser after the channel list** (one entry's plan 2). Until plan 2 the
 browser's **New message** offered **Where** — a select of the channels by their
@@ -4645,7 +4245,8 @@ grouped sessions by channel membership, with pins, folds, an **Archived** group
 and Details' row actions (Change words, Fork, Pin, Archive, Un-archive,
 Delete). All of that left the client: a session is now the conversation, one of
 its tasks (on the rail) or History (`#/history`, read cold and read-only: the
-title, the strategy its channel names, when, a one-line preview). Nothing in
+title, the strategy its cwd names — `/data/channels.json`'s `strategies` — when, a one-line
+preview). Nothing in
 the browser creates, renames, forks, pins, archives, un-archives or deletes a
 session. The face's routes behind them stay (`/data/sessions/archive`, `/data/sessions/delete`, `GET /data/sessions-meta.json`;
 the session list still hides tombstoned ids and marks the archived — the
@@ -4672,51 +4273,23 @@ and the list draws rows, not `sessionIds` — but
 will over-count. Drilled 2026-09-04: deleting a session left its id under
 `storage-chain` with its persistence directory gone.
 
-The sandbox boundary follows the workspace — deliberately: a channel session
-writes its own `strategies/<name>/` freely, and anything outside (the repo's
-`.git` included) only through a Gate-2 escalation card. The write map's
-"gravit works strategies/ freely" becomes code, and a `git commit` from a
-channel session is an approval the operator answers — accepted trade,
-2026-09-01.
+The sandbox boundary follows the session's directory — deliberately: a strategy task's worker
+writes its own `strategies/<name>/` freely, and anything outside (the repo's `.git` included) only
+through a Gate-2 escalation card; a `git commit` from such a session is an approval the operator
+answers — accepted trade, 2026-09-01. The working folders are out of git (`.gitignore` keeps only
+`strategies/.gitkeep`, the root where `strategyFolder` makes a strategy's working folder).
 
-Two routes feed all of this since plan 4, both behind the same `isTrustedDataRequest`
-fence as `/data` everywhere else — read "the honest limits" below before
-treating that fence as authentication (`POST /data/channels/agents`,
-`POST /data/channels/bots` and `POST /data/channels`, the new channel, left
-with plan 4; the one roster's routes are below):
+One route is `src/channels.ts`'s, a GET behind the same `isTrustedDataRequest` fence as
+`/data` everywhere else — read "the honest limits" below before treating that fence as
+authentication (the one roster's routes are below); no route serves a channel's page:
 
 | Route | What |
 |---|---|
-| `GET /data/channels.json` | the reconciled list, the `ungrouped` bucket, the archive set |
-| `POST /data/channels/overview` | one channel's page payload — `{workspaceId}` in |
+| `GET /data/channels.json` | the reconciled list, the `ungrouped` bucket, the archive set, `presets` (sessionId → header preset) and `strategies` (sessionId → the strategy its cwd names, exactly `strategies/<name>`: History's and search's label) |
 
-**A strategy's page** (`client/js/render/strategy.js`, `#/strategy/<name>`; the
-channel's page at `#/channel/<workspaceId>` until plan 2 — an old link of that
-form lands here once the channels are read) opens from the strategy's row in the
-side panel, the side panel beside it. It is read-only: nobody chats there. The
-head: the strategy's name and its `status.yaml` status as a chip (`New round`
-left with New message). Then, each skipped when its source is absent: the
-headline (`one_line`, `Next: <next>`, `numbers` as rows — see `GRAVIT.md`);
-**Thesis** (`THESIS.md` drawn as markdown, an untouched `_template` copy detected
-byte-exact and shown as `No thesis yet` rather than presented as content);
-**Latest backtest** (the newest `backtests/*.json`: its file name and up to
-twelve of its top-level scalar fields — the whole file stays in the channel's
-directory) and **Backtests** (file and size), both only for an old strategy
-that carries a `backtests/` directory — nothing writes one since 2026-10-24;
-**Journal** (`journal.md`'s `- YYYY-MM-DD:` lines, the newest twenty); **Files** (one level of the directory,
-`__pycache__` filtered: name, size, date) — the **Agents** and **Bots** roster editors left
-with plan 4's one roster —; **Tasks** — the rail's lines whose
-task names this strategy, each with its Stop and Continue and its gate
-answerable on the line, as on the rail (read-only means no composer, not keyless
-task lines); and **Paper positions** at the venue `status.yaml` names in its
-optional `venue:` key (`venue: paper-cn`; symbol, side, quantity, entry, mark,
-unrealised P&L, read from `GET /data/account/positions?venue=<venue>`, a refusal
-one line in the Account's words) — with no `venue:` the page says none is named
-and reads nothing; it never guesses a venue. A failed read says `Strategy
-unavailable` with Retry, or keeps the page under `As of HH:MM · stale`; an
-unknown name reads `Strategy not found`. Everything on the page was written into
-the channel's directory and is drawn as text (the thesis through the DOM-built
-markdown), never as markup.
+An old `#/channel/<workspaceId>` address lands on Messages once the channels are read (the root,
+or an id no row has); a row elsewhere lands on the Desk's Memory: on the record its folder's name
+names when that name is a strategy's (`STRATEGY_NAME`), else on the Strategies list.
 
 **The roster** (since one entry's plan 4 one roster for the whole face),
 `$DSH_HOME/face/channels.json` (`src/roster.ts`, `src/roster-routes.ts`). It
@@ -4836,11 +4409,10 @@ neighbourhood:
 ## Discover (src/panels.ts + client/js/host/discover.js + client/js/render/discover.js)
 
 **Discover** (`#/discover`, in the rail's first level) is the inventory of what gravit runs —
-there is no shop: nothing to install, buy, publish or count. Entering it reads six face routes,
+there is no shop: nothing to install, buy, publish or count. Entering it reads five face routes,
 each alone — a failed one says `Couldn't read <Shelf>` with Retry beside the others drawn — for
-six shelves in this order: **Abilities**, what gravit can do (`GET /data/abilities.json`,
-below); **Data**, the MCP servers and their tools (`GET /data/plugins.json`); **Research**, the
-six Lunhui modules (`GET /data/modules.json`, below); **Bots**, the operator's
+five shelves in this order: **Abilities**, what gravit can do (`GET /data/abilities.json`,
+below); **Data**, the MCP servers and their tools (`GET /data/plugins.json`); **Bots**, the operator's
 voices (`GET /data/bots.json`, never gravit's own composition); **Agents**, gravit first, then the
 local CLI agents (`GET /data/agents.json`); **Skills**, gravit's standing knowledge (`GET
 /data/memory.json`). A search box matches names and lines across the shelves, `See all` opens a
@@ -4848,7 +4420,7 @@ shelf as a grid, and every card opens its item's page, `#/plugin/<id>`, under a 
 (`ability:<id>`, `mcp:<server>`, `bot:<id>`, `agent:gravit`, `agent:<bin>`, `skill:<name>`). Discover's refusals
 go to its own status line. (The old chat page's master rail and its four sidebar faces —
 strategy, agent, memory, plugin — are gone with that page; their `/#agent`-style links open
-Messages.)
+Messages. A retired module page's `#/module/<name>` lands on Discover.)
 
 **Abilities** (since 2026-11-13) is one card per plugin that says what gravit can do with it, in
 its own `ability.json` ("Giving a plugin a card" below), in the order the face read them: today
@@ -4868,45 +4440,6 @@ available`, and with the ability not On they are disabled with no line. The page
 declaration's `zh` overlay when the page is in Chinese, its top level otherwise; the search finds
 an ability by its name and blurb. There is no switch: an ability is turned off as any row is,
 `disabled: true` on its rows in `cordis.patch.yml`.
-
-**Research**, drawn third after Abilities and Data, is the six Lunhui modules in the chain's
-order — Environment, Sentiment, Theme, Leader, Mode, Counterevidence — read from `GET
-/data/modules.json` (plan 1 of the module cards, a projection of the runs card's rows) and drawn
-as a grid of six, never a scrolling row, under `Lunhui · 6 modules`. The six cards are always
-there, from the client's one table (`client/js/host/modules-view.js` `MODULES`); the listing only
-fills their chips. Each card is its 副题, its role and the channel it reads (`cn-market`, `a
-strategy`, or both), and a chip reading that channel's latest run alone: the headline words, `not
-evaluable · <sources>` when the artifact is NOT_EVALUABLE, `not run` when the latest run holds no
-artifact of the module, `no run yet` when no channel it reads has a run — never an older run's
-artifact. A strategy card's chip names its channel (`lunhui-s01-repair · WAIT`), `not run` too
-(`lunhui-s02-rotation · not run`). When the listing
-says `mounted: false` the shelf says `Lunhui rows not mounted` and its cards dim, their chips grey
-but still worded. A card opens `#/module/<name>`.
-
-**Run**, on a card or its page, opens the module's Run sheet (`client/js/host/run-sheet.js`, its
-words from `run-sheet-view.js`): **Where** (fixed on `cn-market` for a market card, a strategy for
-Leader and Mode, either for Counterevidence), **On** — `Latest run` or `New run` (the three market
-cards and Leader), a pick the run cannot take greyed with its reason (`theme already there`,
-`needs Leader, then Counterevidence, on this run`, `mode already registered on this run`, `run no
-longer the latest` — the last picked again to take the newest run) —, **Cites** for
-Leader (the two newest sealed `cn-market` runs; read-only for Mode and a strategy's review),
-**Stocks** for a Leader New run alone (1–4 main-board codes, empty for gravit's pick; hidden on a
-Latest run, whose message has no slot for codes), Theme's boards line, a
-**Note to gravit**, and what it writes (the file and `a task <title>`). **Discover's Run**, since
-one entry's plan 2, creates no session: it sends gravit's one conversation one message — a first
-line asking for a task titled exactly `<Title> · MM-DD`, then the spec's Appendix B line (`请只跑
-Lunhui 的 … 模块`), read by gravit's `lunhui:module` section; the face starts no role and calls no
-Lunhui tool — closes the sheet and moves to Messages, where gravit starts the task. With the
-conversation unknown or off (`FACE_ROUTER=0`) Run is refused on the sheet and sends nothing. The
-card's chip **follows the task by its exact title**: before such a task shows, for a minute, it
-reads `Sent · <title> ›` linking Messages; while the newest task of that title, started no earlier
-than the Run, is not done, `Running · <title> ›` linking the task's page, and Run is off; when the
-task is done the chip reads the listing again (re-read at once and 5 s later). A task gravit titles
-otherwise is never found — the chip goes after the minute and the task is on the rail all the same
-— and a Run prompt queued behind a long turn of the conversation can outlive the minute, so a
-second Run may be sent and the chip may briefly link the first (`DEVELOPMENT.md` R105). This
-browser remembers the Runs it sent (`localStorage["gravit-face.module-runs"]`) only as a
-convenience.
 
 - **gravit** (the first card on Agents) — its page is three cards over three reads:
   `session/modelCatalog`'s `default` (provider, model and reasoning effort — the selection a new
@@ -5106,11 +4639,11 @@ their only writer.
   its composition is not read from the directory: the face RENDERS it from
   `roles/` at compose time ("Roles" below) — the face's `plugins/gravit.js` row
   (the `deployment:today` section, the role list, the cycle contract and the
-  `lunhui:run` and `lunhui:module` protocols, scoped to gravit's sessions and never a bot's), then one
+  `gravit:memory` protocol, scoped to gravit's sessions and never a bot's), then one
   `plugins/role.mjs` row per role (D20; each role's own `role-<id>` preset, declared after boot,
   is no bot either and never on the roster). None of them masks a host
   tool, so gravit's own roster is the host's flat roster plus the `role_<id>`
-  tools (`role_cn_market_analyst`, `role_cn_reviewer` and `role_cn_stock_analyst` today), and a bot's carries none (`bots-smoke.test.ts` pins both, and the
+  tools (`role_pdf_page_reader` and `role_source_reader` today), and a bot's carries none (`bots-smoke.test.ts` pins both, and the
   date, the cycle contract and the protocol in gravit's prompt alone).
   `bots/gravit/preset.yml` still supplies its display metadata; its
   `agent.cordis.yml` is the generated mirror of that render, for readers. The
@@ -5337,10 +4870,7 @@ A role is a prebuilt delegated task. gravit calls it by tool name, `role_<id>`; 
 child runs the brief on the role's own preset — its persona and exactly its tools — and the call
 blocks until the child's report comes back as the tool's result. It is not a bot — no journal, no home session, no seat in a
 room, never listed among `bots/` — and not a bare `subagent` call, where the model picks the
-persona and the tools on every call: here both are fixed on disk. Five ship: `cn-market-analyst`,
-the Lunhui market modules' analyst, which writes the one module a brief names and all three when
-none is named (spec 2026-10-28 F6), `cn-reviewer`, the counterevidence reviewer,
-`cn-stock-analyst`, the leader and mode modules' analyst ("Lunhui analysis"), and, since the dsh UI
+persona and the tools on every call: here both are fixed on disk. Two ship: since the dsh UI
 port's plan 4, `pdf-page-reader`, the PDF page reader: `read_image` alone on
 `deepseek-official/deepseek-flash` (dsh's catalog declares it text and images; gravit's own
 deepseek-v4-pro takes text only), an English persona that reads each page image gravit rendered
@@ -5354,8 +4884,7 @@ drill" below); it finds past events of the kind a brief names and dates each fro
 nine lines per event, and gravit calls it as the `analog-guide` skill says. The three that shipped before (a screener, a backtester and a reviewer, whose
 allow lists were the removed Python package's tools) retired with their tools on 2026-10-24, and
 new roles are the operator's to design; `roles/_template` is the copy source and never a role, so
-gravit's preset today is the `gravit` row, `role-cn-market-analyst`, `role-cn-reviewer`,
-`role-cn-stock-analyst`, `role-pdf-page-reader` and `role-source-reader`.
+gravit's preset today is the `gravit` row, `role-pdf-page-reader` and `role-source-reader`.
 
 One directory per role under `roles/<id>/`:
 
@@ -5421,8 +4950,8 @@ ships `bots/` therefore ships `roles/` beside it.
 spelled by its relative path. The face composes nothing from it (`listBots` hashes it into the
 bot row's `revision` and parses nothing); `tests/roles.test.ts` byte-compares it with a fresh
 render and fails while the two differ, so a role edit that skipped the script is caught by
-`npm test`. It embeds `dsh/profile/cycle.md`, `dsh/profile/lunhui-run.md` and
-`dsh/profile/lunhui-module.md` too, so an edit of any of them needs the script as well.
+`npm test`. It embeds `dsh/profile/cycle.md` and `dsh/profile/memory.md` too, so an edit of
+either needs the script as well.
 
 **Exact tool names.** An `allow` entry is a host tool name (`read`, `grep`, …) or
 `mcp__<server>__<raw>`; a `*` is refused where the file is read. The role preset's mask
@@ -5464,8 +4993,7 @@ of the three.
 preset's persona as a child-scoped `deployment:persona-prefix` that shadows gravit's, its mask
 leaving exactly the role's tools — no `role_*` tool, so a role cannot delegate to a role — and the
 date; gravit's `gravit:roles`, `gravit:cycle` and protocol sections are in gravit's preset and
-never reach it. Its session header names `agentPreset: role-<id>`, which is how the Lunhui rows
-tell a role child from any other child ("Lunhui analysis"). Until 0.2.1 a role child joined
+never reach it. Its session header names `agentPreset: role-<id>`. Until 0.2.1 a role child joined
 gravit's preset and those sections were kept out of its prompt by their gates, which still matter
 for the children that do join it: `gravit:roles` lists only the roles whose tool the assembling
 scope can call (`canCall` in `plugins/gravit.js`: `tools.get(name, scope)`, the gate dsh's own web
@@ -5484,22 +5012,21 @@ reports the limit instead. One thing is dsh's, not the face's: the child's promp
 dsh's generic paragraphs for tools it lacks (`create_goal`, `workflow`, `ralph`, and for a role
 without `bash` `job_output`), because those sections are global and ignore the restriction.
 
-The `lunhui:run` and `lunhui:module` protocols ("Lunhui analysis") are gated the same way, on
-`lunhui_read_run`, which no role's allow list names: a role child reads neither.
+The `gravit:memory` protocol is gated the same way, on `mcp__memory__memory_recall`, which no
+role's allow list names: a role child never reads it.
 
 `roles-smoke.test.ts` pins the child's side on a real boot over two fixture roles made from
-`_template`, on a second boot a role none of whose tools exists refusing the boot, and on a third,
-fourth and fifth the shipped `cn-market-analyst`, `cn-stock-analyst` and `cn-reviewer` ("Tests"
+`_template`, on a second boot a role none of whose tools exists refusing the boot, and on a third
+the shipped `pdf-page-reader` and `source-reader`, each on its route ("Tests"
 below), and `dsh-ui-port-smoke` lists `role-pdf-page-reader` whole with `read_image` among the
 host's tools; `role-plugin.test.ts` pins the role tool offline; "The role drill" at the end of this file is
-the live check, and the live market and strategy runs ("Lunhui analysis") the first that each
-role meets.
+the live check.
 
 ## Debates (src/room.ts + src/room-rules.ts + src/room-contract.ts + src/room-projection.ts + client/js/wire/room.js)
 
 A **debate** (a room until one entry's plan 4; the engine and its code keep the word) is a task
 whose brief names the bots and their question: ask gravit for one, and the conversation starts a
-task — no field of its own — whose worker, gravit on `gravit` in its strategy's directory or at the
+task — no field of its own — whose worker, gravit on `gravit` in its strategy's working folder or at the
 repository root, hosts them. The conversation itself never dispatches: `dispatch` refuses any
 session whose preset is not `gravit` (or the `kairos` alias), so a bot, the desk and the
 conversation's `gravit-router` are all refused. The room is keyed by the calling session — the
@@ -5848,13 +5375,9 @@ tool calls under every answer; on the gravit-ui client the thread draws no
 tool call, a room member's answer has its **Trace** ("Debates" above), and there is no `think` row
 (the reasoning text the mapper carries is not drawn).
 
-An ok `lunhui_present` call is the one tool call that draws, as gravit's **composed answer**
-(since 2026-10-30, plan 2 of the run view; `client/js/render/lunhui/`, `DEVELOPMENT.md` §5.4):
-the summary as gravit wrote it, then the blocks in its order, every number drawn by the face from
-the run's view (`GET /data/lunhui/view`, read once per answer by `client/js/host/lunhui.js`),
-the footer, and all times in China time. The words gravit wrote on the way fold into one closed
-**Working notes · N** just above it; a view that cannot be read leaves the summary, one error
-line and **Retry**. A refused call draws nothing.
+No tool call draws, an old session's answer tool from the A-share research runs removed on
+2026-12-10 included: its call is a tool row like any other, drawn as nothing, and the words gravit
+wrote before it are its ordinary messages (`tests/client/history.test.js`, `thread.test.js`).
 
 **The event table** (since 2026-11-12, `client/js/render/event-table.js` over
 `client/js/host/analog.js` and `client/js/host/event-table.js`; spec
@@ -5917,7 +5440,7 @@ page:
   at most 20, each `{sessionId, snippet, match, at}` (the snippet is at most 240 characters around the first match,
   `match` its `[start, end)` in the snippet). A query is 1 to 500 characters; anything else is a 400. dsh's own
   session search matches by word, which fits neither Chinese nor numbers, so the face keeps its own index of what
-  the operator and gravit said (`search-text.ts`: messages and answers, a `lunhui_present` summary; no reasoning,
+  the operator and gravit said (`search-text.ts`: messages and answers; no reasoning,
   tool calls, desk firings or subagent children), a SQLite trigram index for three characters or more and `LIKE`
   below. The index is brought up to date at each search: every conversation of this repository's face is read from
   where the index stopped, and one whose log cannot be read is skipped and counted in `indexed.skipped`.
@@ -5930,7 +5453,8 @@ page:
   means a path.
 
 The index is `$DSH_HOME/face/search-index.sqlite` (0600), a copy of the conversations' text and nothing else; delete it
-and the next search rebuilds it. A file that will not open, or from another schema, is replaced at boot; when even a
+and the next search rebuilds it. A file that will not open, or from another schema (its `user_version` is not `SEARCH_INDEX_VERSION`, 3 since 2026-12-10, so an
+index written at 2 is rebuilt once), is replaced at boot; when even a
 fresh one will not open the face runs without search. Node prints its `node:sqlite` ExperimentalWarning once per face start.
 
 ## Tests
@@ -5938,11 +5462,11 @@ fresh one will not open the face runs without search. Node prints its `node:sqli
 ```bash
 npm test                  # offline unit tests - no keys, no network, no port
 npm run typecheck         # strict tsc against the pinned .d.ts (skipLibCheck: false) - the contract test
-FACE_SMOKE=1 npm test     # + the 40 smoke files (54 real boots), isolated; local stubs, no external model calls
+FACE_SMOKE=1 npm test     # + the 37 smoke files, each one or more real boots, isolated; local stubs, no external model calls
 ```
 
-Offline, `npm test` skips the 40 smoke files (54 real boots) listed below; `FACE_SMOKE=1` runs
-them too (5,321 tests in 341 files on 2026-11-17 with the owner's acts on the Memory screen: 5,244 pass and 77 skipped offline; 5,325 tests under `FACE_SMOKE=1`, 5,324 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1), `memory-acts-smoke` 1 of 1; 5,258 tests in 336 files on 2026-11-17 with the Memory screen's final review's fixes: 5,182 pass and 76 skipped offline, the full `FACE_SMOKE=1` run not made, `memory-screen-smoke` 2 of 2; 5,166 tests on 2026-11-16 with the Memory screen: 5,090 pass and 76 skipped offline; 5,170 tests under `FACE_SMOKE=1`, 5,169 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1); 5,046 tests in 321 files on 2026-11-16 with lessons under an alert and on a Lunhui run: 4,972 pass and 74 skipped offline; 5,050 tests under `FACE_SMOKE=1`, 5,049 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1); 4,951 tests in 316 files on 2026-11-16 with the order card's final review's fixes: 4,877 pass and 74 skipped offline; 4,955 tests under `FACE_SMOKE=1`, 4,954 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1); 4,918 tests in 316 files on 2026-11-16 with the memory at the order card: 4,844 pass and 74 skipped offline; 4,922 tests under `FACE_SMOKE=1`, 4,921 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1) as before; 4,760 tests in 308 files on 2026-11-15 with the memory's owner-name fence armed inside the boot: 4,687 pass and 73 skipped offline; 4,764 tests under `FACE_SMOKE=1`, 4,763 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1), as it does with the fence not yet in the boot; 4,733 tests in 307 files on 2026-11-14 with the Desk, the routines and the memory together: 4,662 pass and 71 skipped offline; 4,653 tests in 302 files on 2026-11-14 with routines from Messages: 4,588 pass and 65 skipped offline; 4,618 tests in 299 files on 2026-11-14 with the routines' engine: 4,555 pass and 63 skipped offline; 4,544 tests in 292 files on 2026-11-14 with the memory connected and its final review's fixes: 4,476 pass and 68 skipped offline; 4,539 tests at its build, where `FACE_SMOKE=1` ran 4,543 tests, 4,543 pass; 4,476 tests in 287 files on 2026-11-13 with Discover's abilities: 4,414 pass and 62 skipped offline; 4,369 tests in 280 files on 2026-11-12 with the event analog table: 4,307 pass and 62 skipped offline; 4,373 tests, 4,373 pass under `FACE_SMOKE=1`; 4,310 tests in 276 files on 2026-11-11 with the analogs' plan 3 and its final fixes: 4,248 pass and 62 skipped offline; 3,980 tests in 253 files on 2026-11-08 with one entry's plan 1: 3,922 pass and 58 skipped offline; 3,981 tests, 3,977 pass and 4 skipped under `FACE_SMOKE=1` at its task 8; 3,664 tests in 241 files on 2026-11-05 with the dsh UI port's words, sizes and keys: 3,610 pass and 54 skipped offline; 3,665 tests, 3,661 pass and 4 skipped under `FACE_SMOKE=1`; 3,554 tests in 231 files on 2026-11-04 with main's Account split and Identity merged into the dsh UI port: 3,500 pass and 54 skipped offline; 3,555 tests, 3,551 pass and 4 skipped under `FACE_SMOKE=1`; 3,439 tests in 222 files on 2026-11-04 with the dsh UI port's thread: 3,385 pass and 54 skipped offline; 3,440 tests, 3,436 pass and 4 skipped under `FACE_SMOKE=1`; 3,307 tests in 217 files on 2026-11-04 with the dsh UI port's attachments: 3,257 pass and 50 skipped offline; 3,308 tests, 3,304 pass and 4 skipped under `FACE_SMOKE=1`; 3,181 tests in 215 files on 2026-11-04 with the dsh UI port's composer: 3,137 pass and 44 skipped offline; 3,182 tests, 3,178 pass and 4 skipped under `FACE_SMOKE=1`; 3,031 tests in 208 files on 2026-11-03 with the dsh UI port's host side: 2,990 pass and 41 skipped offline; 3,032 tests, 3,028 pass and 4 skipped under `FACE_SMOKE=1`; 3,095 tests in 212 files on 2026-11-04 with plan B1b's Account › Identity, on main before the merge: 3,062 pass and 33 skipped offline; 3,096/3,096 under `FACE_SMOKE=1`; before it, 2,993 tests in 203 files on 2026-11-02 at dsh 0.2.1-rc.5 with the desk's hardening and its
+Offline, `npm test` skips the 37 smoke files (every `*smoke.test.ts` and `order-gate.test.ts`'s real-tree case) listed below; `FACE_SMOKE=1` runs
+them too (5,321 tests in 341 files on 2026-11-17 with the owner's acts on the Memory screen: 5,244 pass and 77 skipped offline; 5,325 tests under `FACE_SMOKE=1`, 5,324 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1), `memory-acts-smoke` 1 of 1; 5,258 tests in 336 files on 2026-11-17 with the Memory screen's final review's fixes: 5,182 pass and 76 skipped offline, the full `FACE_SMOKE=1` run not made, `memory-screen-smoke` 2 of 2; 5,166 tests on 2026-11-16 with the Memory screen: 5,090 pass and 76 skipped offline; 5,170 tests under `FACE_SMOKE=1`, 5,169 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1); 5,046 tests in 321 files on 2026-11-16 with lessons under an alert and on an A-share run: 4,972 pass and 74 skipped offline; 5,050 tests under `FACE_SMOKE=1`, 5,049 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1); 4,951 tests in 316 files on 2026-11-16 with the order card's final review's fixes: 4,877 pass and 74 skipped offline; 4,955 tests under `FACE_SMOKE=1`, 4,954 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1); 4,918 tests in 316 files on 2026-11-16 with the memory at the order card: 4,844 pass and 74 skipped offline; 4,922 tests under `FACE_SMOKE=1`, 4,921 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1) as before; 4,760 tests in 308 files on 2026-11-15 with the memory's owner-name fence armed inside the boot: 4,687 pass and 73 skipped offline; 4,764 tests under `FACE_SMOKE=1`, 4,763 pass, `schedule-smoke` failing its timer count (`clock.pending()` 2, not 1), as it does with the fence not yet in the boot; 4,733 tests in 307 files on 2026-11-14 with the Desk, the routines and the memory together: 4,662 pass and 71 skipped offline; 4,653 tests in 302 files on 2026-11-14 with routines from Messages: 4,588 pass and 65 skipped offline; 4,618 tests in 299 files on 2026-11-14 with the routines' engine: 4,555 pass and 63 skipped offline; 4,544 tests in 292 files on 2026-11-14 with the memory connected and its final review's fixes: 4,476 pass and 68 skipped offline; 4,539 tests at its build, where `FACE_SMOKE=1` ran 4,543 tests, 4,543 pass; 4,476 tests in 287 files on 2026-11-13 with Discover's abilities: 4,414 pass and 62 skipped offline; 4,369 tests in 280 files on 2026-11-12 with the event analog table: 4,307 pass and 62 skipped offline; 4,373 tests, 4,373 pass under `FACE_SMOKE=1`; 4,310 tests in 276 files on 2026-11-11 with the analogs' plan 3 and its final fixes: 4,248 pass and 62 skipped offline; 3,980 tests in 253 files on 2026-11-08 with one entry's plan 1: 3,922 pass and 58 skipped offline; 3,981 tests, 3,977 pass and 4 skipped under `FACE_SMOKE=1` at its task 8; 3,664 tests in 241 files on 2026-11-05 with the dsh UI port's words, sizes and keys: 3,610 pass and 54 skipped offline; 3,665 tests, 3,661 pass and 4 skipped under `FACE_SMOKE=1`; 3,554 tests in 231 files on 2026-11-04 with main's Account split and Identity merged into the dsh UI port: 3,500 pass and 54 skipped offline; 3,555 tests, 3,551 pass and 4 skipped under `FACE_SMOKE=1`; 3,439 tests in 222 files on 2026-11-04 with the dsh UI port's thread: 3,385 pass and 54 skipped offline; 3,440 tests, 3,436 pass and 4 skipped under `FACE_SMOKE=1`; 3,307 tests in 217 files on 2026-11-04 with the dsh UI port's attachments: 3,257 pass and 50 skipped offline; 3,308 tests, 3,304 pass and 4 skipped under `FACE_SMOKE=1`; 3,181 tests in 215 files on 2026-11-04 with the dsh UI port's composer: 3,137 pass and 44 skipped offline; 3,182 tests, 3,178 pass and 4 skipped under `FACE_SMOKE=1`; 3,031 tests in 208 files on 2026-11-03 with the dsh UI port's host side: 2,990 pass and 41 skipped offline; 3,032 tests, 3,028 pass and 4 skipped under `FACE_SMOKE=1`; 3,095 tests in 212 files on 2026-11-04 with plan B1b's Account › Identity, on main before the merge: 3,062 pass and 33 skipped offline; 3,096/3,096 under `FACE_SMOKE=1`; before it, 2,993 tests in 203 files on 2026-11-02 at dsh 0.2.1-rc.5 with the desk's hardening and its
 graceful-stop carry merged: 2,960 pass and 33 skipped offline; 2,994/2,994 under `FACE_SMOKE=1`).
 
 **Run them from a checkout outside `/tmp` and `$TMPDIR`.** dsh's `workspace-write` sandbox grants
@@ -5953,8 +5477,8 @@ either. Five smokes fence writes that way — `room-smoke`, `desk-smoke`, `phone
 boot (`tests/fixture-root.ts` `assertOutsideTempRoots`, D24); the desk, phone, watch and
 schedule smokes do not check, so the precondition is yours. A worktree under `~/` or the repo's
 own `.claude/worktrees/` is fine; a scratch clone under `/tmp` is not. The suite also leaves
-`FACE_ACCOUNT_URL` unset: that variable is for a scratch face, and the Lunhui freeze tests reach
-the Account stand-in through it. The typecheck includes the dependencies' own `.d.ts`, so a green one
+`FACE_ACCOUNT_URL` unset: that variable is for a scratch face, and the smokes that boot an Account
+stand-in set it and restore it themselves. The typecheck includes the dependencies' own `.d.ts`, so a green one
 means the face compiles against the installed dsh, not just against itself.
 
 `npm test` works on seams: the composed patch stack, a recorder standing in for
@@ -5978,17 +5502,14 @@ and `node --test` gives each file its own:
 | `gravit-client-smoke.test.ts` | the new page on a real boot: `/` with its title and script, the modules under `/client` with their types (Markets' `js/wire/china.js` and `js/host/markets.js` among them), the old `chat.js` gone and `/market` and `/account` answering 404; the host layer (`client/js/host/live.js` over the page's own wire) listing a session just created and opening it (live, so a follow) into a loaded window with a clean status line; a bare `bootFace` mounts no `/data` route, which the list tolerates; since plan B1b, with the Account's stand-in installed, the Account proxy registered on the boot and `/data/account/identity?fresh=1` read through the face, the Identity tab drawn from that read by the shipped modules (its three cards, `Not connected`) and the three Identity modules served; the desk mounted on the booted server, `GET /data/desk/feed` answers `{ ok, items: [], hasMore: false }` on a fresh home and `?limit=0` a 400, and `#/desk` drawn from it by the shipped modules: the Desk nav item current, the Feed | Routines tablist with the Feed's panel by default, the box on the Desk tagged `[on screen · Desk]`, and the Feed's four modules served |
 | `client-mux-smoke.test.ts` | the page's own `client/js/wire/api.js` and `client/js/wire/mapper.js`, unmodified, against the host: ready, calls, emits, the control baseline, a follow's snapshot and tail, an approval answered and one rejected, a second tab's `cancel` and its refused late answer, Stop withdrawing a gate, a question answered, a gate replayed to a late tab, the non-activating page and projections reads |
 | `askuser-noclient-smoke.test.ts` | with no browser connected, an agent's question BLOCKS (parked for the next client); an agentless one is refused `NO_PROVIDER` |
-| `bots-smoke.test.ts` | the roster (a broken fixture listed with its reason, never `_template`); the shipped relative plugin path rebased onto the real `plugins/bot.js`; a bot sees allow ∩ tree, never a `role_<id>` tool, while gravit sees the host's whole roster plus `role_cn_market_analyst`, `role_cn_reviewer` and `role_cn_stock_analyst`; a tool registered after the declaration is admitted; the bot's persona shadows gravit's; gravit's prompt carries the `deployment:today` line, the cycle contract (`Step 0 — ask once`) and the `lunhui:run` protocol and a bot's carries none of them — the probe bot can call `create_goal`, so its missing contract is the preset's scoping, not the `create_goal` gate; a session naming a broken preset is refused with dsh's `agent-preset/*` code; Gate 2 holds for a bot |
+| `bots-smoke.test.ts` | the roster (a broken fixture listed with its reason, never `_template`); the shipped relative plugin path rebased onto the real `plugins/bot.js`; a bot sees allow ∩ tree, never a `role_<id>` tool, while gravit sees the host's whole roster plus `role_pdf_page_reader` and `role_source_reader`; a tool registered after the declaration is admitted; the bot's persona shadows gravit's; gravit's prompt carries the `deployment:today` line, the cycle contract (`Step 0 — ask once`) and a bot's carries neither — the probe bot can call `create_goal`, so its missing contract is the preset's scoping, not the `create_goal` gate; a session naming a broken preset is refused with dsh's `agent-preset/*` code; Gate 2 holds for a bot |
 | `bot-runtime-smoke.test.ts` | a saved route reaches the real request without changing the host default; a save re-declares — the old conversation keeps the old soul, a new one gets the new; the journal as a runtime-context snapshot; `agentPresets/select` |
 | `bot-sandbox-smoke.test.ts` | a `read-only` session's write is refused inside the tool's content (`[sandbox: file access denied under read-only mode]`), never silently |
 | `room-smoke.test.ts` | a round on a stub model: dispatch to three bots, answers on the room log before the one wake, the synthesis; every member parented, preset-joined, `read-only` from its first event, without `dispatch`; the `room` value in the list row and in the per-record cache file; the operator's `@` and its refused write; a home session's journal write |
 | `room-discussion-smoke.test.ts` | a structured serial round: peer context, declared disagreements, the malformed-answer fallback, each member's own journal, gravit's synthesis request, metadata surviving a flush and a re-read |
 | `subagents-smoke.test.ts` | dsh's own `subagent` and `subagent_fork` on 0.2.1's managed delegation: each answers `started subagent <id>` at once and the child's closing message arrives as the parent's `subagent-settled` notice, the fork continuable; child messages kept apart from settlement notices, permission inheritance, parent ownership, ordinary writes to managed children refused, and — after a reboot — catalog and history reads that activate neither side, the parent woken with `session/prompt` |
 | `instructions-smoke.test.ts` | what the `agent-instructions` baseline carries on a first request after the face's instructions patch: `GRAVIT.md` and `GRAVIT.local.md` for gravit at the repo root; the root file plus the channel's own `strategies/x/GRAVIT.md` for a channel session; the root file for a bot session; `AGENTS.md` for none of them, `CLAUDE.md` for neither gravit nor the channel session; a `$DSH_HOME/AGENTS.md` named by the boot's audit line on stderr (`DSH_AGENTS_HOME` pointed at a scratch directory so the operator's `~/.agents` stays out); each prompt waited out on its own `turn/end`, since 0.2.1's `whenIdle()` can resolve before a queued prompt is claimed |
-| `roles-smoke.test.ts` | a role is a one-shot child on its own preset with its own persona and tools, over two fixture roles made from `roles/_template` under the test's own roles root: `role_auditor` and `role_worker` (the face's `plugins/role.mjs`) each start a child whose tool list EQUALS the role's `allow` (every `role_*` tool and the forbidden ones gone — compared exactly, because dsh exempts a scope's own registrations from `restrict()`); for the auditor's child the smoke also checks the system prompt — the role's persona (shadowing gravit's), the date line, no `gravit:roles` section and no cycle contract — the header (`origin: subagent`, `agentPreset: role-auditor`, its parent's cwd), the root `GRAVIT.md` in its `agent-instructions` baseline, and its report returning as the tool result, while gravit's own prompt carries the roles section and the cycle contract (`Step 0 — ask once`); a `subagent_fork` child's first request carries gravit's system text whole — the cycle contract included — and gravit's tools in order; a plain `subagent` child (unseeded) can call `create_goal` and every role tool yet carries neither the cycle contract nor the roles section, only the date; dsh's two native tools answer `started subagent <id>` and report through a `subagent-settled` notice; Stop on gravit while the worker's child is mid-turn ends the role call `aborted` and releases the child; a role naming a tool the tree lacks fails at the call with `role role_worker: the tree has no tool …; no child was created`. The MCP tools the roles name are `mcp__fixture__*` stand-ins; a one-shot child leaves `ctx.sessions` as its result returns, so the smoke copies each session's header while serving its request. A second boot takes a role none of whose tools exists: its preset is broken and the boot is refused naming it. A third boot takes the shipped `cn-market-analyst` from a fixture copy of `roles/` with its route turned to the stub, over a temp strategies root: its tools EQUAL its allow list, its persona is its own, its read and `NOT_EVALUABLE` submit land in an empty `cn-market` run; the same submit from gravit's root is `NOT_A_ROLE`; a freeze is out of the role child's reach, and a plain `subagent` child that can reach one is `NOT_GRAVIT`; a fourth boot takes `cn-stock-analyst` the same way: its tools EQUAL its allow list, its persona is its own, its leader read citing a sealed `cn-market` run (sentiment and theme artifacts landed through the booted service) and its submit landing `leader.json` with that `market_run`; gravit's root leader submit is `NOT_A_ROLE`; a fifth boot takes `cn-reviewer` the same way: its tools EQUAL its allow list, its persona is its own, its read of a sealed `cn-market` run with no `market_run` shows the run's three artifacts and its submit lands `counterevidence.json`; gravit's root submit is `NOT_A_ROLE` |
-| `lunhui-market-run-smoke.test.ts` | one whole `cn-market` run ("Lunhui analysis"): the seat off, the stub as the model, the freeze rows on the recorded replies, a temp strategies root holding a copy of `cn-market`; gravit freezes index, limit-up and boards into one run, calls `role_cn_market_analyst`, then `role_cn_reviewer` with no `market_run`, and reads the run back, the analyst's child reads the three contexts and submits three `OK` artifacts built from them and the reviewer's child one item against the sentiment; the run sealed with three evidence files, the four artifacts named in `run.json` and valid again against the sealed files, the budget kept, four chips on the runs card, the protocol in gravit's prompt; then the owner's lessons on the sealed run ("The memory" › "On a Lunhui run"): a store made by `createLunhuiLessons` over the boot's `lunhuiRuns` service, as `main.ts` makes it, over a home the package's `initHome` made under the temporary directory holding one caveat that says `careful` for `buy`, scoped to the market `CN` and armed through `Memory.owner`, opened through the face's opener over the row the tree composed, with stub price facts and a kept-file directory under the temporary directory: the fresh run is `checked`, its leaders exactly `leadersOf` its view (the fixture's pool has names on rungs of two boards and up), each carrying the card and asked once by `gravit-face` for a `buy` in `CN`; the kept file holds the answer, and a second ask and a fresh store over the same directory answer the same with no recall added. The freezes read the system clock (a row's `now` cannot cross the boot's structured clone of patches), so the file shifts `Date` to Friday 2026-10-23 15:00 China time for the boot's lifetime |
-| `lunhui-strategy-run-smoke.test.ts` | an `S01` registered on Friday and graded on Monday ("Lunhui analysis"): the market smoke's boot with copies of `cn-market` and `lunhui-s01-repair` and the three roles on the stub; each day gravit does the reviewed market run, finds it with the listing read, freezes two stocks' quotes on the strategy and calls `role_cn_stock_analyst` for the leader, `role_cn_reviewer` with both run ids and `role_cn_stock_analyst` for the mode, each child building its artifact from its context; Friday's mode `S01` with a card of at most 2,048 bytes, every review item answered, Monday's grading it; every artifact of the four runs valid again against digests rebuilt from the sealed runs, the runs card's latest run Monday's with its review line, the protocol's strategy channel in gravit's prompt. `Date` is replaced, Friday 2026-10-23 15:00 China time, then Monday 2026-10-26 15:00 |
-| `lunhui-answer-smoke.test.ts` | gravit's composed answer end to end: the seat off, `lunhui-runs` over a scratch strategies root holding the synthetic sealed 10-27 run; the view read over `GET /data/lunhui/view` (registered as `main.ts` does) with the signed-in cookie; an ok `lunhui_present` lifted through `host/kinds.js` and drawn by the client's own `renderThread` — the seven kinds' labels in the call's order, the follow-ups, the footer with `Open run ›`, a stock link — and `stockDrawerHtml` for 上海九百 drawing its minute chart with the limit-up line; no model called |
+| `roles-smoke.test.ts` | a role is a one-shot child on its own preset with its own persona and tools, over two fixture roles made from `roles/_template` under the test's own roles root: `role_auditor` and `role_worker` (the face's `plugins/role.mjs`) each start a child whose tool list EQUALS the role's `allow` (every `role_*` tool and the forbidden ones gone — compared exactly, because dsh exempts a scope's own registrations from `restrict()`); for the auditor's child the smoke also checks the system prompt — the role's persona (shadowing gravit's), the date line, no `gravit:roles` section and no cycle contract — the header (`origin: subagent`, `agentPreset: role-auditor`, its parent's cwd), the root `GRAVIT.md` in its `agent-instructions` baseline, and its report returning as the tool result, while gravit's own prompt carries the roles section and the cycle contract (`Step 0 — ask once`); a `subagent_fork` child's first request carries gravit's system text whole — the cycle contract included — and gravit's tools in order; a plain `subagent` child (unseeded) can call `create_goal` and every role tool yet carries neither the cycle contract nor the roles section, only the date; dsh's two native tools answer `started subagent <id>` and report through a `subagent-settled` notice; Stop on gravit while the worker's child is mid-turn ends the role call `aborted` and releases the child; a role naming a tool the tree lacks fails at the call with `role role_worker: the tree has no tool …; no child was created`. The MCP tools the roles name are `mcp__fixture__*` stand-ins; a one-shot child leaves `ctx.sessions` as its result returns, so the smoke copies each session's header while serving its request. A second boot takes a role none of whose tools exists: its preset is broken and the boot is refused naming it. A third boot takes the two shipped roles, `pdf-page-reader` and `source-reader`, from a fixture copy of `roles/` with the PDF reader's route turned to the stub: gravit's view lists both role tools; each child runs on its route, its persona is its own and shadows gravit's, it reads neither the cycle contract nor the role list, its tools are its allow list (the source reader's children also get `web_fetch` from the face, `src/source-reader.ts`), and its report returns through the tool |
 | `goal-smoke.test.ts` | the goal loop `../dsh/profile/cycle.md` rests on, through the face's own wire (prompts, the Stop button's `session/cancel`, a slash line's `commands/execute`): `create_goal` in a human turn returns the id and revision 1, armed; each round arrives at idle as a user message whose source is `goal` (`<goal_round>`, the objective, `Round: n/N`); the model's `blocked` in round 1 is refused (`blocked requires at least 3 consecutive goal rounds; current round is 1`), in round 3 accepted with the code `model-reported` and followed by the `<goal_blocked>` wrap-up; a second `create_goal` is refused while that goal is blocked (`GOAL_ALREADY_EXISTS`); at the cap the driver blocks with `round-limit` and sends the model nothing more; Stop mid-round pauses the goal, the model's resume of it is refused (`GOAL_TOOL_RESUME_PAUSED`: `the model cannot resume a paused goal; the user must resume it`) and `/goal resume` re-arms it; a face stopped mid-round and booted again on the same home leaves the goal active and disarmed with no request until "continue", whose `update_goal` resume bumps the revision and re-arms the rounds |
 | `dsh-ui-port-smoke.test.ts` | the host side of the dsh UI port on one stub boot: pins and their `pinned` frame, `commands/list`, `skills/list` on a cold session, the `turnOutline` and `sessionStats` projections, a `job/list` stream, `session/page` earlier history, an upload sent as a `file` part, the `sessionReferenceResolver` service, and `GET /data/search` over the stored logs; since plan 3 a cold conversation's `commands/list` and `commands/execute` (each resumes it at rc.5; after a follow's snapshot the command answers), a skill by its literal `/name` reaching the model with its content, and a conversation chip's mention bringing a `Referenced sessions` message; since plan 4 `imageLimits` on a cold session, an image refused on the stub's text-only route (`MODEL_DOES_NOT_SUPPORT_IMAGES`) and accepted on a second stub route that takes images (`stub-see`), logged as an image block and given back by `session/attachment`, a receipt never staged refused (`FILE_NOT_STAGED`), `role-pdf-page-reader` listed whole with `read_image`, and a command's dropped receipt settling the error text the page matches; since plan 5 a follow's snapshot window (`cursor`, `hasMore`) and the page before it holding the turn the outline names, `turnOutline` and `sessionStats` reaching `session/control` live, `job/list` on a cold session leaving it cold, and a bash job listed, followed to its output, stopped by `job/kill` and settled `killed` (a second kill answers `already-finished`) |
 | `router-smoke.test.ts` | the conversation and a task (one entry, plan 1), two boots on one home in `mkdtemp` directories under the system's temp directory — the conversation's fence refuses a home under this checkout's `.git` — with a root of its own holding `strategies/fx` and the stub model scripted per session: the boot opens the conversation on `gravit-router` in `<home>/face/conversation` through `installRouter`, as `main.ts` does, and `session/list` shows it; an operator prompt over the Remote wire has the stub call `task_start`, and a worker runs on `gravit` in `strategies/fx` under the conversation from its `task-brief:<worker>` message; its `task_report` ready reaches the conversation as one `[task · …]` message, in whose turn `task_start` is refused with `OPERATOR_ONLY`; the second boot resumes the same conversation and does not send the relay again |
@@ -6001,7 +5522,7 @@ and `node --test` gives each file its own:
 | `readthrough-smoke.test.ts` | the read-through rows on a real boot over a fake quote source and a scratch record: `read_through` registered and both rows active; a `gravit-desk` session sees it, a bot's and the source reader's do not, and the conversation's allow list does not name it; a gravit root session's call priced, its block carrying the event, recorded as a task's; a desk session with no run refused `ALERT_ONLY`; inside a run opened through `readThroughLane`, accepted with no event line and closed with the run, not given until the lane marks it sent, then given and refused `ALREADY_GIVEN` in a later run of the event; a rival outside the fence refused by name; US shares alone asked of the source and no request leaving the process |
 | `desk-carry-smoke.test.ts` | a graceful stop and a fresh boot, two real boots on one home, each in a child process of its own (the file runs itself as `one`, then `two`): the first face, the desk as `main.ts` installs it on the stub, posts `LONG` (`telegram:1`), whose model call hangs until its abort, and `QUEUED` (`telegram:2`) behind it, then shuts down as `main.ts` does - `desk.dispose(0)`, then the tree's; the ledger holds one `desk-carry` - `QUEUED`'s key, words and time, and `LONG`'s turn 1 as `cut` - before its `shutdown`; the second face's boot posts `QUEUED` again, its provenance line ending `(carried over a restart)`, the model answers it once and `LONG` not at all, the phone gets the restart line and then `echo QUEUED`, and `desk-carried` says `posted: 1, skipped: 0` (spec §16 H3, R93; the guard across dsh upgrades for `.superpowers/sdd/2026-11-02-desk-hardening/graceful-stop-measurement.md`) |
 | `analog-events-smoke.test.ts` | the analog rows against a stub market (`fakeMarket` on port 0; `analog-views` over a scratch views directory): `analog_events` registered, no `analog_chart`, and the two rows active in the plugin listing; with the repo's two skill packs on the `skill-filesystem` row as the operator's patch has them, the abilities listing (`src/abilities.ts`) reading both shipped declarations On, every declared tool registered, `source-reader` and `analog-guide` present; `role-source-reader` listed whole; a session created on it sees exactly `web_fetch` and `web_search`, the first in its own layer (`src/source-reader.ts`); a gravit session, a PDF page reader's and a bot's see no `web_fetch`, the last two no analog tool; the reader's `web_fetch` of a loopback URL refused by dsh's provider until the fortieth page, the next refused by the guard; `analog_events` for gravit measuring one event and storing the view, its source verified only once the page record holds it, and the present case's anchor citing the same page read back verified too; the view served with the cookie, 403 from another site's page, 404 for an unknown id; the reader refused `analog_events`; the stub asked only `/api/candles` on `cboe` |
-| `memory-smoke.test.ts` | the memory row on four boots over one scratch harness home ("The memory"): over a home the package's `initHome` made under the temporary directory, the conversation (`gravit-router`) and a worker (`gravit`) each hold exactly the seven `mcp__memory__memory_*` tools, on the session and in the first request, and a desk session none; `memory_status` from the conversation answers the home's status, one `memory_record` of filler registers a decision whose `by` is `gravit`; on the same tree the boot's own owner-name fence, bound with whose turn it is set by the test, refuses a worker's and an out-of-turn conversation's `whose: owner` and a worker's void, ref, own-name review and correction of the owner's decision, and the real row registers the worker's own call, its ref and its void, the conversation's owner-name call in the operator's turn, its ref and its close, one stderr line per refusal; then, bound over the real conversation's handle as `main.ts` binds it, real turns on the stub: the operator's prompt has the conversation call `memory_recall` then `memory_record` with `whose: owner`, registered; a worker's brief turn and the conversation's turn on that worker's relayed report each record in the owner's name, both refused; the operator's next turn closes the decision, registered; the conversation and a worker carry `mcp:memory` and `gravit:memory`, a desk session no `gravit:memory`; then over a home nobody made the boot resolves, the seven tools are there and `memory_status` answers `Error: no memory here: run gravit-memory init`; with `FACE_MEMORY_DIR` at an empty directory the boot resolves, the row settles with no memory tool and the face's standing is `gravit-memory is not installed`; and with the row disabled by a line in the operator's patch file, no memory tool in the tree, the conversation (on its session and in its first request) or a gravit session, no `gravit:memory` in their prompts, and the face's standing `the mcp-memory row is disabled` |
+| `memory-smoke.test.ts` | the memory row on four boots over one scratch harness home ("The memory"): over a home the package's `initHome` made under the temporary directory, the conversation (`gravit-router`) and a worker (`gravit`, on a fixture strategy `fx` opened in that home) each hold exactly the eight `mcp__memory__memory_*` tools, on the session and in the first request, and a desk session none; `memory_status` from the conversation answers the home's status, one `memory_record` of filler registers a decision whose `by` is `gravit`; on the same tree the boot's own owner-name fence, bound with whose turn it is set by the test, refuses a worker's and an out-of-turn conversation's `whose: owner` and a worker's void, ref, own-name review and correction of the owner's decision, and the real row registers the worker's own call, its ref and its void, the conversation's owner-name call in the operator's turn, its ref and its close, one stderr line per refusal; then, bound over the real conversation's handle as `main.ts` binds it, real turns on the stub: the operator's prompt has the conversation call `memory_recall` then `memory_record` with `whose: owner`, registered; a worker's brief turn and the conversation's turn on that worker's relayed report each record in the owner's name, both refused; the operator's next turn closes the decision, registered; the conversation and a worker carry `mcp:memory` and `gravit:memory`, a desk session no `gravit:memory`; then over a home nobody made the boot resolves, the eight tools are there and `memory_status` answers `Error: no memory here: run gravit-memory init`; with `FACE_MEMORY_DIR` at an empty directory the boot resolves, the row settles with no memory tool and the face's standing is `gravit-memory is not installed`; and with the row disabled by a line in the operator's patch file, no memory tool in the tree, the conversation (on its session and in its first request) or a gravit session, no `gravit:memory` in their prompts, and the face's standing `the mcp-memory row is disabled` |
 | `memory-gate-smoke.test.ts` | the order card asks the memory, on one real boot ("The memory" › "At the order card"): a scratch harness home with the seat's row disabled, the stand-in `mcp__drill__portfolio_live_order` (its body records its arguments and answers the seat's placed shape), a home made by the package's `initHome` holding one `red-line` lesson that says `dont` for `buy`, armed through `Memory.owner`, opened through the face's opener over the row the tree composed, and the gate bound as `main.ts` binds it over a stub Account (flat, `kind: "stock"`) and stub price facts; the card answered by an outermost `approval/request` listener that reads `GET /data/memory/gate?callId=` over the wire while the card is pending. A buy: the route shows the red line in the lesson's words; approved with no override, the tool's result is `Error: ` and the guard's refusal word for word, the body did not run, the memory holds no owner's decision, and the guard's refusal reached the gate through the root's tool results (`not registered: the red line was not overridden`, its log line among the gate's). A second buy of the symbol: the override, refused cross-site (403) and kept (200) over the wire, then approved: the body ran once and the memory holds one decision `by: gravit-face`, `whose: owner`, `buy`, with the approval's thesis, the override's words and `wrong_if`, the limit as its price and the gate's recall, and the card says `registered: buy`; the armed card's own record (the package's `show`) reads fired 1, followed 0, overridden 1 - the two buys of the symbol within the day one occasion. A buy of another symbol declined: a `pass` naming its recall, and the card's record fired 2, followed 1, overridden 1. A sell of a symbol no lesson covers, from flat: no lesson on the card, the one-click approval runs, `short` is written. An id never raised is a 404, a malformed one a 400 |
 | `memory-screen-smoke.test.ts` | the Memory screen's four reads, on two real boots ("The memory" › "The Memory screen"), each on a scratch harness home with the seat's row disabled, the screen built over the face's opener of the row the tree composed and its routes registered as `main.ts` registers them, each read over the wire with the face's cookie. The first over a home made by the package's `initHome` and filled through its API: a card armed through `Memory.owner`, a card taken to `lessons/` unarmed, a decision recorded as `gravit`, a proposal left waiting. `GET /data/memory/lessons` names both cards with their states, the armed one's record and its retire command with `--home`, no record for the unarmed one, and no reseal; `GET /data/memory/decisions` holds the decision, by `gravit`, found by its own symbol and with none for another; `GET /data/memory/review` holds the proposal, with the review command; `GET /data/memory/status` names the home and five sound chains; each of the four refuses a cross-site request (403); every file under the home is byte for byte what it was before the reads, and nothing is logged. The second over a home under the temporary directory never made: each read answers `connected: false`, `why: "no home"`, the face's words and the `init` command with `--home`, and the home is still not there afterwards |
 | `memory-acts-smoke.test.ts` | the owner's acts against a real Account and a real memory, on one real boot ("The memory" › "The owner's acts on the page"): the Account's own stand-in on a free port and its own temporary home, with one device paired through the face (`helpers/owner-node.ts`, the code the stand-in printed); a scratch harness home with the seat's row disabled, `FACE_ACCOUNT_URL` and `FACE_MARKET_URL` at the stand-in before the boot, the Account's proxy, the face's opener of the row the tree composed, the acts and their routes bound as `main.ts` binds them; a home made by the package's `initHome` holding two unarmed card files, a decision recorded as `gravit` and a proposal waiting. Each act over the wire as the page sends it — the face's prepare, the Account's prepare through the face, the device's signature, the face's act: an arm shows the card's text and is done with its hash, the card armed with that hash and the Account's ledger holding its `taken` row and its `ok` row `the owner attested arm <id> for gravit-memory`; the same body again `this was done already`, one arm line in `owner.jsonl`, and the done arm's envelope posted straight to the Account's `/api/exchange` again refused there `E_ACCOUNT_NONCE`, with no taken and no ok row; an envelope signed by a key the Account does not know its 401 `E_ACCOUNT_BAD_SIGNATURE`, every file of the home as it was; a card whose file is edited after its prepare refused `it changed while it was shown: nothing was done` with `changed: true` before the Account is asked, no attest row at the Account, not armed; a decision voided with the owner's words, void with that reason by `owner`; a proposal rejected with words, no longer waiting; a signed `attest` for another service and a signed `setPolicy` each a 400 `the envelope is not an attest of this act`, the Account's ledger holding no row of either envelope's nonce; a post with no envelope a 400 |
@@ -6018,6 +5539,14 @@ grammar, one tool that is never concurrent and has no timeout, the child started
 preset with caller delivery and its text returned as the report, a stop reason as an error,
 every refusal before a child starts, and an abort disposing the child at once;
 `fixture-root.test.ts` pins `assertOutsideTempRoots`. Also offline, `search-index`, `search-text`, `search` and `files` (`tests/*.test.ts`) hold the search and file-listing routes of the next section to their contracts without a boot.
+Strategies in the memory are held offline too, on temporary roots, a stub memory or a home the
+package's `initHome` makes under the temporary directory, never the operator's `strategies/` or
+home: `strategy-memory.test.ts` (the name, the working folder made 0700 and never entered through a link,
+the cwd rule, the lookup and its words, which name no path), `strategy-routes.test.ts` (the two
+routes: cards and a record, 404, 400, not connected, 504, 502, a linked folder read as none) and
+`strategy-prompts.test.ts` (no prompt names the old strategy files, the template folder or git as
+a strategy's ledger). A guard test keeps the name of the A-share research runs removed on
+2026-12-10 out of every tracked product file (the note at the top of this file names both).
 
 ## Upgrading dsh — three pins, not one
 
@@ -6147,7 +5676,7 @@ together — every pin whose track moved — then:
 
 Only then trust it — and only then point it at the real harness home, where the
 cycle drill runs last: it needs the real keys and the real Account with a paper
-venue, and it writes a strategy directory and places paper orders.
+venue, and it opens a strategy in the memory and places paper orders.
 
 ### The harness home across the upgrade
 
@@ -6754,11 +6283,12 @@ its tools and `dispatch` and `bash` not, its report relayed, `bot` in the task l
    /data/tasks` carries `"bot": "drill-bull"` on that task. Ask for a bot that is off
    (`让 news-scout 看看今天的新闻` with news-scout switched off): gravit says the face refused it,
    naming the bots available, and no line appears.
-10. **Ask for a debate.** `开一个辩论：drill-bull 和 drill-bear 谈谈 NVDA 现在值不值得买，在 room-drill 里`.
-    PASS, part ten: one task, gravit's (no bot before its title), in `strategies/room-drill`; its page
+10. **Ask for a debate.** `开一个辩论：drill-bull 和 drill-bear 谈谈 NVDA 现在值不值得买`.
+    PASS, part ten: one task, gravit's (no bot before its title), naming no strategy, in the
+    repository root; its page
     shows the worker's `dispatch`, both answers as bubbles in the bots' voices, the round line, the
     worker's synthesis naming the disagreements, and its report relayed into the conversation; the
-    two member sessions are `read-only` and their folder is `strategies/room-drill`. While the bots
+    two member sessions are `read-only` and their folder is the task's. While the bots
     speak the rail line stays under Running and no `Task · … · ready` line reaches the conversation;
     exactly one report arrives, after the last round. A member that tries `ask_user_question` is
     refused (its turn shows the refusal) and says it in its answer instead.
@@ -6811,10 +6341,10 @@ woke gravit; a home session writes its journal and is refused on `../SOUL.md`.
 **Step 0b, if you changed anything under `client/`.** Hard-reload.
 
 **The drill**, with the face live, on the tracked fixtures — the voices `drill-bull` (看多派) and
-`drill-bear` (看空派) on the channel `room-drill` — or on two template bots you create on the agent
-face (the bots drill, steps 1–2) and a fresh channel. Start a NEW round either way: the room
-sessions the 2026-09-09 run left in `room-drill` were written under 0.1.1, and 0.2.0 cannot open
-them ("Sessions written before 0.2.0") — they fail to open, and an `@` into one answers 409.
+`drill-bear` (看空派) in `bots/` — or on two template bots you create on the agent face (the bots
+drill, steps 1–2). Start a NEW round either way: the room sessions the 2026-09-09 run left were
+written under 0.1.1, and 0.2.0 cannot open them ("Sessions written before 0.2.0") — they fail to
+open, and an `@` into one answers 409.
 
 1. Channel page → **bots in this channel** → check both in. PASS, part one: two chips read
    on; `$DSH_HOME/face/roster.log` gained a dated `bots` line; `channels.json` carries `bots`.
@@ -6848,7 +6378,7 @@ them ("Sessions written before 0.2.0") — they fail to open, and an `@` into on
    runs again — cold members are not followed.
 9. Chips (the dsh UI port's plan 3). In the room's conversation type `@`, choose a bot from
    **Bots in this room**, type a few words, then `@` and choose a file from **Files and folders**
-   (`strategies/room-drill/` holds one), and send. PASS, part nine, first half: the bot answers
+   (any file of the room's folder), and send. PASS, part nine, first half: the bot answers
    and its answer, or its trace, shows it was handed the file's path (relative to the channel
    folder); gravit does not speak. Then build the same draft and add a conversation from
    **Conversations**, and press Enter. PASS, second half: nothing is sent, the status line reads
@@ -6861,7 +6391,7 @@ them ("Sessions written before 0.2.0") — they fail to open, and an `@` into on
 
 **Drilled and PASSED 2026-09-09** on the operator's own face (real `$DSH_HOME`, the Alpaca MCP
 server of the time connected, DeepSeek as the model; `feat/rooms` @ `31b2e68`), two fresh template bots
-(`看多派`, `看空派`) on a fresh channel `room-drill` (all three kept since as the tracked fixtures), the question "SanDisk (SNDK) 现在值得买吗？请各说
+(`看多派`, `看空派`) on a fresh channel `room-drill` (the two bots kept since as tracked fixtures), the question "SanDisk (SNDK) 现在值得买吗？请各说
 各的". Part one: the check-in went through the channel-bots route the chips call (the landing page
 is reachable only once the channel has a session); `roster.log` gained the dated `bots` line and
 `channels.json` carried `bots`; the chips read on once the page existed. Part two: gravit read the
@@ -7058,7 +6588,7 @@ Account). Open the printed `?token=` URL and hard-reload.
     announced busy.
 25. **中文, the operator's.** Settings › Language › 中文, then every screen: Messages with a thread
     and Details, Markets with a market's page, Trade, Account's tabs, an owner sheet with What you
-    sign, Discover and a module page, a channel page, and the desk. PASS: every word the face writes
+    sign, Discover and a plugin's page, a strategy's record, and the desk. PASS: every word the face writes
     is Chinese, and what stays in Latin is a name or content (a ticker, a venue, gravit's and the
     bots' words, What you sign's lines as the Account gave them). Reload: no English frame, and
     `<html lang>` is `zh-CN` before the first paint. Back to English: the page is the English one,
@@ -7068,12 +6598,8 @@ Account). Open the printed `?token=` URL and hard-reload.
 
 ## The role drill (run after any face or dsh change)
 
-A role that was never delegated to is presumed decorative. **Five roles ship**,
-`cn-market-analyst`, `cn-reviewer` and `cn-stock-analyst` (all since 2026-10-26; the three before
-them retired with the Python package's tools on 2026-10-24), `pdf-page-reader` (since
-2026-11-04) and `source-reader` (since 2026-11-11). The first works only on a `cn-market` run, the third only on a strategy run citing
-one, and the reviewer on either: their live halves are the live market and strategy runs ("Lunhui
-analysis"), with the steps below read for each. `pdf-page-reader`'s bounded task is the dsh UI port
+A role that was never delegated to is presumed decorative. **Two roles ship**,
+`pdf-page-reader` (since 2026-11-04) and `source-reader` (since 2026-11-11). `pdf-page-reader`'s bounded task is the dsh UI port
 drill's step 12 (a page rendered from a PDF), read with steps 1, 2 and 5 below; it names no MCP
 tool and has no `bash`, so steps 3 and 4 skip it. `source-reader`'s is the event analog drill
 below, read with steps 1, 2 and 5; step 2's list for it is `web_search` and `web_fetch`, the second
@@ -7089,14 +6615,10 @@ assembled gravit's system prompt and tools unchanged, a plain `subagent` child n
 section nor the cycle contract; Stop on gravit mid-call ends the role call `aborted`; a role
 naming a tool the tree lacks fails at the call with `role role_<id>: the tree has no tool …; no
 child was created`. Its second boot takes a role none of whose tools exists: the boot is refused,
-naming its broken preset. Its third boot takes the shipped `cn-market-analyst` (its route turned to the stub): its tools equal
-its allow list, its persona is its own, its submit lands in a run, gravit's own submit is
-`NOT_A_ROLE`, and a freeze is out of its reach. Its fourth boot takes `cn-stock-analyst` the same
-way: exactly its allow list, its persona, its leader read citing a sealed `cn-market` run and its
-submit landing with that `market_run`, gravit's own leader submit `NOT_A_ROLE`. Its fifth boot
-takes `cn-reviewer`: exactly its allow list, its persona, its read of a sealed `cn-market` run with
-no `market_run` and its submit landing `counterevidence.json`, gravit's own submit `NOT_A_ROLE`.
-Run it first; if it fails, stop — the composition,
+naming its broken preset. Its third boot takes the two shipped roles (the PDF reader's route turned to the stub): each
+child runs on its route with exactly its allow list (the source reader's plus the face's
+`web_fetch`), its own persona, neither the cycle contract nor the role list, and its report
+returning through the tool. Run it first; if it fails, stop — the composition,
 not the model, is wrong.
 
 **The drill**, on a face booted against a COPY of the harness home with the
@@ -7104,9 +6626,7 @@ operator's MCP rows mounted (the go-live runbook's §7 A recipe: `DSH_HOME=$SCRA
 FACE_PORT=3091 FACE_MEMORY_HOME=$SCRATCH/memory FACE_MEMORY_RECONCILE=0 npm start`, real keys) —
 never the operator's own home:
 
-1. Start a new round in the `room-drill` channel and ask gravit to use the role on one bounded
-   task (for `cn-market-analyst` and `cn-reviewer`: in `cn-market`, the live market run's step 1;
-   for `cn-stock-analyst`: in `lunhui-s01-repair`, the live strategy run's step 1). PASS, part one: gravit calls `role_<id>` (one tool card), the call holds the turn until the
+1. Ask gravit for a task, naming no strategy, that uses the role on one bounded task. PASS, part one: gravit calls `role_<id>` (one tool card), the call holds the turn until the
    report is back (no settlement notice follows it), and gravit relays a report with the four
    headings; no card for the operator; gravit never sends the child a message.
 2. Details' Children lists one child, labelled by the `description` gravit gave the tool — since
@@ -7124,10 +6644,7 @@ never the operator's own home:
    `timeoutMs` above 60000 and returned in the foreground, or its result reads `[still running
    after 60000ms; moved to background job …]` and a `job_output` (or `job_kill`) on that job comes
    before the child's last reply — never a report written while its job still ran.
-4. For a role that names an MCP tool (no shipped role names one; disabling one of its module
-   rows, `- { id: lunhui-theme, disabled: true }` for `cn-market-analyst`,
-   `- { id: lunhui-mode, disabled: true }` for `cn-stock-analyst` or
-   `- { id: lunhui-review, disabled: true }` for `cn-reviewer`, makes the same refusal): in the scratch copy's `profiles/face/cordis.patch.yml`,
+4. For a role that names an MCP tool (no shipped role names one: skip): in the scratch copy's `profiles/face/cordis.patch.yml`,
    disable that server's row (`disabled: true`) and restart the face. Killing the server's process
    is not enough: `dsh-mcp-client` reconnects and keeps the tools registered through the outage.
    Ask for the role again. PASS, part four: the tool result reads `Error: role role_<id>: the tree
@@ -7137,11 +6654,10 @@ never the operator's own home:
 5. In gravit's own log (step 2's recipe on the parent session) the first `request/header` lists
    `role_<id>` beside the host's tools, and the first `system/message` carries the `Roles.`
    paragraph with each role's one-line summary; the boot line `agent presets: …` shows `gravit`
-   and the five `role-*` presets without a `(broken)` mark (a role row that fails to mount lists
+   and the two `role-*` presets without a `(broken)` mark (a role row that fails to mount lists
    the default broken, a role preset missing or broken refuses the boot). PASS, part five.
-6. Clean up whatever the role wrote under `strategies/room-drill/` (for `cn-market-analyst` and
-   `cn-reviewer`, the run under `strategies/cn-market/analysis/`, for `cn-stock-analyst` the one
-   under the strategy's `analysis/`; `git status` shows it).
+6. Clean up whatever the role wrote (a task naming no strategy works in the repository root;
+   `git status` shows it).
 
 **PASS criteria are observations.** Record the run in `DEVELOPMENT.md` §7.4 with the date and the
 pin.
@@ -7251,34 +6767,36 @@ live half is the operator's.
 
 On the operator's face (`cd face && npm start` with the keys; the real Account running with a
 paper venue, the seat admitted as **gravit** with a `trade` limit on it — "The Account seat"),
-not a scratch home: the drill writes a strategy directory, places paper orders, and the operator
-judges the result.
+not a scratch home: the drill opens a strategy in the memory, places paper orders, and the
+operator judges the result.
 
-1. `+ new` on a channel created from `_template` for the drill (`cycle-drill-<date>`). Send one
-   message: an idea in two sentences, no brief. Expected: ONE ask_user_question batch — thesis,
-   falsification terms, the paper venue and the window the forward trade runs over, what to
-   measure — and no file written before it.
-2. Answer the batch. Expected: gravit calls `create_goal` (the chat shows the goal), writes
-   THESIS.md and `status: researching`, then rounds follow by themselves: the chat shows a round
+1. On Messages, ask gravit for a research task on a new strategy for the drill
+   (`cycle-drill-<date>`): an idea in two sentences, no brief. Expected: gravit opens the strategy
+   with `memory_strategy` and starts the task in its working folder; the worker asks ONE
+   ask_user_question batch — thesis, falsification terms, the paper venue and the window the
+   forward trade runs over, what to measure — and writes nothing before it.
+2. Answer the batch. Expected: the worker calls `create_goal` (its page shows the goal), revises
+   the thesis and its falsification and sets status `researching` with `memory_strategy`, then
+   rounds follow by themselves: the chat shows a round
    header per round — the client's collapsed `context · goal` row, whose summary reads
    `<goal_round>` and whose body carries the objective and `Round: n/24` — reads through the seat
    (`mcp__account__portfolio_*`, AKShare among them), a forward paper trade on the granted venue (Gate 2's
    card in the conversation, then the Account's Guard card in Account › Cards — answer both;
-   gravit waits with `portfolio_wait`), and dated journal entries carrying the Account's own
+   gravit waits with `portfolio_wait`), and notes (`memory_strategy`) carrying the Account's own
    figures and the order ids. No role call and no backtest. No other card — gravit commits
    nothing inside the rounds, where a commit outside the sandbox fence would raise one and stall
    the run; no question after step 1 unless the venue cannot cover the window asked.
-3. The verdict: `status.yaml` reads `validated` or `retired` with the terms cited and the goal
+3. The verdict: the strategy's status in the memory (its record on the Desk's Memory) reads
+   `validated` or `retired` with the terms cited and the goal
    complete, or `researching` with the goal blocked — never completed — on a reason whose first
    word is `venue-window`, `data-missing` or `needs-operator` (the code
    `model-reported`), or on the code `round-limit` when the 24 rounds are spent; `one_line`,
-   `next`, `numbers` filled; the journal's last entry is the verdict, ending in a usage line
-   gravit's closing message asks you to fill from the session-usage card; at most one commit,
-   with the verdict (that commit raises the approval card — answer it; beside the order cards it
-   is the cycle's only card). `/goal` in the composer prints it on the status line — `Status`, the
+   `next`, `numbers` filled; the last note is the verdict, ending in a usage line gravit's closing
+   message asks you to fill from the session-usage card; no commit (the memory keeps every
+   version), so the order cards are the cycle's only cards. `/goal` in the composer prints it on the status line — `Status`, the
    `Blocker` code and reason, `Rounds: n/24` — and the record is the log's last `goal/change`,
    read with the ask-user drill's step 7 recipe filtered on that type.
-4. Restart: stop the face mid-cycle on a second drill channel, start it again, send "continue".
+4. Restart: stop the face mid-cycle on a second drill strategy's task, start it again, send "continue".
    Expected: gravit reads the goal (`get_goal`), calls `update_goal` with `resume`, and the
    rounds continue; the goal did not continue on its own after the restart. The Stop button
    during a round is a different path: it PAUSES the goal, which only you can resume — gravit
@@ -7444,7 +6962,7 @@ being per origin and per profile.
 
 The live half of `../docs/superpowers/specs/2026-11-01-account-two-parts-design.md` (§4.5, §5.9)
 as plan A2 of `../docs/superpowers/specs/2026-11-03-account-split-and-identity-design.md` (§4.6)
-left it: A shares, Lunhui and AKShare through the market, the keyed-first market page, the market
+left it: A shares, 问财 and AKShare through the market, the keyed-first market page, the market
 down, the wallet half on the face, the Account with no page, and the three boxes. The offline half
 passes in the suites (`tests/no-market-hosts.test.ts`, `tests/no-account-page-words.test.ts`,
 `tests/compose.test.ts`, the two proxies' and the client tests, and the market and account
@@ -7470,17 +6988,15 @@ run account:owners`, "The owner drill").
 
    PASS: every China row and figure drawn is the market's, and the face asked no market host (its
    process's egress is the market and the Account alone).
-2. **A Lunhui market run through the market.** Needs: the market started from this tree (its
-   start line says whether iFinD is configured), the face holding no iFinD token.
-   1. In the `cn-market` channel ask gravit for a market read; the run seals.
-   2. Its evidence files under `strategies/cn-market/analysis/` say `via: "market"`.
-   3. The boards come from Eastmoney or, when Eastmoney fails, from the iFinD stand-in
-      (`POST /api/cn/ifind` at the market), the provenance saying which.
-   4. Stop the market and ask again: a freeze refuses (`UPSTREAM_INVALID`, naming the market,
-      行情服务（market）) and the modules that needed it read `NOT_EVALUABLE`. Start it again.
+2. **问财 through the market.** Needs: the market started from this tree with `../.env.ifind`
+   (its start line says whether iFinD is configured), the face holding no iFinD token.
+   1. `curl -s 127.0.0.1:4821/api/health` says `ifind: true` and `wencai: true`.
+   2. In a channel ask gravit a 问财 screen (a Chinese sentence, say 今日涨停的主板股票): it answers
+      with `market_wencai` (`mcp__market__market_wencai`), and no card is raised.
+   3. Stop the market and ask again: the tool says the market is not answering. Start it again.
 
-   PASS: the run seals as before with every upstream read through the market's relay
-   (`/api/cn/relay` at `FACE_MARKET_URL`); the face's start line sources no iFinD file.
+   PASS: 问财's answer reaches gravit through the market row alone; the face's start line sources
+   no iFinD file.
 3. **gravit asks AKShare through the market.** Needs: `akshare-mcp` installed on the host
    (`../market/README.md` "AKShare, the sidecar").
    1. `curl -s 127.0.0.1:4821/api/akshare/tools` lists 14 tools.
@@ -7560,9 +7076,9 @@ run account:owners`, "The owner drill").
 
 **PASS criteria are observations.** Record each run in `DEVELOPMENT.md` §7.4 with the date and the
 tree's commit (`git rev-parse --short HEAD`). **Not yet run since plan A2.** The two-parts drills
-before them (A shares, Lunhui and AKShare through the Account) first ran 2026-11-01 on `2697cdcd`
+before them (A shares, the A-share research runs and AKShare through the Account) first ran 2026-11-01 on `2697cdcd`
 — their drills 1, 2.1–2.3, 3, 4, 6 and 5 in Guard passed, four findings fixed and re-run on
-`fdfd3402` (`DEVELOPMENT.md` §7.4); their China, Lunhui and AKShare halves no longer describe the
+`fdfd3402` (`DEVELOPMENT.md` §7.4); their China, research-run and AKShare halves no longer describe the
 tree.
 
 ## The three-box drill (run before the branch lands, and after any change to compose.yml or a Dockerfile)
@@ -7938,46 +7454,47 @@ operator's.
 ### P4: the pre-market report
 
 PASS is P4's done criterion (the desk spec's §15 M6) — one strategy's report preceded its market's
-open on three sessions and said truthfully what it says about its screen; a Lunhui strategy
-qualifies — and the refusal and re-arm of an edited level.
+open on three sessions and said truthfully what the memory and the Market gave it; an A-share
+strategy qualifies — and the refusal and re-arm of an edited level.
 
 **The automated half, no network.** `npm test` runs `report` and P4's cases in `channels`,
 `desk-book`, `producer`, `standing`, `desk-cli`, `desk-arm`, `desk-session`, `desk`, `et`,
 `firing`, `schedule`, `desk-weight` and the client's `desk-view` and `list-view`; `FACE_SMOKE=1 npm
 test` boots `schedule-smoke`, whose cases 11–15 are the strategies' ("Tests" above). No test reaches
 the Account, Tencent or Telegram. What only this drill checks: a real model writing the report
-from its block; the Market's real prints at 08:00 Beijing; a real Lunhui run as the screen line;
+from its block; the Market's real prints at 08:00 Beijing; the strategy's status as the memory holds it;
 the report on the phone before a real open.
 
 **The drill**, after P3's, with the market running (`npm run market`), the service running this
 code and the browser signed in:
 
-0. Give `lunhui-s01-repair` what the report reads: its `STANDING.md` from the template
-   (`cp strategies/_template/STANDING.md strategies/lunhui-s01-repair/`), and a `levels.yml` from
-   `levels.example.yml` holding at least one quoted A-share level (`symbol: "600519"`).
+0. Give an A-share strategy the memory holds, `<name>`, what the report reads: its
+   `STANDING.md` copied from the example, from the repository root
+   (`cp desk/STANDING.report.example.md strategies/<name>/STANDING.md`, the working
+   folder made first if no task has made it), and a `levels.yml` from `desk/levels.example.yml`
+   holding at least one quoted A-share level (`symbol: "600519"`).
 1. Arm its report, from `face/` in the checkout the service runs: `npm run desk -- arm
-   strategies/lunhui-s01-repair --id s01-report --at open-90m --market cn --producer
-   builtin:report --expires <YYYY-MM-DD>`. PASS: `armed s01-report in <root>: …, market cn,
-   producer builtin:report, strategies/lunhui-s01-repair/levels.yml sha256 <12 hex>…`; within
-   30 s `npm run service -- status` shows `standing s01-report: market cn, …`.
+   strategies/<name> --id <name>-report --at open-90m --market cn --producer
+   builtin:report --expires <YYYY-MM-DD>`. PASS: `armed <name>-report in <root>: …, market cn,
+   producer builtin:report, strategies/<name>/levels.yml sha256 <12 hex>…`; within
+   30 s `npm run service -- status` shows `standing <name>-report: market cn, …`.
 2. On three XSHG sessions, the report. PASS each day: it reaches the phone before 09:30 Beijing
    and quotes each level's print with `TENCENT` and its Beijing time; Markets › Desk shows
    `delivered`, and its `its session` link opens the report's session in Messages (the Desk group);
-   `strategies/lunhui-s01-repair/reports/<date>-premarket.md` holds the message. Its screen line
-   reads `ran` when a Lunhui run for the previous XSHG session was sealed before the 08:00 Beijing
-   firing, and names the newest sealed run under `analysis/` otherwise — check it against
-   `analysis/` that day.
+   `strategies/<name>/reports/<date>-premarket.md` holds the message. It opens with the
+   strategy's `one_line`, next step and numbers as the memory holds them — check them against
+   `npx --no gravit-memory strategies <name>` that day.
 3. Edit one level in `levels.yml`. PASS: the next report is refused with its line
-   (`s01-report · <date> refused: strategies/lunhui-s01-repair/levels.yml changed since arming. …`),
-   and Markets › Desk shows `levels.yml changed`. Run `npm run desk -- rearm s01-report`
+   (`<name>-report · <date> refused: strategies/<name>/levels.yml changed since arming. …`),
+   and Markets › Desk shows `levels.yml changed`. Run `npm run desk -- rearm <name>-report`
    (`… levels.yml sha256 <12 hex>… (changed)`), and the next one runs.
 
 **PASS is steps 0–3.** Record the date, the commit, each day's delivery time (Beijing and ET), its
-screen line against `analysis/`, and the report's tokens (`firings.jsonl`'s `finished`) in
+strategy lines against the memory, and the report's tokens (`firings.jsonl`'s `finished`) in
 `DEVELOPMENT.md` §7.4's P4 **Desk** row.
 
-**Not yet run.** The automated half passes 2026-11-02; the Market's real reads, a real Lunhui
-run, the phone and a real model are the operator's.
+**Not yet run.** The automated half passes 2026-11-02; the Market's real reads, the phone and a
+real model are the operator's.
 
 ### After the hardening (spec §16): the busy desk, the restart and the watchdog
 

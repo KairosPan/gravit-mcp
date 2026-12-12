@@ -6,26 +6,26 @@ import { isOptionKey } from '../wire/options.js';
 import { isComputeKey } from '../wire/compute.js';
 import { onScreenId } from '../host/sessions.js';
 import { sizeOf, cleanFont } from '../prefs.js';
-import { toHash } from '../router.js';
+import { toHash, isMemoryRoute } from '../router.js';
 
 // one drawer at a time: an opener first closes whatever else was open, with any editor or confirm in it
-// the stock drawer closed, on a state that has the composed answers' slice
-const stockClosed = s => (s.lunhui?.stock ? { lunhui: { ...s.lunhui, stock: null } } : {});
 export const closeOverlays = s => ({
-  ...s, detailsOpen: false, settingsOpen: false, edit: null, confirm: null, runSheet: null, lightbox: null, shortcuts: null,
+  ...s, detailsOpen: false, settingsOpen: false, edit: null, confirm: null, lightbox: null, shortcuts: null,
   account: { ...s.account, statementOpen: false, detailsVenue: null },
-  ...stockClosed(s),
 });
 const upd = (state, id, fn) => ({ ...state, conversations: state.conversations.map(c => (c.id === id ? fn(c) : c)) });
 
 const MESSAGES = { screen: 'messages', id: null };
+// a strategy's name (src/strategy-memory.ts STRATEGY_NAME): an old channel's folder name that is not one opens no record
+const STRATEGY_NAME = /^[a-z0-9][a-z0-9-]{1,39}$/;
 // where a route lands (plan 2 of one entry). Messages is the conversation and carries no id. An old #/messages/<id> link lands
 // on Messages (the conversation's id), the task's page (a task's) or history (any other id) once the tasks are read, and
 // waits while they load or while a failed first read has named no conversation; new (New message's, retired) is Messages. An
-// old #/channel/<workspaceId> link lands on its strategy's page once the channels are read, the root or an id no channel has
-// on Messages. A task page for a session the list knows that is no task is history; a history or task page for the
-// conversation's id is Messages, and a history page for a task's id is the task's page — each once a read says so; a task or
-// strategy page with no id is Messages. Every other route is as it was asked
+// old #/channel/<workspaceId> link lands, once the channels are read, on its strategy's record on the Desk's Memory when the
+// channel's name is a strategy's name, else on the Desk's Memory list (as the old #/strategy/ and #/memory/ links land there);
+// the root or an id no channel has on Messages. A task page for a session the list knows that is no task is history; a history or task
+// page for the conversation's id is Messages, and a history page for a task's id is the task's page — each once a read says
+// so; a task page with no id is Messages. Every other route is as it was asked
 export function landingOf(state, route) {
   const tasks = state.tasks ?? { status: 'loading', conversation: null, items: [] };
   const loading = tasks.status === 'loading' || (tasks.status === 'failed' && tasks.conversation === null);
@@ -35,7 +35,8 @@ export function landingOf(state, route) {
     const channels = state.channels ?? [];
     if (channels.length === 0 && state.channelsRead !== true) return route;
     const ch = channels.find(c => c.workspaceId === route.channel);
-    return ch && !ch.isRoot && ch.name ? { screen: 'strategy', id: ch.name } : MESSAGES;
+    if (!ch || ch.isRoot) return MESSAGES;
+    return STRATEGY_NAME.test(ch.name ?? '') ? { screen: 'desk', id: 'memory', tab: 'strategies', strategy: ch.name } : { screen: 'desk', id: 'memory', tab: 'strategies' };
   }
   if (route.screen === 'messages' && route.id) {
     if (route.id === 'new') return MESSAGES;
@@ -43,7 +44,7 @@ export function landingOf(state, route) {
     if (route.id === tasks.conversation) return MESSAGES;
     return isTask(route.id) ? { screen: 'task', id: route.id } : { screen: 'history', id: route.id };
   }
-  if ((route.screen === 'task' || route.screen === 'strategy') && !route.id) return MESSAGES;
+  if (route.screen === 'task' && !route.id) return MESSAGES;
   if ((route.screen === 'task' || route.screen === 'history') && isConversation(route.id)) return MESSAGES;
   if (route.screen === 'history' && route.id && !loading && isTask(route.id)) return { screen: 'task', id: route.id };
   if (route.screen === 'task' && !loading && !isTask(route.id) && state.conversations.some(c => c.id === route.id)) return { screen: 'history', id: route.id };
@@ -60,22 +61,22 @@ export const reducers = {
       const id = !String(route.id).startsWith('cn:') && (isAccountKey(route.id) || isLocalKey(route.id) || isOptionKey(route.id) || isComputeKey(route.id)) ? route.id : canonicalId(route.id);
       route = { screen: 'markets', id, ...(route.event && String(id).startsWith('stock:') ? { event: route.event } : {}) };
     }
-    // (and the lightbox: an image belongs to the conversation it was opened in; and the shortcut sheet)
-    const changedRoute = state.route.screen !== route.screen || state.route.id !== route.id;
-    let s = { ...state, route, listOpen: changedRoute ? false : state.listOpen, detailsOpen: false, settingsOpen: false, edit: null, confirm: null, lightbox: null, shortcuts: null, ...stockClosed(state) };
+    // any move closes Details, Settings, an edit, a confirm, the lightbox (an image belongs to the conversation it was opened
+    // in) and the shortcut sheet
+    let s = { ...state, route, detailsOpen: false, settingsOpen: false, edit: null, confirm: null, lightbox: null, shortcuts: null };
     // the box's page tag dropped on a page (× on its chip) comes back on any other page, and on returning to that one
     if (s.boxDetached != null && toHash(route) !== toHash(state.route)) s.boxDetached = null;
-    // the quote stands only on the Desk (either tab)
-    if (s.boxQuote != null && route.screen !== 'desk') s.boxQuote = null;
+    // the quote stands only on the Desk's Feed and Routines: leaving the Desk, or entering its Memory position (a tab or a
+    // record), drops it
+    if (s.boxQuote != null && (route.screen !== 'desk' || (isMemoryRoute(route) && !isMemoryRoute(state.route)))) s.boxQuote = null;
     // the Statement and a venue's Details belong to Account
     if (route.screen !== 'account' && (s.account.statementOpen || s.account.detailsVenue)) s.account = { ...s.account, statementOpen: false, detailsVenue: null };
     // a Receive address read on the Money tab is drawn only while the tab stays on screen: leaving it forgets every one
     const onMoney = r => r?.screen === 'account' && r.tab === 'money';
     if (onMoney(state.route) && !onMoney(route) && s.account.receive && Object.keys(s.account.receive).length) s.account = { ...s.account, receive: {} };
-    // a plugin or module page goes back to the Discover view it was opened from; opened from outside Discover, to Discover itself
-    const page = r => r === 'plugin' || r === 'module';
+    // a plugin page goes back to the Discover view it was opened from; opened from outside Discover, to Discover itself
     if (route.screen === 'discover') s.lastDiscover = route;
-    else if (page(route.screen) && state.route.screen !== 'discover' && !page(state.route.screen)) s.lastDiscover = { screen: 'discover', id: null };
+    else if (route.screen === 'plugin' && state.route.screen !== 'discover' && state.route.screen !== 'plugin') s.lastDiscover = { screen: 'discover', id: null };
     // opening a conversation reads it: the dot goes until the host moves it again
     const seen = onScreenId(s);
     if (seen) {
@@ -88,8 +89,6 @@ export const reducers = {
     return s;
   },
   toggleRail: s => ({ ...s, railCollapsed: !s.railCollapsed }),
-  toggleList: s => ({ ...s, listOpen: !s.listOpen }),
-  setListOpen: (s, open) => (s.listOpen === !!open ? s : { ...s, listOpen: !!open }),
   setTheme: (s, theme) => ({ ...s, theme }),
   setLang: (s, lang) => ({ ...s, lang: lang === 'zh' ? 'zh' : 'en' }),
   // a size or a font from Settings, kept in range or cleaned to a family name (js/prefs.js); any other name is not a pref

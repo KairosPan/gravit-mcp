@@ -1,7 +1,8 @@
 // The app's pure parts on the host: the route, the prefs, the timers, the question batch.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseHash, toHash } from '../../client/js/router.js';
+import { parseHash, toHash, DESK_TABS } from '../../client/js/router.js';
+import { recordHref } from '../../client/js/host/strategies-view.js';
 import { Timers, routeOf, settle, initialState, prefsOf, makeStore, answersFrom, gravitMarkdown, getJsonVia, PREFS_KEY } from '../../client/js/app.js';
 import { emptyState } from '../../client/js/data/empty.js';
 import { withMiniDocument } from './helpers/mini-dom.js';
@@ -16,10 +17,9 @@ test('parseHash and toHash round-trip; Messages and Markets route, every other s
   assert.deepEqual(routeOf('#/discover/agents'), { screen: 'discover', id: 'agents' });
   assert.deepEqual(routeOf('#/discover/create'), { screen: 'discover', id: 'create' });
   assert.deepEqual(routeOf('#/plugin/agent:gravit'), { screen: 'plugin', id: 'agent:gravit' });
-  // a Lunhui module's page: its name after #/module/
-  assert.deepEqual(routeOf('#/module/theme'), { screen: 'module', id: 'theme' });
-  assert.equal(parseHash('#/module/theme').id, 'theme');
-  assert.equal(toHash(parseHash('#/module/theme')), '#/module/theme');
+  // an old module page's link lands on Discover (spec 2026-12-10 C4)
+  assert.deepEqual(parseHash('#/module/environment'), { screen: 'discover', id: null });
+  assert.deepEqual(routeOf('#/module/environment'), { screen: 'discover', id: null });
   assert.deepEqual(routeOf('#/mail'), { screen: 'messages', id: null }, 'Mail folds to Messages');
   assert.deepEqual(routeOf('#/markets/us:AAPL'), { screen: 'markets', id: 'us:AAPL' });
   assert.deepEqual(routeOf('#/markets'), { screen: 'markets', id: null });
@@ -49,21 +49,32 @@ test('parseHash and toHash round-trip; Messages and Markets route, every other s
   assert.equal(toHash(routeOf('#/desk/routines')), '#/desk/routines');
   assert.deepEqual(routeOf('#/desk/x'), { screen: 'desk', id: null });
   assert.equal(toHash(routeOf('#/desk/x')), '#/desk');
-  // the Memory screen (memory screen plan Task 2): its tab in the hash, as the Account keeps its own; Lessons the default
-  assert.deepEqual(routeOf('#/memory'), { screen: 'memory', tab: 'lessons' });
-  assert.deepEqual(routeOf('#/memory/lessons'), { screen: 'memory', tab: 'lessons' });
-  assert.deepEqual(parseHash('#/memory/waiting'), { screen: 'memory', tab: 'waiting' });
-  for (const tab of ['lessons', 'decisions', 'waiting', 'health']) assert.equal(toHash(parseHash(`#/memory/${tab}`)), `#/memory/${tab}`);
-  assert.deepEqual(parseHash('#/memory/cards'), { screen: 'memory', tab: 'lessons' }, 'an unknown tab is Lessons');
-  assert.equal(toHash({ screen: 'memory' }), '#/memory/lessons');
-  // a task, history (the list or one session) and a strategy page take everything after the screen, decoded, as a market does
-  for (const h of ['#/task/session-1', '#/history', '#/history/session-1', '#/strategy/cn-market']) assert.equal(toHash(parseHash(h)), h);
+  // the Desk's Memory position (strategies-in-memory plan 1 Task 6): a tab under #/desk/memory, Strategies its first and
+  // written as #/desk/memory; a strategy's record under it; the old #/memory and #/strategy links read as the same routes
+  for (const h of ['#/desk/memory', '#/desk/memory/lessons', '#/desk/memory/decisions', '#/desk/memory/waiting', '#/desk/memory/health', '#/desk/memory/strategy/lunhui-s01-repair']) assert.equal(toHash(parseHash(h)), h);
+  assert.deepEqual(routeOf('#/desk/memory'), { screen: 'desk', id: 'memory', tab: 'strategies' });
+  assert.deepEqual(routeOf('#/desk/memory/cards'), { screen: 'desk', id: 'memory', tab: 'strategies' }, 'an unknown tab is Strategies');
+  assert.deepEqual(routeOf('#/desk/memory/strategy/lunhui-s01-repair'), { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'lunhui-s01-repair' });
+  assert.deepEqual(routeOf('#/desk/memory/strategy/'), { screen: 'desk', id: 'memory', tab: 'strategies' });
+  assert.deepEqual(routeOf('#/desk/memory/strategy'), { screen: 'desk', id: 'memory', tab: 'strategies' });
+  assert.equal(parseHash('#/desk/memory/strategy/a%2Db').strategy, 'a-b');
+  assert.deepEqual(routeOf('#/memory/waiting'), { screen: 'desk', id: 'memory', tab: 'waiting' });
+  assert.deepEqual(routeOf('#/memory'), { screen: 'desk', id: 'memory', tab: 'strategies' });
+  assert.deepEqual(routeOf('#/memory/cards'), { screen: 'desk', id: 'memory', tab: 'strategies' });
+  assert.deepEqual(routeOf('#/strategy/cn-market'), { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'cn-market' });
+  assert.equal(parseHash('#/strategy/cn%2Dmarket').strategy, 'cn-market', 'an encoded link reads the same');
+  assert.deepEqual(routeOf('#/strategy'), { screen: 'desk', id: 'memory', tab: 'strategies' });
+  assert.equal(toHash(parseHash('#/desk/memory/strategies')), '#/desk/memory');
+  assert.equal(toHash(parseHash('#/memory/health')), '#/desk/memory/health');
+  assert.equal(toHash(parseHash('#/strategy/cn-market')), '#/desk/memory/strategy/cn-market');
+  assert.equal(recordHref('lunhui-s01-repair'), toHash({ screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'lunhui-s01-repair' }));
+  assert.deepEqual(DESK_TABS, ['routines', 'memory']);
+  // a task and history (the list or one session) take everything after the screen, decoded, as a market does
+  for (const h of ['#/task/session-1', '#/history', '#/history/session-1']) assert.equal(toHash(parseHash(h)), h);
   assert.deepEqual(routeOf('#/task/session-1'), { screen: 'task', id: 'session-1' });
   assert.deepEqual(routeOf('#/history'), { screen: 'history', id: null });
   assert.deepEqual(routeOf('#/history/'), { screen: 'history', id: null });
   assert.deepEqual(routeOf('#/history/session-1'), { screen: 'history', id: 'session-1' });
-  assert.deepEqual(routeOf('#/strategy/cn-market'), { screen: 'strategy', id: 'cn-market' });
-  assert.equal(parseHash('#/strategy/cn%2Dmarket').id, 'cn-market', 'an encoded link reads the same');
   // the channel screen is gone: an old channel link is Messages carrying the workspace it named, for settle to place
   assert.notEqual(parseHash('#/channel/ws-1').screen, 'channel');
   assert.notEqual(routeOf('#/channel/ws-1').screen, 'channel');

@@ -30,7 +30,16 @@ test('a tagged message is drawn without its tag, under "Asked from …"', () => 
 
 test('the caption comes from the text alone', () => {
   const [msg] = mapped('[on screen · Strategy · beta]\nhow is it doing');
-  assert.match(renderThread(convWith([msg]), emptyState(), NOW, {}), /Asked from Strategy · beta/);
+  assert.match(renderThread(convWith([msg]), emptyState(), NOW, {}), /Asked from Strategy · beta/, 'a tag sent before the Memory position still reads');
+});
+
+test('a record and the Memory position caption in words', () => {
+  const [rec] = mapped('[on screen · Desk · strategy:beta]\nhow is it doing');
+  const h = renderThread(convWith([rec]), emptyState(), NOW, {});
+  assert.match(h, /Asked from Desk · Strategy · beta/);
+  assert.doesNotMatch(h, /strategy:beta/);
+  const [mem] = mapped('[on screen · Desk · memory]\nwhat did we learn');
+  assert.match(renderThread(convWith([mem]), emptyState(), NOW, {}), /Asked from Desk · Memory/);
 });
 
 test('the caption is in the operator language', () => {

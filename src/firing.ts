@@ -37,8 +37,7 @@
  * - the delivery, through the desk conversation's `deliver` (P2-7): the final text - held back when the turn ends
  *   after the market moment it was about ({@link cutoffOf}, P2-20) - or the one line that says why there is none;
  *   then one line for a violation the turn left behind, and for a strategy's order one naming what the turn changed
- *   outside its `reports/` - its walk leaves `analysis/` out, the Lunhui rows' (P4 ruling 11). Every line is a
- *   {@link LINES} builder: the plan's phone-line table.
+ *   outside its `reports/`. Every line is a {@link LINES} builder: the plan's phone-line table.
  * - letting go: the session's dispose, then the supervision's end, so a turn the dispose drains is still reported;
  *   the dispose is awaited at most {@link FIRING_DISPOSE_MS}, and past it the firing ends with one line, the dispose
  *   and then the supervision's end going on alone.
@@ -348,7 +347,7 @@ export const LINES = {
     (isDesk(item)
       ? `${of(item.order.id, item.date)} left ${path} behind; every desk turn is refused until it is removed`
       : `${of(item.order.id, item.date)} left ${path} behind; every firing in ${item.order.dir} is refused, and every session in it reads it, until it is removed`),
-  /** A strategy firing's turn changed files outside its `reports/` (its walk skips `analysis/`): the repo-relative
+  /** A strategy firing's turn changed files outside its `reports/`: the repo-relative
    * paths, sorted, the first {@link OUTSIDE_REPORTS_MAX}, and how many more; `truncated`, the walk's limit when a walk
    * stopped short - then the listing says so, and with no path, that nothing was listed. */
   outsideReports: (item: Named, paths: readonly string[], truncated: number | undefined): string => {
@@ -465,17 +464,11 @@ const isGone = (err: unknown): boolean => codeOf(err) === "ENOENT" || codeOf(err
  * followed - a link is an entry of its own, its target never walked, and a `dir` that is itself a link holds nothing.
  * The walk stops after `max` entries, directories included, with `truncated`. A `dir` that is not there (a cwd not made
  * yet) holds nothing; a directory that cannot be listed, or an entry that cannot be `lstat`ed, for any reason but having
- * gone, sets `truncated` too, the listing then being incomplete. The top-level entries named in `skip` are left out
- * unvisited, uncounted - a strategy's `analysis/`, which the Lunhui rows write (P4 ruling 11). Never rejects.
+ * gone, sets `truncated` too, the listing then being incomplete. Never rejects.
  * @param dir - the directory, a firing's cwd.
  * @param max - the most entries visited, {@link FILES_WALK_MAX} by default.
- * @param skip - the names directly under `dir` the walk leaves out; none by default.
  */
-export async function snapshotFiles(
-  dir: string,
-  max: number = FILES_WALK_MAX,
-  skip: ReadonlySet<string> = new Set(),
-): Promise<{ files: Map<string, FileInfo>; truncated: boolean }> {
+export async function snapshotFiles(dir: string, max: number = FILES_WALK_MAX): Promise<{ files: Map<string, FileInfo>; truncated: boolean }> {
   const files = new Map<string, FileInfo>();
   let seen = 0;
   let truncated = false;
@@ -489,7 +482,6 @@ export async function snapshotFiles(
       return true;
     }
     for (const entry of entries.sort(byName)) {
-      if (rel === "" && skip.has(entry.name)) continue;
       if (seen >= max) {
         truncated = true;
         return false;
@@ -1053,7 +1045,7 @@ function whatToSay(item: FiringItem, turn: FiringTurn, record: DeskTurnRecord | 
  *    turn); then the files the turn changed and the fence again;
  * 7. the delivery: the text or the line ({@link LINES}), then `finished` with what `deliver` answered, then the
  *    left-behind line for a violation the turn did not start over, then - for a strategy's order - one line naming what
- *    the turn changed outside `reports/` (`analysis/` unwalked), or that its walk stopped short; then the session's
+ *    the turn changed outside `reports/`, or that its walk stopped short; then the session's
  *    dispose - awaited at most {@link FIRING_DISPOSE_MS}, past which one line and the dispose goes on alone - and only
  *    after it the supervision's end.
  * Any turn the supervisor reports once the firing has stopped waiting for its own is recorded in `events.jsonl` alone
@@ -1124,11 +1116,9 @@ async function wake(run: Run, quoted: Quoted | undefined): Promise<FinishedRecor
   } catch (err) {
     return couldNotRun(run, quoted, errText(err));
   }
-  /* a strategy's walk leaves out analysis/, the Lunhui rows' (ruling 11); the desk's journal walks whole */
   const strategy = order.dir !== "desk";
   const walkMax = deps.filesWalkMax ?? FILES_WALK_MAX;
-  const skip: ReadonlySet<string> = strategy ? new Set(["analysis"]) : new Set();
-  const before = await snapshotFiles(cwd, walkMax, skip);
+  const before = await snapshotFiles(cwd, walkMax);
   if (signal.aborted) return undefined;
   /* a then-callback, so a create that throws is a rejection, and a could-not-run, like one that rejects */
   /* the desk's journal is made when missing; a strategy's directory never is - one gone is a could-not-run */
@@ -1247,7 +1237,7 @@ async function wake(run: Run, quoted: Quoted | undefined): Promise<FinishedRecor
     /* a strategy's turn that wrote outside reports/, or whose walk stopped short: its line, after the others */
     let outside: string | undefined;
     if (ending.kind !== "error") {
-      const after = await snapshotFiles(cwd, walkMax, skip);
+      const after = await snapshotFiles(cwd, walkMax);
       const changes = diffFiles(before.files, after.files);
       if (strategy) {
         const paths = changes.filter((c) => !c.path.startsWith("reports/")).map((c) => `${cwdRel}/${c.path}`);

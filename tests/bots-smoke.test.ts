@@ -16,12 +16,12 @@
  *     the declaration is admitted when the allow list names it.
  * S3: `gravit` is rendered from `roles/` (src/roles.ts) and `dsh/profile/cycle.md`
  *     (src/cycle.ts): the face's gravit plugin (the date section, the role
- *     summaries, the research-cycle contract, the run protocol) and one
- *     `plugins/role.mjs` row per role, none of which masks a tool. gravit's
- *     sessions join it: their tool set is the host's global view plus the
- *     `role_*` tools (here `role_cn_market_analyst`, `role_cn_reviewer`,
- *     `role_cn_stock_analyst`, `role_pdf_page_reader` and `role_source_reader`, the five roles `roles/` ships), their prompt carries the date, the cycle contract and the run
- *     protocol, and a bot's carries none of them (nor does it see a role tool).
+ *     summaries, the research-cycle contract) and one `plugins/role.mjs` row
+ *     per role, none of which masks a tool. gravit's sessions join it: their
+ *     tool set is the host's global view plus the `role_*` tools (here
+ *     `role_pdf_page_reader` and `role_source_reader`, the two roles `roles/`
+ *     ships), their prompt carries the date and the cycle contract, and a
+ *     bot's carries neither (nor does it see a role tool).
  * Also: the roster lists a broken fixture with its reason and never `_template`;
  * a session created through the session controller with `agentPreset` carries
  * it on its header; and Gate 2 is tree-wide, refusing an order tool the bot's
@@ -46,7 +46,6 @@ import { bootFace } from "../src/boot.ts";
 import { BOT_PLUGIN_RELATIVE, DEFAULT_ALLOW, createBot, renderComposition } from "../src/bots.ts";
 import { PERSONA_PATH, readPersona } from "../src/persona.ts";
 import { ROLES_ROOT, readRoles } from "../src/roles.ts";
-import { LUNHUI_RUN_PATH, readProtocol } from "../src/protocols.ts";
 import { expandAllow } from "../plugins/bot.js";
 import { makeRepoBotsRoot, PLUGIN_ABS } from "./bots-fixture.ts";
 import { mountClient, remote, remoteResult, signIn } from "./remote.ts";
@@ -64,8 +63,6 @@ const STAND_IN = "mcp__drill__portfolio_live_order";
  *  to tell whether the section reached a prompt, without copying the contract into a test. The em dash is U+2014. */
 const CYCLE_HEADING = "Step 0 — ask once";
 
-/** The run protocol's first line (`dsh/profile/lunhui-run.md`, the `lunhui:run` section), read from the file. */
-const RUN_HEADING = readProtocol(LUNHUI_RUN_PATH).split("\n")[0];
 
 /** Past plugins/bot.js's coalesced re-expansion, which runs one timer turn
  *  after a burst of `tools/change`. */
@@ -116,9 +113,9 @@ test("bots smoke: roster, mask, persona, a default that masks nothing, the shipp
       const presets = ctx.get("agentPresets") as { defaultId: string; list(): Promise<{ id: string; broken?: string }[]> };
       const roster = await presets.list();
       assert.deepEqual(roster.map((p) => p.id).sort(), ["cracked", "gravit", "gravit-desk", "gravit-router", "kairos", "probe",
-        "role-cn-market-analyst", "role-cn-reviewer", "role-cn-stock-analyst", "role-pdf-page-reader", "role-source-reader", "shipped", "trader"],
+        "role-pdf-page-reader", "role-source-reader", "shipped", "trader"],
         "listed - and never _template; gravit-desk is the desk's preset, gravit-router the conversation's and role-<id> each shipped role's, which bootFace declares and none of which is a bot (botPresets.ids() above)");
-      for (const id of ["role-cn-market-analyst", "role-cn-reviewer", "role-cn-stock-analyst", "role-pdf-page-reader", "role-source-reader"]) assert.equal(roster.find((p) => p.id === id)?.broken, undefined, `${id} is listed whole`);
+      for (const id of ["role-pdf-page-reader", "role-source-reader"]) assert.equal(roster.find((p) => p.id === id)?.broken, undefined, `${id} is listed whole`);
       assert.equal(roster.find((p) => p.id === "gravit-desk")?.broken, undefined, "the desk's preset is listed whole");
       assert.equal(presets.defaultId, "gravit");
       assert.match(roster.find((p) => p.id === "cracked")!.broken ?? "", /list/, "a broken preset carries dsh's reason (Rule 5)");
@@ -147,18 +144,18 @@ test("bots smoke: roster, mask, persona, a default that masks nothing, the shipp
       const names = (schemas: { name: string }[]) => schemas.map((s) => s.name).sort();
 
       /* S3 - gravit: a session naming no preset joins `gravit` and keeps the host's tools, plus the role library's.
-       * This boot reads the repository's own roles/, which ships the two analysts, the reviewer, the PDF page reader and the source reader
-       * since the three alpaca-kit roles retired, so the library adds their five role tools and nothing else: no retired
+       * This boot reads the repository's own roles/, which ships the PDF page reader and the source reader since the
+       * alpaca-kit roles and the A-share roles retired, so the library adds their two role tools and nothing else: no retired
        * `role_*` tool (role_screener above all) comes back. The role tools' own path is roles-smoke's. */
       const k = await create({ cwd: home });
       assert.equal(k.agentPreset, "gravit");
       const gravit = agentOf(k.sessionId);
       assert.equal(gravit.session.header.agentPreset, "gravit");
-      assert.deepEqual(readRoles(ROLES_ROOT).map((role) => role.tool), ["role_cn_market_analyst", "role_cn_reviewer", "role_cn_stock_analyst", "role_pdf_page_reader", "role_source_reader"], "the repository ships five roles");
+      assert.deepEqual(readRoles(ROLES_ROOT).map((role) => role.tool), ["role_pdf_page_reader", "role_source_reader"], "the repository ships two roles");
       assert.deepEqual(names(tools.schemas(gravit)), [...names(tools.schemas()), ...readRoles(ROLES_ROOT).map((role) => role.tool)].sort(),
         "gravit's tools are the host's plus the role library (spec §5.1)");
       assert.ok(names(tools.schemas(gravit)).includes("bash") && names(tools.schemas(gravit)).includes("read"), "gravit keeps the host's tools");
-      assert.deepEqual(names(tools.schemas(gravit)).filter((name) => name.startsWith("role_")), ["role_cn_market_analyst", "role_cn_reviewer", "role_cn_stock_analyst", "role_pdf_page_reader", "role_source_reader"], "and its five role tools: no role_screener");
+      assert.deepEqual(names(tools.schemas(gravit)).filter((name) => name.startsWith("role_")), ["role_pdf_page_reader", "role_source_reader"], "and its two role tools: no role_screener");
       /* Compared up to the persona's first `{{` - the whole text since the persona
        * stopped naming the cwd (D21) - so a template variable added back later is
        * still cut where renderPrompt would substitute it. The prefix is read from
@@ -166,7 +163,6 @@ test("bots smoke: roster, mask, persona, a default that masks nothing, the shipp
       assert.ok((await promptOf(gravit)).includes(readPersona(PERSONA_PATH).split("{{")[0]), "D11 closed: gravit is told who it is");
       assert.match(await promptOf(gravit), /\nToday is \d{4}-\d{2}-\d{2}, [A-Z][a-z]+ \(.+\)\.\n/, "the date section is in gravit's prompt (plan 1)");
       assert.ok((await promptOf(gravit)).includes(CYCLE_HEADING), "the cycle contract is in gravit's prompt (plan 3): `gravit:cycle` is registered in gravit's preset layer and reads create_goal, which gravit can call");
-      assert.ok((await promptOf(gravit)).includes(RUN_HEADING), "the run protocol is in gravit's prompt: `lunhui:run` is registered in gravit's preset layer and reads lunhui_read_run, which the Lunhui rows registered");
 
       /* S1 + S2 - a bot: the session controller mounts the preset; the mask and the persona hold. */
       const p = await create({ cwd: join(bots, "probe", "journal"), agentPreset: "probe" });
@@ -181,7 +177,6 @@ test("bots smoke: roster, mask, persona, a default that masks nothing, the shipp
         "and gravit's text is gone from the bot's prompt: bot.js's `deployment:persona-prefix` shadows the global prefix");
       assert.equal(probePrompt.includes("Today is "), false, "the section is scoped to gravit's preset: a bot never sees it");
       assert.equal(probePrompt.includes(CYCLE_HEADING), false, "nor the cycle contract, though the bot can call create_goal: `gravit:cycle` is scoped to gravit's preset too, so a bot never has it");
-      assert.equal(probePrompt.includes(RUN_HEADING), false, "nor the run protocol: `lunhui:run` is scoped to gravit's preset");
 
       /* S1, the SHIPPED form. `shipped`'s composition is untouched since
        * `createBot` wrote it, so its plugin row is the relative path every real

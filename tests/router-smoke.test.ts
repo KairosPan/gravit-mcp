@@ -53,6 +53,7 @@ import { setupFaceProfile } from "../src/setup.ts";
 import { OPERATOR_ONLY } from "../src/task-tools.ts";
 import { createPhoneClient } from "../src/phone.ts";
 import { installRouter, installTasks, phoneConversation, type TasksCtxLike, type TasksHandle } from "../src/tasks.ts";
+import { strategyFolder } from "../src/strategy-memory.ts";
 import { rosterBots } from "../src/task-worker.ts";
 import { listBots } from "../src/bots.ts";
 import { ensureRoster, setAvailable } from "../src/roster.ts";
@@ -187,6 +188,8 @@ async function boot(phone?: FakePhoneAccount): Promise<Face> {
     tasks: (held) => installTasks(ctx.webServer, {
       ctx: ctx as unknown as TasksCtxLike, root, route: STUB, installModelSelection: install, conversation: held,
       bots: rosterBots(home, () => listBots(bots, () => (ctx.get("agentPresets") as { list(): Promise<{ id: string; broken?: string }[]> }).list(), booted.botPresets.errors)),
+      /* the smoke's stand-in for a memory that knows fx */
+      strategy: async (name) => ({ dir: await strategyFolder(root, name) }),
       home, isTrusted: isTrustedDataRequest, log,
     }),
     log,

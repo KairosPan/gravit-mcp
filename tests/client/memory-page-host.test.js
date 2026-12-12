@@ -91,7 +91,26 @@ test("another tab reads its own path at once and the old one is no longer polled
   r.fire(); await settle();
   assert.deepEqual(r.reads.slice(7), [REVIEW], 'once a tick');
   r.mp.show(true, 'nowhere');
-  assert.deepEqual(r.reads.slice(8).sort(), [LESSONS, REVIEW], 'an unknown tab is Lessons');
+  assert.deepEqual(r.reads.slice(8), [REVIEW], 'an unknown tab is Strategies: the waiting count alone');
+  r.mp.dispose();
+});
+
+test('shown on Strategies: the waiting read alone, at once and on each tick; no memory read of its own', async () => {
+  const r = rig();
+  r.mp.show(true, 'strategies');
+  assert.deepEqual(r.reads, [REVIEW], 'at once: the count of Waiting');
+  await settle();
+  assert.equal(r.s().waiting.status, 'ready');
+  for (const name of ['lessons', 'decisions', 'health']) assert.equal(r.s()[name].status, 'idle', `${name} unread`);
+  assert.deepEqual([...r.timers.values()].map(x => x.ms), [MEMORY_POLL_MS]);
+  r.fire(); await settle();
+  assert.deepEqual(r.reads, [REVIEW, REVIEW], 'each tick: the waiting read once more');
+  r.fire(); await settle();
+  assert.deepEqual(r.reads, [REVIEW, REVIEW, REVIEW]);
+  r.mp.show(true, 'strategies');
+  assert.equal(r.reads.length, 3, 'shown again on Strategies reads nothing more');
+  r.mp.show(true);
+  assert.equal(r.reads.length, 3, 'no tab named is Strategies, already shown');
   r.mp.dispose();
 });
 

@@ -18,7 +18,6 @@ import { DESK_PRESET } from "../src/desk-preset.ts";
 import { CONVERSATION_PRESET } from "../src/desk-names.ts";
 import { HttpError } from "../src/http.ts";
 import { BOTS_ROOT } from "../src/overlay.ts";
-import { LUNHUI_TOOL_NAMES } from "../src/lunhui.ts";
 import { ANALOG_TOOL_NAMES } from "../src/analog.ts";
 import { READ_THROUGH_TOOL_NAMES } from "../src/readthrough.ts";
 import { expandAllow } from "../plugins/bot.js";
@@ -126,34 +125,8 @@ test("DEFAULT_ALLOW names none of the alpaca-kit reads: they left with the serve
   assert.equal(DEFAULT_ALLOW.some((n) => n.startsWith("mcp__")), false, "no MCP pattern is left in the default");
 });
 
-/* The Lunhui tools are registered tree-wide (spec §5.12); a bot sees one only
- * if its allow list names it. Expanded against a tree that HAS them - the way
- * plugins/bot.js masks - neither the default nor any bot shipped under bots/
- * admits a `lunhui_` name. */
-test("no bot sees a lunhui_ tool: DEFAULT_ALLOW and every shipped bot's allow list admit none", async () => {
-  assert.deepEqual([...LUNHUI_TOOL_NAMES], [
-    "lunhui_read_run", "lunhui_freeze_quotes", "lunhui_freeze_limit_up", "lunhui_freeze_boards", "lunhui_freeze_index",
-    "lunhui_read_environment_context", "lunhui_submit_environment",
-    "lunhui_read_sentiment_context", "lunhui_submit_sentiment",
-    "lunhui_read_theme_context", "lunhui_submit_theme",
-    "lunhui_read_leader_context", "lunhui_submit_leader",
-    "lunhui_read_mode_context", "lunhui_submit_mode",
-    "lunhui_read_counterevidence_context", "lunhui_submit_counterevidence",
-    "lunhui_present",
-  ], "the eighteen tools the rows register, every one masked below");
-  const known = new Set([...DEFAULT_ALLOW, "subagent", "ralph", "mcp__market__market_akshare", "mcp__account__portfolio_balances", ...LUNHUI_TOOL_NAMES]);
-  const isLunhui = (name: string) => name.startsWith("lunhui_");
-  assert.deepEqual(expandAllow([...DEFAULT_ALLOW], known).allow.filter(isLunhui), [], "DEFAULT_ALLOW");
-  const shipped = await listBots(BOTS_ROOT, noPresets);
-  assert.ok(shipped.some((bot) => bot.allow.length > 0), "the shipped bots were read");
-  for (const bot of shipped) {
-    assert.deepEqual(expandAllow(bot.allow, known).allow.filter(isLunhui), [], bot.id);
-    assert.deepEqual(bot.allow.filter(isLunhui), [], `${bot.id} names no lunhui_ tool`);
-  }
-});
-
-/* The analog tool is registered tree-wide as the Lunhui tools are; expanded
- * against a tree that has it, neither the default nor any shipped bot admits it. */
+/* The analog tool is registered tree-wide; a bot sees it only if its allow
+ * list names it. Expanded against a tree that has it, neither the default nor any shipped bot admits it. */
 test("no bot sees an analog_ tool: DEFAULT_ALLOW and every shipped bot's allow list admit none", async () => {
   assert.deepEqual([...ANALOG_TOOL_NAMES], ["analog_events"]);
   const known = new Set([...DEFAULT_ALLOW, ...ANALOG_TOOL_NAMES]);

@@ -14,8 +14,7 @@ import { kidOf } from '../../client/js/wire/owner-key.js';
 import { fakeWindow } from './helpers/fake-dom.js';
 import { startComposerReads } from '../../client/js/host/composer.js';
 import { valueEditor } from './helpers/value-editor.js';
-import { modulesListing, abilitiesListing } from './helpers/inventory.js';
-import { VIEW_1027 } from './helpers/lunhui-view.js';
+import { abilitiesListing } from './helpers/inventory.js';
 import { fakeProvider, ADDRESS as WALLET_ADDRESS, hashOf } from './helpers/fake-wallet.js';
 import { rebuildQuery } from '../../src/account-proxy.ts';
 import { sayOf, setTable, said as wordLine, wordsEpoch } from '../../client/js/i18n/words.js';
@@ -24,6 +23,7 @@ import { ZH } from '../../client/js/i18n/zh.js';
 import { deskPageStatus, deskRoutines } from './helpers/desk-page.js';
 import { deskFeed, feedAlert, feedRow, feedReason, FEED_ITEMS } from './helpers/desk-feed.js';
 import { memoryDecisions, memoryDecisionRows, memoryLessons, armedLesson, changedLesson, memoryWaiting, memoryWaitingProposals } from './helpers/memory-page.js';
+import { cardWire, s02CardWire, recordWire } from './helpers/strategies.js';
 
 // every app booted here has its timers stopped after its test, so one that fails half-way never leaves Markets' polls running
 const booted = new Set();
@@ -35,9 +35,21 @@ const tick = () => new Promise(r => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
 const row = (id, over = {}) => ({ sessionId: id, updatedAt: 5, agentAvailable: false, running: false, blank: false, ...over });
 
+// GET /data/memory/strategy?name= as the face answers it (face/src/strategy-routes.ts), rejected as app.js getJsonVia rejects;
+// `records` holds a test's own answers by name
+const STRATEGY_PATH = '/data/memory/strategy?name=';
+function strategyRoute(path, records = {}) {
+  const name = decodeURIComponent(path.slice(STRATEGY_PATH.length));
+  if (Object.hasOwn(records, name)) return records[name];
+  if (name === 'lunhui-s01-repair') return { ok: true, ...recordWire() };
+  const [status, error] = /^[a-z0-9][a-z0-9-]{1,39}$/.test(name) ? [404, 'no such strategy'] : [400, "the request's parameters do not fit"];
+  throw Object.assign(new Error(`${path}: HTTP ${status}`), { status, body: { ok: false, error } });
+}
+
 // a fake host: the mux records its streams and keeps the options; the calls are canned per endpoint and recorded
 // /data/tasks names the conversation: `conversation` when given (null: the face has none), else the newest row not archived,
-// as the old list opened first; `tasks` are its TaskView rows
+// as the old list opened first; `tasks` are its TaskView rows. The memory's strategies routes answer from the helper's wires:
+// S01's and S02's cards, S01's record; another name of the shape is the route's 404, one off it its 400, as getJsonVia rejects
 function host({ rows = [], pages = {}, meta = { ok: true, archived: [], deleted: [] }, conversation, tasks = [], channels = [] } = {}) {
   const channelRows = [{ workspaceId: 'w0', name: 'workbench', isRoot: true, sessionIds: [] }, ...channels];
   const streams = [];
@@ -58,35 +70,32 @@ function host({ rows = [], pages = {}, meta = { ok: true, archived: [], deleted:
     return undefined;
   };
   const reads = [];
+  // a strategy's record by name, for a test that reads a strategy's runs (GET /data/memory/strategy?name=)
+  const records = {};
   const inventory = {
     '/data/abilities.json': { ok: true, ...abilitiesListing() },
     '/data/plugins.json': { ok: true, mcp: [{ server: 'alpaca-kit', phase: 'active', tools: [] }], agentTools: [], rows: [] },
     '/data/agents.json': { ok: true, main: { name: 'gravit', runtime: 'dsh 0.2.0-rc.2' }, local: [], candidates: [{ bin: 'claude', label: 'Claude Code', version: '2.1' }] },
     '/data/memory.json': { ok: true, groups: [] },
     '/data/bots.json': { ok: true, bots: [{ id: 'buffett', name: 'Buffett Type', description: '', homeCwd: '/r/bots/buffett/home', soul: '# B', revision: 'r1', isDefault: false, listed: true, skills: [], setupIssues: [] }] },
-    '/data/modules.json': modulesListing(),
-    '/data/desk/feed': { ok: true, items: [], hasMore: false },
+        '/data/desk/feed': { ok: true, items: [], hasMore: false },
   };
   const newest = () => [...rows].filter(r => !meta.archived.includes(r.sessionId)).sort((x, y) => y.updatedAt - x.updatedAt)[0]?.sessionId ?? null;
   inventory['/data/tasks'] = () => ({ ok: true, conversation: conversation === undefined ? newest() : conversation, tasks });
-  const getJson = async path => { reads.push(path); if (typeof inventory[path] === 'function') return inventory[path](); return path === '/data/channels.json' ? { ok: true, root: '/r', channels: [...channelRows], ungrouped: [], archived: [], presets: {} } : path === '/data/sessions-meta.json' ? meta : inventory[path] ?? { ok: true, bots: [] }; };
+  inventory['/data/memory/strategies'] = () => ({ ok: true, connected: true, strategies: [cardWire(), s02CardWire()] });
+  const getJson = async path => { reads.push(path); if (path.startsWith(STRATEGY_PATH)) return strategyRoute(path, records); if (typeof inventory[path] === 'function') return inventory[path](); return path === '/data/channels.json' ? { ok: true, root: '/r', channels: [...channelRows], ungrouped: [], archived: [], presets: {} } : path === '/data/sessions-meta.json' ? meta : inventory[path] ?? { ok: true, bots: [] }; };
   const posted = [];
-  // an overview's body by workspace id, for a test that reads a channel's runs
-  const overviews = {};
-  // an overview's status.yaml by workspace id, for a test that names a strategy's paper venue
-  const statuses = {};
   const postJson = async (path, body) => {
     posted.push([path, body]);
     // the face's two session routes, as the host would apply them to the next list
     if (path === '/data/sessions/delete') { const i = rows.findIndex(r => r.sessionId === body.sessionId); if (i >= 0) rows.splice(i, 1); }
     if (path === '/data/sessions/archive') meta.archived = body.archived ? [...meta.archived, body.sessionId] : meta.archived.filter(id => id !== body.sessionId);
-    if (path === '/data/channels/overview') return { ok: true, channel: channelRows.find(c => c.workspaceId === body.workspaceId), status: statuses[body.workspaceId] ?? {}, body: overviews[body.workspaceId] ?? {} };
     if (path === '/data/bots/settings') { const b = inventory['/data/bots.json'].bots[0]; inventory['/data/bots.json'] = { ok: true, bots: [{ ...b, name: body.name, description: body.description, soul: body.soul, model: body.model ?? undefined, revision: 'r2' }] }; return { ok: true }; }
     if (path === '/data/bots') { inventory['/data/bots.json'] = { ok: true, bots: [...inventory['/data/bots.json'].bots, { id: body.id ?? 'macro', name: body.name, description: '', homeCwd: '/r/bots/macro/home', soul: '', revision: 'm1', isDefault: false, listed: true, skills: [], setupIssues: [] }] }; return { ok: true, bot: { id: body.id ?? 'macro', name: body.name, listed: true } }; }
     if (path === '/data/agents/connect') { const c = inventory['/data/agents.json'].candidates.find(a => a.bin === body.bin); inventory['/data/agents.json'] = { ...inventory['/data/agents.json'], local: [{ ...c, found: true, auth: { state: 'ok' } }], candidates: [] }; return { ok: true, agent: c }; }
     return { ok: true, addressed: [] };
   };
-  return { openMux: o => { opts = o; return mux; }, call, getJson, postJson, markdown: null, calls, posted, answered, streams, rows, reads, inventory, overviews, statuses, ready: async () => { opts.onReady({}); await settle(); }, opts: () => opts };
+  return { openMux: o => { opts = o; return mux; }, call, getJson, postJson, markdown: null, calls, posted, answered, streams, rows, reads, inventory, records, ready: async () => { opts.onReady({}); await settle(); }, opts: () => opts };
 }
 const started = (f, h, more = {}) => boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, ...more });
 const send = f => f.fire('root', 'submit', { target: { closest: () => ({ dataset: { action: 'send' } }) } });
@@ -94,7 +103,7 @@ const send = f => f.fire('root', 'submit', { target: { closest: () => ({ dataset
 // Messages, its task's page or history
 const openSession = (f, id) => { f.win.location.hash = `#/messages/${id}`; f.fire('win', 'hashchange'); };
 
-test('before the host answers, Messages reads Loading… with a connecting status line and no composer; the side panel then counts history and opens the conversation', async () => {
+test('before the host answers, Messages reads Loading… with a connecting status line and no composer; the right column then counts history and opens the conversation', async () => {
   const f = fakeWindow({ hash: '' });
   const h = host({ rows: [row('s1', { projections: { values: { title: 'One' } } }), row('s2', { updatedAt: 9 })] });
   const store = started(f, h);
@@ -102,8 +111,7 @@ test('before the host answers, Messages reads Loading… with a connecting statu
   assert.doesNotMatch(f.html(), /class="composer"/, 'no composer while the tasks load');
   assert.match(f.html(), /status-line" role="status">connecting…</);
   await h.ready();
-  assert.match(f.html(), /class="row current" aria-current="page" href="#\/messages">/);
-  assert.match(f.html(), /href="#\/history"><span class="row-body"><span class="row-top"><span class="row-title">History<\/span><span class="row-note">1</, 'One, the session that is not the conversation');
+  assert.match(f.html(), /<a class="side-history" href="#\/history">[\s\S]*?<span class="side-history-count">1</, 'One, the session that is not the conversation');
   assert.deepEqual(store.get().route, { screen: 'messages', id: null });
   assert.equal(store.get().tasks.conversation, 's2', 'the conversation /data/tasks names');
   assert.equal(h.calls.some(c => c[0] === 'session/page' && c[1].request.address.sessionId === 's2' && c[1].request.maxMessages === undefined), true, 'the conversation was paged');
@@ -985,6 +993,34 @@ test('the seen mark: read as the Feed opens; More and Ask clear a card\'s dot; l
   first.timers.clear();
 });
 
+// the Memory position is not the Feed (strategies-in-memory plan 1 Task 6): leaving the Feed for it is a leave, and a poll's
+// arrivals wait behind the pill there, as on Routines
+test('leaving the Feed for Memory moves the seen mark, as leaving for Routines does; on Memory the Feed is not visited', async () => {
+  const storage = memoryStorage();
+  storage.setItem(PREFS_KEY, JSON.stringify({ feedSeen: '2026-11-02T15:00:00.000Z' }));
+  const f = fakeWindow({ hash: '#/desk', storage });
+  const main = f.withSelector('main');
+  const h = feedHost();
+  const timers = new HeldTimers(ms => ms === DESK_FEED_POLL_MS);
+  const store = feedBoot(f, h, { timers });
+  await h.ready();
+  await settle();
+  assert.equal(store.get().feedSeen, '2026-11-02T15:00:00.000Z');
+  f.win.location.hash = '#/desk/memory';
+  await settle();
+  assert.equal(store.get().feedSeen, '2026-11-02T15:01:30.000Z', "the newest card's updatedAt");
+  assert.equal(JSON.parse(storage.getItem(PREFS_KEY)).feedSeen, '2026-11-02T15:01:30.000Z', 'saved in the prefs');
+  // a poll at the page's top while on Memory: its arrival waits behind the pill
+  const arrival = feedAlert({ id: 'p-9', t: '2026-11-02T15:20:00.000Z', updatedAt: '2026-11-02T15:20:00.000Z', alerts: [feedRow({ id: 'a-9', t: '2026-11-02T15:20:00.000Z', symbol: 'QQQ', movePct: 1.53 })] });
+  h.inventory['/data/desk/feed'] = deskFeed([arrival, ...FEED_ITEMS()]);
+  main.scrollTop = 0;
+  for (const [id, t] of [...timers.held]) if (t.ms === DESK_FEED_POLL_MS) { timers.held.delete(id); t.fn(); }
+  await settle();
+  assert.deepEqual(store.get().deskPage.feed.arrived.map(it => it.id), ['p-9'], 'it waits: Memory is not the Feed');
+  assert.equal(store.get().feedSeen, '2026-11-02T15:01:30.000Z', 'nor is the mark moved by it');
+  store.timers.clear();
+});
+
 test('the pill: pressing it shows the arrivals, sets All, and scrolls the Feed to its top', async () => {
   const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
   const main = f.withSelector('main');
@@ -1062,48 +1098,67 @@ test('Review Focus 1: a card above the one read grows; the one read stays put', 
   store.timers.clear();
 });
 
-// the Memory screen (memory screen plan Task 2): its open tab's read and the waiting read while it shows in a visible tab, and
-// neither on another screen or with the tab hidden
-test('the Memory screen reads its open tab and what waits while it shows; another screen and a hidden tab read neither', async () => {
+// the Desk's Memory position (strategies-in-memory plan 1 Task 6; memory screen plan Task 2 before it): the switch's key puts
+// #/desk/memory in the bar; the waiting read (Strategies' count) and the strategies list read once on entering, the list
+// from the memory's cards route (plan 4 Task 9), no folder read; another tab its own read; hidden or left, no memory poll
+const alphaRow = { workspaceId: 'w1', name: 'alpha', title: 'Alpha', isRoot: false, sessionIds: [] };
+const betaRow = { workspaceId: 'w2', name: 'beta', title: 'Beta', isRoot: false, sessionIds: [] };
+test('Memory on the switch: the tab key goes to #/desk/memory, the memory reads and the strategies list read once, the 20 s poll armed', async () => {
   const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
-  const h = host({ rows: [row('s1')] });
+  const h = host({ rows: [row('s1')], channels: [alphaRow, betaRow] });
   const timers = new HeldTimers(ms => ms === MEMORY_POLL_MS || ms >= 5_000);
   const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers, now: () => 1_000_000 });
   await h.ready();
-  const memoryReads = () => h.reads.filter(p => p.startsWith('/data/memory/'));
-  assert.deepEqual(memoryReads(), [], 'nothing read on another screen');
-  assert.equal(timers.delays().filter(ms => ms === MEMORY_POLL_MS).length, 0);
-  f.win.location.hash = '#/memory';
-  f.fire('win', 'hashchange');
   await settle();
-  assert.deepEqual(store.get().route, { screen: 'memory', tab: 'lessons' });
-  assert.equal(f.win.location.hash, '#/memory/lessons', 'the bar shows the tab');
-  assert.deepEqual(memoryReads().sort(), ['/data/memory/lessons', '/data/memory/review']);
-  assert.equal(timers.delays().filter(ms => ms === MEMORY_POLL_MS).length, 1, 'one poll');
-  assert.match(f.html(), /<h1 class="head-title">Memory<\/h1>/);
+  const memoryReads = () => h.reads.filter(p => p.startsWith('/data/memory/') && p !== '/data/memory/strategies');
+  const cardReads = () => h.reads.filter(p => p === '/data/memory/strategies').length;
+  const polls = () => timers.delays().filter(ms => ms === MEMORY_POLL_MS).length;
+  // the live layer reads the listing at boot and on each list refresh: the strategies' reads are counted as a delta
+  const listings = () => h.reads.filter(p => p === '/data/channels.json').length;
+  const channelPosts = () => h.posted.filter(p => p[0].startsWith('/data/channels')).length;
+  assert.deepEqual([memoryReads(), cardReads()], [[], 0], 'nothing read on the Feed');
+  assert.equal(polls(), 0);
+  const [lists0, posts0] = [listings(), channelPosts()];
+  f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'memory' } });
+  await settle();
+  assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies' });
+  assert.equal(f.win.location.hash, '#/desk/memory');
+  assert.deepEqual(memoryReads(), ['/data/memory/review'], "Strategies' count: the waiting read alone");
+  assert.equal(cardReads(), 1, "the memory's cards read once");
+  assert.equal(listings() - lists0, 0, 'no listing read for the strategies');
+  assert.equal(channelPosts() - posts0, 0, 'no channel route posted');
+  assert.equal(polls(), 1, 'one poll');
+  const html = f.html();
+  assert.ok(html.includes('role="tab"') && html.includes('id="dk-tab-memory" aria-selected="true"'), 'Memory selected on the switch');
+  assert.match(html, /class="sg-card/, 'the cards drawn');
+  assert.ok(html.includes('S01 主线核心分歧修复') && html.includes('S02 旧线退潮后的新方向确认'), "the memory's two cards");
+  assert.doesNotMatch(html, /<h1 class="head-title">/, 'no head of its own: the Desk names the page');
+  f.win.location.hash = '#/desk/memory/health';
+  await settle();
+  assert.ok(memoryReads().includes('/data/memory/status'), "Health's read");
+  assert.equal(cardReads(), 1, 'another tab reads no cards');
+  assert.equal(polls(), 1);
   f.doc.hidden = true;
   f.fire('doc', 'visibilitychange');
-  assert.equal(timers.delays().filter(ms => ms === MEMORY_POLL_MS).length, 0, 'hidden: the poll stops');
-  f.win.location.hash = '#/memory/health';
-  f.fire('win', 'hashchange');
+  assert.equal(polls(), 0, 'hidden: the poll stops');
+  const hiddenAt = memoryReads().length;
+  f.win.location.hash = '#/desk/memory/lessons';
   await settle();
-  assert.equal(memoryReads().length, 2, 'another tab while hidden reads nothing');
+  assert.equal(memoryReads().length, hiddenAt, 'another tab while hidden reads nothing');
   f.doc.hidden = false;
   f.fire('doc', 'visibilitychange');
   await settle();
-  assert.deepEqual(memoryReads().slice(2).sort(), ['/data/memory/review', '/data/memory/status'], 'visible again: the open tab');
+  assert.deepEqual(memoryReads().slice(hiddenAt).sort(), ['/data/memory/lessons', '/data/memory/review'], 'visible again: the open tab');
   f.win.location.hash = '#/desk';
-  f.fire('win', 'hashchange');
   await settle();
-  assert.equal(timers.delays().filter(ms => ms === MEMORY_POLL_MS).length, 0, 'back on the Desk: no memory poll');
-  assert.equal(memoryReads().length, 4);
+  assert.equal(polls(), 0, 'back on the Feed: no memory poll');
   store.timers.clear();
 });
 
 // the Decisions tab's symbol box (memory screen plan Task 4): each keystroke puts the symbol in the slice, trimmed and as typed,
 // and reads the decisions again for it; a box emptied reads them all
 test("the Memory screen's symbol box puts the symbol in the slice and reads the decisions again for it", async () => {
-  const f = fakeWindow({ hash: '#/memory/decisions', storage: memoryStorage() });
+  const f = fakeWindow({ hash: '#/desk/memory/decisions', storage: memoryStorage() });
   const box = f.withId('mp-symbol', { tagName: 'INPUT', type: 'search', dataset: { action: 'memoryPageSymbol' } });
   const h = host({ rows: [row('s1')] });
   h.inventory['/data/memory/decisions'] = memoryDecisions({ items: memoryDecisionRows() });
@@ -1136,7 +1191,7 @@ test("the Memory screen's symbol box puts the symbol in the slice and reads the 
 // the Decisions tab's window (the final review's fix wave): Show older reads the decisions before the key's decision, beside
 // the symbol typed, and Back to the newest reads the newest again
 test("the Memory screen's Show older reads the window before the last decision, and Back to the newest the newest", async () => {
-  const f = fakeWindow({ hash: '#/memory/decisions', storage: memoryStorage() });
+  const f = fakeWindow({ hash: '#/desk/memory/decisions', storage: memoryStorage() });
   const h = host({ rows: [row('s1')] });
   const rows = memoryDecisionRows();
   h.inventory['/data/memory/decisions'] = memoryDecisions({ items: rows.slice(0, 2), more: true });
@@ -1173,7 +1228,7 @@ test("the Memory screen's Show older reads the window before the last decision, 
 // the Lessons tab's keys clicked (memory screen plan Task 4): a changed card's See the change and an armed card's Cases each
 // flip their row in the slice and redraw the screen
 test("the Memory screen's keys: See the change shows and hides the change, Cases opens and closes a card's record", async () => {
-  const f = fakeWindow({ hash: '#/memory/lessons', storage: memoryStorage() });
+  const f = fakeWindow({ hash: '#/desk/memory/lessons', storage: memoryStorage() });
   const h = host({ rows: [row('s1')] });
   h.inventory['/data/memory/lessons'] = memoryLessons({ lessons: [armedLesson(), changedLesson()] });
   const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers: new HeldTimers(() => true), now: () => 1_000_000 });
@@ -2326,75 +2381,79 @@ test('a session deleted elsewhere reads Not found on its page at the next list, 
   store.timers.clear();
 });
 
-test('an old channel link lands on its strategy page, which reads its overview once; the root lands on Messages', async () => {
-  const f = fakeWindow({ hash: '' });
-  const h = host({ rows: [row('s1')], channels: [{ workspaceId: 'w1', name: 'alpha', title: 'Alpha', isRoot: false, sessionIds: [] }] });
+// the Desk's Memory record (strategies-in-memory plan 1 Task 6): an old link lands on the new address in place; a record's
+// route reads the memory's record route once (plan 4 Task 9), no folder; a name no strategy has, or one off the name's shape,
+// is not found
+test("an old #/memory/<tab>, #/strategy/<name> or #/channel/<id> link lands on the Desk's Memory, the bar replaced; a channel whose name is no strategy's on the list", async () => {
+  const f = fakeWindow({ hash: '#/memory/health', storage: memoryStorage() });
+  const moodRow = { workspaceId: 'w3', name: '市场情绪', title: '市场情绪', isRoot: false, sessionIds: [] };
+  const templateRow = { workspaceId: 'w4', name: '_template', title: '_template', isRoot: false, sessionIds: [] };
+  const h = host({ rows: [row('s1')], channels: [alphaRow, moodRow, templateRow] });
   const store = started(f, h);
+  assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'health' });
+  assert.equal(f.win.location.hash, '#/desk/memory/health', "follow()'s settle replaced the address");
   await h.ready();
-  f.win.location.hash = '#/channel/w1';
-  f.fire('win', 'hashchange');
   await settle();
-  assert.deepEqual(store.get().route, { screen: 'strategy', id: 'alpha' });
-  assert.equal(f.win.location.hash, '#/strategy/alpha');
-  assert.deepEqual(h.posted.filter(p => p[0] === '/data/channels/overview'), [['/data/channels/overview', { workspaceId: 'w1' }]]);
-  assert.match(f.html(), /<main class="main chan strat">/);
-  assert.match(f.html(), /class="rail-rows"/, 'the side panel stays beside the strategy page');
-  store.dispatch('toggleRail');
-  assert.equal(h.posted.filter(p => p[0] === '/data/channels/overview').length, 1, 'a render reads nothing');
+  f.win.location.hash = '#/strategy/alpha';
+  await settle();
+  assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'alpha' });
+  assert.equal(f.win.location.hash, '#/desk/memory/strategy/alpha');
+  f.win.location.hash = '#/memory';
+  await settle();
+  assert.equal(f.win.location.hash, '#/desk/memory');
+  f.win.location.hash = '#/channel/w1';
+  await settle();
+  assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'alpha' });
+  assert.equal(f.win.location.hash, '#/desk/memory/strategy/alpha');
+  for (const ws of ['w3', 'w4']) {
+    f.win.location.hash = '#/channel/w1';
+    await settle();
+    f.win.location.hash = `#/channel/${ws}`;
+    await settle();
+    assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies' }, `${ws}: a folder name that is no strategy's name opens the list, no record`);
+    assert.equal(f.win.location.hash, '#/desk/memory');
+  }
   f.win.location.hash = '#/channel/w0';
-  f.fire('win', 'hashchange');
   await settle();
   assert.deepEqual(store.get().route, { screen: 'messages', id: null }, 'the root is the conversation');
+  assert.equal(f.win.location.hash, '#/messages');
   store.timers.clear();
 });
 
-test("a strategy's page whose status.yaml names a venue reads that venue's positions once, and draws its tasks", async () => {
-  const f = fakeWindow({ hash: '#/strategy/alpha' });
-  const h = host({ rows: [row('conv', { updatedAt: 9 }), row('t1')], conversation: 'conv', tasks: [taskRow('t1', { strategy: 'alpha', title: 'Size the hedge' })], channels: [{ workspaceId: 'w1', name: 'alpha', title: 'Alpha', isRoot: false, sessionIds: [] }] });
-  h.statuses.w1 = { status: 'paper', venue: 'paper-us' };
-  h.inventory['/data/account/positions?venue=paper-us'] = { ok: true, positions: [{ venue: 'paper-us', symbol: 'NVDA', side: 'long', qty: 12, entryPrice: 120.5, markPrice: 131.25, unrealizedUsd: 129, paper: true }] };
+test("a record: its route reads the memory's record once and no folder; Worked on links only", async () => {
+  const f = fakeWindow({ hash: '#/desk/memory/strategy/lunhui-s01-repair', storage: memoryStorage() });
+  const h = host({ rows: [row('conv', { updatedAt: 9 }), row('t1')], conversation: 'conv', channels: [alphaRow] });
   const store = started(f, h);
   await h.ready();
   await settle();
-  assert.deepEqual(store.get().route, { screen: 'strategy', id: 'alpha' });
-  assert.deepEqual(h.reads.filter(p => p.startsWith('/data/account/positions')), ['/data/account/positions?venue=paper-us']);
-  assert.match(f.html(), />Paper positions · paper-us<[\s\S]*?<td>NVDA<\/td>/);
-  assert.match(f.html(), />Tasks<[\s\S]*?data-task="t1"[\s\S]*?Size the hedge/);
-  assert.doesNotMatch(f.html(), /class="composer"|data-action="newRound"/, 'read-only: no composer, no New round');
-  store.dispatch('toggleRail');
-  await store.tasks.refresh();
-  await settle();
-  assert.equal(h.reads.filter(p => p.startsWith('/data/account/positions')).length, 1, 'a render or a tasks poll reads no positions');
+  assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'lunhui-s01-repair' });
+  assert.deepEqual(h.reads.filter(p => p.startsWith('/data/memory/strateg')), ['/data/memory/strategies', '/data/memory/strategy?name=lunhui-s01-repair']);
+  assert.deepEqual(h.posted.filter(([p]) => p.startsWith('/data/channels')), [], 'no channel route posted');
+  assert.equal(store.get().strategies.record.name, 'lunhui-s01-repair');
+  assert.equal(store.get().strategies.record.status, 'ready');
+  const html = f.html();
+  assert.match(html, /<main class="main dk sr">/);
+  assert.match(html, /<h1 class="sr-title">S01 主线核心分歧修复<\/h1>/, "the memory's record");
+  assert.doesNotMatch(html, /role="tablist"/, 'a page of its own, no switch');
+  assert.match(html, /<a href="#\/task\/t2">Register S01 for 2026-10-28<\/a>/);
+  assert.doesNotMatch(html, /data-action="taskStop"|data-action="taskContinue"/, 'links only');
+  assert.doesNotMatch(html, /class="composer"/);
   store.timers.clear();
 });
 
-test('an unknown strategy is not found once the channels read answered — failed or empty; an old channel link then lands on Messages', async () => {
-  const f = fakeWindow({ hash: '#/strategy/ghost' });
-  const h = host({ rows: [row('s1')] });
-  h.inventory['/data/channels.json'] = () => { throw Object.assign(new Error('HTTP 500'), { status: 500 }); };
-  const store = started(f, h);
-  assert.match(f.html(), /Loading…/, 'waits while the channels are unread');
-  await h.ready();
-  await settle();
-  assert.deepEqual(store.get().route, { screen: 'strategy', id: 'ghost' });
-  assert.match(f.html(), /chan-none">Strategy not found</);
-  f.win.location.hash = '#/channel/w9';
-  f.fire('win', 'hashchange');
-  await settle();
-  assert.deepEqual(store.get().route, { screen: 'messages', id: null }, 'no channel is coming: Messages');
-  store.timers.clear();
-});
-
-test('a list read that fails leaves no strategy page waiting', async () => {
-  const f = fakeWindow({ hash: '#/strategy/ghost' });
-  const h = host({ rows: [row('s1')] });
-  const call = h.call;
-  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: async (endpoint, args) => { if (endpoint === 'session/list') throw new Error('down'); return call(endpoint, args); }, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown });
-  await h.ready();
-  await settle();
-  assert.equal(store.get().channelsRead, true);
-  assert.match(f.html(), /chan-none">Strategy not found</);
-  store.timers.clear();
+test('an unknown or ill-shaped strategy name reads Strategy not found', async () => {
+  for (const hash of ['#/desk/memory/strategy/ghost', '#/desk/memory/strategy/%E5%B8%82']) {
+    const f = fakeWindow({ hash, storage: memoryStorage() });
+    const h = host({ rows: [row('s1')], channels: [alphaRow] });
+    const store = started(f, h);
+    await h.ready();
+    await settle();
+    assert.equal(store.get().route.strategy, hash.endsWith('ghost') ? 'ghost' : '市');
+    assert.ok(h.reads.includes(`/data/memory/strategy?name=${hash.endsWith('ghost') ? 'ghost' : '%E5%B8%82'}`), "the memory's record route asked");
+    assert.equal(store.get().strategies.record.missing, true, 'its 404 or 400 is a missing record');
+    assert.match(f.html(), /Strategy not found/, hash);
+    store.timers.clear();
+  }
 });
 
 test('entering Discover reads the six listings once', async () => {
@@ -2406,102 +2465,12 @@ test('entering Discover reads the six listings once', async () => {
   f.win.location.hash = '#/discover';
   await settle();
   assert.equal(store.get().route.screen, 'discover');
-  assert.deepEqual(h.reads.filter(p => /abilities|plugins|agents|memory|bots|modules/.test(p)).sort(), ['/data/abilities.json', '/data/agents.json', '/data/bots.json', '/data/memory.json', '/data/modules.json', '/data/plugins.json']);
+  assert.deepEqual(h.reads.filter(p => /abilities|plugins|agents|memory|bots|modules/.test(p)).sort(), ['/data/abilities.json', '/data/agents.json', '/data/bots.json', '/data/memory.json', '/data/plugins.json']);
   assert.match(f.html(), /pcard-name">alpaca-kit</);
   assert.match(f.html(), /pcard-name">Event analogs</);
   f.win.location.hash = '#/discover/agents';
   await settle();
   assert.equal(h.reads.filter(p => p === '/data/plugins.json').length, 1, 'moving within Discover reads nothing again');
-  store.timers.clear();
-});
-
-test('Discover draws the Research shelf: six module cards with their chips, Run disabled; rows not mounted dims them', async () => {
-  const f = fakeWindow({ hash: '' });
-  const h = host({ rows: [row('s1')] });
-  const store = started(f, h);
-  await h.ready();
-  f.win.location.hash = '#/discover';
-  await settle();
-  const html = f.html();
-  assert.equal(html.match(/class="pcard research in-grid"/g)?.length, 6);
-  assert.match(html, /<div class="shelf-title">Research <span class="dim">Lunhui · 6 modules<\/span><\/div>/, "the subtitle sits in the title, not beside See all");
-  for (const chip of ['WEAK · STABLE', 'IGNITION · POSITIVE · NONE', 'not evaluable · boards', 'lunhui-s01-repair · no candidate', 'lunhui-s01-repair · WAIT', 'lunhui-s01-repair · 5 items']) assert.ok(html.includes(`>${chip}</span>`), chip);
-  assert.match(html, /href="#\/module\/theme"/);
-  const runs = html.match(/<button[^>]*data-action="runModule"[^>]*>/g) ?? [];
-  assert.equal(runs.length, 6);
-  assert.ok(runs.every(b => !/\bdisabled\b/.test(b) && !/\btitle=/.test(b)), 'Run is on while the rows are mounted');
-  assert.doesNotMatch(html, /Lunhui rows not mounted/);
-  h.inventory['/data/modules.json'] = { ...modulesListing(), mounted: false };
-  f.click({ tagName: 'BUTTON', dataset: { action: 'shelfRetry', shelf: 'modules' } });
-  await settle();
-  assert.match(f.html(), /Lunhui rows not mounted/);
-  assert.equal(f.html().match(/class="pcard research in-grid dim"/g)?.length, 6);
-  assert.ok(f.html().includes('>WEAK · STABLE</span>'), 'a dim card still shows its last headline');
-  const dimRuns = f.html().match(/<button[^>]*data-action="runModule"[^>]*>/g) ?? [];
-  assert.ok(dimRuns.length === 6 && dimRuns.every(b => /\bdisabled\b/.test(b)), 'rows not mounted: Run is off');
-  store.timers.clear();
-});
-
-test('the module page: head, the three boxes, the runs table, the legend, the latest artifact after the overview answers; an unknown name', async () => {
-  const f = fakeWindow({ hash: '' });
-  const h = host({ rows: [row('s1')] });
-  h.overviews['ws-cn-market'] = { latestRun: { run: '20261028T020953Z-f3b89ce6', artifacts: { sentiment: { headline: {}, json: { module: 'sentiment', state: 'IGNITION' } } } } };
-  const store = started(f, h);
-  await h.ready();
-  f.win.location.hash = '#/module/sentiment';
-  await settle();
-  assert.deepEqual(store.get().route, { screen: 'module', id: 'sentiment' });
-  const html = f.html();
-  assert.match(html, /<main class="main disc plugin-page"><a id="page-back" class="back-link page-back" href="#\/discover">‹ Discover<\/a>/);
-  assert.match(html, /plug-name">Sentiment</);
-  assert.ok(html.includes('CN market analyst · deepseek-flash · cn-market'));
-  assert.ok(html.includes('>MODULE</span>'));
-  assert.ok(html.includes('>IGNITION · POSITIVE · NONE</span>'));
-  for (const box of ['Reads', 'Writes', 'Runs on']) assert.ok(html.includes(`dsec-label">${box}</div>`), box);
-  assert.ok(html.includes('>sentiment.json</span>'));
-  assert.ok(html.includes('>limit-up and index</span>'));
-  assert.ok(html.includes('strategies/cn-market/analysis/&lt;run&gt;/'));
-  assert.ok(html.includes('>10 calls per run · one artifact per run</span>'));
-  assert.match(html, /<table class="mod-runs">[\s\S]*<td class="mono">20261028T020953Z-f3b89ce6<\/td>/);
-  assert.ok(html.includes('The text&#39;s stages beside the seven labels'));
-  assert.ok(html.includes('P0161'));
-  const run = html.match(/<button[^>]*data-action="runModule"[^>]*>/g) ?? [];
-  assert.equal(run.length, 1);
-  assert.doesNotMatch(run[0], /\bdisabled\b/);
-  assert.match(run[0], /data-module="sentiment"/);
-  assert.deepEqual(h.posted.filter(p => p[0] === '/data/channels/overview'), [['/data/channels/overview', { workspaceId: 'ws-cn-market' }]]);
-  assert.match(html, /<details class="acct-shown"><summary>20261028T020953Z-f3b89ce6 · cn-market<\/summary><pre class="disc-text">\{&quot;module&quot;:&quot;sentiment&quot;,&quot;state&quot;:&quot;IGNITION&quot;\}<\/pre><\/details>/);
-  assert.match(html, /class="nav-item current" aria-current="page" href="#\/discover"/);
-  store.dispatch('toggleRail');
-  assert.equal(h.posted.filter(p => p[0] === '/data/channels/overview').length, 1, 'a render reads nothing');
-  // Run opens the module's sheet over its page, and posts nothing
-  f.click({ tagName: 'BUTTON', dataset: { action: 'runModule', module: 'sentiment' } });
-  await settle();
-  assert.match(f.html(), /role="dialog" aria-label="Run Sentiment"/);
-  assert.equal(h.posted.filter(p => p[0] === '/data/channels/overview').length, 1, 'opening the sheet reads no overview');
-  f.fire('doc', 'keydown', { key: 'Escape' });
-  // an unknown name: Not found, with the way back
-  f.win.location.hash = '#/module/foo';
-  await settle();
-  assert.match(f.html(), /<main class="main disc plugin-page"><a id="page-back" class="back-link page-back" href="#\/discover">‹ Discover<\/a><div class="disc-none dim">Not found<\/div>/);
-  assert.match(f.html(), /class="nav-item current" aria-current="page" href="#\/discover"/);
-  assert.equal(h.posted.filter(p => p[0] === '/data/channels/overview').length, 1, 'an unknown name reads nothing');
-  store.timers.clear();
-});
-
-test('the module page opened from the Research shelf goes back to it; a module with no overview latestRun says where older runs are', async () => {
-  const f = fakeWindow({ hash: '#/discover/research' });
-  const h = host({ rows: [row('s1')] });
-  const store = started(f, h);
-  await h.ready();
-  await settle();
-  f.win.location.hash = '#/module/theme';
-  await settle();
-  const html = f.html();
-  assert.match(html, /href="#\/discover\/research">‹ Discover</);
-  assert.ok(html.includes('>not evaluable · boards</span>'));
-  assert.match(html, /open the channel page to read older runs/);
-  assert.doesNotMatch(html, /mod-legend/, 'Theme has no legend');
   store.timers.clear();
 });
 
@@ -3886,471 +3855,7 @@ test('an order the stream reports filled while its Change… sheet is open', asy
   store.timers.clear();
 });
 
-test("Run on a card opens the sheet; Escape closes it; Run sends the module's message to the conversation, the page moves to Messages", async () => {
-  const f = fakeWindow({ hash: '' });
-  const close = f.withSelector('.drawer .close-key', { tagName: 'BUTTON', presentIf: /run-sheet/ });
-  const h = host({ rows: [row('s1')] });
-  const store = started(f, h);
-  await h.ready();
-  f.win.location.hash = '#/discover';
-  await settle();
-  const runKey = { tagName: 'BUTTON', dataset: { action: 'runModule', module: 'theme' } };
-  f.click(runKey);
-  await settle();
-  let html = f.html();
-  assert.match(html, /<div class="drawer sheet run-sheet" role="dialog" aria-label="Run Theme"><div class="drawer-head"><h2>Run Theme<\/h2>/);
-  assert.match(html, /<select class="input" name="where" data-action="runSheetField" disabled><option value="cn-market" selected>cn-market<\/option><\/select>/);
-  assert.match(html, /<label class="opt off"><input type="radio" name="on" value="latest" disabled data-action="runSheetField">[\s\S]*?theme already there/);
-  assert.match(html, /<label class="opt on"><input type="radio" name="on" value="new" checked data-action="runSheetField"><span>New run<\/span>/);
-  assert.ok(html.includes('boards missing in the last run'), "Theme's source line");
-  assert.ok(html.includes('>Runs via</span>'));
-  assert.ok(html.includes('gravit in cn-market → CN market analyst, theme alone'));
-  assert.match(html, /<button type="button" class="btn-primary" data-action="runSheetRun">Run<\/button>/);
-  assert.equal(f.doc.activeElement, close, 'the sheet takes focus on its close key');
-  // a note typed reaches the sheet; Escape closes it and the sheet opens fresh again
-  f.fire('root', 'input', { target: { tagName: 'TEXTAREA', id: 'run-note', name: 'note', value: 'x', dataset: { action: 'runSheetField' } } });
-  await settle();
-  assert.equal(store.get().runSheet.note, 'x');
-  f.fire('root', 'change', { target: { tagName: 'INPUT', type: 'radio', name: 'on', value: 'latest', dataset: { action: 'runSheetField' } } });
-  await settle();
-  assert.equal(store.get().runSheet.on, 'latest', 'a pick reaches the sheet on change');
-  assert.match(f.html(), /data-action="runSheetRun" disabled title="theme already there">Run</);
-  f.fire('doc', 'keydown', { key: 'Escape' });
-  assert.equal(store.get().runSheet, null);
-  assert.doesNotMatch(f.html(), /role="dialog"/);
-  f.click(runKey);
-  await settle();
-  assert.equal(store.get().runSheet.note, '');
-  f.click({ tagName: 'BUTTON', dataset: { action: 'runSheetRun' } });
-  await settle();
-  const d = new Date();
-  const title = `Theme · ${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  // one prompt, to the conversation /data/tasks names: no create, no rename
-  assert.deepEqual(h.calls.filter(c => !['session/list', 'session/projections', 'session/page', 'session/follow'].includes(c[0])).map(c => [c[0], c[1].request?.sessionId]), [['session/prompt', 's1']]);
-  assert.equal(h.calls.find(c => c[0] === 'session/prompt')[1].request.content[0].text,
-    `请为此开一个任务，标题恰为「${title}」：\n请只跑 Lunhui 的 theme 模块：频道 cn-market，开新运行——先按 lunhui:run 第 1 步冻结整套（index、limit-up、boards），再只写 theme。`);
-  assert.equal(store.get().route.screen, 'messages');
-  assert.ok(!store.get().route.id, 'Messages itself, the conversation: no session to open');
-  assert.equal(store.get().runSheet, null);
-  assert.deepEqual(store.get().moduleRuns.theme, { title, startedAt: store.get().moduleRuns.theme.startedAt });
-  assert.doesNotMatch(f.html(), /role="dialog"/);
-  store.timers.clear();
-});
-
-test('a Latest run that is no longer the latest is drawn greyed but pickable; picking it again re-stamps the run and Run opens', async () => {
-  const f = fakeWindow({ hash: '' });
-  const h = host({ rows: [row('s1')] });
-  const listing = modulesListing();
-  delete listing.channels[0].runs[0].artifacts.sentiment;
-  h.inventory['/data/modules.json'] = listing;
-  const store = started(f, h);
-  await h.ready();
-  f.win.location.hash = '#/discover';
-  await settle();
-  f.click({ tagName: 'BUTTON', dataset: { action: 'runModule', module: 'sentiment' } });
-  await settle();
-  assert.equal(store.get().runSheet.on, 'latest');
-  const first = store.get().runSheet.run;
-  // the listing moves: a newer cn-market run lands while the sheet is open
-  const NEWER = '20261029T020000Z-aaaaaaaa';
-  const moved = modulesListing();
-  delete moved.channels[0].runs[0].artifacts.sentiment;
-  moved.channels[0].runs.unshift({ run: NEWER, session: '2026-10-29', asOf: null, openedAt: null, sealedAt: '2026-10-29T02:00:00.000Z', frozen: ['index', 'limit-up', 'boards'], artifacts: {} });
-  h.inventory['/data/modules.json'] = moved;
-  f.click({ tagName: 'BUTTON', dataset: { action: 'runSheetRun' } });
-  await settle();
-  assert.equal(sayOf(store.get().runSheet.said), 'run no longer the latest');
-  assert.equal(store.get().runSheet.run, first);
-  assert.ok(!h.calls.some(c => c[0] === 'session/prompt' || c[0] === 'session/create'), 'nothing sent');
-  let html = f.html();
-  assert.match(html, /<label class="opt off"><input type="radio" name="on" value="latest" data-action="runSheetField"><span>Latest run · 20261029T020000Z-aaaaaaaa · session 2026-10-29<\/span><p class="sheet-hint">run no longer the latest<\/p>/,
-    'greyed with its reason, neither disabled nor checked, so a click on it is a change');
-  assert.match(html, /data-action="runSheetRun" disabled title="run no longer the latest">Run</);
-  f.fire('root', 'change', { target: { tagName: 'INPUT', type: 'radio', name: 'on', value: 'latest', dataset: { action: 'runSheetField' } } });
-  await settle();
-  assert.equal(store.get().runSheet.run, NEWER, 're-stamped with the newest run');
-  html = f.html();
-  assert.match(html, /<label class="opt on"><input type="radio" name="on" value="latest" checked data-action="runSheetField">/);
-  assert.match(html, /<button type="button" class="btn-primary" data-action="runSheetRun">Run<\/button>/);
-  store.timers.clear();
-});
-
-test('after Run the card links the task', async () => {
-  const storage = memoryStorage();
-  const f = fakeWindow({ hash: '', storage });
-  const tasks = [];
-  const h = host({ rows: [row('s1')], conversation: 's1', tasks });
-  const clock = { at: Date.now() };
-  const timers = new HeldTimers(ms => ms === 5000);
-  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers, now: () => clock.at });
-  await h.ready();
-  f.win.location.hash = '#/discover';
-  await settle();
-  f.click({ tagName: 'BUTTON', dataset: { action: 'runModule', module: 'theme' } });
-  await settle();
-  f.click({ tagName: 'BUTTON', dataset: { action: 'runSheetRun' } });
-  await settle();
-  assert.equal(store.get().route.screen, 'messages');
-  const d = new Date(clock.at);
-  const title = `Theme · ${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  assert.deepEqual(JSON.parse(storage.getItem('gravit-face.module-runs')), { theme: { title, startedAt: clock.at } }, 'mirrored to storage');
-  // back on Discover before the task shows: the theme card reads Sent and links to Messages, its Run off
-  f.win.location.hash = '#/discover';
-  await settle();
-  const card = () => f.html().match(/<div class="pcard research in-grid"><a class="pcard-link" href="#\/module\/theme">[\s\S]*?<\/button><\/span><\/div>/)?.[0] ?? '';
-  assert.ok(card().includes(`<a class="chip live" href="#/messages">Sent · ${title} ›</a>`), card());
-  assert.match(card(), /data-action="runModule" data-module="theme" disabled title="Running">Run</);
-  assert.ok(f.html().includes('>IGNITION · POSITIVE · NONE</span>'), 'sentiment keeps its chip');
-  // gravit starts the task under the Run's title: the card follows it, and the module page reads the same
-  tasks.push(taskRow('t-theme', { title, startedAt: clock.at + 2_000, lastEventAt: clock.at + 2_000 }));
-  await store.tasks.refresh();
-  await settle();
-  assert.ok(card().includes(`<a class="chip live" href="#/task/t-theme">Running · ${title} ›</a>`), card());
-  f.win.location.hash = '#/module/theme';
-  await settle();
-  assert.ok(f.html().includes(`<a class="chip live" href="#/task/t-theme">Running · ${title} ›</a>`));
-  assert.match(f.html(), /data-action="runModule" data-module="theme" disabled title="Running">Run</);
-  f.win.location.hash = '#/discover';
-  await settle();
-  // the task runs past the minute: still Running, nothing re-read
-  const listed = () => h.reads.filter(p => p === '/data/modules.json').length;
-  const before = listed();
-  clock.at += 61_000;
-  await store.tasks.refresh();
-  await settle();
-  assert.equal(store.get().moduleRuns.theme.title, title);
-  assert.equal(listed(), before);
-  // it is done: the record goes, the listing is read again now and once more 5 s later, the chip back to the listing's words
-  tasks[0] = { ...tasks[0], state: 'done', group: 'done' };
-  await store.tasks.refresh();
-  await settle();
-  assert.equal(store.get().moduleRuns.theme, undefined);
-  assert.equal(listed(), before + 1);
-  assert.ok(card().includes('<span class="chip warn">not evaluable · boards</span>'), card());
-  assert.doesNotMatch(card(), /disabled/);
-  assert.deepEqual(JSON.parse(storage.getItem('gravit-face.module-runs')), {});
-  assert.deepEqual(timers.delays(), [5000]);
-  timers.run(5000);
-  await settle();
-  assert.equal(listed(), before + 2);
-  store.timers.clear();
-});
-
-// plan 2 of the Lunhui run view, task 4: an ok lunhui_present result draws a composed answer that reads its run's view; a
-// failed read (the face restarted, the run deleted) shows its summary, one error line and Retry, and Retry reads it again
-test('a composed answer reads its view; a 404 draws the summary, the error line and Retry; Retry reads again and the skeletons go', async () => {
-  const f = fakeWindow({ hash: '#/messages/s1' });
-  const h = host({ rows: [row('s1', { agentAvailable: true })] });
-  const views = [];
-  let answer = () => { throw Object.assign(new Error('gone: HTTP 404'), { status: 404 }); };
-  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, postJson: h.postJson, markdown: null,
-    getJson: async path => (path.startsWith('/data/lunhui/view?') ? (views.push(path), answer()) : h.getJson(path)) });
-  await h.ready();
-  const follow = [...h.streams].reverse().find(x => x.name === 'session/follow' && x.args.request.address.sessionId === 's1');
-  follow.cbs.onItem({ type: 'snapshot', records: [] });
-  const args = { strategy: 'cn-market', run: '20261027T201627Z-6937d208', summary: '弱势日，跌多涨少。', blocks: [{ kind: 'ladder' }] };
-  follow.cbs.onItem({ type: 'event', event: { type: 'tool/call', seq: 40, time: 1756512200000, data: { turn: 4, step: 1, callId: 'k1', name: 'lunhui_present', arguments: JSON.stringify(args) } } });
-  follow.cbs.onItem({ type: 'event', event: { type: 'tool/result', seq: 41, time: 1756512201000, surfaceOp: 'append', data: { turn: 4, step: 1, message: { id: 'm-41', role: 'tool', source: { kind: 'tool', callId: 'k1' }, toolCallId: 'k1', content: [{ type: 'text', text: JSON.stringify({ ok: true, blocks: ['ladder'], modules: [] }) }], isError: false } } } });
-  await settle();
-  assert.deepEqual(views, ['/data/lunhui/view?strategy=cn-market&run=20261027T201627Z-6937d208&modules=']);
-  assert.match(f.html(), /class="msg-body composed"/);
-  assert.match(f.html(), /弱势日，跌多涨少。/);
-  assert.match(f.html(), /The run view could not be loaded: HTTP 404/);
-  answer = () => ({ ok: true, view: { strategy: 'cn-market', run: args.run } });
-  f.click(f.element({ tagName: 'BUTTON', dataset: { action: 'lunhuiRetry', key: 'cn-market/20261027T201627Z-6937d208/' } }));
-  await settle();
-  assert.equal(views.length, 2, 'Retry reads the view again');
-  assert.doesNotMatch(f.html(), /could not be loaded|Drawing /);
-  assert.equal(store.get().lunhui.views['cn-market/20261027T201627Z-6937d208/'].status, 'loaded');
-});
-
-// task 5: a composed answer's picks — a verdict tile opens and, pressed again, closes; By change; a bucket held as a number
-test('a composed answer: a tile opens and closes, By change switches, a bucket is picked by number', async () => {
-  const f = fakeWindow({ hash: '#/messages/s1' });
-  const h = host({ rows: [row('s1', { agentAvailable: true })] });
-  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, postJson: h.postJson, markdown: null,
-    getJson: async path => (path.startsWith('/data/lunhui/view?') ? { ok: true, view: VIEW_1027 } : h.getJson(path)) });
-  await h.ready();
-  const follow = [...h.streams].reverse().find(x => x.name === 'session/follow' && x.args.request.address.sessionId === 's1');
-  follow.cbs.onItem({ type: 'snapshot', records: [] });
-  const args = { strategy: 'cn-market', run: VIEW_1027.run, summary: '弱势日。', blocks: [{ kind: 'verdicts' }, { kind: 'breadth' }] };
-  follow.cbs.onItem({ type: 'event', event: { type: 'tool/call', seq: 40, time: 1756512200000, data: { turn: 4, step: 1, callId: 'k1', name: 'lunhui_present', arguments: JSON.stringify(args) } } });
-  follow.cbs.onItem({ type: 'event', event: { type: 'tool/result', seq: 41, time: 1756512201000, surfaceOp: 'append', data: { turn: 4, step: 1, message: { id: 'm-41', role: 'tool', source: { kind: 'tool', callId: 'k1' }, toolCallId: 'k1', content: [{ type: 'text', text: JSON.stringify({ ok: true, blocks: ['verdicts', 'breadth'], modules: [] }) }], isError: false } } } });
-  await settle();
-  const id = 's1-pk1';
-  const press = (field, value) => f.click(f.element({ tagName: 'BUTTON', dataset: { action: 'lunhuiUi', id, field, value } }));
-  assert.match(f.html(), /Up\/down ratio 0\.12/);
-  press('tile', 'environment');
-  assert.equal(store.get().lunhui.ui[id].tile, 'environment');
-  assert.match(f.html(), /data-value="environment" aria-expanded="true"/);
-  press('tile', 'environment');
-  assert.equal(store.get().lunhui.ui[id].tile, null, 'pressed again, the tile closes');
-  press('breadth', 'dist');
-  press('bucket', '-6');
-  assert.equal(store.get().lunhui.ui[id].bucket, -6);
-  assert.match(f.html(), /Bucket −6: 458 stocks · 8\.5% of 5,375/);
-});
-
-// plan 3, task 2: a stock name in a composed answer opens the stock drawer's state — one overlay at a time; nav and Escape close it
-async function stockAnswer(more = {}) {
-  const f = fakeWindow({ hash: '#/messages/s1' });
-  const h = host({ rows: [row('s1', { agentAvailable: true })] });
-  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, postJson: h.postJson, markdown: null,
-    getJson: async path => (path.startsWith('/data/lunhui/view?') ? { ok: true, view: VIEW_1027 } : h.getJson(path)), ...more });
-  await h.ready();
-  const follow = [...h.streams].reverse().find(x => x.name === 'session/follow' && x.args.request.address.sessionId === 's1');
-  follow.cbs.onItem({ type: 'snapshot', records: [] });
-  const args = { strategy: 'cn-market', run: VIEW_1027.run, summary: '上海九百五连板。', blocks: [{ kind: 'ladder' }] };
-  follow.cbs.onItem({ type: 'event', event: { type: 'tool/call', seq: 40, time: 1756512200000, data: { turn: 4, step: 1, callId: 'k1', name: 'lunhui_present', arguments: JSON.stringify(args) } } });
-  follow.cbs.onItem({ type: 'event', event: { type: 'tool/result', seq: 41, time: 1756512201000, surfaceOp: 'append', data: { turn: 4, step: 1, message: { id: 'm-41', role: 'tool', source: { kind: 'tool', callId: 'k1' }, toolCallId: 'k1', content: [{ type: 'text', text: JSON.stringify({ ok: true, blocks: ['ladder'], modules: [] }) }], isError: false } } } });
-  await settle();
-  const key = `cn-market/${VIEW_1027.run}/`;
-  const open = () => f.click(f.element({ tagName: 'BUTTON', dataset: { action: 'lunhuiStock', key, code: '600001' } }));
-  return { f, store, key, open, h, follow };
-}
-
-test('clicking a stock link opens the drawer state and closes Details', async () => {
-  const { f, store, key, open } = await stockAnswer();
-  assert.ok(f.html().includes(`data-action="lunhuiStock" data-key="${key}" data-code="600001">上海九百</button>`), 'the summary and the ladder draw the link');
-  store.dispatch('toggleDetails');
-  assert.equal(store.get().detailsOpen, true);
-  open();
-  assert.deepEqual(store.get().lunhui.stock, { key, code: '600001' });
-  assert.equal(store.get().detailsOpen, false, 'one overlay at a time');
-  store.dispatch('toggleDetails');
-  assert.equal(store.get().lunhui.stock, null, 'opening Details closes the stock');
-  store.timers.clear();
-});
-
-test('navigating away clears the open stock', async () => {
-  const { f, store, open } = await stockAnswer();
-  open();
-  assert.ok(store.get().lunhui.stock);
-  f.win.location.hash = '#/discover';
-  f.fire('win', 'hashchange');
-  await settle();
-  assert.equal(store.get().route.screen, 'discover');
-  assert.equal(store.get().lunhui.stock, null);
-  store.timers.clear();
-});
-
-test('Escape clears the open stock', async () => {
-  const { f, store, open } = await stockAnswer();
-  open();
-  assert.ok(store.get().lunhui.stock);
-  f.fire('doc', 'keydown', { key: 'Escape' });
-  assert.equal(store.get().lunhui.stock, null);
-  store.timers.clear();
-});
-
-// plan 3, task 4: the stock drawer itself — drawn inside <main>, its slider surviving a live redraw (Review Focus 2), Details
-// replacing it, Ask gravit through the composer's own send path, Open in Markets
-test('the drawer survives a live redraw with its slider minute', async () => {
-  const { f, store, key, open, follow } = await stockAnswer();
-  open();
-  const id = 's-600001';
-  assert.match(f.html(), /<aside class="drawer stock" aria-label="上海九百">/);
-  assert.match(f.html(), /<main class="main with-drawer with-stock">/);
-  assert.match(f.html(), new RegExp(`id="minute-${id}"`));
-  assert.match(f.html(), /<aside class="drawer stock"[\s\S]*<\/main>/, 'inside <main>, like the other drawers');
-  const where = { id, strategy: VIEW_1027.strategy, run: VIEW_1027.run, symbol: 'sh600001' };
-  const drawn = { x1: '708', x2: '708' };
-  const cur = f.withId(`cur-${id}`, { attributes: { ...drawn }, renderedAttributes: drawn });
-  const read = f.withId(`read-${id}`);
-  const slider = f.withId(`minute-${id}`, { tagName: 'INPUT', type: 'range', rendered: '241', value: '241', max: '241', dataset: { action: 'lunhuiMinute', ...where } });
-  f.alsoAs('input[data-action="lunhuiMinute"]', slider);
-  const X = i => Number((56 + i / 241 * 652).toFixed(1));
-  slider.value = '120';
-  f.fire('root', 'input', { target: slider });
-  assert.equal(Number(cur.attributes.x1), X(120));
-  assert.equal(read.textContent, '上海九百 · 11:30 · 13.31 · +10.00% · at the limit-up');
-  const writes = f.writes;
-  // a live event redraws the thread while the operator holds the slider at 11:30
-  follow.cbs.onItem({ type: 'event', event: { type: 'tool/call', seq: 42, time: 1756512202000, data: { turn: 5, step: 1, callId: 'k2', name: 'bash', arguments: '{}' } } });
-  await settle();
-  assert.ok(f.writes > writes, 'the event redrew the page');
-  assert.deepEqual(store.get().lunhui.stock, { key, code: '600001' }, 'the drawer stays open');
-  assert.match(f.html(), /class="drawer stock"/);
-  assert.equal(slider.value, '120', 'the render restored the slider');
-  assert.equal(Number(cur.attributes.x1), X(120), 'and the cursor stands at its minute again');
-  store.timers.clear();
-});
-
-test('opening Details replaces the stock drawer', async () => {
-  const { f, store, open } = await stockAnswer();
-  open();
-  assert.match(f.html(), /class="drawer stock"/);
-  f.click(f.element({ tagName: 'BUTTON', dataset: { action: 'toggleDetails' } }));
-  assert.equal(store.get().lunhui.stock, null);
-  assert.doesNotMatch(f.html(), /class="drawer stock"|with-stock/);
-  assert.match(f.html(), /class="drawer details"/);
-  open();
-  f.click(f.element({ tagName: 'BUTTON', dataset: { action: 'lunhuiStockClose' } }));
-  assert.equal(store.get().lunhui.stock, null, 'its Close key closes it');
-  assert.doesNotMatch(f.html(), /class="drawer stock"/);
-  store.timers.clear();
-});
-
-test("Ask gravit sends one message through the composer's path", async () => {
-  const { f, store, open, h } = await stockAnswer();
-  const say = f.withId('say', { tagName: 'INPUT' });
-  say.value = 'half a thought';
-  f.fire('root', 'input', { target: say });
-  open();
-  const before = h.calls.filter(c => c[0] === 'session/prompt').length;
-  f.click(f.element({ tagName: 'BUTTON', dataset: { action: 'lunhuiAsk', code: '600001' } }));
-  await settle();
-  const prompts = h.calls.filter(c => c[0] === 'session/prompt');
-  assert.equal(prompts.length, before + 1, 'one message');
-  assert.equal(prompts.at(-1)[1].request.sessionId, 's1');
-  assert.deepEqual(prompts.at(-1)[1].request.content, [{ type: 'text', text: '说说 上海九百（600001）在这次运行里的情况。' }]);
-  assert.equal(say.value, 'half a thought', 'the composer keeps what was typed');
-  store.timers.clear();
-});
-
-test('Open in Markets routes to cn:<code>', async () => {
-  const { f, store, open, h } = await stockAnswer();
-  open();
-  f.click(f.element({ tagName: 'BUTTON', dataset: { action: 'lunhuiMarkets', code: '600001' } }));
-  await settle();
-  assert.equal(f.win.location.hash, '#/markets/cn:600001');
-  assert.deepEqual(store.get().route, { screen: 'markets', id: 'cn:600001' });
-  assert.match(f.html(), /<main class="main mkts mk-page">[\s\S]*A-share · 600001 · SH/, 'the A-share page, reached cold');
-  assert.ok(h.reads.includes('/data/market/candles?venue=china&symbol=600001&range=1D'), 'its history at venue china');
-  assert.equal(store.get().lunhui.stock, null, 'leaving the conversation closes the drawer');
-  store.timers.clear();
-});
-
-// task 6: the indices block's minute cursor — the slider and the pointer move it in place with no store change and no render;
-// a redraw that lands mid-drag (a live event) draws the cursor at the last minute, and the page puts it back at the slider's
-test('the minute cursor: the slider and the pointer patch the chart in place; a redraw mid-drag keeps the slider\'s minute', async () => {
-  const f = fakeWindow({ hash: '#/messages/s1' });
-  const h = host({ rows: [row('s1', { agentAvailable: true })] });
-  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, postJson: h.postJson, markdown: null,
-    getJson: async path => (path.startsWith('/data/lunhui/view?') ? { ok: true, view: VIEW_1027 } : h.getJson(path)) });
-  await h.ready();
-  const follow = [...h.streams].reverse().find(x => x.name === 'session/follow' && x.args.request.address.sessionId === 's1');
-  follow.cbs.onItem({ type: 'snapshot', records: [] });
-  const args = { strategy: 'cn-market', run: VIEW_1027.run, summary: '弱势日。', blocks: [{ kind: 'indices', focus: { from: '14:00', to: '15:00' } }] };
-  follow.cbs.onItem({ type: 'event', event: { type: 'tool/call', seq: 40, time: 1756512200000, data: { turn: 4, step: 1, callId: 'k1', name: 'lunhui_present', arguments: JSON.stringify(args) } } });
-  follow.cbs.onItem({ type: 'event', event: { type: 'tool/result', seq: 41, time: 1756512201000, surfaceOp: 'append', data: { turn: 4, step: 1, message: { id: 'm-41', role: 'tool', source: { kind: 'tool', callId: 'k1' }, toolCallId: 'k1', content: [{ type: 'text', text: JSON.stringify({ ok: true, blocks: ['indices'], modules: [] }) }], isError: false } } } });
-  await settle();
-  const id = 's1-pk1';
-  assert.match(f.html(), new RegExp(`id="minute-${id}"`));
-  // the page's own nodes, as a redraw leaves them: the cursor at 15:00, the slider at its max
-  const where = { id, strategy: VIEW_1027.strategy, run: VIEW_1027.run, symbol: 'sh000001' };
-  const drawn = { x1: '708', x2: '708' };
-  const cur = f.withId(`cur-${id}`, { attributes: { ...drawn }, renderedAttributes: drawn });
-  const dot = f.withId(`dot-${id}`, { attributes: { cx: '708' }, renderedAttributes: { cx: '708' } });
-  const read = f.withId(`read-${id}`);
-  const slider = f.withId(`minute-${id}`, { tagName: 'INPUT', type: 'range', rendered: '241', value: '241', max: '241', dataset: { action: 'lunhuiMinute', ...where } });
-  f.alsoAs('input[data-action="lunhuiMinute"]', slider);
-  const X = i => Number((56 + i / 241 * 652).toFixed(1));
-  const before = store.get(), writes = f.writes;
-  slider.value = '120';
-  f.fire('root', 'input', { target: slider });
-  assert.equal(Number(cur.attributes.x1), X(120));
-  assert.equal(Number(dot.attributes.cx), X(120));
-  assert.match(read.textContent, /^上证指数 · 11:30 · /);
-  assert.equal(store.get(), before, 'the slider changes no state');
-  assert.equal(f.writes, writes, 'and draws nothing');
-  // the pointer over the chart: 10:00 is point 30
-  const chart = f.element({ dataset: { action: 'lunhuiHover', last: '241', ...where }, getBoundingClientRect: () => ({ left: 0, width: 760 }) });
-  f.fire('root', 'pointermove', { target: { closest: sel => (sel === '[data-action="lunhuiHover"]' ? chart : null) }, clientX: X(30) });
-  assert.match(read.textContent, /^上证指数 · 10:00 · 3712\.31 · /);
-  assert.equal(store.get(), before, 'the pointer changes no state');
-  assert.equal(f.writes, writes);
-  // Review Focus 4: the operator holds the slider at 120 and a live event redraws the page
-  slider.value = '120';
-  follow.cbs.onItem({ type: 'event', event: { type: 'tool/call', seq: 42, time: 1756512202000, data: { turn: 5, step: 1, callId: 'k2', name: 'bash', arguments: '{}' } } });
-  await settle();
-  assert.ok(f.writes > writes, 'the event redrew the page');
-  assert.equal(slider.value, '120', 'the render restored the slider');
-  assert.equal(Number(cur.attributes.x1), X(120), 'and the cursor stands at the slider\'s minute again');
-  assert.equal(Number(cur.attributes.x2), X(120));
-});
-
-// plan 3, task 5: a composed answer's follow-ups and Open run
-async function choiceAnswer(choices) {
-  const f = fakeWindow({ hash: '#/messages/s1' });
-  const h = host({ rows: [row('s1', { agentAvailable: true })] });
-  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, postJson: h.postJson, markdown: null,
-    getJson: async path => (path.startsWith('/data/lunhui/view?') ? { ok: true, view: VIEW_1027 }
-      : path === '/data/channels.json' ? { ok: true, root: '/r', channels: [{ workspaceId: 'w-cn', name: VIEW_1027.strategy, isRoot: false, sessionIds: ['s1'] }], ungrouped: [], archived: [], presets: {} }
-      : h.getJson(path)) });
-  await h.ready();
-  const follow = [...h.streams].reverse().find(x => x.name === 'session/follow' && x.args.request.address.sessionId === 's1');
-  follow.cbs.onItem({ type: 'snapshot', records: [] });
-  const args = { strategy: VIEW_1027.strategy, run: VIEW_1027.run, summary: '弱势日。', blocks: [{ kind: 'ladder' }], choices };
-  follow.cbs.onItem({ type: 'event', event: { type: 'tool/call', seq: 40, time: 1756512200000, data: { turn: 4, step: 1, callId: 'k1', name: 'lunhui_present', arguments: JSON.stringify(args) } } });
-  follow.cbs.onItem({ type: 'event', event: { type: 'tool/result', seq: 41, time: 1756512201000, surfaceOp: 'append', data: { turn: 4, step: 1, message: { id: 'm-41', role: 'tool', source: { kind: 'tool', callId: 'k1' }, toolCallId: 'k1', content: [{ type: 'text', text: JSON.stringify({ ok: true, blocks: ['ladder'], modules: [] }) }], isError: false } } } });
-  await settle();
-  return { f, store, h };
-}
-const prompts = h => h.calls.filter(c => c[0] === 'session/prompt');
-
-test('a plain choice sends its label once per click', async () => {
-  const { f, store, h } = await choiceAnswer([{ label: '再看龙头' }]);
-  const before = prompts(h).length;
-  const btn = f.element({ tagName: 'BUTTON', dataset: { action: 'lunhuiChoice', label: '再看龙头' } });
-  f.click(btn);
-  await settle();
-  assert.equal(prompts(h).length, before + 1);
-  assert.deepEqual(prompts(h).at(-1)[1].request.content, [{ type: 'text', text: '再看龙头' }]);
-  f.click(btn);
-  await settle();
-  assert.equal(prompts(h).length, before + 2, 'two clicks, two sends');
-  store.timers.clear();
-});
-
-test('a choice with markup in its label sends it as plain text', async () => {
-  const label = '<b>x</b> & "y"';
-  const { f, store, h } = await choiceAnswer([{ label }]);
-  assert.doesNotMatch(f.html(), /<b>x<\/b>/);
-  f.click(f.element({ tagName: 'BUTTON', dataset: { action: 'lunhuiChoice', label } }));
-  await settle();
-  assert.deepEqual(prompts(h).at(-1)[1].request.content, [{ type: 'text', text: label }]);
-  store.timers.clear();
-});
-
-test('a stock choice opens the drawer', async () => {
-  const { f, store, h } = await choiceAnswer([{ label: '看上海九百', stock: 'sh600001' }]);
-  assert.match(f.html(), /data-action="lunhuiChoice" data-key="[^"]+" data-label="看上海九百" data-code="600001"/);
-  const before = prompts(h).length;
-  f.click(f.element({ tagName: 'BUTTON', dataset: { action: 'lunhuiChoice', label: '看上海九百', key: `${VIEW_1027.strategy}/${VIEW_1027.run}/`, code: '600001' } }));
-  await settle();
-  assert.deepEqual(store.get().lunhui.stock, { key: `${VIEW_1027.strategy}/${VIEW_1027.run}/`, code: '600001' });
-  assert.equal(prompts(h).length, before, 'nothing sent');
-  store.timers.clear();
-});
-
-test('Open run goes to the strategy page', async () => {
-  const { f, store } = await choiceAnswer([]);
-  assert.match(f.html(), /data-action="lunhuiOpenRun" data-strategy="cn-market">Open run ›/);
-  f.click(f.element({ tagName: 'BUTTON', dataset: { action: 'lunhuiOpenRun', strategy: 'cn-market' } }));
-  await settle();
-  assert.deepEqual(store.get().route, { screen: 'strategy', id: 'cn-market' }, "straight to the strategy's page, by its name");
-  assert.equal(f.win.location.hash, '#/strategy/cn-market');
-  store.timers.clear();
-});
-
-// one-entry plan 2 Task 8: a task's full process, and its follow-ups through gravit. A worker `t1` beside the conversation
-// `c`, the page opened on `hash`, a composed answer with `choices` in the worker's transcript (followed: it is live)
-async function taskAnswer(choices, hash = '#/task/t1') {
-  const f = fakeWindow({ hash });
-  const h = host({ rows: [row('c', { agentAvailable: true, updatedAt: 9 }), row('t1', { agentAvailable: true })], conversation: 'c', tasks: [taskRow('t1', { title: 'Read the tape' })] });
-  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, postJson: h.postJson, markdown: null,
-    getJson: async path => (path.startsWith('/data/lunhui/view?') ? { ok: true, view: VIEW_1027 } : h.getJson(path)) });
-  await h.ready();
-  const follow = [...h.streams].reverse().find(x => x.name === 'session/follow' && x.args.request.address.sessionId === 't1');
-  follow.cbs.onItem({ type: 'snapshot', records: [] });
-  const args = { strategy: VIEW_1027.strategy, run: VIEW_1027.run, summary: '弱势日。', blocks: [{ kind: 'ladder' }], choices };
-  follow.cbs.onItem({ type: 'event', event: { type: 'tool/call', seq: 40, time: 1756512200000, data: { turn: 4, step: 1, callId: 'k1', name: 'lunhui_present', arguments: JSON.stringify(args) } } });
-  follow.cbs.onItem({ type: 'event', event: { type: 'tool/result', seq: 41, time: 1756512201000, surfaceOp: 'append', data: { turn: 4, step: 1, message: { id: 'm-41', role: 'tool', source: { kind: 'tool', callId: 'k1' }, toolCallId: 'k1', content: [{ type: 'text', text: JSON.stringify({ ok: true, blocks: ['ladder'], modules: [] }) }], isError: false } } } });
-  await settle();
-  return { f, store, h };
-}
-
+// one-entry plan 2 Task 8: a task's full process
 test('View the full process on a line opens #/task/<id> and follows the running worker', async () => {
   const f = fakeWindow({ hash: '#/messages' });
   const h = host({ rows: [row('c', { agentAvailable: true, updatedAt: 9 }), row('t1', { agentAvailable: true, projections: { values: { title: 'Read the tape' } } })], conversation: 'c', tasks: [taskRow('t1', { title: 'Read the tape' })] });
@@ -4366,45 +3871,6 @@ test('View the full process on a line opens #/task/<id> and follows the running 
   assert.match(f.html(), /<h1 class="head-title">Read the tape<\/h1>/);
   assert.match(f.html(), /class="task-tell" href="#\/messages"/);
   assert.doesNotMatch(f.html(), /class="composer"|id="say"/, 'no composer');
-  store.timers.clear();
-});
-
-test('a Lunhui follow-up button on a task page prompts the conversation with the tag and goes to Messages', async () => {
-  const { f, store, h } = await taskAnswer([{ label: '再看龙头' }]);
-  const before = prompts(h).length;
-  f.click(f.element({ tagName: 'BUTTON', dataset: { action: 'lunhuiChoice', label: '再看龙头' } }));
-  await settle();
-  assert.equal(prompts(h).length, before + 1, 'one message');
-  assert.equal(prompts(h).at(-1)[1].request.sessionId, 'c', 'to the conversation, never the worker');
-  const [part] = prompts(h).at(-1)[1].request.content;
-  assert.ok(part.text.startsWith('[follow-up · task t1 · Read the tape]\n'), part.text);
-  assert.equal(part.text, '[follow-up · task t1 · Read the tape]\n再看龙头');
-  assert.deepEqual(store.get().route, { screen: 'messages', id: null });
-  assert.equal(f.win.location.hash, '#/messages');
-  store.timers.clear();
-});
-
-test("the stock drawer's Ask on a task page prompts the conversation with the tag too", async () => {
-  const { f, store, h } = await taskAnswer([]);
-  store.dispatch('lunhuiStockOpen', { key: `${VIEW_1027.strategy}/${VIEW_1027.run}/`, code: '600001' });
-  await settle();
-  const before = prompts(h).length;
-  f.click(f.element({ tagName: 'BUTTON', dataset: { action: 'lunhuiAsk', code: '600001' } }));
-  await settle();
-  assert.equal(prompts(h).length, before + 1);
-  assert.equal(prompts(h).at(-1)[1].request.sessionId, 'c');
-  assert.equal(prompts(h).at(-1)[1].request.content[0].text, '[follow-up · task t1 · Read the tape]\n说说 上海九百（600001）在这次运行里的情况。');
-  assert.deepEqual(store.get().route, { screen: 'messages', id: null });
-  store.timers.clear();
-});
-
-test('the same button on Messages sends its label as is', async () => {
-  const { f, store, h } = await choiceAnswer([{ label: '再看龙头' }]);
-  f.click(f.element({ tagName: 'BUTTON', dataset: { action: 'lunhuiChoice', label: '再看龙头' } }));
-  await settle();
-  assert.equal(prompts(h).at(-1)[1].request.sessionId, 's1');
-  assert.deepEqual(prompts(h).at(-1)[1].request.content, [{ type: 'text', text: '再看龙头' }], 'no tag');
-  assert.deepEqual(store.get().route, { screen: 'messages', id: null }, 'it stays on Messages');
   store.timers.clear();
 });
 
@@ -4694,7 +4160,7 @@ test('⌥⌘K focuses the box from the composer', async () => {
   assert.equal(store.get().route.screen, 'messages');
   assert.match(g.html(), /<kbd class="conv-search-key">Ctrl\+Alt\+K<\/kbd>/);
   assert.equal(g.doc.activeElement, cq2);
-  assert.equal(store.get().listOpen, true, 'the shortcut reveals the mobile conversation list after routing');
+  assert.match(g.html(), /<\/main><aside class="conv-side"/, 'the column after the screen');
 });
 
 test('Esc clears the query, then a second Esc leaves the box, before any drawer closes', async () => {
@@ -4714,7 +4180,7 @@ test('Esc clears the query, then a second Esc leaves the box, before any drawer 
   f.fire('doc', 'keydown', { key: 'Escape' });
   assert.equal(store.get().search.query, '', 'the first Esc clears the query');
   assert.equal(cq.value, '', 'and the box');
-  assert.match(f.html(), /class="rail-rows"[\s\S]*href="#\/history"/, 'the rows are back');
+  assert.match(f.html(), /class="tasks-body"[\s\S]*class="side-history" href="#\/history"/, 'the task groups are back');
   assert.equal(f.doc.activeElement, cq, 'the box keeps focus');
   assert.equal(store.get().settingsOpen, true, 'Settings is still open');
   f.fire('doc', 'keydown', { key: 'Escape' });
@@ -4747,7 +4213,7 @@ test('a list refresh mid-search keeps the query, the results, the focus and the 
   assert.equal(f.doc.activeElement, cq);
   assert.deepEqual([cq.selectionStart, cq.selectionEnd], [1, 1]);
   assert.match(f.html(), /conv-results-count">2 conversations</, 'the results follow the new list');
-  assert.doesNotMatch(f.html(), /class="rail-rows"/);
+  assert.doesNotMatch(f.html(), /class="tasks-body"/);
 });
 
 test('Esc while an IME composes in the box dismisses the candidate: the query and the store stay as they were', async () => {
@@ -4775,10 +4241,10 @@ test('Esc while an IME composes in the box dismisses the candidate: the query an
 });
 
 // the final review's fixes (plan 2 of the dsh UI port): the scroll boxes a query hides or redraws, ⌥⌘K's edges
-test('the rows keep their scroll for when a query clears; the results keep theirs across a render while the query stands', async () => {
+test('the task groups keep their scroll for when a query clears; the results keep theirs across a render while the query stands', async () => {
   const f = fakeWindow({ hash: '' });
   const cq = searchBox(f);
-  const rows = f.withSelector('.rail-rows', { presentIf: /class="rail-rows"/ });
+  const rows = f.withSelector('.tasks-body', { presentIf: /class="tasks-body"/ });
   const hits = f.withSelector('.conv-results', { presentIf: /class="conv-results"/ });
   const h = host({ rows: [titled('s1', 'Moutai'), titled('s2', 'Moutai two', { updatedAt: 3 })] });
   const store = started(f, h);
@@ -4787,7 +4253,7 @@ test('the rows keep their scroll for when a query clears; the results keep their
   cq.focus();
   cq.value = 'mou';
   f.fire('root', 'input', { target: cq });
-  assert.doesNotMatch(f.html(), /class="rail-rows"/);
+  assert.doesNotMatch(f.html(), /class="tasks-body"/);
   hits.scrollTop = 80;
   await store.live.refresh();
   await settle();
@@ -4798,27 +4264,78 @@ test('the rows keep their scroll for when a query clears; the results keep their
   assert.equal(hits.scrollTop, 0, 'a new query starts its results at the top');
   f.fire('doc', 'keydown', { key: 'Escape' });
   assert.equal(store.get().search.query, '');
-  assert.match(f.html(), /class="rail-rows"/);
+  assert.match(f.html(), /class="tasks-body"/);
   assert.equal(rows.scrollTop, 120, 'the groups come back where they stood');
   store.timers.clear();
 });
 
-test('⌥⌘K with Details open on a medium window closes Details first, then focuses the box; on a wide one Details stays', async () => {
-  for (const medium of [true, false]) {
+// the column stands right of the screen (strategies-in-memory plan 2): from 861 px Details hides it (app.css), below it the
+// drawer lies over it, and Settings lies over it at every width — so ⌥⌘K closes the drawer first, then the box takes focus
+const focusOrder = (cq, store) => {
+  const seen = [];
+  const focus = cq.focus;
+  cq.focus = () => { seen.push({ details: store.get().detailsOpen, settings: store.get().settingsOpen }); focus.call(cq); };
+  return seen;
+};
+
+test('⌥⌘K with Details open on any window closes Details first, then focuses the box', async () => {
+  for (const wide of [true, false]) {
     const f = fakeWindow({ hash: '' });
     f.win.navigator = { platform: 'MacIntel' };
-    f.win.matchMedia = q => ({ matches: medium && q === '(min-width: 861px) and (max-width: 1399px)' });
+    f.win.matchMedia = q => ({ matches: wide && q === '(min-width: 861px)' });
     const cq = searchBox(f);
     const h = host({ rows: [row('s1')] });
     const store = started(f, h);
     await h.ready();
     f.click({ tagName: 'BUTTON', dataset: { action: 'toggleDetails' } });
     assert.equal(store.get().detailsOpen, true);
+    const seen = focusOrder(cq, store);
     f.fire('doc', 'keydown', keyK({ metaKey: true }));
-    assert.equal(store.get().detailsOpen, !medium, medium ? 'Details closed so the list shows' : 'Details stays open beside the list');
+    assert.equal(store.get().detailsOpen, false, wide ? 'Details closed so the column shows' : 'Details closed: it lay over the column');
     assert.equal(f.doc.activeElement, cq);
+    assert.deepEqual(seen.map(x => x.details), [false], 'closed before the box took focus');
     store.timers.clear();
   }
+});
+
+test('⌥⌘K with Settings open on the column\'s screens closes Settings first, then focuses the box', async () => {
+  for (const hash of ['', '#/history']) {
+    const f = fakeWindow({ hash });
+    f.win.navigator = { platform: 'MacIntel' };
+    const cq = searchBox(f);
+    const h = host({ rows: [row('s1'), row('s2', { updatedAt: 3 })] });
+    const store = started(f, h);
+    await h.ready();
+    f.click({ tagName: 'BUTTON', dataset: { action: 'openSettings' } });
+    assert.equal(store.get().settingsOpen, true);
+    const seen = focusOrder(cq, store);
+    const screen = store.get().route.screen;
+    f.fire('doc', 'keydown', keyK({ metaKey: true }));
+    assert.equal(store.get().settingsOpen, false, `${hash || 'Messages'}: Settings closed`);
+    assert.equal(store.get().route.screen, screen, 'the screen stays');
+    assert.equal(f.doc.activeElement, cq);
+    assert.deepEqual(seen.map(x => x.settings), [false], 'closed before the box took focus');
+    store.timers.clear();
+  }
+});
+
+test('⌥⌘K off the column\'s screens closes an open drawer and lands on Messages with the box focused, in one press', async () => {
+  const f = fakeWindow({ hash: '#/discover' });
+  f.win.navigator = { platform: 'MacIntel' };
+  // a medium window: every width query from 861 px matches
+  f.win.matchMedia = q => ({ matches: q.startsWith('(min-width: 861px)') });
+  const cq = searchBox(f);
+  const h = host({ rows: [row('s1')] });
+  const store = started(f, h);
+  await h.ready();
+  f.click({ tagName: 'BUTTON', dataset: { action: 'openSettings' } });
+  assert.equal(store.get().settingsOpen, true);
+  f.fire('doc', 'keydown', keyK({ metaKey: true }));
+  await settle();
+  assert.equal(store.get().settingsOpen, false);
+  assert.equal(store.get().route.screen, 'messages');
+  assert.equal(f.doc.activeElement, cq, 'one press');
+  store.timers.clear();
 });
 
 test('⌥⇧⌘K is not the search key', async () => {
@@ -5379,28 +4896,37 @@ test('a click that moves the caret off the token closes the menu, and Enter then
   store.timers.clear();
 });
 
-test('⌥⌘K with the stock drawer open on a medium window closes it first, then focuses the box; on a wide one it stays', async () => {
-  for (const medium of [true, false]) {
-    const { f, store, open } = await stockAnswer();
-    f.win.matchMedia = q => ({ matches: medium && q === '(min-width: 861px) and (max-width: 1399px)' });
-    const cq = searchBox(f);
-    open();
-    assert.ok(store.get().lunhui.stock);
-    f.fire('doc', 'keydown', keyK({ ctrlKey: true }));   // off a Mac (the page was booted with no navigator)
-    assert.equal(store.get().lunhui.stock == null, medium, medium ? 'the stock drawer closed so the list shows' : 'the drawer stays beside the list');
-    assert.equal(f.doc.activeElement, cq);
-    store.timers.clear();
-  }
-  // both open at once (a state the reducers never make, the rule closes each)
-  const { f, store, key } = await stockAnswer();
-  f.win.matchMedia = q => ({ matches: q === '(min-width: 861px) and (max-width: 1399px)' });
+test('⌥⌘K never closes Sell many or a phone\'s connect sheet: off the column it goes to Messages with both standing; on it the box takes focus, no drop, no close', async () => {
+  const f = fakeWindow({ hash: '#/discover' });
+  f.win.navigator = { platform: 'MacIntel' };
+  f.win.matchMedia = q => ({ matches: q.startsWith('(min-width: 861px)') });
   const cq = searchBox(f);
-  const s = store.get();
-  store.reset({ ...s, detailsOpen: true, lunhui: { ...s.lunhui, stock: { key, code: '600001' } } });
-  f.fire('doc', 'keydown', keyK({ ctrlKey: true }));
-  assert.equal(store.get().lunhui.stock, null);
-  assert.equal(store.get().detailsOpen, false);
+  const posts = [];
+  const h = host({ rows: [row('s1')] });
+  const store = started(f, h, { ownerPost: async (path, body) => { posts.push([path, body]); return { ok: true }; } });
+  await h.ready();
+  const it = asset => ({ asset, venue: 'ex', venueName: 'Stand-in Exchange', action: 'sell', symbol: `${asset}/USDT`, held: 2, sellQty: 2, usd: 20, ready: true });
+  const running = { status: 'running', venue: '', items: [it('SOL')], hidden: 0, missing: [], picked: [0], qtys: {}, legs: [{ item: it('SOL'), state: 'signing' }], full: false };
+  store.dispatch('sellManySet', running);
+  store.dispatch('identityConnectOpen', 'telegram');
+  store.dispatch('identityConnectSet', { step: 2, pending: { id: 'p1', network: 'telegram', state: 'waiting' } });
+  await settle();
+  const before = { sellMany: store.get().sellMany, connect: store.get().identity.connect };
+  assert.equal(before.sellMany.status, 'running');
+  assert.equal(before.connect.pending.id, 'p1');
+  f.fire('doc', 'keydown', keyK({ metaKey: true }));
+  await settle();
+  assert.equal(store.get().route.screen, 'messages', 'off the column: Messages');
+  assert.equal(store.get().sellMany, before.sellMany, 'Sell many stands, its run untouched');
+  assert.equal(store.get().identity.connect, before.connect, 'the connect sheet stands, its connection pending');
+  // on the column with both still up: the box takes focus, and still nothing closes
+  f.doc.activeElement = f.body;
+  f.fire('doc', 'keydown', keyK({ metaKey: true }));
+  await settle();
   assert.equal(f.doc.activeElement, cq);
+  assert.equal(store.get().sellMany, before.sellMany);
+  assert.equal(store.get().identity.connect, before.connect);
+  assert.deepEqual(posts.filter(([path]) => /\/identity\/pending\/drop/.test(path)), [], 'no pending connection dropped');
   store.timers.clear();
 });
 
@@ -8115,7 +7641,7 @@ test('Show all opens the sheet over Settings with focus in its box; Esc closes t
   f.click(showAll);
   assert.deepEqual(store.get().shortcuts, { q: '' });
   assert.equal(store.get().settingsOpen, true, 'Settings stays under it');
-  assert.match(f.html(), /<aside class="drawer"[\s\S]*<\/main><div class="scrim" data-action="closeShortcuts"><\/div><section class="shortcuts"/, 'drawn after the drawers');
+  assert.match(f.html(), /<aside class="drawer"[\s\S]*<\/main><aside class="conv-side"[\s\S]*?<\/aside><div class="scrim" data-action="closeShortcuts"><\/div><section class="shortcuts"/, 'drawn after the drawers and the right column');
   assert.equal(f.doc.activeElement, box, 'focus in its box');
   f.fire('doc', 'keydown', { key: 'Escape' });
   assert.equal(store.get().shortcuts, null);
@@ -8321,44 +7847,6 @@ test('a seat line and a round line in the open thread are drawn in the new table
   store.timers.clear();
 });
 
-test('a failed run view is read again after reword, once; a loaded one is not', async () => {
-  const f = fakeWindow({ hash: '#/messages/s1' });
-  const h = host({ rows: [row('s1', { agentAvailable: true })] });
-  const views = [];
-  let fail = true;
-  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, postJson: h.postJson, markdown: null,
-    getJson: async path => {
-      if (!path.startsWith('/data/lunhui/view?')) return h.getJson(path);
-      views.push(path);
-      if (path.includes('run=bad') && fail) throw Object.assign(new Error('gone: HTTP 404'), { status: 404 });
-      return { ok: true, view: { strategy: 'cn-market', run: path.includes('run=bad') ? 'bad' : 'good' } };
-    } });
-  await h.ready();
-  const present = (seq, callId, run) => [
-    { event: { type: 'tool/call', seq, time: 1756512200000, data: { turn: 4, step: 1, callId, name: 'lunhui_present', arguments: JSON.stringify({ strategy: 'cn-market', run, summary: `summary ${run}`, blocks: [{ kind: 'ladder' }] }) } } },
-    { event: { type: 'tool/result', seq: seq + 1, time: 1756512201000, surfaceOp: 'append', data: { turn: 4, step: 1, message: { id: `m-${seq + 1}`, role: 'tool', source: { kind: 'tool', callId }, toolCallId: callId, content: [{ type: 'text', text: JSON.stringify({ ok: true, blocks: ['ladder'], modules: [] }) }], isError: false } } } },
-  ];
-  const records = [...present(40, 'k1', 'bad'), ...present(50, 'k2', 'good')];
-  const followOf = () => [...h.streams].reverse().find(x => x.name === 'session/follow' && x.args.request.address.sessionId === 's1');
-  followOf().cbs.onItem({ type: 'snapshot', records });
-  await settle();
-  assert.equal(views.length, 2);
-  assert.equal(store.get().lunhui.views['cn-market/bad/'].status, 'failed');
-  assert.equal(store.get().lunhui.views['cn-market/good/'].status, 'loaded');
-  fail = false;
-  store.reword();
-  followOf().cbs.onItem({ type: 'snapshot', records });
-  await settle();
-  assert.deepEqual(views.slice(2), ['/data/lunhui/view?strategy=cn-market&run=bad&modules='], 'the failed view read again, the loaded one not');
-  assert.equal(store.get().lunhui.views['cn-market/bad/'].status, 'loaded');
-  store.reword();
-  followOf().cbs.onItem({ type: 'snapshot', records });
-  await settle();
-  assert.equal(views.length, 3, 'nothing failed, nothing read');
-  store.timers.clear();
-});
-
-// plan 7 task 3, fix round 1: reword with the host down waits for ready, then the conversation is read fresh, once
 test('reword while the host is down: on reconnect the conversation, now live, is followed and its fresh window lands once', async () => {
   const f = fakeWindow({ hash: '#/messages/s1' });
   const earlierRec = { event: { type: 'user/message', seq: 3, time: 1756511000000, surfaceOp: 'append', data: { id: 'm-3', role: 'user', content: [{ type: 'text', text: 'an earlier word' }], source: { kind: 'user' } } } };
@@ -8571,37 +8059,55 @@ test('back to English draws the English bytes again', async () => {
 });
 
 
-test('the narrow side panel opens by its disclosure or the search shortcut and folds when a link in it is followed, preserving the draft', async () => {
+test('on a narrow window a link followed in the column folds its disclosure, and the draft stays', async () => {
   const f = fakeWindow({ hash: '#/messages' });
   f.win.navigator = { platform: 'MacIntel' };
   const cq = searchBox(f);
+  const fold = f.withId('tasks-fold', { tagName: 'DETAILS', open: true, presentIf: /id="tasks-fold"/ });
   const say = f.withId('say', { tagName: 'TEXTAREA' });
   const h = host({ rows: [row('s1', { updatedAt: 9 }), row('s2', { updatedAt: 5 })], conversation: 's1' });
   const store = started(f, h);
   await h.ready();
-  assert.equal(store.get().listOpen, false);
   say.value = 'Unsent research question';
   f.fire('root', 'input', { target: say });
-  f.click({ tagName: 'BUTTON', dataset: { action: 'toggleList' } });
-  assert.equal(store.get().listOpen, true);
-  assert.match(f.html(), /data-action="toggleList" aria-expanded="true"/);
-  assert.equal(say.value, 'Unsent research question');
-  // the gravit row, its page already on screen: the browser follows nothing new, the panel folds
-  f.click({ tagName: 'A', dataset: {} });
-  assert.equal(store.get().listOpen, false, 'following even the page on screen folds the panel');
+  // a link outside the column (one in the thread): the fold stays as it is
+  f.fire('root', 'click', { target: { tagName: 'A', dataset: {}, closest: sel => (sel === '.conv-side a[href]' ? null : sel.includes('[data-action]') ? null : { tagName: 'A', dataset: {} }) }, preventDefault() {} });
+  assert.equal(fold.open, true, 'a link outside the column leaves the fold open');
+  f.click({ tagName: 'A', dataset: {} });            // the History row: inside .conv-side
+  assert.equal(fold.open, false, 'following a link folds the column');
   assert.equal(say.value, 'Unsent research question');
   f.fire('doc', 'keydown', keyK({ metaKey: true }));
-  assert.equal(store.get().listOpen, true);
-  assert.equal(f.doc.activeElement, cq);
-  f.win.location.hash = '#/history';
-  f.fire('win', 'hashchange');
-  await settle();
-  assert.equal(store.get().listOpen, false, 'a new page folds it');
-  f.win.location.hash = '#/messages';
-  f.fire('win', 'hashchange');
-  await settle();
-  assert.equal(say.value, 'Unsent research question');
+  assert.equal(f.doc.activeElement, cq, 'the box is there with the fold closed');
+  assert.equal(store.get().route.screen, 'messages');
   store.timers.clear();
+});
+
+test("on a narrow window a hit followed clears the query, so the column folds again over the page it opened", async () => {
+  const hitLink = { tagName: 'A', dataset: {} };
+  const hitClick = () => ({ target: { tagName: 'A', dataset: {}, closest: sel => (sel === '.conv-side a[href]' || sel === '.conv-side a.conv-hit' ? hitLink : null) }, preventDefault() {} });
+  for (const narrow of [true, false]) {
+    const f = fakeWindow({ hash: '#/messages' });
+    f.win.matchMedia = q => ({ matches: narrow && q === '(max-width: 860px)' });
+    const cq = searchBox(f);
+    const h = host({ rows: [titled('s1', 'Moutai'), titled('s2', 'Other', { updatedAt: 3 })] });
+    const store = started(f, h);
+    await h.ready();
+    cq.value = 'mou';
+    f.fire('root', 'input', { target: cq });
+    assert.match(f.html(), /class="conv-results"[\s\S]*row-title">Moutai</);
+    assert.doesNotMatch(f.html(), /id="tasks-fold"/, 'no fold while a query stands');
+    f.fire('root', 'click', hitClick());
+    if (narrow) {
+      assert.equal(store.get().search.query, '', 'the query is cleared');
+      assert.equal(cq.value, '', 'and the box');
+      assert.doesNotMatch(f.html(), /class="conv-results"/);
+      assert.match(f.html(), /<details class="tasks-fold" id="tasks-fold">/, 'the closed fold is back');
+    } else {
+      assert.equal(store.get().search.query, 'mou', 'a wide window keeps the query beside the page');
+      assert.equal(cq.value, 'mou');
+    }
+    store.timers.clear();
+  }
 });
 
 // the rail of tasks (one-entry plan 2 Task 4): a worker's gate counted on the Messages badge wherever the operator is, drawn
@@ -9023,14 +8529,18 @@ test('a hand-off under a sheet fills the draft for later', async () => {
 
 // ---- the page tag (plan 2 of the box, Task 2): what the box sends opens with the page, unless × took it off
 test('a message from the box carries the page', async () => {
-  const { f, h } = boxRig('#/desk', { channels: [{ workspaceId: 'wb', name: 'beta', title: 'Beta', isRoot: false, sessionIds: [] }] });
+  const { f, h } = boxRig('#/desk');
   await h.ready(); await settle();
   openBox(f); await settle();
   typeSay(f, 'why'); send(f); await settle();
   assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Desk]\nwhy');
-  await goTo(f, '#/strategy/beta');
+  // a record the memory serves names its strategy, a Memory tab the position
+  await goTo(f, '#/desk/memory/strategy/lunhui-s01-repair');
   typeSay(f, 'how is it doing'); send(f); await settle();
-  assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Strategy · beta]\nhow is it doing');
+  assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Desk · strategy:lunhui-s01-repair]\nhow is it doing');
+  await goTo(f, '#/desk/memory/lessons');
+  typeSay(f, 'what did we learn'); send(f); await settle();
+  assert.equal(boxPrompts(h).at(-1).content[0].text, '[on screen · Desk · memory]\nwhat did we learn');
 });
 
 test('× leaves it off the next message, and the next page brings it back', async () => {
@@ -9077,11 +8587,11 @@ test('Messages never tags', async () => {
   assert.equal(boxPrompts(h).at(-1).content[0].text, 'hello');
 });
 
-// the owner's acts on the Memory screen (memory owner acts plan Task 4): a page opened at #/memory learns that it signs from
+// the owner's acts on the Desk's Memory (memory owner acts plan Task 4): a page opened at #/desk/memory learns that it signs from
 // the Account's page read at boot; a proposal's key opens the drawer, the owner's words quiet for a moment are prepared, the
 // go key signs and posts the act once, and once it is done the lessons, the waiting and the decisions are read again
 test("the Memory screen's key opens the act's drawer; words typed and the key pressed sign and post it; done reads the three again", async () => {
-  const f = fakeWindow({ hash: '#/memory/waiting', storage: memoryStorage() });
+  const f = fakeWindow({ hash: '#/desk/memory/waiting', storage: memoryStorage() });
   const box = f.withId('mp-act-words', { tagName: 'TEXTAREA', dataset: { action: 'memoryActWords' } });
   const door = ownerDoor();
   const [proposal] = memoryWaitingProposals();
@@ -9102,7 +8612,7 @@ test("the Memory screen's key opens the act's drawer; words typed and the key pr
   const timers = new HeldTimers(ms => ms === 300 || ms >= 5_000);
   const store = bootOwner(f, h, door, fakeMarkets(), { ownerPost: post, timers, now: () => 1_000_000 });
   await h.ready();
-  await until(signs(store), 'the page to sign at #/memory');
+  await until(signs(store), 'the page to sign at #/desk/memory');
   await settle();
   const key = `data-action="memoryActOpen" data-act="reject" data-subject="${proposal.id}">Reject…</button>`;
   assert.ok(f.html().includes(key), 'the key while the page signs');
@@ -9141,7 +8651,7 @@ test("the Memory screen's key opens the act's drawer; words typed and the key pr
 // a signature the Account no longer takes (the device dropped): the act is refused in the Account's words, the page learns its
 // standing again, and with it the keys go and the terminal commands and the line that says it does not sign come back
 test("the Memory screen's act refused for its signature: the page pairs again, the keys go, the commands come back", async () => {
-  const f = fakeWindow({ hash: '#/memory/waiting', storage: memoryStorage() });
+  const f = fakeWindow({ hash: '#/desk/memory/waiting', storage: memoryStorage() });
   const door = ownerDoor();
   const [proposal] = memoryWaitingProposals();
   const post = async (path, body) => {
@@ -9158,7 +8668,7 @@ test("the Memory screen's act refused for its signature: the page pairs again, t
   } });
   const store = bootOwner(f, h, door, fakeMarkets(), { ownerPost: post, timers: new HeldTimers(ms => ms >= 5_000), now: () => 1_000_000 });
   await h.ready();
-  await until(signs(store), 'the page to sign at #/memory');
+  await until(signs(store), 'the page to sign at #/desk/memory');
   await settle();
   f.click({ tagName: 'BUTTON', dataset: { action: 'memoryActOpen', act: 'accept', subject: proposal.id } });
   await until(() => store.get().memoryPage.act?.status === 'ready', 'the act to be prepared');
@@ -9172,6 +8682,38 @@ test("the Memory screen's act refused for its signature: the page pairs again, t
   assert.doesNotMatch(f.html(), /class="btn-sm" data-action="memoryActOpen"/, "the rows' keys are gone");
   assert.match(f.html(), /<code class="mp-command">npx --no gravit-memory review/, 'the command is back');
   assert.match(f.html(), /This browser does not sign for the account<\/a>/);
+  store.timers.clear();
+});
+
+// the owner's act is a drawer of the Desk's Memory alone (strategies-in-memory plan 1 Task 6): another Memory tab keeps it,
+// leaving the position for the Feed closes it
+test("the owner's act drawer closes when the Memory position is left", async () => {
+  const f = fakeWindow({ hash: '#/desk/memory/waiting', storage: memoryStorage() });
+  const door = ownerDoor();
+  const [proposal] = memoryWaitingProposals();
+  const post = async (path, body) => {
+    if (path === '/data/memory/prepare') return { status: 200, body: { ok: true, show: { kind: 'proposal', proposal }, draft: null } };
+    return door.post(path, body);
+  };
+  const h = accountHost({ rows: [row('s1')] }, { answers: {
+    '/data/account': () => door.page(), '/data/memory/review': memoryWaiting({ proposals: memoryWaitingProposals() }),
+    '/data/memory/lessons': memoryLessons(), '/data/memory/decisions': memoryDecisions(),
+  } });
+  const store = bootOwner(f, h, door, fakeMarkets(), { ownerPost: post, timers: new HeldTimers(ms => ms >= 5_000), now: () => 1_000_000 });
+  await h.ready();
+  await until(signs(store), 'the page to sign at #/desk/memory');
+  await settle();
+  f.click({ tagName: 'BUTTON', dataset: { action: 'memoryActOpen', act: 'reject', subject: proposal.id } });
+  await settle();
+  assert.notEqual(store.get().memoryPage.act, null, 'the drawer open');
+  assert.match(f.html(), /class="drawer sheet mp-act"/);
+  f.win.location.hash = '#/desk/memory/lessons';
+  await settle();
+  assert.notEqual(store.get().memoryPage.act, null, 'another Memory tab keeps it');
+  f.win.location.hash = '#/desk';
+  await settle();
+  assert.equal(store.get().memoryPage.act, null, 'the Feed closes it');
+  assert.doesNotMatch(f.html(), /mp-act"/);
   store.timers.clear();
 });
 

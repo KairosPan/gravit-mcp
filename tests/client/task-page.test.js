@@ -24,7 +24,7 @@ test('the page has no composer and says to tell gravit', () => {
   assert.match(h, /<a class="task-back" href="#\/messages" aria-label="Back to Messages">/, 'back to Messages');
   assert.match(h, /<h1 class="head-title">Read &lt;the&gt; tape<\/h1>/, "the task's title");
   assert.match(h, /<span class="task-head-state"><span class="task-dot waiting"><\/span>Needs your approval<\/span>/, 'its state: the gate waits on the operator');
-  assert.match(h, /<a class="task-head-strategy" href="#\/strategy\/cn-market">cn-market<\/a>/, 'its strategy');
+  assert.match(h, /<a class="task-head-strategy" href="#\/desk\/memory\/strategy\/cn-market">cn-market<\/a>/, 'its strategy, a link to its record');
   assert.match(h, /held &lt;b&gt;/, "the worker's transcript");
   assert.match(h, /data-action="answer"/, 'a gate answerable as on its line');
   assert.match(h, /data-action="toggleDetails"/, 'Details, for its jobs');

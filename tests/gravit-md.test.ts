@@ -36,8 +36,11 @@ test("GRAVIT.md names nothing of the removed layer and states that no read is gu
   assert.match(text, /no lookahead guard/);
 });
 
-test("GRAVIT.md tells gravit to answer a Lunhui market run with lunhui_present", () => {
-  assert.ok(readFileSync(GRAVIT_MD, "utf8").includes("lunhui_present"));
+/* Lunhui removal 2026-12-10: nothing every agent reads names Lunhui or its runs' folder. */
+test("GRAVIT.md names neither Lunhui nor its runs", () => {
+  const text = readFileSync(GRAVIT_MD, "utf8");
+  assert.equal(/lunhui/i.test(text), false, "no Lunhui, in any case");
+  assert.equal(text.includes("analysis/<run>"), false, "no analysis/<run>");
 });
 
 test("GRAVIT.md reaches AKShare through the market row, not the seat", () => {

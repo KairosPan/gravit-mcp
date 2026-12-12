@@ -4,6 +4,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeF
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeSearch } from "../src/search.ts";
+import type { StoredEvent } from "../src/search-text.ts";
 import { openSearchIndex, openSearchIndexOrFresh, SEARCH_INDEX_VERSION, snippetAround, validQuery, type SearchIndex } from "../src/search-index.ts";
 
 const MARK = { revision: "r1", readCount: 1 };
@@ -187,6 +189,36 @@ test("a file with another schema version is replaced; an unstamped one too", () 
     idx.close();
   }
 }));
+
+test("a version-2 index is rebuilt and still finds an ordinary message", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "search-index-"));
+  try {
+    const path = join(dir, "search.sqlite");
+    const db = new DatabaseSync(path);
+    db.exec("CREATE TABLE marks (session_id TEXT PRIMARY KEY, revision TEXT NOT NULL, read_count INTEGER NOT NULL, size INTEGER);" +
+      "INSERT INTO marks VALUES ('a', 'r1', 1, 10);" + "PRAGMA user_version = 2;");
+    db.close();
+    const lines: string[] = [];
+    const index = openSearchIndexOrFresh(path, (l) => lines.push(l))!;
+    assert.equal(lines.length, 1);
+    const said: StoredEvent = { type: "user/message", seq: 1, time: 1000, data: { role: "user", content: [{ type: "text", text: "an ordinary message about copper" }] } };
+    const search = makeSearch({
+      root: "/repo",
+      index,
+      list: async () => [{ header: { id: "a", cwd: "/repo" }, revision: "r1", sizeBytes: 10 }],
+      read: async (_id, from) => [said].slice(from),
+      deleted: async () => new Set<string>(),
+    });
+    const r = await search.search("copper");
+    assert.deepEqual(ids(r), ["a"]);
+    index.close();
+    const check = new DatabaseSync(path);
+    assert.equal((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 3);
+    check.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("when even a fresh index will not open, the answer is undefined and two lines are said", () => withDir((dir) => {
   const lines: string[] = [];

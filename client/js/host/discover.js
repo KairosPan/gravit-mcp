@@ -1,13 +1,13 @@
 // face/client/js/host/discover.js — Discover from the face (spec 2026-10-19 §7 Stage 3 "Discover = My plugins"): the
-// six listings (the Lunhui modules' since the module cards spec §5.1, the abilities' since spec 2026-11-13 §4.4), each
-// alone; the gravit item's three reads, each alone; a skill's content; the agent writes; the one roster (one-entry plan 4),
-// read with the listings, and its Available to gravit switch. Impure; nothing here draws. A plain read joins the shelf's
-// flight, a read after a write starts a fresh one, and only the latest-started read of a shelf lands.
+// five listings (the abilities' since spec 2026-11-13 §4.4), each alone; the gravit item's three reads, each alone; a
+// skill's content; the agent writes; the one roster (one-entry plan 4), read with the listings, and its Available to gravit
+// switch. Impure; nothing here draws. A plain read joins the shelf's flight, a read after a write starts a fresh one, and only
+// the latest-started read of a shelf lands.
 import { botSettingsPayload, botModelChoices, normalizeBotModel } from '../wire/botSettings.js';
 import { proposeBotId } from '../wire/botId.js';
 import { said } from '../i18n/words.js';
 
-export const SHELF_PATHS = Object.freeze({ abilities: '/data/abilities.json', plugins: '/data/plugins.json', bots: '/data/bots.json', agents: '/data/agents.json', memory: '/data/memory.json', modules: '/data/modules.json' });
+export const SHELF_PATHS = Object.freeze({ abilities: '/data/abilities.json', plugins: '/data/plugins.json', bots: '/data/bots.json', agents: '/data/agents.json', memory: '/data/memory.json' });
 export const ROSTER_PATH = '/data/roster.json';
 const ROSTER_SWITCH = '/data/roster';
 export const GRAVIT_KEYS = Object.freeze(['DEEPSEEK_API_KEY']); // en-kept: an environment variable's name
@@ -18,7 +18,6 @@ const VALID = {
   bots: d => Array.isArray(d?.bots),
   agents: d => Array.isArray(d?.local),
   memory: d => Array.isArray(d?.groups),
-  modules: d => Array.isArray(d?.channels),
 };
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const words = err => err?.code ?? err?.said ?? err?.message ?? said('discover.failed');

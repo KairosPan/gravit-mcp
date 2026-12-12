@@ -8,13 +8,13 @@
  * beside it.
  * @module
  */
-import { relative, sep } from "node:path";
 import { ANALOG_VIEW_ID_RE } from "./analog-view.ts";
 import type { TurnUsage } from "./desk.ts";
 import { turnUsage } from "./desk-session.ts";
 import { DEFAULT_PRESET } from "./overlay.ts";
 import { isPhoneNetwork, type PhoneNetwork } from "./phone.ts";
 import { finalTextOf, type EventLike } from "./room-rules.ts";
+import { strategyOfCwd } from "./strategy-memory.ts";
 
 /** A worker with an open turn and no session event for this long is stalled (20 minutes). */
 export const STALL_MS = 1_200_000;
@@ -355,14 +355,6 @@ function turnOutcome(events: readonly EventLike[], turn: Turn, max = TASK_TEXT_M
   return { state: "done", relay: { status: "ready", text } };
 }
 
-function strategyOf(root: string, cwd: string | undefined): string | undefined {
-  if (cwd === undefined) return undefined;
-  const parts = relative(root, cwd).split(sep);
-  if (parts.length !== 2 || parts[0] !== "strategies") return undefined;
-  const name = parts[1]!;
-  return name === "" || name === "." || name === ".." ? undefined : name;
-}
-
 function usageOf(events: readonly EventLike[], s: Scan): TurnUsage | undefined {
   let sum: TurnUsage | undefined;
   for (const turn of s.turns) {
@@ -467,7 +459,7 @@ export function taskViewOf(input: { id: string; header: { createdAt: number; cwd
   const usage = usageOf(events, s);
   const named: string[] = [];
   for (const r of relayed(events, s)) for (const id of namedViews(r.whole, s.eventViews)) if (!named.includes(id)) named.push(id);
-  const strategy = strategyOf(input.root, input.header.cwd);
+  const strategy = strategyOfCwd(input.root, input.header.cwd);
   const bot = input.header.agentPreset !== undefined && input.header.agentPreset !== DEFAULT_PRESET ? input.header.agentPreset : undefined;
   return {
     id: input.id,

@@ -94,9 +94,8 @@ export const TURN_DEADLINE_MAX_MS = 1_800_000;
 export const PRODUCER_DEADLINE_MIN_MS = 10_000;
 export const PRODUCER_DEADLINE_MAX_MS = 10_800_000;
 
-/** The copy source under `strategies/` (channels.ts's own), which is never an order's directory. NAME_RE's
- * leading letter or digit already refuses it; the check stays, as createChannel keeps its own, so a change to
- * the name rule cannot make the template an order's directory. */
+/** The old copy source under `strategies/`, which is never an order's directory. NAME_RE's leading letter or digit
+ * already refuses it; the check stays, so a change to the name rule cannot make the template an order's directory. */
 const TEMPLATE = "_template";
 
 /* ---------- the reader ---------- */

@@ -66,7 +66,7 @@ import { deskCalendars, sessionFor, type DayAnswer, type DeskCalendars, type Mar
 export { deskCalendars, type DeskCalendars } from "./market-clock.ts";
 import { defaultProducerRunner, formatProducer, type BuiltinName, type BuiltinProducer } from "./producer.ts";
 import { unwiredMarketQuotes, type MarketQuoteSource } from "./market-quotes.ts";
-import { reportProducer } from "./report.ts";
+import { reportProducer, type ReportDeps } from "./report.ts";
 import {
   anchorInstant, GRACE_MS, needsLevelsPin, orderMarket, parseStanding, STANDING_FILE, type FiringSummary, type StandingOrder, type StandingStatus,
 } from "./standing.ts";
@@ -1205,17 +1205,19 @@ const hasRoutes = (ctx: Partial<FiringRouteCtx>): ctx is FiringRouteCtx => ctx.a
  * @param opts - `quotes` the source, src/market-quotes.ts `unwiredMarketQuotes()` when there is none - then each
  *   builtin answers `quotes unavailable: <its reason>`, asking nothing; `root` the repository root; `home` the harness
  *   home the brief's watch blocks read; `memory` the brief's reader of the memory (src/memory-brief.ts), none when
- *   absent - then the brief has no `memory` key; `now` the schedule's clock.
+ *   absent - then the brief has no `memory` key; `strategyStatus` the report's reader of a strategy's status from the
+ *   memory (src/strategy-memory.ts `reportStatusReader`), handed to it as `strategy` - none, and each report's status
+ *   is `not connected`; `now` the schedule's clock.
  * @param seams - builtins that replace those of the same name, and only those.
  */
 export function deskBuiltins(
-  opts: { quotes?: MarketQuoteSource; root: string; home: string; memory?: BriefDeps["memory"]; now: () => number },
+  opts: { quotes?: MarketQuoteSource; root: string; home: string; memory?: BriefDeps["memory"]; strategyStatus?: ReportDeps["strategy"]; now: () => number },
   seams: Partial<Record<BuiltinName, BuiltinProducer>> = {},
 ): Record<BuiltinName, BuiltinProducer> {
   const quotes = opts.quotes ?? unwiredMarketQuotes();
   const builtins: Record<BuiltinName, BuiltinProducer> = {
     brief: briefProducer({ quotes, root: opts.root, home: opts.home, ...(opts.memory === undefined ? {} : { memory: opts.memory }) }),
-    report: reportProducer({ quotes, root: opts.root, now: opts.now }),
+    report: reportProducer({ quotes, now: opts.now, ...(opts.strategyStatus === undefined ? {} : { strategy: opts.strategyStatus }) }),
   };
   for (const name of Object.keys(builtins) as BuiltinName[]) {
     const seam = seams[name];
@@ -1243,7 +1245,8 @@ const FACE_CLOCK: DeskClock = {
  * tick and the grace.
  * @param opts - `home` the harness home; `root` the repository root; `python` the interpreter a `.py` script producer runs
  *   under; `quotes` the desk's quote source, the Market's reads (src/market-quotes.ts); `memory` the brief's reader of
- *   the memory ({@link deskBuiltins}); `session` the desk session's deps; `sessionCtx` the booted ROOT context, whose
+ *   the memory ({@link deskBuiltins}); `strategyStatus` the report's reader of a strategy's status from the memory
+ *   ({@link deskBuiltins}); `session` the desk session's deps; `sessionCtx` the booted ROOT context, whose
  *   `agentDefaultModel` and `llm` a firing's route needs - a firing on a context without them could not run; `on` the
  *   root bus; `deliver` the desk conversation's; `note`, what a firing sent noted in gravit's one conversation; `log`, stderr by default; `now`, the owner's clock - the wall clock
  *   by default - under the face's timers; `seams`, for tests.
@@ -1254,6 +1257,7 @@ export function createDeskSchedule(opts: {
   python: string;
   quotes?: MarketQuoteSource;
   memory?: BriefDeps["memory"];
+  strategyStatus?: ReportDeps["strategy"];
   session: DeskSessionDeps;
   sessionCtx: Partial<FiringRouteCtx>;
   on: SessionEventsOn;
@@ -1282,6 +1286,7 @@ export function createDeskSchedule(opts: {
     builtins: deskBuiltins({
       ...(opts.quotes === undefined ? {} : { quotes: opts.quotes }),
       ...(opts.memory === undefined ? {} : { memory: opts.memory }),
+      ...(opts.strategyStatus === undefined ? {} : { strategyStatus: opts.strategyStatus }),
       root: opts.root, home: opts.home, now: () => clock.now(),
     }, seams.builtins),
     createAgent: (o) => createDeskAgent(opts.session, o),

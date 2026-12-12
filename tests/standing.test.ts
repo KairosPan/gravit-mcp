@@ -270,7 +270,7 @@ test("orderCwd maps desk to desk/journal and strategies/<name> to itself, and re
   }
   assert.ok(isOrderDir("desk"));
   assert.ok(isOrderDir("strategies/alpha"));
-  assert.equal(isOrderDir("strategies/été"), false, "a name not in NFC is refused, as createChannel would never make it");
+  assert.equal(isOrderDir("strategies/été"), false, "a name not in NFC is refused: NAME_RE reads names in NFC");
   assert.equal(isOrderDir(7), false);
   assert.equal(sha256Hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
   assert.equal(sha256Hex(Buffer.from("abc")), sha256Hex("abc"));
