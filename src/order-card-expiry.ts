@@ -109,23 +109,26 @@ export function cardExpiry(timers: CardTimers, log: (line: string) => void = (li
         const copy: CardRequestLike = { ...req, signal: req.signal === undefined ? withdraw.signal : AbortSignal.any([req.signal, withdraw.signal]) };
         copies.add(copy);
         const carrier = (typeof this === "object" && this !== null) || typeof this === "function" ? [this] : [];
-        let settled = false;
-        let settle: { resolve(outcome: unknown): void; reject(err: unknown): void } | undefined;
-        let timer: unknown;
-        try {
-          timer = timers.setTimer(() => {
-            if (settled) return;
-            settled = true;
-            mark(req.agent, req.callId);
-            withdraw.abort(new Error(`${BIN}: the order card for ${req.toolName as string} expired unanswered`));
-            settle?.resolve("cancelled");
-          }, ORDER_CARD_TTL_MS);
-        } catch (err) {
-          log(`${BIN}: an order card's life could not be timed (${err instanceof Error ? err.message : String(err)}); it waits for its answer`);
-          return next();
-        }
+        /* the promise first, then the timer, then the answerers: a timer that fires as it is set still settles the
+         * card, and a card already closed is never dispatched */
         return new Promise<unknown>((resolve, reject) => {
-          settle = { resolve, reject };
+          let settled = false;
+          let timer: unknown;
+          try {
+            timer = timers.setTimer(() => {
+              if (settled) return;
+              settled = true;
+              mark(req.agent, req.callId);
+              withdraw.abort(new Error(`${BIN}: the order card for ${req.toolName as string} expired unanswered`));
+              resolve("cancelled");
+            }, ORDER_CARD_TTL_MS);
+          } catch (err) {
+            log(`${BIN}: an order card's life could not be timed (${err instanceof Error ? err.message : String(err)}); it waits for its answer`);
+            settled = true;
+            resolve(next());
+            return;
+          }
+          if (settled) return;
           Promise.resolve()
             .then(() => bus.waterfall(...carrier, "approval/request", copy, () => Promise.resolve("unavailable")))
             .then((outcome) => {

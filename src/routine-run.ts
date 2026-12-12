@@ -8,9 +8,9 @@
  * 2. a fresh desk agent in `desk/journal` (made when missing) on the desk's route, the route and the create together
  *    bounded by the turn's deadline;
  * 3. the wake ({@link routineWake}), supervised under the deadline with the fence at the turn's start, its source
- *    `{ kind: "routine", routine, slot, date }`; it quotes the routine's last report ({@link lastReport}), read from
- *    the ledger under the same bound as the desk's state - a ledger that cannot be read, or does not answer in time,
- *    is one line, and the run wakes without it; a watchdog {@link RUN_SLACK_MS} past the deadline cancels the turn
+ *    `{ kind: "routine", routine, slot, date }`; but for a test run it quotes the routine's last report
+ *    ({@link lastReport}), read from the ledger under the same bound as the desk's state - a ledger that cannot be
+ *    read, or does not answer in time, is one line, and the run wakes without it; a watchdog {@link RUN_SLACK_MS} past the deadline cancels the turn
  *    (`desk deadline`) and the run ends without its record;
  * 4. at the turn's end its `desk-turn` event in `events.jsonl`, so its tokens count against the day's caps, then
  *    `finished`: `ended` for an answer, `no-answer` for an empty one, the supervisor's outcome otherwise - a turn the
@@ -448,19 +448,22 @@ async function run(deps: RunDeps, item: RunItem, signal: AbortSignal, log: (line
   let offBus: (() => void) | undefined;
   let watchdog: unknown;
   try {
-    /* the routine's last report, bounded as the state is: one that cannot be read is absent, and the run goes on */
+    /* the routine's last report, bounded as the state is: one that cannot be read is absent, and the run goes on. A test
+     * run quotes none - run by hand, it reports whole, not what is new since the last slot */
     let last: ReportRecord | undefined;
     const lastFailed = (why: string): void => {
       log(`${BIN}: desk: the routine's last report could not be read for routine run ${key}: ${why}; it wakes without it`);
     };
-    try {
-      const read = await bounded(Promise.resolve().then(() => lastReport(home, routine.id)), signal, clock, openBy);
-      if (read === LATE) lastFailed(`it did not answer in ${formatDuration(deadlineMs)}`);
-      else if (read !== ABORTED) last = read;
-    } catch (err) {
-      lastFailed(errText(err));
+    if (item.test !== true) {
+      try {
+        const read = await bounded(Promise.resolve().then(() => lastReport(home, routine.id)), signal, clock, openBy);
+        if (read === LATE) lastFailed(`it did not answer in ${formatDuration(deadlineMs)}`);
+        else if (read !== ABORTED) last = read;
+      } catch (err) {
+        lastFailed(errText(err));
+      }
+      if (signal.aborted) return;
     }
-    if (signal.aborted) return;
 
     let state: string | undefined;
     if (deps.state !== undefined) {

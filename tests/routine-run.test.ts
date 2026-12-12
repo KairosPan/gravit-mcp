@@ -309,6 +309,19 @@ test("a run quotes its routine's latest report from the ledger, never another ro
   assert.deepEqual(r.lines, []);
 });
 
+test("a test run quotes no last report: run by hand, it reports whole, never just what is new", async () => {
+  const fx = await fixture();
+  await writeFile(join(deskDir(fx.home), ROUTINES_LEDGER), `${JSON.stringify(LAST)}\n`);
+  const r = rig(fx);
+  const testItem: RunItem = { ...ITEM, key: "r-1:test:2026-11-13T13:30:04.000Z", test: true };
+  const running = runRoutine(r.deps, testItem, signal());
+  await waitFor("the wake", woken(r));
+  assert.equal(r.agents.agents[0].text(0), routineWake(testItem, Date.parse(FIRED), 600_000), "the wake as it was, no report quoted");
+  r.sup.calls[0].onTurnEnd(turnEnd({ finalText: "No ideas" }));
+  await running;
+  assert.deepEqual(r.lines, []);
+});
+
 test("a ledger that cannot be read: the run wakes without the last report, with one line", async () => {
   const fx = await fixture();
   await mkdir(join(deskDir(fx.home), ROUTINES_LEDGER));

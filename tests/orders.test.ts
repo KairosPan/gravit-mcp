@@ -60,9 +60,10 @@ test("orderApprovalDecision: under policy `never` it denies ITSELF, and says nob
 test("a card's life is thirty minutes, the Account's own card's, and its expiry is refused in the gate's words", () => {
   assert.equal(ORDER_CARD_TTL_MS, 30 * 60_000);
   assert.equal(expiredCardReason("mcp__account__portfolio_live_order"),
-    "mcp__account__portfolio_live_order: its approval card went unanswered for 30 minutes and expired, so the order does not run. "
-    + "Nobody approved or refused it - propose the order again if it still stands.");
+    "mcp__account__portfolio_live_order: its approval card went unanswered for 30 minutes and expired, so the order does not run - "
+    + "nobody approved or refused it; tell the operator the card expired, and do not place the order again unless they ask.");
   assert.doesNotMatch(expiredCardReason("x"), /the user rejected|cancelled/, "never dsh's words for a refusal or a stop nobody made");
+  assert.doesNotMatch(expiredCardReason("x"), /propose|try again/, "an unattended worker is never told to raise the card again");
 });
 
 /* --- the policy this all turns on ----------------------------------------- */

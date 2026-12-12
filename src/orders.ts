@@ -367,11 +367,14 @@ function unshowableKeyField(args: unknown): { key: string; why: string } | undef
 export const ORDER_CARD_TTL_MS = 30 * 60_000;
 
 /** The refusal of a seat write whose card went unanswered for {@link ORDER_CARD_TTL_MS}: in the gate's own words, as
- * its other refusals are - nobody approved or refused it, the order does not run, and gravit may propose it again.
+ * its other refusals are - nobody approved or refused it, and the order does not run. It tells the caller to say so to
+ * the operator and to leave the order until asked: a worker runs unattended, and one told to propose again could raise
+ * a card, and a phone notice, every thirty minutes with nobody there.
  * @param name - the registered tool name (`exec.name`). */
 export function expiredCardReason(name: string): string {
   return `${name}: its approval card went unanswered for ${ORDER_CARD_TTL_MS / 60_000} minutes and expired, so the order ` +
-    `does not run. Nobody approved or refused it - propose the order again if it still stands.`;
+    `does not run - nobody approved or refused it; tell the operator the card expired, and do not place the order again ` +
+    `unless they ask.`;
 }
 
 /** One line an operator can actually decide on.

@@ -1629,6 +1629,13 @@ export function installWatch(deps: WatchDeps): WatchHandle {
     }
   };
 
+  /** A waiting alert's place in the hour's cap given back: it was counted when it was decided `send`, and it will never
+   * be sent - lost, or recorded muted by a round. */
+  function givePlaceBack(hit: AlertHit): void {
+    const i = day.sends.indexOf(Date.parse(hit.t));
+    if (i >= 0) day.sends.splice(i, 1);
+  }
+
   /** The retry step: a round on the send chain, never two queued, once a waiting send is due - its next try's time and
    * the account's quiet passed ({@link scheduleOwed}), or past its window. */
   function retryStep(at: number): void {
@@ -1645,7 +1652,8 @@ export function installWatch(deps: WatchDeps): WatchHandle {
   }
 
   /** One round over the waiting sends, in the order they failed. With an alert or a batch among them OFF and MUTE are
-   * read once: muted, each waiting alert is recorded `{ undelivered: "muted" }` and each batch dropped `muted` (`off`
+   * read once: muted, each waiting alert is recorded `{ undelivered: "muted" }` and given back its place in the hour's
+   * cap ({@link givePlaceBack}), and each batch dropped `muted` (`off`
    * under OFF; an alert under OFF is held by `deliver`'s pause), none sent. Then each past its window taken out; each
    * other due tried once, late ({@link tryOwed}), until one fails in transport again - which leaves the rest for a later
    * round; then the ones taken out given up: the alerts recorded `lost` with their last reasons, given back their
@@ -1662,6 +1670,7 @@ export function installWatch(deps: WatchDeps): WatchHandle {
           if (u.kind === "alert" && flags.muted) {
             unsent.delete(id);
             recordLate(id, { undelivered: "muted" }, {});
+            givePlaceBack(u.hit);
           } else if (u.kind === "batch") {
             unsent.delete(id);
             recordBatch({ ...u.rec, dropped: flags.off ? "off" : "muted" });
@@ -1688,9 +1697,8 @@ export function installWatch(deps: WatchDeps): WatchHandle {
       switch (u.kind) {
         case "alert": {
           recordLate(id, { undelivered: u.reason }, { lost: true });
-          /* never sent: its place in the hour's cap given back, as the rebuild leaves a lost one out */
-          const i = day.sends.indexOf(Date.parse(u.hit.t));
-          if (i >= 0) day.sends.splice(i, 1);
+          /* never sent: as the rebuild leaves a lost one out */
+          givePlaceBack(u.hit);
           lost[u.cause].push(u.hit);
           break;
         }

@@ -3359,7 +3359,8 @@ runs alone), headed `Your last report, written <time>:`, its headline, a blank l
 cut together at 1,000 characters and quoted as data (`<<<desk-data …>>>`, every line starting `[`
 or `<<<` given a leading space, so a page the report quoted can neither close the quote nor pass
 for a head). A routine with no report yet is woken without one, and so is a run whose ledger
-cannot be read, with one line. Its message's source is `routine`, so its
+cannot be read, with one line, and a test run (**Test**): run by hand, it reports whole, not what
+is new since the last slot. Its message's source is `routine`, so its
 `desk-turn` in `events.jsonl` carries `source: "routine"`, which the cap counts. A one-line answer
 is the headline alone; a longer one is a report too — a `report` line in `routines.jsonl` (its
 body cut at 8,000 characters, and its `sources` parsed from the whole body before the cut: outlet, time,
@@ -4005,7 +4006,7 @@ sends failed and stops at its first failure. Still unsent 10 minutes after it wa
 `lost` with its last reason and leaves the hour's count, and the phone is owed one line, `1 alert could not be sent
 in 10 minutes: NVDA stop 10:21 ET`, tried the same way until it goes or an hour passes. A batch line is tried again
 the same way, and recorded with its last reason past the 10 minutes. While you are muted, a waiting alert is
-recorded `muted` and a waiting batch dropped, neither sent. Final as before, never tried again: a hold (paused, quiet
+recorded `muted` and leaves the hour's count, and a waiting batch is dropped, neither sent. Final as before, never tried again: a hold (paused, quiet
 hours, not routed, nothing connected, no phone) and the account's own refusal in its words (`Telegram refused the
 message …`). The watch tries nothing while its lease cannot be written, so a send can then wait past its 10 minutes;
 a face that loses the lease drops what it was trying, one log line each, to the face that took it, whose first read
@@ -6009,9 +6010,11 @@ the log holds `approval/asked` and `approval/decided` `cancelled`, the guard fin
 no grant, and the memory's gate marks the card answered and writes nothing in
 your name, as for a stop. A `tools/post-execute` listener then words the refusal
 gravit reads: `<tool>: its approval card went unanswered for 30 minutes and
-expired, so the order does not run. Nobody approved or refused it - propose the
-order again if it still stands.` The phone hears nothing more: its card notice
-said a card waits, and in gravit the card reads closed.
+expired, so the order does not run - nobody approved or refused it; tell the
+operator the card expired, and do not place the order again unless they ask.` A
+worker runs unattended: told to propose again, it could raise a card, and a phone
+notice, every 30 minutes with nobody there. The phone hears nothing more of the
+expired card: its notice said a card waits, and in gravit the card reads closed.
 
 The guard reads the log through `snapshotEvents()`, because 0.2.0 removed the
 `Session.events` getter it used to read — and that removal failed silently: the

@@ -1336,6 +1336,30 @@ test("while muted, a waiting alert is recorded muted and a waiting batch dropped
   await b.watch.dispose();
 });
 
+test("waiting alerts a muted round records muted give their places in the hour's cap back, as lost ones do", async () => {
+  const names = Array.from({ length: 7 }, (_, i) => `C${i}`);
+  const wall = new WallClock("2026-11-30T15:00:00Z");
+  const h = await harness({
+    start: "", wall, files: { "desk/levels.yml": names.map((s) => level(s, "stop", 100, "cross_down")).join("") },
+    deliver: () => ({ undelivered: SEND_FAILED }),
+  });
+  for (const s of names.slice(0, 6)) h.source.tables.us.set(s, us(99, "2026-11-30T14:59:59Z"));
+  h.source.tables.us.set("C6", us(101, "2026-11-30T14:59:59Z"));
+  await wall.advance(0);
+  await until("six first sends, the hour's cap spent", () => h.sent.length === 6);
+  await writeMute(h.home, { by: "telegram", until: Date.parse("2026-11-30T15:01:00Z") }, () => wall.now());
+  await wall.advance(20_000);
+  await until("six muted records", async () =>
+    (await h.alertRecords()).filter((r) => r.kind === "delivered" && (r.delivery as { undelivered?: string })?.undelivered === "muted").length === 6);
+  wall.set("2026-11-30T15:01:05Z");
+  h.source.tables.us.set("C6", us(99, "2026-11-30T15:01:04Z"));
+  await wall.advance(5_000);
+  await until("C6's record", async () => (await h.alertRecords()).some((r) => r.kind === "alert" && r.symbol === "C6"));
+  const c6 = (await h.alertRecords()).find((r) => r.kind === "alert" && r.symbol === "C6");
+  assert.equal(c6?.decision, "send", "never sent, the six spend none of the hour's cap");
+  await h.watch.dispose();
+});
+
 test("a dispose during a round records nothing more: an alert past its window stays an orphan, and the next face names it", async () => {
   let mode: "down" | "hang" = "down";
   let release!: (r: DeliverResult) => void;

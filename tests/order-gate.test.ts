@@ -621,6 +621,24 @@ test("a card left unanswered for thirty minutes is withdrawn and answered cancel
   }
 });
 
+test("a card's timer that fires as it is set still settles the card: cancelled, nothing reaches the answerers, the words land", async () => {
+  const g = await armed({ timers: { setTimer: (run) => { run(); return {}; }, clearTimer: () => {} } });
+  const inner = innerAnswerer(g.root);
+  try {
+    const { req, exec } = cardFor("call-at-once");
+    const outcome = await Promise.race([fireCard(g.root, {}, req), new Promise((r) => { setTimeout(() => { r("unsettled"); }, 500); })]);
+    assert.equal(outcome, "cancelled");
+    await ticks();
+    assert.deepEqual(inner.seen, [], "a card already closed is never dispatched");
+    assert.deepEqual(await firePost(g.root, exec, cancelledResult(SEAT_ORDER)), {
+      kind: "block", feedback: [{ type: "text", text: `Error: ${expiredCardReason(SEAT_ORDER)}` }],
+    });
+  } finally {
+    inner.off();
+    await g.done();
+  }
+});
+
 test("an answer inside the card's life passes as it is, its timer cleared and nothing marked", async () => {
   for (const answer of ["allowed-once", "rejected", "unavailable"]) {
     const hand = handTimers();
