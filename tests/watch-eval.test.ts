@@ -10,8 +10,8 @@ import { nyInstant, type MarketSession } from "../src/market-clock.ts";
 import type { MarketQuote } from "../src/market-quotes.ts";
 import {
   ALERTS_PER_HOUR, GAP_RULE_WINDOW_MS, HOUR_MS, REBUILD_WINDOW_MS, THIN_ALONE_MS, THIN_SECOND_MS, THIN_STALE_MS,
-  ALERT_REPLAY_MS, ALERT_RETRY_MS, CLOSE_PRINT_MS, CUT_LINE_MS, alertId, batchDue, batchId, emptyDay, evaluatePass, findCutReasons, findOrphans, gate, isAlertRecord, isTransportFailure,
-  judgedDate, passId, pastOf, priceKeys, rebuildDay, snapOf,
+  ALERT_REPLAY_MS, ALERT_RETRY_MS, ALERT_UNANSWERED_BACKOFF_MS, ALERT_UNANSWERED_TRIES, CLOSE_PRINT_MS, CUT_LINE_MS, LOST_LINE_MS, alertId, batchDue, batchId, emptyDay, evaluatePass,
+  findCutReasons, findOrphans, gate, isAlertRecord, isTransportFailure, judgedDate, passId, pastOf, priceKeys, rebuildDay, snapOf, transportFailureOf,
   takeBatch, referenceOf, usPhaseOf, watchQuoteOf,
   type AlertHit, type PriceKey, type UsSession, type WatchDay, type WatchQuote, type WatchSessions,
 } from "../src/watch-eval.ts";
@@ -683,19 +683,32 @@ test("rebuildDay leaves a send whose delivered record says lost out of the hour'
   assert.equal(rebuildDay([...ORPHAN_RECORDS, failed], ORPHANS_NOW).sends.length, 3, "an undelivered record alone still counts");
 });
 
-test("isTransportFailure: a failed send and the outlet's minute are tried again; every hold, a sent and a queued answer are final", () => {
-  assert.equal(ALERT_RETRY_MS, 20_000);
-  for (const d of [
-    { undelivered: "send failed: the account could not be asked: connect ECONNREFUSED 127.0.0.1:4820" },
-    { undelivered: "send failed: the account answered HTTP 502 with no send's answer" },
-    { undelivered: "the outlet did not answer in 60 s" },
-  ]) assert.equal(isTransportFailure(d), true, d.undelivered);
+test("transportFailureOf: a request that never reached the account, one it did not answer, and every answer that is final", () => {
+  assert.deepEqual([ALERT_RETRY_MS, ALERT_UNANSWERED_TRIES, ALERT_UNANSWERED_BACKOFF_MS, LOST_LINE_MS], [20_000, 2, 60_000, HOUR_MS]);
+  for (const [d, cls] of [
+    [{ undelivered: "send failed: the account could not be asked: fetch failed (ECONNREFUSED)" }, "unreached"],
+    [{ undelivered: "send failed: the account could not be asked: connect ECONNREFUSED 127.0.0.1:4820" }, "unreached"],
+    [{ undelivered: "the outlet did not answer in 60 s" }, "unanswered"],
+    [{ undelivered: "send failed: the account could not be asked: the account did not answer in 30 s" }, "unanswered"],
+    [{ undelivered: "send failed: the account could not be asked: other side closed (UND_ERR_SOCKET)" }, "unanswered"],
+  ] as const) {
+    assert.equal(transportFailureOf(d), cls, d.undelivered);
+    assert.equal(isTransportFailure(d), true, d.undelivered);
+  }
   for (const d of [
     { sent: ["telegram:1"] }, { sent: ["telegram:1"], queued: true as const }, { queued: true as const },
     { undelivered: "paused" }, { undelivered: "no phone" }, { undelivered: "quiet hours" }, { undelivered: "not routed" }, { undelivered: "nothing connected" },
-    { undelivered: "the face shut down" }, { undelivered: "lost to a restart" },
+    { undelivered: "the face shut down" }, { undelivered: "lost to a restart" }, { undelivered: "muted" },
     { undelivered: "the pause could not be read: EACCES" }, { undelivered: "the desk could not load: x" },
-  ]) assert.equal(isTransportFailure(d), false, JSON.stringify(d));
+    /* the account's own refusals: the same words every time, so final */
+    { undelivered: "send failed: Telegram refused the message (Forbidden: bot was blocked by the user): it was not sent, and it is not kept." },
+    { undelivered: "send failed: The account could not send this: it was not sent, and it is not kept." },
+    { undelivered: "send failed: the account layer is not mounted" },
+    { undelivered: "send failed: the account answered HTTP 502 with no send's answer" },
+  ]) {
+    assert.equal(transportFailureOf(d), undefined, JSON.stringify(d));
+    assert.equal(isTransportFailure(d), false, JSON.stringify(d));
+  }
 });
 
 /* ---------- the reasons a restart cut ---------- */

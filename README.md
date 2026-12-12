@@ -3100,7 +3100,8 @@ or someone else with the token — and `status` says `telegram conflict at …`;
 poll failing since <time>: <reason>` until a poll answers. An account that does not answer the
 face is `the account has not answered since <time>: <reason>` on the phone line, and what the desk
 meant to send meanwhile is `send failed` in the ledger: the face queues nothing, but for the watch's
-alerts and batch lines, which it tries again for 10 minutes ("The ledgers", under the watch). Every value of a
+alerts and batch lines, which it tries again for 10 minutes, and its lines naming lost alerts or a check a restart cut
+("The ledgers", under the watch). Every value of a
 key in the face's environment goes out as `<secret>`, the token as `<token>`.
 
 **A card waiting.** When Gate 2 raises a card for a seat write (`src/orders.ts`), a face with the
@@ -3818,7 +3819,9 @@ turn under way, or its post still waiting, when the face stopped or crashed — 
 next face as soon as it reads the ledger: `a restart cut the desk's reason for NVDA watch-nvda
 10:15 ET; reply to the alert to ask again` (`check of` for a plan check), as a reply under the
 alert while the cut is under an hour old, and an `annotated` record of outcome `restart` either
-way, so it is said once and the Feed stops showing it as running. A post that never opened is
+way, so it is said once and the Feed stops showing it as running. A line the account fails is
+tried again as a failed alert is (under "The ledgers"), the record written once it goes, or alone
+when the hour runs out. A post that never opened is
 found by the alert's `delivered` record, which keeps what its last line promised (`note`: `why` or
 `follows`); a record written before that field is not guessed at. Alerts the hourly cap holds
 for the batch get no turn — by then the reason is late; reply to ask. The budget stops annotations, never alerts; a paused desk sends neither, and each
@@ -3968,15 +3971,24 @@ restart rebuilds the watch from the last five days of `alerts.jsonl`, so no gap 
 long weekend does not forget Friday's after-hours alert, and the cooldowns and the hour's count
 hold (R75 has the edges); an alert a restart caught before it was sent goes late, `late: the face restarted …`, when
 it is younger than 10 minutes, and is named lost in one line otherwise (spec §16 H2, R92). An alert whose send failed
-on the way to the account — `send failed: …`, or `the outlet did not answer in 60 s`, as when the account is
-restarting or hung — has no `delivered` record yet: the watch tries it again every 20 s or so, one alert after the
-other until one fails, as `late: the first send of this alert failed (raised <time>)` with no check after it, and
-records it `replayed` with the failure under `retried`; still failing 10 minutes after it was raised, it is named in
-one line, `1 alert could not be sent in 10 minutes: NVDA stop 10:21 ET`, recorded `lost` with its last reason, and
-leaves the hour's count. A batch line is tried again the same way, and recorded with its last reason past the 10
-minutes. A hold — paused, quiet hours, not routed, nothing connected, no phone — is final as before. A restart while
-one waits leaves it with no `delivered` record, an orphan the next face sends late. Neither failure proves the phone
-got nothing: the account may have sent it, so a try again can be a second copy, marked late. The pre-close brief lists the alerts and filings since the last brief, and `desk_state`
+on the way to the account has no `delivered` record yet, and the watch tries it again, late, as `late: the first
+send of this alert failed (raised <time>)` with no check after it, recording it `replayed` with the failure under
+`retried`. How often depends on how it failed. A connection the account refused (`send failed: the account could
+not be asked: … ECONNREFUSED`, as while the account restarts) never reached it, so it is tried every 20 s or so. An
+account that was asked and did not answer (`… the account did not answer in 30 s`, `the outlet did not answer in
+60 s`, as when it hangs) may have sent it, so it is tried at most twice more, a minute and then two minutes on — at
+most three copies if the account sends them all when it wakes, the later ones marked late. After either, nothing
+waiting is tried until that wait is over, so the account is asked once a round; each round goes in the order the
+sends failed and stops at its first failure. Still unsent 10 minutes after it was raised, an alert is recorded
+`lost` with its last reason and leaves the hour's count, and the phone is owed one line, `1 alert could not be sent
+in 10 minutes: NVDA stop 10:21 ET`, tried the same way until it goes or an hour passes. A batch line is tried again
+the same way, and recorded with its last reason past the 10 minutes. While you are muted, a waiting alert is
+recorded `muted` and a waiting batch dropped, neither sent. Final as before, never tried again: a hold (paused, quiet
+hours, not routed, nothing connected, no phone) and the account's own refusal in its words (`Telegram refused the
+message …`). The watch tries nothing while its lease cannot be written, so a send can then wait past its 10 minutes;
+a face that loses the lease drops what it was trying, one log line each, to the face that took it, whose first read
+finds those alerts as orphans. A restart while one waits leaves it with no `delivered` record, an orphan the next face
+sends late; a line still owed is dropped. The pre-close brief lists the alerts and filings since the last brief, and `desk_state`
 carries the watch's state. Each market's watch status carries `lastPollAt` (its last poll's start), `lastGoodPollAt` (its last poll that priced a quote, kept across failed polls, absent before the first in this run) and `lastError` (why its last poll failed, cleared by a good one); the Desk page reads them from `/data/desk/status`.
 
 **In the browser: the Desk screen** ("In the browser" above). Its notice line carries the watch's
@@ -7579,21 +7591,26 @@ operator's.
 `desk-feed`, `desk` and the client's `desk-feed-view`. What only this drill checks: a real account
 that stops answering and comes back, and a real why turn a real restart cuts.
 
-1. **A send the account missed.** Put a level a hair from its price, then freeze the account for
-   a minute — `kill -STOP <pid>`, the pid of `com.buyer-agent-demo.account` (`launchctl list | grep
-   buyer-agent`) — and let the level cross; then `kill -CONT <pid>`. PASS: within about 20 s of the
-   account answering, the phone gets `late: the first send of this alert failed (raised <time>)`
-   over the alert's text, and nothing follows it; `alerts.jsonl` has one `delivered` record for the
-   alert, with `"replayed":true` and `"retried":"send failed: …"`. Once, keep it frozen past ten
-   minutes: PASS: the record says `"lost":true` with the last reason, and the Desk shows the alert
-   undelivered (the lost line went into the same frozen account, so the phone may get nothing).
+1. **A send the account missed.** Put a level a hair from its price, and take the account away
+   while the level crosses: `launchctl bootout gui/$(id -u)/com.buyer-agent-demo.account`, then,
+   a minute later, `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.buyer-agent-demo.account.plist`.
+   PASS: within about 20 s of the account answering, the phone gets `late: the first send of this
+   alert failed (raised <time>)` over the alert's text, and nothing follows it; `alerts.jsonl` has
+   one `delivered` record for the alert, with `"replayed":true` and `"retried":"send failed: …
+   ECONNREFUSED …"`. Again, kept away past ten minutes: PASS: the record says `"lost":true` with the
+   last reason, and the line `1 alert could not be sent in 10 minutes: …` arrives once, after the
+   account is back. Then freeze it instead, `kill -STOP <pid>` (`launchctl list | grep
+   buyer-agent`) for four minutes, and `kill -CONT <pid>`: PASS: the alert is tried three times
+   in all (the first send, a minute on, two more minutes on), and the phone gets at most that many
+   copies.
 2. **A check a restart cut.** Let a US move rule cross (its alert ends `reason follows`) and,
    inside the why turn's first minute, `npm run service -- restart`; do it again with `kill -9
    <pid>`. PASS each time: soon after the boot, a reply under the alert, `a restart cut the desk's
    reason for <SYMBOL> <rule> <time>; reply to the alert to ask again`; `alerts.jsonl` has the
    pass's `annotated` record with `"outcome":"restart"`; the Desk's card says `a restart cut
    gravit's check of this one`; a reply to the alert gets the reason; another restart sends
-   nothing more.
+   nothing more. With the account stopped across the restart, the line comes once it is back,
+   within the hour.
 
 **PASS is steps 1 and 2.** Record the date, the commit and the lines in `DEVELOPMENT.md` §7.4's
 **Desk** rows.

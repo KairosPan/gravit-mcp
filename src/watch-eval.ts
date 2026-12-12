@@ -556,26 +556,52 @@ export function isAlertRecord(x: unknown): x is AlertRecord {
 /** How old an orphan may be and still be sent late at the ledger's first read: ten minutes (spec §16 H2). Also how
  * long, from its decision, a send that failed in transport is tried again before it is named lost. */
 export const ALERT_REPLAY_MS = 600_000;
-/** How long after a send failed in transport the watch tries again - each tick sees whether it is due: the US poll's
- * cadence, so at most 30 tries in {@link ALERT_REPLAY_MS}. */
+/** How long after a send that never reached the account (`unreached`, {@link transportFailureOf}) the watch tries
+ * again - each tick sees whether it is due: the US poll's cadence, so at most 30 tries in {@link ALERT_REPLAY_MS}. */
 export const ALERT_RETRY_MS = 20_000;
+/** How many times a send the account did not answer (`unanswered`) is tried again, counting every such failure: the
+ * account may have sent each one, so each try is a possible copy. */
+export const ALERT_UNANSWERED_TRIES = 2;
+/** How long after a send the account did not answer the watch tries again; twice that after a second. */
+export const ALERT_UNANSWERED_BACKOFF_MS = 60_000;
+/** How long a line the watch owes the phone - the one naming lost alerts - is tried again before it is dropped. */
+export const LOST_LINE_MS = HOUR_MS;
 
-/** The two answers of src/desk-conversation.ts `sendOut` that are its transport's: `send failed: <reason>` (the outlet
- * threw, or the account refused or could not be asked) and the outlet's minute passing with no answer. */
-const TRANSPORT_FAILURE_RE = /^(?:send failed: |the outlet did not answer in )/;
+/** How a send failed in its transport: `unreached` when the request never reached the account (a refused
+ * connection), so a try again cannot be a copy; `unanswered` when the account was asked and did not answer, so it may
+ * have sent it. */
+export type TransportFailure = "unreached" | "unanswered";
+
+/** src/phone.ts's words, through src/desk-conversation.ts `sendOut`: a request the account could not be asked, and
+ * within it a connection the account's port refused; and the outlet's own minute. */
+const NOT_ASKED = "send failed: the account could not be asked: ";
+const REFUSED_RE = /\bECONNREFUSED\b/;
+const OUTLET_LATE = "the outlet did not answer in ";
 
 /**
- * Whether a delivery failed in transport - `send failed: <reason>`, or the outlet's minute passing with no answer - and
- * so is not the send's last word: src/watch.ts tries it again, late. Every other answer is final: sent, queued, and
- * each deliberate hold - `paused`, `no phone`, the account's (`quiet hours`, `not routed`, `nothing connected`), the
- * pause that could not be read, the desk that could not load - and the watch's own (`the face shut down`, `lost to a
- * restart`). Neither answer proves the phone got nothing: the account may have sent the text and failed to say so, and
- * a send carries nothing that makes it once (src/phone.ts posts `{kind, text, replyTo?}`), so a try again can be a
- * second copy, marked late - the risk spec §16 H2's replay already takes.
+ * How a delivery failed in its transport ({@link TransportFailure}), else `undefined` - the answer is final, the send's
+ * last word. `unreached`: `send failed: the account could not be asked: …` with a refused connection (`ECONNREFUSED`),
+ * as while the account restarts. `unanswered`: any other `could not be asked` - `the account did not answer in 30 s`, a
+ * connection closed under the request - and `the outlet did not answer in 60 s`. Final: sent, queued, each deliberate
+ * hold - `paused`, `no phone`, the account's (`quiet hours`, `not routed`, `nothing connected`), the pause that could
+ * not be read, the desk that could not load - the watch's own (`the face shut down`, `lost to a restart`, `muted`),
+ * and every other `send failed: …`: the account's own refusal in its words (`Telegram refused the message …`, a
+ * request it does not take, `the account layer is not mounted`) or an answer that is none, which a try again would
+ * only repeat. An `unanswered` try can be a copy - a send carries nothing that makes it once (src/phone.ts posts
+ * `{kind, text, replyTo?, network?}` and the account numbers each post afresh) - so src/watch.ts tries one at most
+ * {@link ALERT_UNANSWERED_TRIES} more times, each marked late.
  * @param d - what `deliver` answered.
  */
+export function transportFailureOf(d: DeliverResult): TransportFailure | undefined {
+  if (!("undelivered" in d)) return undefined;
+  const reason = d.undelivered;
+  if (reason.startsWith(NOT_ASKED)) return REFUSED_RE.test(reason.slice(NOT_ASKED.length)) ? "unreached" : "unanswered";
+  return reason.startsWith(OUTLET_LATE) ? "unanswered" : undefined;
+}
+
+/** Whether a delivery failed in its transport ({@link transportFailureOf}). */
 export function isTransportFailure(d: DeliverResult): d is { undelivered: string } {
-  return "undelivered" in d && TRANSPORT_FAILURE_RE.test(d.undelivered);
+  return transportFailureOf(d) !== undefined;
 }
 
 /**
