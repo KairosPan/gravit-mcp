@@ -440,6 +440,10 @@ test("a create that never settles makes the post refuse at the bound, an agent m
   });
   let first: PostResult | undefined;
   const posting = annotate(h, "a-000000000001", 11).then((r) => { first = r; return r; });
+  /* the post sets its 5 min bound only after its pause, budget and fence reads, real file I/O that no fake clock
+   * drives, and just before it asks for the agent: wait for that ask, or a busy machine moves the clock before the
+   * bound is set and the post never ends (CI, 2026-12-12) */
+  await waitFor("the making under way", () => calls === 1);
   await h.clock.advance(299_999);
   assert.equal(first, undefined, "still waiting inside the bound");
   await h.clock.advance(1);
