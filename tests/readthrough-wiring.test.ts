@@ -70,8 +70,9 @@ test("wireReadThrough wires the service through inject, each time it is provided
   provide!({ readThrough: { wire: (deps: unknown) => { wired.push(deps); } } });
   provide!({ readThrough: { wire: (deps: unknown) => { wired.push(deps); } } });   // the row reloaded
   assert.equal(wired.length, 2);
-  assert.deepEqual(Object.keys(wired[0]).sort(), ["deskSymbols", "prices", "usSessionOn"]);
-  assert.deepEqual([wired[0].usSessionOn(), await wired[0].deskSymbols()], [true, []]);
+  assert.deepEqual(Object.keys(wired[0]).sort(), ["deskSymbols", "now", "prices", "usSessionOn"]);
+  assert.deepEqual([wired[0].usSessionOn(), await wired[0].deskSymbols(), wired[0].now()], [true, [], at("2026-11-09T09:03:00Z")],
+    "the service's clock is the one the face's half runs on");
   assert.equal((await wired[0].prices(["NVDA"]))[0].changePct, -7.3);
 });
 
