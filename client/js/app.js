@@ -658,7 +658,7 @@ export function boot(win, host = {}) {
   // the task lines the operator opened in the right column, by task id (render/tasks.js): the page's, so a render (the tasks'
   // poll, a stream frame) never folds one, nor does a visit to another screen
   const tasksOpen = new Set();
-  let last = { lightbox: false, shortcuts: false, overlay: null, opener: null, under: null, screen: null, drawer: null, thread: null, start: null, anchor: null, editor: null, confirm: null, query: '', key: null };
+  let last = { lightbox: false, shortcuts: false, overlay: null, opener: null, under: null, screen: null, drawer: null, thread: null, start: null, anchor: null, editor: null, confirm: null, query: '', key: null, deskOn: null };
   let confirmFrom = null;
   // the turn rail's page state (D22): the turn the view is on, the hovered or focused tick (its card drawn), the tick that
   // has focus (the rail's one Tab stop), the tick pulsing while its pages load and the jump waiting for its mark; forgotten
@@ -710,6 +710,10 @@ export function boot(win, host = {}) {
     const docAt = doc.scrollingElement?.scrollTop ?? null;
     const scrolls = { main: root.querySelector('main')?.scrollTop, rows: root.querySelector('.tasks-body')?.scrollTop, results: root.querySelector('.conv-results')?.scrollTop, drawer: root.querySelector('.drawer-body')?.scrollTop, waiting: root.querySelector('.gbox-waiting')?.scrollTop };
     if (scrolls.rows != null) rowsAt = scrolls.rows;
+    // the Desk's switch where it scrolls sideways (a phone's width): where it stood, and the position it showed
+    const tabs0 = root.querySelector('.dk-tabs');
+    const tabsAt = tabs0 && tabs0.scrollWidth > tabs0.clientWidth ? tabs0.scrollLeft : null;
+    const deskOn = s.route.screen !== 'desk' ? null : DESK_TABS.includes(s.route.id) ? s.route.id : 'feed';
     // a disclosure the person opened (its Raw, a trace; tool calls are stored but not drawn) is the page's, not the store's: open again by its id
     // (a job's disclosure is the store's: open while it is the job open, never kept open by the page)
     const opened = [...root.querySelectorAll('details[id][open]')].map(el => el.id).filter(id => !id.startsWith('jobd-'));
@@ -825,6 +829,20 @@ export function boot(win, host = {}) {
     // where the operator scrolled it, or every quote's redraw would put it back at the top
     const strip = root.querySelector('.gbox-waiting');
     if (strip && scrolls.waiting != null) strip.scrollTop = scrolls.waiting;
+    // the Desk's switch, only where it scrolls sideways: on the same position it stays where the operator scrolled it, or every
+    // redraw would put it back at its left end; a position pressed or arrived at (or a switch that did not scroll before) is
+    // brought whole into its visible part
+    const tabs = root.querySelector('.dk-tabs');
+    if (tabs && tabs.scrollWidth > tabs.clientWidth) {
+      if (tabsAt !== null && deskOn === last.deskOn) tabs.scrollLeft = tabsAt;
+      else {
+        const at = doc.getElementById(`dk-tab-${deskOn}`)?.getBoundingClientRect();
+        const left = tabs.getBoundingClientRect().left + tabs.clientLeft;
+        const right = left + tabs.clientWidth;
+        if (at && at.left < left) tabs.scrollLeft -= left - at.left;
+        else if (at && at.right > right) tabs.scrollLeft += at.right - right;
+      }
+    }
     // a section asked for (a pill's Usage): scrolled to after the drawer's own keep, once
     if (detailsAt !== null) {
       doc.getElementById(detailsAt)?.scrollIntoView?.({ block: 'start' });
@@ -941,7 +959,7 @@ export function boot(win, host = {}) {
     }
     if (railStale) drawRail();
     if (!scUp) scFrom = null;
-    last = { lightbox: lightUp, shortcuts: scUp, overlay, opener, under, screen: screenOf(s), drawer: drawerOf(s), thread: threadSig, start: threadStart, anchor: anchorSeq, editor: editorOf(s.edit), confirm: s.confirm, query, key };
+    last = { lightbox: lightUp, shortcuts: scUp, overlay, opener, under, screen: screenOf(s), drawer: drawerOf(s), thread: threadSig, start: threadStart, anchor: anchorSeq, editor: editorOf(s.edit), confirm: s.confirm, query, key, deskOn };
     // the clocks ticking while a live job is drawn
     tickClocks(false);
     // an event table's task or view not read yet, now that the page is whole (its dispatches render again); called on every render so it sees each screen entered (a task

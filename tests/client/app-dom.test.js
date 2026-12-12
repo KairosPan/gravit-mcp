@@ -978,6 +978,95 @@ test("the switch: Following puts #/desk/following in the bar and its panel on sc
   again.timers.clear();
 });
 
+// the switch at a phone's width: under 480 px a switch wider than the screen scrolls sideways (app.css), and every render writes
+// it afresh, its scroll back at 0. The fake DOM lays nothing out, so the switch is given its widths here (520 px of positions in
+// a box `width` wide from x = 10, behind a 1 px border) and each position its box: where it sits in the row, less the scroll
+const SWITCH_ROW = { feed: [3, 123], routines: [125, 265], following: [267, 423], memory: [425, 517] };
+function switchRig(f, width) {
+  const tabs = f.withSelector('.dk-tabs', { presentIf: /class="dk-tabs"/, scrollWidth: 520, clientWidth: width, clientLeft: 1, getBoundingClientRect: () => ({ left: 10, right: 12 + width }) });
+  for (const [id, [x0, x1]] of Object.entries(SWITCH_ROW)) {
+    f.withId(`dk-tab-${id}`, { presentIf: new RegExp(`id="dk-tab-${id}"`), getBoundingClientRect: () => ({ left: 11 + x0 - tabs.scrollLeft, right: 11 + x1 - tabs.scrollLeft }) });
+  }
+  return tabs;
+}
+const deskBoot = (f, h, timers) => boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers, now: () => 1_000_000 });
+const deskPolls = timers => { for (const [id, t] of [...timers.held]) if (t.ms === DESK_FEED_POLL_MS) { timers.held.delete(id); t.fn(); } };
+// the position's box inside the switch's visible part (x from 11 to 11 + width)
+const inView = (f, id, width) => { const at = f.doc.getElementById(`dk-tab-${id}`).getBoundingClientRect(); return at.left >= 11 && at.right <= 11 + width; };
+
+test("a switch scrolled sideways stays where the operator scrolled it across a redraw on the same position", async () => {
+  const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
+  const tabs = switchRig(f, 380);
+  const h = host({ rows: [row('s1')] });
+  const timers = new HeldTimers(() => true);
+  const store = deskBoot(f, h, timers);
+  await h.ready();
+  await settle();
+  tabs.scrollLeft = 90;   // the operator scrolled it towards Memory
+  const writes = f.writes;
+  deskPolls(timers);   // the Desk's reads every 15 s
+  await settle();
+  assert.ok(f.writes > writes, 'the reads redrew the page');
+  assert.equal(tabs.scrollLeft, 90, 'the switch is where it stood, not back at its left end');
+  store.timers.clear();
+});
+
+test('a position pressed, or arrived at by its address, is drawn whole inside a switch that scrolls sideways', async () => {
+  const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
+  const tabs = switchRig(f, 380);
+  const h = host({ rows: [row('s1')] });
+  const timers = new HeldTimers(() => true);
+  const store = deskBoot(f, h, timers);
+  await h.ready();
+  await settle();
+  assert.equal(tabs.scrollLeft, 0, 'at its left end, the Feed in view');
+  assert.equal(inView(f, 'memory', 380), false, 'Memory past the right edge');
+  f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'memory' } });
+  await settle();
+  assert.equal(f.win.location.hash, '#/desk/memory');
+  assert.ok(inView(f, 'memory', 380), 'Memory, pressed, is in view after the redraw');
+  deskPolls(timers);
+  await settle();
+  assert.ok(inView(f, 'memory', 380), 'and stays there across the next one');
+  f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'feed' } });
+  await settle();
+  assert.ok(inView(f, 'feed', 380), 'the Feed pressed from there is in view too');
+  // a reload on #/desk/memory (a link, back and forward): the first switch drawn shows Memory
+  const g = fakeWindow({ hash: '#/desk/memory', storage: memoryStorage() });
+  switchRig(g, 380);
+  const h2 = host({ rows: [row('s1')] });
+  const again = deskBoot(g, h2, new HeldTimers(() => true));
+  await h2.ready();
+  await settle();
+  assert.ok(inView(g, 'memory', 380), 'Memory in view on arriving');
+  store.timers.clear();
+  again.timers.clear();
+});
+
+test('a switch that does not scroll sideways is never scrolled', async () => {
+  const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
+  const tabs = switchRig(f, 520);
+  // every write of the switch's scroll counted: the fake DOM's own, one at each render, and any of the app's
+  let left = 0;
+  let sets = 0;
+  Object.defineProperty(tabs, 'scrollLeft', { get: () => left, set: v => { left = v; sets++; }, configurable: true });
+  const h = host({ rows: [row('s1')] });
+  const timers = new HeldTimers(() => true);
+  const store = deskBoot(f, h, timers);
+  await h.ready();
+  await settle();
+  f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'memory' } });
+  await settle();
+  deskPolls(timers);
+  await settle();
+  f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'feed' } });
+  await settle();
+  assert.equal(f.win.location.hash, '#/desk');
+  assert.equal(sets, f.writes, "the renders' own resets alone: the app set no scroll");
+  assert.equal(left, 0);
+  store.timers.clear();
+});
+
 // R3: a poll's arrivals enter while the Feed shows at its top (main scrolled at most FEED_TOP_PX), else wait behind the pill
 test('an arrival while the Feed is scrolled waits behind the pill; at the top it enters', async () => {
   const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
