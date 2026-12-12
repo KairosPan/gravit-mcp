@@ -14,7 +14,8 @@
  * file error such as `EACCES` among them); one past
  * its bound a 504; anything else thrown a 500 with a fixed word. A 502, a 504 and a 500 each log one line, logged again
  * for a path only when its words change or after a read of that path succeeded. No route echoes anything the caller
- * sent.
+ * sent. The registrar that gives every route these answers ({@link memoryReadRoutes}) and the parameters' reader
+ * ({@link paramsOf}) also mount the strategies' reads (src/strategy-routes.ts).
  * @module
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -33,8 +34,10 @@ const LIMIT_SHAPE = /^[1-9]\d{0,2}$/;
 /** The most decisions one read asks for, as the package allows. */
 const LIMIT_MAX = 200;
 
-const BAD_QUERY = "the request's parameters do not fit";
-const NOT_READY = "the memory screen is not ready";
+/** The words of a 400: a parameter that does not fit, a repeated one or an unknown one. */
+export const BAD_QUERY = "the request's parameters do not fit";
+/** The words of a 503: no reads bound yet. */
+export const NOT_READY = "the memory screen is not ready";
 const NO_SUCH_DECISION = "no such decision";
 const DECISIONS_PATH = "/data/memory/decisions";
 
@@ -45,7 +48,7 @@ function codeOf(cause: unknown): string | undefined {
 }
 
 /** The query's parameters by name, each at most once and among `allowed`; anything else a 400. */
-function paramsOf(req: IncomingMessage, allowed: readonly string[]): Map<string, string> {
+export function paramsOf(req: IncomingMessage, allowed: readonly string[]): Map<string, string> {
   const rawUrl = req.url ?? "";
   if (rawUrl.length > URL_MAX || /%(?![a-f\d]{2})/i.test(rawUrl)) throw new HttpError(400, BAD_QUERY);
   let params: URLSearchParams;
@@ -85,16 +88,24 @@ function decisionsFilter(req: IncomingMessage): { symbol?: string; before?: stri
 }
 
 /**
- * Mount the four reads.
+ * The registrar of the memory's read routes: `route(path, read, opts)` mounts a GET behind the `/data` fence answering
+ * `{ ok: true, ...await read(req) }`. A request failing the fence is a 403, a method other than GET a 405; an
+ * {@link HttpError} `read` throws is its status and words; a {@link ScreenFault} `late` a 504; a fault whose cause
+ * carries the package's `E_NOT_FOUND` a 404 in `opts.notFound`'s words when given; any other fault a 502, with `why`
+ * (`deps.servedWhy`'s words for the cause, by default {@link memoryFaultWords}') when its cause carries a code; anything
+ * else thrown a 500 with a fixed word. A 502, a 504 and a 500 each log one line in {@link memoryFaultWords}' words,
+ * logged again for a path only when its words change or after a read of that path succeeded.
  * @param webServer - the host webserver service, or a test recorder.
- * @param deps - `screen`, the screen as bound now (undefined: none, every answer a 503); `log`, one line a refusal;
- *   `isTrusted`, the fence.
+ * @param deps - `log`, one line a refusal; `isTrusted`, the fence; `servedWhy`, the words a 502 serves for a coded
+ *   cause; `prefix`, the words each logged line opens with (default `memory screen`).
  */
-export function registerMemoryScreenRoutes(
+export function memoryReadRoutes(
   webServer: RouteRegistrar,
-  deps: { screen: () => MemoryScreen | undefined; log: (line: string) => void; isTrusted?: typeof isTrustedDataRequest },
-): void {
+  deps: { log: (line: string) => void; isTrusted?: typeof isTrustedDataRequest; servedWhy?: (cause: unknown) => string; prefix?: string },
+): (path: string, read: (req: IncomingMessage) => Promise<object>, opts?: { notFound?: string }) => void {
   const isTrusted = deps.isTrusted ?? isTrustedDataRequest;
+  const prefix = deps.prefix ?? "memory screen";
+  const servedWhy = deps.servedWhy ?? memoryFaultWords;
   /** The last line logged for each path, kept until a read of that path succeeds. */
   const logged = new Map<string, string>();
   /** Logs `line` for `path` unless it is the line logged last for it. */
@@ -104,7 +115,7 @@ export function registerMemoryScreenRoutes(
     deps.log(line);
   };
 
-  const route = (path: string, read: (screen: MemoryScreen, req: IncomingMessage) => Promise<object>): void => {
+  return (path, read, opts = {}) => {
     webServer.register({
       kind: "exact",
       path,
@@ -112,33 +123,49 @@ export function registerMemoryScreenRoutes(
         if (!isTrusted(req)) return send(res, 403, FORBIDDEN);
         if (req.method !== "GET") return send(res, 405, { ok: false, error: "GET only" });
         try {
-          const screen = deps.screen();
-          if (screen === undefined) throw new HttpError(503, NOT_READY);
-          const answer = await read(screen, req);
+          const answer = await read(req);
           logged.delete(path);
           return send(res, 200, { ok: true, ...answer });
         } catch (err) {
           if (err instanceof HttpError) return send(res, err.status, { ok: false, error: err.message });
           if (err instanceof ScreenFault) {
             if (err.why === "late") {
-              logOnce(path, `memory screen: ${path} - ${err.message}`);
+              logOnce(path, `${prefix}: ${path} - ${err.message}`);
               return send(res, 504, { ok: false, error: err.message });
             }
             const code = codeOf(err.cause);
-            if (code === "E_NOT_FOUND" && path === DECISIONS_PATH) return send(res, 404, { ok: false, error: NO_SUCH_DECISION });
-            const why = memoryFaultWords(err.cause);
-            logOnce(path, `memory screen: ${path} - ${err.message}: ${why}`);
-            return send(res, 502, code === undefined ? { ok: false, error: err.message } : { ok: false, error: err.message, why });
+            if (code === "E_NOT_FOUND" && opts.notFound !== undefined) return send(res, 404, { ok: false, error: opts.notFound });
+            logOnce(path, `${prefix}: ${path} - ${err.message}: ${memoryFaultWords(err.cause)}`);
+            return send(res, 502, code === undefined ? { ok: false, error: err.message } : { ok: false, error: err.message, why: servedWhy(err.cause) });
           }
-          logOnce(path, `memory screen: ${path} - request failed: ${memoryFaultWords(err)}`);
+          logOnce(path, `${prefix}: ${path} - request failed: ${memoryFaultWords(err)}`);
           return send(res, 500, { ok: false, error: "request failed" });
         }
       },
     });
   };
+}
 
-  route("/data/memory/lessons", (screen, req) => { paramsOf(req, []); return screen.lessons(); });
-  route(DECISIONS_PATH, (screen, req) => screen.decisions(decisionsFilter(req)));
-  route("/data/memory/review", (screen, req) => { paramsOf(req, []); return screen.waiting(); });
-  route("/data/memory/status", (screen, req) => { paramsOf(req, []); return screen.health(); });
+/**
+ * Mount the four reads.
+ * @param webServer - the host webserver service, or a test recorder.
+ * @param deps - `screen`, the screen as bound now (undefined: none, every answer a 503); `log`, one line a refusal;
+ *   `isTrusted`, the fence.
+ */
+export function registerMemoryScreenRoutes(
+  webServer: RouteRegistrar,
+  deps: { screen: () => MemoryScreen | undefined; log: (line: string) => void; isTrusted?: typeof isTrustedDataRequest },
+): void {
+  const route = memoryReadRoutes(webServer, { log: deps.log, ...(deps.isTrusted === undefined ? {} : { isTrusted: deps.isTrusted }) });
+  /** The screen as bound now; none, a 503. */
+  const screen = (): MemoryScreen => {
+    const bound = deps.screen();
+    if (bound === undefined) throw new HttpError(503, NOT_READY);
+    return bound;
+  };
+
+  route("/data/memory/lessons", (req) => { const s = screen(); paramsOf(req, []); return s.lessons(); });
+  route(DECISIONS_PATH, (req) => { const s = screen(); return s.decisions(decisionsFilter(req)); }, { notFound: NO_SUCH_DECISION });
+  route("/data/memory/review", (req) => { const s = screen(); paramsOf(req, []); return s.waiting(); });
+  route("/data/memory/status", (req) => { const s = screen(); paramsOf(req, []); return s.health(); });
 }

@@ -306,12 +306,12 @@ test("composeFace mounts the twelve Lunhui rows by file URL, the backbone under 
     const file = `${id.replace(/^lunhui-/, "")}-row.mjs`;
     assert.equal(row.name, pathToFileURL(join(repoRoot, "face", "plugins", "lunhui", file)).href, id);
     assert.ok(existsSync(fileURLToPath(row.name as string)), `${id}'s plugin file exists`);
-    assert.deepEqual(row.config, id === "lunhui-runs" ? { strategiesRoot: join(repoRoot, "strategies") } : {}, id);
+    assert.deepEqual(row.config, id === "lunhui-runs" ? { strategiesRoot: join(repoRoot, "strategies"), marketRemoved: true } : {}, id);
   }
 });
 
 /* An operator row with a Lunhui id replaces that row's config (so a
- * replacement restates `strategiesRoot`), and `disabled: true` keeps it off -
+ * replacement restates `strategiesRoot` and `marketRemoved`), and `disabled: true` keeps it off -
  * the same reach the AKShare and seat rows give the operator's patch file. */
 test("the profile can override or disable a Lunhui row", () => {
   const home = freshHome();

@@ -38,6 +38,7 @@ import { createMemoryGate, followAnswers, gateAccount, type GateNote, type Memor
 import { registerMemoryGateRoutes } from "./memory-gate-routes.ts";
 import { createMemoryScreen } from "./memory-screen.ts";
 import { registerMemoryScreenRoutes } from "./memory-screen-routes.ts";
+import { createStrategyReads, registerStrategyRoutes } from "./strategy-routes.ts";
 import { createMemoryActs } from "./memory-acts.ts";
 import { registerMemoryActsRoutes } from "./memory-acts-routes.ts";
 import { priceFacts } from "./memory-facts.ts";
@@ -51,6 +52,8 @@ import { resolveDeskRoute } from "./desk-session.ts";
 import { conversationDir, conversationFence, installConversation, type ConversationCtxLike, type ConversationHandle } from "./conversation.ts";
 import { installRouter, installTasks, phoneConversation, routerEnabled, type TasksCtxLike, type TasksHandle } from "./tasks.ts";
 import { rosterBots } from "./task-worker.ts";
+import { callStrategy, reportStatusReader, strategyNames, workerStrategy } from "./strategy-memory.ts";
+import { lunhuiStrategyReader, wireLunhui } from "./lunhui.ts";
 import { createPhoneClient, type PhoneClient } from "./phone.ts";
 import { announceCard } from "./card-notice.ts";
 import { marketQuotes } from "./market-quotes.ts";
@@ -321,6 +324,10 @@ const gate = createMemoryGate({
   facts: (symbol, market, opts) => priceFacts(gateFactReads, symbol, market, opts),
   account: gateAccount({ reader: proxy.reader, positions: proxy.positions, market: proxy.market, overview: proxy.overview }),
   log: (line) => { console.error(`${BIN}: ${line}`); },
+  /* the owner's answer carries the strategy the session works under: its cwd's, when the memory has opened it. The
+   * live session's header first, else the persisted one; both listings are declared below and read only when an
+   * answer is written, after the boot. */
+  strategyOf: callStrategy({ open: openMemory, root: process.cwd(), cwdOf: sessionCwd }),
 });
 memoryGate = gate;
 booted.bindOrderRecall(gate);
@@ -330,6 +337,10 @@ registerMemoryGateRoutes(booted.ctx.webServer, { gate: () => gate });
  * none of them writing; a fault or a late read is the route's fixed refusal and one line here. */
 const memoryScreen = createMemoryScreen({ open: openMemory });
 registerMemoryScreenRoutes(booted.ctx.webServer, { screen: () => memoryScreen, log: (line) => { console.error(`${BIN}: ${line}`); } });
+/* The Desk Memory panel's strategies (src/strategy-routes.ts): the cards and one strategy's record from the memory, each
+ * bounded as the screen's reads are, with the working folder's runs and files (never made here) and the tasks under it. */
+const strategyReads = createStrategyReads({ open: openMemory, root: process.cwd(), tasks: () => (tasks === undefined ? Promise.resolve([]) : tasks.ops.list()) });
+registerStrategyRoutes(booted.ctx.webServer, { reads: () => strategyReads, log: (line) => { console.error(`${BIN}: ${line}`); } });
 /* The owner's acts on the memory (src/memory-acts.ts): what an act acts on and the attest to sign, then the signed
  * envelope forwarded to the Account through the proxy's in-process exchange, and on its yes the memory's own act over
  * the same opener; the face holds no key and checks no signature. */
@@ -390,6 +401,13 @@ const sessionPersistence = booted.ctx.get("sessionPersistence") as {
     [Symbol.asyncDispose](): Promise<void>;
   }>;
 };
+/** The working folder of session `id`: the live session's header, else the persisted header's; undefined when
+ *  neither lists it. Read by the memory gate's `strategyOf` above. */
+async function sessionCwd(id: string): Promise<string | undefined> {
+  const live = sessions.list().find((s) => String(s.id) === id);
+  if (live !== undefined) return live.header.cwd;
+  return (await sessionPersistence.list()).find((s) => String(s.header.id) === id)?.header.cwd;
+}
 /* Bots: the preset roster's view comes from the live service the overlay
  * mounted (boot.ts asserts it is there); the directories are read from disk. */
 const agentPresets = booted.ctx.get("agentPresets") as { list(): Promise<{ id: string; broken?: string }[]> };
@@ -433,6 +451,8 @@ registerChannelRoutes(booted.ctx.webServer, {
     const loader = booted.ctx.get("loader") as { entries(): Parameters<typeof lunhuiMounted>[0] } | undefined;
     return loader === undefined ? false : lunhuiMounted(loader.entries());
   },
+  /* Discover's modules: the memory's strategies by name, bounded */
+  strategyNames: strategyNames(openMemory),
 });
 /* Delete + archive, which the host's own Remote surface still lacks a delete
  * for (no delete Remote in session-controller or workspace-controller at
@@ -557,6 +577,9 @@ const deskRoute = deskEnabled
  * desk's own symbols and the XNYS clock whether the desk is on or off, so a task's `read_through` works either way. */
 const quotes = marketQuotes({ explore: marketProxy.explore, quotes: marketProxy.quotes });
 wireReadThrough(booted.ctx, { quotes, root: process.cwd() });
+/* The Lunhui rows' strategies (src/lunhui.ts): each read from the memory, its working folder made under strategies/;
+ * until this wiring the rows refuse every strategy. */
+wireLunhui(booted.ctx, lunhuiStrategyReader({ open: openMemory, root: process.cwd() }));
 /* The owner's lessons on a price alert (src/memory-alert.ts), asked by the watch as `gravit-face` once the alert is
  * sent, over the memory and the Market's bars; handed to the desk whether it is on or off. */
 const lessons = createAlertLessons({ open: openMemory, candles: marketProxy.candles, log: (line) => { console.error(`${BIN}: ${line}`); } });
@@ -581,6 +604,7 @@ desk = installDesk(booted.ctx.webServer, {
   ctx: booted.ctx,
   quotes,
   memory: () => readBriefMemory(openMemory),
+  strategyStatus: reportStatusReader(openMemory),
   root: process.cwd(),
   route: deskRoute,
   sessionCtx: booted.ctx as unknown as DeskConversationCtxLike,
@@ -640,6 +664,8 @@ if (routerEnabled(process.env)) {
       conversation: held,
       /* a bot task's bot: on the one roster, listed and unbroken (src/task-worker.ts `rosterBots`) */
       bots: rosterBots(dshHome, allBots),
+      /* a strategy task's strategy: one the memory knows, its folder strategies/<name> made on demand */
+      strategy: workerStrategy(openMemory, process.cwd()),
       ...(desk?.enabled ? { deskLines: () => desk!.lines() } : {}),
       /* the routine and follow tools' stores, the desk's home, the desk on or off */
       home: dshHome,

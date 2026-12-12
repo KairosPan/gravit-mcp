@@ -408,6 +408,26 @@ test('refresh reads sessions-meta; a failed channels, sessions-meta or bots read
   assert.deepEqual(r.store.get().bots, [{ id: 'buffett', name: 'Buffett', description: '' }], 'a failed bots read keeps the names');
 });
 
+test('refresh names each conversation by the strategy channels.json gives, an own key only; a failed read keeps it', async () => {
+  const strategies = JSON.parse('{"s1":"alpha","__proto__":"beta"}');
+  const r = rig({
+    rows: [row('s1'), row('s2'), row('__proto__'), row('toString')],
+    channels: { ok: true, root: '/r', channels: [], ungrouped: [], archived: [], presets: {}, strategies },
+  });
+  await r.ready();
+  const get = id => r.store.get().conversations.find(c => c.id === id);
+  assert.equal(get('s1').strategy, 'alpha');
+  assert.equal(get('s2').strategy, null, 'a session in no strategy folder');
+  assert.equal(get('__proto__').strategy, 'beta', 'a session id is a plain key');
+  assert.equal(get('toString').strategy, null, 'an inherited name is none');
+  r.answers['/data/channels.json'] = new Error('HTTP 500');
+  await r.live.refresh();
+  assert.equal(get('s1').strategy, 'alpha', 'a failed channels read keeps the last good answer');
+  r.answers['/data/channels.json'] = { ok: true, root: '/r', channels: [], ungrouped: [], archived: [], presets: {} };
+  await r.live.refresh();
+  assert.equal(get('s1').strategy, null, 'an answer without strategies names none');
+});
+
 test('the subagentCatalog projection reaches the conversation, and the list carries the child rows', async () => {
   const r = rig({ rows: [row('p'), row('c1', { origin: 'subagent', parentSessionId: 'p', running: true })] });
   await r.ready();

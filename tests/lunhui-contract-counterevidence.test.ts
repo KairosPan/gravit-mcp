@@ -234,7 +234,7 @@ test("counterevidence over a sealed empty run: no evidence row shown - the chann
   const { root, service, read, submit } = await mount(t, reviewRow);
   const S01 = "lunhui-s01-repair";
   await mkdir(join(root, S01));
-  await copyFile(fileURLToPath(new URL(`../../strategies/${S01}/THESIS.md`, import.meta.url)), join(root, S01, "THESIS.md"));
+  await copyFile(fileURLToPath(new URL(`./fixtures/lunhui-strategies/${S01}/THESIS.md`, import.meta.url)), join(root, S01, "THESIS.md"));
   type Meta = { received_at: string; session: string; host: string; delayed: boolean; truncated: boolean };
   const runs = service as {
     openRun(s: string, k: "market" | "strategy"): Promise<{ run: string }>;

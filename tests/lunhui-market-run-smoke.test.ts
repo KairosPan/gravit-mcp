@@ -11,7 +11,8 @@
  * protocol.
  *
  * The boot: a temp DSH_HOME, port 0, the seat off, the default model the stub, `lunhui-runs`
- * over a temp strategies root holding a copy of the shipped cn-market, the four freeze rows' `fetch` one
+ * over a temp strategies root holding a copy of the cn-market fixture (tests/fixtures/lunhui-strategies), read
+ * through the folder reader wired where main.ts wires the memory's, the four freeze rows' `fetch` one
  * directory holding both fixture sets, and a fixture roles root whose cn-market-analyst is routed to the
  * stub. The clock: a freeze row's `config.now` is a function, and `bootFace` structured-clones every patch
  * (a function is a DataCloneError), so no patch can carry it into a booted row; the freezes read the
@@ -46,13 +47,14 @@ import { initHome, openMemory } from "gravit-memory";
 import { setupFaceProfile } from "../src/setup.ts";
 import type { SeatEntryLike } from "../src/account-seat.ts";
 import { bootFace } from "../src/boot.ts";
+import { wireFolders } from "./helpers/lunhui-folders.ts";
 import type { LunhuiViewService } from "../src/lunhui-view.ts";
 import { createLunhuiLessons, leadersOf } from "../src/memory-lunhui.ts";
 import { composedMemoryRow } from "../src/memory-row.ts";
 import { FACE_MEMORY_NAME, memoryOpener } from "../src/memory.ts";
 import { ROLES_ROOT, readRoles } from "../src/roles.ts";
 import { LUNHUI_RUN_PATH, readProtocol } from "../src/protocols.ts";
-import { readChannelBody } from "../src/channels.ts";
+import { readAnalysisRuns } from "../src/channels.ts";
 import { buildContext, validateEnvelope } from "../plugins/lunhui/lib/contract-core.mjs";
 import { contract as environmentContract } from "../plugins/lunhui/lib/contracts/environment.mjs";
 import { contract as sentimentContract } from "../plugins/lunhui/lib/contracts/sentiment.mjs";
@@ -67,7 +69,7 @@ const gated = process.env.FACE_SMOKE !== "1";
 const TESTS = dirname(fileURLToPath(import.meta.url));
 const TENCENT = join(TESTS, "fixtures", "lunhui");
 const EASTMONEY = join(TESTS, "fixtures", "lunhui-eastmoney");
-const CN_MARKET = join(TESTS, "..", "..", "strategies", "cn-market");
+const CN_MARKET = join(TESTS, "fixtures", "lunhui-strategies", "cn-market");
 /** Friday 2026-10-23, 15:00 in China: after the close of the session the Eastmoney fixtures carry. */
 const FRIDAY = Date.parse("2026-10-23T07:00:00.000Z");
 const FREEZE_ROWS = ["lunhui-freeze-quotes", "lunhui-freeze-limit-up", "lunhui-freeze-boards", "lunhui-freeze-index"];
@@ -250,6 +252,8 @@ test("market run smoke: gravit freezes three sources into one run, the analyst s
     const booted = await bootFace({ profileName: "face", port: 0, dshHome: home, botsRoot: bots, rolesRoot: fixtureRoles });
     dispose = booted.dispose;
     const { ctx } = booted;
+    // The strategies are read from the scratch root's THESIS.md, where main.ts wires the memory's.
+    wireFolders(ctx, strategies);
 
     const requested = new Map<string, GenerateOptions[]>();
     const headers = new Map<string, Session["header"]>();
@@ -383,7 +387,7 @@ test("market run smoke: gravit freezes three sources into one run, the analyst s
     assert.deepEqual([...metrics.submitted].sort(), [...ARTIFACTS].sort(), "submitted lists the four");
 
     /* The runs card: the run listed, sealed, with a chip per artifact. */
-    const body = await readChannelBody(join(strategies, "cn-market"));
+    const body = await readAnalysisRuns(join(strategies, "cn-market"));
     const row = body.runs.find((r) => r.run === run)!;
     assert.ok(row, "the runs card lists the run");
     assert.equal(row.sealed, true);

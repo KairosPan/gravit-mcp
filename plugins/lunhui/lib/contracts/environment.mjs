@@ -15,7 +15,7 @@ import { COUNTS_HINT, DERIVED_HINT, countsRow, derivedRow, exampleOf } from "./s
 /** The bars of a series a context shows: the last 20; the frozen file keeps them all. */
 const BARS_SHOWN = 20;
 
-/** Hypothesis 1 of strategies/cn-market/THESIS.md, in the tree's own words, paragraph ids only. */
+/** Hypothesis 1 of the Lunhui market thesis, in the tree's own words, paragraph ids only: this constant is its text. */
 export const HYPOTHESES =
   "H1 环境与大周期（一 P0019–P0074，八 P1652–P1708）：指数所处位置和成交流动性构成一个可单独陈述的背景，由本运行冻结的指数报价、日线与宿主算出的派生量刻画。" +
   "指数状态与流动性状态分开报告，不合并成一个分数，两者可以背离。" +

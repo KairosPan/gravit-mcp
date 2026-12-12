@@ -1,5 +1,5 @@
 // face/client/js/host/desk-strategies.js — the Desk's Memory strategies (strategies-in-memory plan 1): the list of cards and
-// the record a route names, read through a source (host/strategy-sources.js folderSource, plan 4's memorySource) into the
+// the record a route names, read through a source (host/strategy-sources.js memorySource, from the memory) into the
 // store's `strategies` slice (reducers/strategies.js). Read on entering and when the record shown changes, never polled;
 // only the latest-started list read and record read land, and a record answer for a name no longer shown is dropped (the
 // reducers take an answer for any name). Impure; nothing here draws.

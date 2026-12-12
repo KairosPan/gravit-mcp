@@ -12,18 +12,28 @@
  * remembers in this process which module read which run, the submit's `READ_FIRST` (§5.7). And it
  * reads a sealed run whole for a module citing it (A5, A27), `readSealedRun`, taking no lock; and,
  * for the mode (A11, A12), the strategy's newest earlier accepted artifact of a module,
- * `previousArtifact`, and its THESIS.md, `readThesis`, both lockless.
+ * `previousArtifact`, and its thesis and its falsification apart, `readThesis`, both lockless.
  *
  * The service takes strategy names and run ids, never paths, and returns none: every method
  * resolves its arguments under `config.strategiesRoot` through `runs.mjs` (D4′), whose refusals it
- * throws as they are. Both the service and the tool are registered inside `ctx.effect`, so a
- * reload of the row disposes them, as `gravit.js` registers its sections.
+ * throws as they are. A strategy is the memory's: the face wires a reader (`wire({ strategy })`,
+ * src/lunhui.ts `wireLunhui`) that answers its working folder, its thesis and its falsification,
+ * and until it does every strategy is refused. Both the service and the tool are registered inside
+ * `ctx.effect`, so a reload of the row disposes them, as `gravit.js` registers its sections; the
+ * face wires the new service again through `ctx.inject`.
+ *
+ * With `config.marketRemoved` true - the face's own row sets it (src/lunhui.ts `lunhuiPatches`) - the
+ * market read is removed: `service.marketRemoved` is true, the market channel `cn-market` is refused
+ * `MARKET_READ_REMOVED` before the reader is asked, and every freeze and module tool refuses the same
+ * (`lib/freeze-tool.mjs`, `lib/module-tool.mjs`). The market code stays; a row config without the key
+ * (the tests' rows, the smokes' patches) runs it as before.
  */
 import { statSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { FREEZE_BUDGET, MODULE_BUDGET, asToolError, refuse } from "./lib/errors.mjs";
+import { MARKET_CHANNEL } from "./lib/freeze-tool.mjs";
 import { MODULES, MODULE_NAMES } from "./lib/modules.mjs";
 import { repairFor } from "./lib/contract-core.mjs";
 import * as runs from "./lib/runs.mjs";
@@ -39,9 +49,16 @@ const ARTIFACT_MAX_BYTES = 24 * 1024;
 export const EVIDENCE_CACHE_RUNS = 8;
 
 /**
+ * A strategy as the face's reader answers it (`runs.mjs`'s `StrategyReading`).
+ * @typedef {import("./lib/runs.mjs").StrategyReading} StrategyReading
+ */
+
+/**
  * The `lunhuiRuns` service.
  * @typedef {{
  *   strategiesRoot: string,
+ *   marketRemoved: boolean,
+ *   wire(wiring: { strategy: (name: string) => Promise<StrategyReading> }): void,
  *   resolveStrategy(name: unknown): Promise<{ name: string }>,
  *   openRun(strategyName: unknown, kind: "market" | "strategy"): Promise<{ strategy: string, run: string }>,
  *   addEvidence(strategyName: unknown, run: unknown, source: string, items: unknown[], meta: import("./lib/runs.mjs").EvidenceMeta): Promise<{ file: string, sha256: string, bytes: number, ids: string[] }>,
@@ -50,7 +67,7 @@ export const EVIDENCE_CACHE_RUNS = 8;
  *   readSealedRun(strategyName: unknown, run: unknown): Promise<SealedRun>,
  *   view(strategyName: unknown, run: unknown, options?: { modules?: string[] }): Promise<import("./lib/view.mjs").View>,
  *   previousArtifact(strategyName: unknown, run: unknown, module: string): Promise<PreviousArtifact | null>,
- *   readThesis(strategyName: unknown): Promise<string | null>,
+ *   readThesis(strategyName: unknown): Promise<{ thesis: string, wrongIf: string }>,
  *   withRun<T>(strategyName: unknown, run: unknown, fn: (located: { strategy: string, run: string, dir: string }) => Promise<T>): Promise<T>,
  *   countFreeze(strategyName: unknown, run: unknown): Promise<number>,
  *   recordRefusal(strategyName: unknown, run: unknown, source: string, code: string): Promise<void>,
@@ -93,14 +110,32 @@ function openedBefore(a, b) {
 }
 
 /**
+ * Each service's own resolve, for the row's `lunhui_read_run`, which needs the strategy's directory
+ * the service never hands out.
+ * @type {WeakMap<LunhuiRuns, (strategyName: unknown) => ReturnType<typeof runs.resolveStrategy>>}
+ */
+const RESOLVERS = new WeakMap();
+
+/**
  * The service over one strategies root.
  * @param {string} strategiesRoot an absolute path to an existing directory
+ * @param {{ marketRemoved?: boolean }} [options] `marketRemoved`: the market read is removed, `cn-market` refused
  * @returns {LunhuiRuns}
  */
-export function createLunhuiRuns(strategiesRoot) {
+export function createLunhuiRuns(strategiesRoot, { marketRemoved = false } = {}) {
+  /** The reader the face wired, or undefined: every strategy is refused until it is wired. */
+  let strategyReader;
+  /**
+   * `strategyName` resolved through the wired reader (`runs.mjs`'s `resolveStrategy`); with the market
+   * read removed, the market channel is `MARKET_READ_REMOVED` before the reader is asked.
+   */
+  const resolve = async (strategyName) => {
+    if (marketRemoved && typeof strategyName === "string" && strategyName.normalize("NFC") === MARKET_CHANNEL) throw refuse.marketReadRemoved();
+    return runs.resolveStrategy(strategiesRoot, strategyName, strategyReader);
+  };
   /** The run directory of `strategyName`'s run `run`, with both on-disk names. */
   const locate = async (strategyName, run) => {
-    const strategy = await runs.resolveStrategy(strategiesRoot, strategyName);
+    const strategy = await resolve(strategyName);
     const resolved = await runs.resolveRun(strategy.dir, run);
     return { strategy: strategy.name, run: resolved.run, dir: resolved.dir };
   };
@@ -141,11 +176,17 @@ export function createLunhuiRuns(strategiesRoot) {
   /** @type {LunhuiRuns} */
   const service = {
     strategiesRoot,
+    marketRemoved,
+    /** Wire the face's strategy reader; a later wire replaces it. A reader that is no function is host code's bug. */
+    wire({ strategy }) {
+      if (typeof strategy !== "function") throw new TypeError("lunhui: wire({ strategy }) takes a reader function");
+      strategyReader = strategy;
+    },
     async resolveStrategy(strategyName) {
-      return { name: (await runs.resolveStrategy(strategiesRoot, strategyName)).name };
+      return { name: (await resolve(strategyName)).name };
     },
     async openRun(strategyName, kind) {
-      const strategy = await runs.resolveStrategy(strategiesRoot, strategyName);
+      const strategy = await resolve(strategyName);
       const { run } = await runs.openRun(strategy.dir, kind);
       return { strategy: strategy.name, run };
     },
@@ -215,7 +256,7 @@ export function createLunhuiRuns(strategiesRoot) {
     async previousArtifact(strategyName, run, module) {
       const entry = MODULES.find((candidate) => candidate.name === module);
       if (entry === undefined) throw new TypeError(`lunhui: a module is one of MODULES, not ${JSON.stringify(module)}`);
-      const strategy = await runs.resolveStrategy(strategiesRoot, strategyName);
+      const strategy = await resolve(strategyName);
       const current = await runs.resolveRun(strategy.dir, run);
       const { manifest: own } = await runs.readRun(current.dir);
       const self = { run: current.run, opened_at: own.opened_at };
@@ -252,9 +293,16 @@ export function createLunhuiRuns(strategiesRoot) {
       }
       return artifact === null ? null : { run: at.run, snapshot_id: manifest.snapshot_id ?? null, session: manifest.session ?? null, artifact };
     },
-    /** The strategy's THESIS.md (`runs.mjs`'s `readThesis`): text, or null. `NOT_A_STRATEGY` as `resolveStrategy`. */
+    /**
+     * The strategy's thesis and its falsification (the memory's `wrong_if`) as the reader answers
+     * them, kept apart: the mode's `falsificationOf` takes `wrongIf` itself, never a section parsed
+     * out of text, so a thesis with its own `## Falsification` heading cannot stand in for it. A
+     * refusal as `resolveStrategy`: `NOT_A_STRATEGY`, or `MEMORY_NOT_READY`, `MEMORY_LATE` or
+     * `MEMORY_FAULT` for a memory that could not answer.
+     */
     async readThesis(strategyName) {
-      return runs.readThesis((await runs.resolveStrategy(strategiesRoot, strategyName)).dir);
+      const { thesis, wrongIf } = await resolve(strategyName);
+      return { thesis, wrongIf };
     },
     /**
      * Run `fn` alone on the run: one in-process mutex per `<strategy>/<run>`, keyed by the on-disk
@@ -355,6 +403,7 @@ export function createLunhuiRuns(strategiesRoot) {
       });
     },
   };
+  RESOLVERS.set(service, resolve);
   return service;
 }
 
@@ -447,13 +496,13 @@ const RECENT_RUNS = 5;
  * - `artifacts` the modules `run.json` names accepted. Of the last `PREVIOUS_RUNS` run ids only,
  * each resolved and read as one run is (`resolveRun`, `readRun`); a run that is missing, a link or
  * unusable, or still open, is passed over. No lock is taken - a sealed run's `run.json` changes only
- * by an artifact landing whole - and nothing is counted or written. `NOT_A_STRATEGY` as
- * `resolveStrategy`.
- * @param {string} strategiesRoot
+ * by an artifact landing whole - and nothing is counted or written. A refusal as
+ * `resolveStrategy`: `NOT_A_STRATEGY`, or `MEMORY_NOT_READY`, `MEMORY_LATE` or `MEMORY_FAULT`.
+ * @param {(strategyName: unknown) => ReturnType<typeof runs.resolveStrategy>} resolve the service's resolve, through its wired reader
  * @param {unknown} strategyName
  */
-async function recentSealedRuns(strategiesRoot, strategyName) {
-  const strategy = await runs.resolveStrategy(strategiesRoot, strategyName);
+async function recentSealedRuns(resolve, strategyName) {
+  const strategy = await resolve(strategyName);
   const ids = (await runs.listRuns(strategy.dir)).sort().reverse().slice(0, PREVIOUS_RUNS);
   const listed = [];
   for (const id of ids) {
@@ -475,20 +524,24 @@ async function recentSealedRuns(strategiesRoot, strategyName) {
 
 /**
  * @param {any} ctx the row's context, injecting `tools`
- * @param {{ strategiesRoot?: unknown }} config
+ * @param {{ strategiesRoot?: unknown, marketRemoved?: unknown }} config `marketRemoved` absent is false
  */
 export function apply(ctx, config) {
   const strategiesRoot = config?.strategiesRoot;
   if (typeof strategiesRoot !== "string" || !isAbsolute(strategiesRoot) || !statSync(strategiesRoot, { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error("lunhui-runs: strategiesRoot must be an absolute path to an existing directory");
   }
-  const service = createLunhuiRuns(strategiesRoot);
+  const marketRemoved = config?.marketRemoved;
+  if (marketRemoved !== undefined && typeof marketRemoved !== "boolean") throw new Error("lunhui-runs: marketRemoved must be true or false");
+  const service = createLunhuiRuns(strategiesRoot, { marketRemoved: marketRemoved === true });
+  /** `strategyName` resolved as the service resolves it, through the reader wired into it. */
+  const resolve = RESOLVERS.get(service);
   ctx.effect(() => ctx.provide("lunhuiRuns", service));
   ctx.effect(() => ctx.tools.register(defineTool({
     name: "lunhui_read_run",
     description: "读取研究运行，参数是策略名与运行编号，不是路径。带 run：返回该运行的清单、计数与各模块工件的要点。不带 run：列出该策略最近至多 5 个已封存的运行（运行编号、session、sealed_at、snapshot_id、已接受的工件），新的在前，用来找当日或前一个交易日的 cn-market 运行。带 run 时另附 view：face 画图用的同一份数字的摘要；作答时标题与结论里的数字只取自这里。",
     parameters: {
-      strategy: { type: "string", description: "策略名，即频道名（如 cn-market），不是路径。", required: true },
+      strategy: { type: "string", description: "策略名（记忆里的名字，也是工作文件夹名），不是路径。", required: true },
       run: { type: "string", description: "可选：运行编号，即冻结工具返回的 run；省略则列出最近已封存的运行。" },
     },
     output: {
@@ -497,9 +550,9 @@ export function apply(ctx, config) {
     },
     async execute(args, _exec) {
       try {
-        if (args.run === undefined) return JSON.stringify(await recentSealedRuns(strategiesRoot, args.strategy));
+        if (args.run === undefined) return JSON.stringify(await recentSealedRuns(resolve, args.strategy));
         const { manifest, metrics } = await service.readRun(args.strategy, args.run);
-        const strategy = await runs.resolveStrategy(strategiesRoot, args.strategy);
+        const strategy = await resolve(args.strategy);
         const { dir } = await runs.resolveRun(strategy.dir, args.run);
         const artifacts = await artifactsOf(dir, manifest.artifacts);
         // service.view reads run.json again: a submit landing between the two reads can make them differ.

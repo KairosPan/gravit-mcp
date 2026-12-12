@@ -385,12 +385,15 @@ export function startLive({ store, openMux, call, mapFrame, getJson, timers, now
       sessionIds: Array.isArray(ch.sessionIds) ? ch.sessionIds : [],
     }));
     const channelOf = id => { const ch = channels.find(c => c.sessionIds.includes(id)); return ch ? { workspaceId: ch.workspaceId, name: ch.name } : null; };
+    // the strategy a session's cwd names (channels.json `strategies`), an own key only: a session id is never read off the prototype
+    const strategies = index?.strategies && typeof index.strategies === 'object' ? index.strategies : {};
+    const strategyOf = id => (Object.hasOwn(strategies, id) && typeof strategies[id] === 'string' && strategies[id] !== '' ? strategies[id] : null);
     const bots = new Map((Array.isArray(botsBody?.bots) ? botsBody.bots : []).map(b => [b.id, { name: b.name, description: typeof b.description === 'string' ? b.description : '' }]));
     const rows = list.items.map(r => summaryOf(r, index?.presets));
     memberBot = new Map();
     for (const members of foldMembers(rows).rooms.values()) for (const m of members) memberBot.set(String(m.sessionId), String(m.agentPreset));
     const conversations = listConversations(list.items, {
-      presets: index?.presets ?? {}, bots, channelOf, rooms, lastSeen: state().lastSeen,
+      presets: index?.presets ?? {}, bots, channelOf, strategyOf, rooms, lastSeen: state().lastSeen,
       archived: new Set(meta?.archived ?? []), hostArchived: new Set(index?.archived ?? []), deleted: new Set(Array.isArray(meta?.deleted) ? meta.deleted : []),
     });
     store.dispatch('hostList', {

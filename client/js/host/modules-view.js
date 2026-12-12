@@ -144,7 +144,7 @@ const runsIn = c => (Array.isArray(c.runs) ? c.runs.filter(r => plain(r) && type
 const newer = (a, b) => (a.run > b.run ? -1 : a.run < b.run ? 1 : 0);
 const artifactOf = (run, name) => (plain(run.artifacts) && plain(run.artifacts[name]) ? run.artifacts[name] : null);
 const runFacts = (c, r) => ({
-  channel: c.channel, workspaceId: c.workspaceId, run: r.run, session: r.session ?? null,
+  channel: c.channel, run: r.run, session: r.session ?? null,
   openedAt: r.openedAt ?? null, sealedAt: r.sealedAt ?? null, boardsProvider: typeof r.boardsProvider === 'string' ? r.boardsProvider : null,
 });
 

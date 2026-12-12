@@ -36,7 +36,7 @@ import { startMemoryActs, rereadAfterAct } from './host/memory-acts.js';
 import { startAccount } from './host/account.js';
 import { startSeat } from './host/seat.js';
 import { startStrategies } from './host/desk-strategies.js';
-import { folderSource } from './host/strategy-sources.js';
+import { memorySource } from './host/strategy-sources.js';
 import { startTasks, followUpText } from './host/tasks.js';
 import { startDiscover } from './host/discover.js';
 import { renderDiscover, renderPlugin } from './render/discover.js';
@@ -203,7 +203,7 @@ const SCREENS = new Set(['messages', 'task', 'history', 'desk', 'markets', 'trad
 export const routeOf = hash => { const r = parseHash(hash); return SCREENS.has(r.screen) ? r : { screen: 'messages', id: null }; };
 // route by the address bar; a normalised route says which hash the bar should show instead. An old link lands where nav's
 // landing puts it (reducers/messages.js landingOf): a session on the conversation, its task or history, a channel on its
-// strategy's record; an old #/memory or #/strategy link is parsed as its Desk route, and the bar shows that
+// strategy's record (the Desk's Memory list when its name is no strategy's); an old #/memory or #/strategy link is parsed as its Desk route, and the bar shows that
 export function settle(store, hash) {
   const next = store.dispatch('nav', routeOf(hash)).route;
   const h = toHash(next);
@@ -530,8 +530,8 @@ export function boot(win, host = {}) {
   const deskFollows = startDeskFollows({ store, getJson, postJson, schedule, cancelTimer, now, readStatus: () => desk.read() });
   // the Desk's Memory reads: its open tab's and what waits, read while it shows
   const memoryPage = startMemoryPage({ store, getJson, schedule, cancelTimer, now });
-  // and its strategies: the cards' list and the record a route names, read on entering, through today's folders
-  const strategies = startStrategies({ store, source: folderSource({ getJson, postJson }), now });
+  // and its strategies: the cards' list and the record a route names, read on entering, from the memory
+  const strategies = startStrategies({ store, source: memorySource({ getJson }), now });
   // the owner's acts on the Desk's Memory: prepared at the face and the Account, signed by the owner device, posted through
   // the owner door; done, the lessons, the waiting and the decisions are read again, and the strategy record shown
   const memoryActs = startMemoryActs({
@@ -547,7 +547,7 @@ export function boot(win, host = {}) {
   // a Lunhui module's page: its latest artifact, through the overview of the run's channel the modules listing names
   const readListing = () => discover.read('modules').then(() => store.get().discover.shelves.modules.data);
   // and the Runs it sent: the listing read afresh when one ends, on the live layer's timers; mirrored in this browser
-  const modules = startModules({ store, postJson, readListing, refreshListing: () => discover.read('modules', { fresh: true }), timers, storage, now });
+  const modules = startModules({ store, getJson, readListing, refreshListing: () => discover.read('modules', { fresh: true }), timers, storage, now });
   // a module card's Run sheet: Run is one message to gravit's conversation (one-entry plan 2), and the page goes to Messages,
   // where it is; nothing is created, so nothing is promoted
   const runSheet = startRunSheet({ store, actions, readListing, now, go: route => { go(route); } });

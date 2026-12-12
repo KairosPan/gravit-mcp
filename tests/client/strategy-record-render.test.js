@@ -6,13 +6,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderStrategyRecord } from '../../client/js/render/strategy-record.js';
-import { recordOfFolder } from '../../client/js/host/strategy-sources.js';
 import { reducers as R } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
 import { withTable } from '../../client/js/i18n/words.js';
 import { fmtDate } from '../../client/js/time.js';
 import { ZH } from '../../client/js/i18n/zh.js';
-import { CHANNELS, TASKS, overviewOf, cardWire, recordWire } from './helpers/strategies.js';
+import { cardWire, recordWire, firstVersionWire } from './helpers/strategies.js';
 import { memoryDecisionRows } from './helpers/memory-page.js';
 
 const NOW = Date.parse('2026-10-29T15:00:00.000Z');
@@ -29,7 +28,7 @@ const section = (html, label) => {
 // the id of the record's first long note
 const longId = s => {
   const html = renderStrategyRecord(s, NOW);
-  return /class="sr-text sr-clamp"[\s\S]*?data-id="(n\d+)"/.exec(html)[1];
+  return /class="sr-text sr-clamp"[\s\S]*?data-id="([^"]+)"/.exec(html)[1];
 };
 
 test('the head: back to Memory, the title, the name, the status chip; no positions table, no backtests, no Stop or Continue', () => {
@@ -55,9 +54,8 @@ test('Where it stands names who set the status and how many changes are kept', (
   assert.match(renderStrategyRecord(recordState(recordWire({ setBy: null, statusChanges: 1 })), NOW), />Status researching\. 1 change of status kept\.</);
 });
 
-test('a folder record: version 1, no earlier version, no decisions with the explanation, notes with run chips', () => {
-  const row = CHANNELS.channels[1];
-  const wire = { connected: true, strategy: recordOfFolder(row, overviewOf(row.name), TASKS.tasks) };
+test('a first version: version 1, no earlier version, no decisions with the explanation, notes with run chips', () => {
+  const wire = firstVersionWire();
   const html = renderStrategyRecord(recordState(wire), NOW);
   assert.match(section(html, 'Thesis'), /<span class="sr-aside">version 1<\/span>/);
   assert.match(section(html, 'Thesis'), /<div class="sr-label">Earlier versions<\/div><p class="mp-dim">None yet<\/p>/);
@@ -89,7 +87,8 @@ test('Research runs draws the fixture run as the strategy page drew it: the late
 
 test('a long note is clamped with More; the toggle reads Less', () => {
   const s = recordState(recordWire());
-  assert.match(renderStrategyRecord(s, NOW), /class="sr-text sr-clamp"[\s\S]*?data-action="strategyNote" data-id="n\d+" aria-expanded="false">More</);
+  assert.match(renderStrategyRecord(s, NOW), /class="sr-text sr-clamp"[\s\S]*?data-action="strategyNote" data-id="e-20261028-4c1d9e07" aria-expanded="false">More</, "keyed by the note's id");
+  assert.equal(longId(s), 'e-20261028-4c1d9e07');
   const opened = renderStrategyRecord(R.strategyNoteToggle(s, { id: longId(s) }), NOW);
   assert.match(opened, /aria-expanded="true">Less</);
   assert.doesNotMatch(opened, /sr-clamp/, 'open, no clamp');
@@ -97,6 +96,17 @@ test('a long note is clamped with More; the toggle reads Less', () => {
   assert.equal(journal.split('data-action="strategyNote"').length - 1, 1, 'a short note has no toggle');
   assert.match(journal, /<span class="sr-by">gravit<\/span>/);
   assert.match(journal, /<span class="mp-when">Oct 28<\/span>/);
+});
+
+test('a note opened stays open when a reread puts a newer note before it', () => {
+  const s = recordState(recordWire());
+  const opened = R.strategyNoteToggle(s, { id: longId(s) });
+  const older = recordWire().strategy.notes;
+  const newer = { id: 'e-20261029-5e0a7c13', t: '2026-10-29T01:40:12.000Z', on: '2026-10-29', by: 'gravit', text: 'y'.repeat(300), refs: { runs: [], decisions: [], views: [] } };
+  const reread = R.strategyLoaded(opened, { name: S01, data: recordWire({ notes: [newer, ...older] }), at: NOW + 1 });
+  const journal = section(renderStrategyRecord(reread, NOW), 'Journal');
+  assert.match(journal, /data-id="e-20261029-5e0a7c13" aria-expanded="false">More</, 'the new note closed');
+  assert.match(journal, /data-id="e-20261028-4c1d9e07" aria-expanded="true">Less</, 'the note opened still open');
 });
 
 test("decisions under it are the Decisions tab's cards; Void… only while the page signs", () => {
@@ -205,7 +215,6 @@ test('the record under ZH', () => {
   const html = withTable(ZH, () => renderStrategyRecord(recordState(recordWire()), NOW));
   for (const word of ['现状', '名下的决策', '第 3 版', '工作文件夹', '做过的任务', '早先的版本', '‹ 记忆', '状态：研究中，由 gravit 设定。保留了 3 次状态变更。', '它的战绩，按每日收盘衡量', '3 次运行'])
     assert.ok(html.includes(word), word);
-  const row = CHANNELS.channels[1];
-  const folder = withTable(ZH, () => renderStrategyRecord(recordState({ connected: true, strategy: recordOfFolder(row, overviewOf(row.name), TASKS.tasks) }), NOW));
+  const folder = withTable(ZH, () => renderStrategyRecord(recordState(firstVersionWire()), NOW));
   for (const word of ['第 1 版', '暂无', '名下还没有决策']) assert.ok(folder.includes(word), word);
 });

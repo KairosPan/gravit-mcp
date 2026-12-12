@@ -2,8 +2,8 @@
  * §5.12), the project layer's third member - boot.ts composes them right after
  * the Account seat's row, after dsh-base and the face's policy defaults and
  * before the profile and home patches, so an operator row with one of these
- * ids replaces that row's config (a replacement restates `strategiesRoot`) and
- * `disabled: true` removes it.
+ * ids replaces that row's config (a replacement restates `strategiesRoot` and
+ * `marketRemoved`) and `disabled: true` removes it.
  *
  * Twelve cordis file-plugin rows under `face/plugins/lunhui/`, in one insert:
  * `lunhui-runs`, the backbone that provides the `lunhuiRuns` service and
@@ -17,10 +17,20 @@
  * gravit's composed answer to a market run (run view spec §5.2). The tools are
  * registered tree-wide, as dsh's own are; no bot's allow list names one
  * (`tests/bots.test.ts`). A freeze or module row takes no config in
- * production: a freeze row's `fetch` and `now` keys are test-only. */
+ * production: a freeze row's `fetch` and `now` keys are test-only.
+ *
+ * The market read (cn-market) is removed: `lunhui-runs` takes
+ * `marketRemoved: true`, so every freeze and every module read and submit
+ * refuses `MARKET_READ_REMOVED` (a strategy run cites the day's market run, so
+ * none is opened or continued), and cn-market itself is refused; a strategy's
+ * existing runs still read through `lunhui_read_run` and the run view. The
+ * market code is not deleted, only switched off here: a row config without the
+ * key runs it, as the tests and smokes do. */
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { FacePatchList } from "./boot.ts";
+import type { MemoryStanding } from "./memory.ts";
+import { openStrategy, type OpenedStrategy } from "./strategy-memory.ts";
 
 export const LUNHUI_ROW_IDS = [
   "lunhui-runs", "lunhui-freeze-quotes", "lunhui-freeze-limit-up", "lunhui-freeze-boards", "lunhui-freeze-index",
@@ -53,7 +63,36 @@ export function lunhuiPatches(repoRoot = REPO_ROOT): FacePatchList {
     insert: LUNHUI_ROW_IDS.map((id) => ({
       id,
       name: pathToFileURL(join(PLUGIN_DIR, `${id.slice("lunhui-".length)}-row.mjs`)).href,
-      config: id === "lunhui-runs" ? { strategiesRoot: join(repoRoot, "strategies") } : {},
+      config: id === "lunhui-runs" ? { strategiesRoot: join(repoRoot, "strategies"), marketRemoved: true } : {},
     })),
   }];
+}
+
+/** A strategy as the Lunhui rows read it (`plugins/lunhui/lib/runs.mjs` `StrategyReading`): its working folder,
+ * its current thesis and falsification, or why not in words that name no path, with the reason
+ * ({@link OpenedStrategy}'s `why`), so the rows tell a memory that could not answer from a strategy it does not know. */
+export type LunhuiReading = { dir: string; thesis: string; wrongIf: string } | { refused: string; why?: string };
+
+/** The Lunhui rows' strategy reader: {@link openStrategy} (the workers' lookup and folder, src/strategy-memory.ts),
+ *  then the record's current version - its thesis and `wrong_if` - or both empty when the record holds no version.
+ *  The memory is the only source: nothing here reads a folder's files. */
+export function lunhuiStrategyReader(deps: { open: () => Promise<MemoryStanding>; root: string }): (name: string) => Promise<LunhuiReading> {
+  return async (name) => {
+    const opened = await openStrategy(deps.open, deps.root, name);
+    if (!("dir" in opened)) return { refused: opened.refused, why: opened.why };
+    const current = opened.record.versions.at(-1);
+    return { dir: opened.dir, thesis: current?.thesis ?? "", wrongIf: current?.wrong_if ?? "" };
+  };
+}
+
+/** Wire `strategy` into the `lunhuiRuns` service through `ctx.inject(["lunhuiRuns"], ...)`, as
+ *  {@link import("./readthrough.ts").wireReadThrough} wires its service, so a reloaded row is wired again; a tree
+ *  without the Lunhui rows is passed over. */
+export function wireLunhui(
+  ctx: { inject(deps: string[], cb: (layer: any) => void): unknown },
+  strategy: (name: string) => Promise<LunhuiReading>,
+): void {
+  ctx.inject(["lunhuiRuns"], (layer: { lunhuiRuns?: { wire(wiring: { strategy: typeof strategy }): void } }) => {
+    layer.lunhuiRuns?.wire({ strategy });
+  });
 }

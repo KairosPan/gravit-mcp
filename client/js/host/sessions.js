@@ -31,6 +31,8 @@ export function conversationOf(summary, ctx, fold = { ids: [], sessions: [] }) {
     title: str(summary.projections?.values?.title) ?? t('list.untitled'),
     kind, members, memberSessions: fold.sessions,
     channel: ctx.channelOf?.(id) ?? null,
+    // the strategy the face named from the session's cwd (channels.json `strategies`): History's and search's label
+    strategy: ctx.strategyOf?.(id) ?? null,
     // archived by the host (channels.json) or by the face (sessions-meta.json); only the face's can be undone
     archived: ctx.hostArchived?.has(id) ? 'host' : ctx.archived?.has(id) ? 'face' : false,
     preset,

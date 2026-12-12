@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setupFaceProfile } from "../src/setup.ts";
 import { bootFace } from "../src/boot.ts";
+import { wireFolders } from "./helpers/lunhui-folders.ts";
 import { isTrustedDataRequest } from "../src/http.ts";
 import { registerLunhuiViewRoute, type LunhuiViewService } from "../src/lunhui-view.ts";
 // allowJs (tsconfig): the browser modules are imported as they ship, untranspiled.
@@ -74,6 +75,8 @@ test("lunhui answer smoke: a sealed run's view over the real route, drawn as gra
   // This smoke owns a scratch profile: no data server, no seat, and the backbone over the scratch root.
   writeFileSync(patchPath, `${patch}\n- id: mcp-account\n  disabled: true\n- id: lunhui-runs\n  config:\n    strategiesRoot: ${JSON.stringify(strategies)}\n`);
   const { ctx, dispose } = await bootFace({ profileName: "face", port: 0, dshHome: home, botsRoot: await makeBotsRoot() });
+  // The strategies are read from the scratch root's THESIS.md, where main.ts wires the memory's.
+  wireFolders(ctx, strategies);
   const disposeView = registerLunhuiViewRoute(ctx.webServer, {
     isTrusted: isTrustedDataRequest,
     runs: () => ctx.get("lunhuiRuns") as LunhuiViewService | undefined,

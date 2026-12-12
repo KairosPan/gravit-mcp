@@ -10,6 +10,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apply as applyRuns } from "../plugins/lunhui/runs-row.mjs";
+import { folderReader } from "./helpers/lunhui-folders.ts";
 import { defineModule, moduleDeps } from "../plugins/lunhui/lib/module-tool.mjs";
 import { MAX_CONTEXT_BYTES, hypothesesVersion } from "../plugins/lunhui/lib/contract-core.mjs";
 import { LunhuiError } from "../plugins/lunhui/lib/runs.mjs";
@@ -60,11 +61,13 @@ function fakeScope(extra: Record<string, unknown> = {}) {
   return { ctx, provided, tools };
 }
 
-/** The backbone's service over `root`. */
+/** The backbone's service over `root`, wired to the folder reader over it. */
 function backbone(root: string) {
   const scope = fakeScope();
   applyRuns(scope.ctx, { strategiesRoot: root });
-  return scope.provided[0][1];
+  const service = scope.provided[0][1];
+  service.wire({ strategy: folderReader(root) });
+  return service;
 }
 
 /** A module's two tools over `service`, as a module row builds them. */
@@ -474,4 +477,47 @@ test("module tools: a contract naming runArtifacts without marketRun shows the r
   assert.deepEqual(read.parameters.required, ["strategy", "run"]);
   const analysis = JSON.stringify(artifactOf(text, [quoteId, id]));
   assert.deepEqual(JSON.parse(await submit.execute({ strategy: "cn-market", run, analysis }, exec(ROLE))).accepted, true);
+});
+
+// -------------------------------------------------------------------------------------------------
+// The market read is removed (strategies-in-memory plan 4 Task 5): with the backbone's
+// `marketRemoved`, a module's read refuses MARKET_READ_REMOVED, and its submit after NOT_A_ROLE,
+// before the strategy is resolved or the run counted.
+// -------------------------------------------------------------------------------------------------
+
+const REMOVED = "MARKET_READ_REMOVED: 大盘读数（cn-market）已移除：市场冻结与市场模块不再运行；策略运行须引用当日的市场运行，所以也不能再开或续写。已有的运行仍可用 lunhui_read_run 读取。";
+
+test("market removed: the read and the submit refuse before the strategy is resolved or the run counted", async (t) => {
+  const root = await strategiesRoot(t);
+  // The runs exist: made by a service without the removal over the same root.
+  const plain = backbone(root);
+  const market = await frozenRun(plain, "cn-market");
+  const strategy = await frozenRun(plain, "alpha");
+  const metrics = async () => [
+    await readFile(join(root, "cn-market", "analysis", market.run, "metrics.json"), "utf8"),
+    await readFile(join(root, "alpha", "analysis", strategy.run, "metrics.json"), "utf8"),
+  ];
+  const before = await metrics();
+
+  const scope = fakeScope();
+  applyRuns(scope.ctx, { strategiesRoot: root, marketRemoved: true });
+  const service = scope.provided[0][1];
+  assert.equal(service.marketRemoved, true);
+  const asked: string[] = [];
+  const reader = folderReader(root);
+  service.wire({ strategy: async (name: string) => { asked.push(name); return reader(name); } });
+  for (const channel of ["market", "strategy", "any"] as const) {
+    const { read, submit } = tools(service, channel);
+    for (const [name, run] of [["cn-market", market.run], ["alpha", strategy.run]]) {
+      await rejectsWith(read.execute({ strategy: name, run }, exec()), "MARKET_READ_REMOVED");
+      await assert.rejects(read.execute({ strategy: name, run }, exec(ROLE)), { message: REMOVED });
+      await rejectsWith(submit.execute({ strategy: name, run, analysis: "{}" }, exec()), "NOT_A_ROLE");
+      await rejectsWith(submit.execute({ strategy: name, run, analysis: "{}" }, exec(FORK)), "NOT_A_ROLE");
+      await assert.rejects(submit.execute({ strategy: name, run, analysis: "{}" }, exec(ROLE)), { code: "MARKET_READ_REMOVED", message: REMOVED });
+    }
+  }
+  assert.deepEqual(asked, [], "the reader was never asked");
+  assert.deepEqual(await metrics(), before, "no call was counted");
+  const manifest = JSON.parse(await readFile(join(root, "alpha", "analysis", strategy.run, "run.json"), "utf8"));
+  assert.equal(manifest.sealed_at ?? null, null, "the run was not sealed");
 });

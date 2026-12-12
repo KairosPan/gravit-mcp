@@ -36,7 +36,7 @@ async function scratch(t: { after: (fn: () => Promise<void>) => void }): Promise
   return dir;
 }
 
-test("the dependency is the tagged commit", () => {
+test("the dependency is the pinned commit", () => {
   assert.equal(pkg.dependencies["gravit-memory"], `github:KairosPan/gravit-memory#${MEMORY_COMMIT}`);
   assert.ok(lock.packages["node_modules/gravit-memory"].resolved.endsWith(`#${MEMORY_COMMIT}`));
   assert.ok(existsSync(join(DEFAULT_MEMORY_DIR, "dist", "cli.js")));

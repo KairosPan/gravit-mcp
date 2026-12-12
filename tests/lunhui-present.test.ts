@@ -16,6 +16,7 @@ import { buildView, viewDigest } from "../plugins/lunhui/lib/view.mjs";
 import { MODULE_BLOCKS, PRESENT_KINDS, checkPresent, unsupportedNumbers } from "../plugins/lunhui/lib/present.mjs";
 import { LunhuiError } from "../plugins/lunhui/lib/runs.mjs";
 import * as runsRow from "../plugins/lunhui/runs-row.mjs";
+import { folderReader } from "./helpers/lunhui-folders.ts";
 import * as indexRow from "../plugins/lunhui/freeze-index-row.mjs";
 import * as limitUpRow from "../plugins/lunhui/freeze-limit-up-row.mjs";
 import * as presentRow from "../plugins/lunhui/present-row.mjs";
@@ -153,6 +154,7 @@ async function presentBench(t: Cleanup) {
   const backbone = fakeScope();
   runsRow.apply(backbone.ctx, { strategiesRoot: root });
   const [[, service]] = backbone.provided;
+  service.wire({ strategy: folderReader(root) });
   const rowTool = (row: any, config: unknown) => {
     const scope = fakeScope({ lunhuiRuns: service });
     row.apply(scope.ctx, config);

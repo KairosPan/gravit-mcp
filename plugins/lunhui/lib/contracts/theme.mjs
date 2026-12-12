@@ -21,7 +21,7 @@ import { DERIVED_HINT, derivedRow, exampleOf, ownClaims } from "./shared.mjs";
 /** The members a context shows of a board's list: the first 10; the frozen file keeps them all. */
 const MEMBERS_SHOWN = 10;
 
-/** Hypothesis 3 of strategies/cn-market/THESIS.md, in the tree's own words, paragraph ids only. */
+/** Hypothesis 3 of the Lunhui market thesis, in the tree's own words, paragraph ids only: this constant is its text. */
 export const HYPOTHESES =
   "H3 题材与轮动（P0075–P0153，六 P1345–P1464）：资金在题材之间集中与切换，由本运行冻结的概念板块、成分股、板块资金流、涨停池与宿主算出的派生量读出。" +
   "主线候选应同时表现为板块广度、涨停集中和成交占比，单一个股的上涨不构成题材。" +

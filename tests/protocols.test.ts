@@ -30,7 +30,7 @@ test("the shipped lunhui-run.md reads, fits its budget, and states the cn-market
   assert.ok(at("role_cn_market_analyst") < at("role_cn_reviewer") && at("role_cn_reviewer") < at("lunhui_read_run"), "the analyst, then the reviewer, then the read");
   assert.ok(market.slice(at("role_cn_reviewer")).includes("不传 market_run"), "the market reviewer takes no market run");
   assert.ok(market.includes("可选"), "quotes are optional");
-  for (const word of ["cn-market", "RUN_SEALED", "analysis/", "NOT_A_ROLE", "NOT_EVALUABLE", "delayed", "journal.md", "theme.json", "lunhui_present"]) assert.ok(text.includes(word), `carries ${word}`);
+  for (const word of ["cn-market", "RUN_SEALED", "analysis/", "NOT_A_ROLE", "NOT_EVALUABLE", "delayed", "memory_strategy", "theme.json", "lunhui_present"]) assert.ok(text.includes(word), `carries ${word}`);
 });
 
 /* The strategy channel (spec §5.10, A5, A22, A27): find the market run by lunhui_read_run on cn-market

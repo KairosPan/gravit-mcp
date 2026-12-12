@@ -70,7 +70,9 @@ test('numberWord and bytesWord', () => {
 
 test('recordViewOf: notes clamp past NOTE_CLAMP, the runs through runsView with the latest run\'s chips, earlier versions split as the current', () => {
   const v = recordViewOf(recordWire().strategy);
-  assert.equal(v.notes[0].id, 'n0');
+  assert.deepEqual(v.notes.map(n => n.id), ['e-20261028-4c1d9e07', 'e-20261027-b82f6a10', 'e-20261019-0d5e3a92'], "keyed by each note's id");
+  assert.equal(v.notesMore, false);
+  assert.equal(recordViewOf(recordWire({ notesMore: true }).strategy).notesMore, true, 'older notes left out');
   assert.equal(v.notes.find(n => n.text.length > NOTE_CLAMP).long, true);
   assert.equal(v.notes[1].long, false);
   assert.deepEqual(v.notes[0].runs, ['20261028T012958Z-3f9a1c2e', '20261028T012455Z-5a6b7c8d']);
@@ -94,12 +96,15 @@ test('recordViewOf: notes clamp past NOTE_CLAMP, the runs through runsView with 
 });
 
 test('recordViewOf: a note without its day is its instant; off-type fields read empty', () => {
-  const w = recordWire({ notes: [{ t: '2026-10-28T01:40:12.000Z', on: null, by: 5, text: 'x', refs: null }, 'junk'], thesis: null, files: 'x', tasks: [{ id: 't9' }], decisions: {}, setBy: 1, statusChanges: 'x', folder: null, analysis: 'x' }).strategy;
+  const w = recordWire({ notes: [{ t: '2026-10-28T01:40:12.000Z', on: null, by: 5, text: 'x', refs: null }, 'junk'], notesMore: 'yes', thesis: null, files: 'x', tasks: [{ id: 't9' }], decisions: {}, setBy: 1, statusChanges: 'x', folder: null, analysis: 'x' }).strategy;
   const v = recordViewOf(w);
   assert.deepEqual(v.notes, [{ id: 'n0', ms: Date.parse('2026-10-28T01:40:12.000Z'), by: '', text: 'x', long: false, runs: [], decisions: [], views: [] }]);
   assert.deepEqual(v.thesis, { version: 0, body: null, rules: null, wrongIf: null, earlier: [] });
   assert.deepEqual([v.files, v.decisions, v.setBy, v.statusChanges, v.folder], [[], [], null, 0, '']);
   assert.deepEqual(v.tasks, [{ id: 't9', href: '#/task/t9', title: '', state: '' }]);
+  assert.equal(v.notesMore, false, 'notesMore off its type: none left out');
+  const ids = recordViewOf(recordWire({ notes: [{ id: '', text: 'a' }, { id: 7, text: 'b' }, { id: 'e-1', text: 'c' }] }).strategy).notes.map(n => n.id);
+  assert.deepEqual(ids, ['n0', 'n1', 'e-1'], 'a note without an id of its own keeps its place');
   assert.equal(v.analysis.empty, 'no runs yet');
   assert.deepEqual(EMPTY_ANALYSIS, { runs: [], runsOmitted: 0, latestRun: null });
   assert.equal(recordViewOf(null).card.name, '');

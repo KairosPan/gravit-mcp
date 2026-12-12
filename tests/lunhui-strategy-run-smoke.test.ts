@@ -13,7 +13,8 @@
  * Monday's, with its review line; gravit's prompt carrying the run protocol with its strategy channel.
  *
  * The boot is the market smoke's: a temp DSH_HOME, port 0, the seat off, the stub the default model,
- * `lunhui-runs` over a temp strategies root holding copies of the shipped cn-market and lunhui-s01-repair, the
+ * `lunhui-runs` over a temp strategies root holding copies of the cn-market and lunhui-s01-repair fixtures
+ * (tests/fixtures/lunhui-strategies), read through the folder reader wired where main.ts wires the memory's, the
  * freeze rows' `fetch` one directory holding both fixture sets, and a fixture roles root whose three Lunhui roles are
  * routed to the stub. The clock: a patch cannot carry `config.now` into a booted row, so `Date` is replaced - its
  * "now" Friday 2026-10-23 15:00 China time for Friday's prompt, then Monday 2026-10-26 15:00, the next trading day,
@@ -35,9 +36,10 @@ import type { GenerateOptions } from "@deepseek-ai/dsh-llm";
 import { SessionId, type Session } from "@deepseek-ai/dsh-session";
 import { setupFaceProfile } from "../src/setup.ts";
 import { bootFace } from "../src/boot.ts";
+import { folderReader, wireFolders } from "./helpers/lunhui-folders.ts";
 import { ROLES_ROOT, readRoles } from "../src/roles.ts";
 import { LUNHUI_RUN_PATH, readProtocol } from "../src/protocols.ts";
-import { readChannelBody } from "../src/channels.ts";
+import { readAnalysisRuns } from "../src/channels.ts";
 import { buildContext, validateEnvelope } from "../plugins/lunhui/lib/contract-core.mjs";
 import { createLunhuiRuns } from "../plugins/lunhui/runs-row.mjs";
 import { contract as leaderContract } from "../plugins/lunhui/lib/contracts/leader.mjs";
@@ -55,7 +57,7 @@ const gated = process.env.FACE_SMOKE !== "1";
 const TESTS = dirname(fileURLToPath(import.meta.url));
 const TENCENT = join(TESTS, "fixtures", "lunhui");
 const EASTMONEY = join(TESTS, "fixtures", "lunhui-eastmoney");
-const STRATEGIES = join(TESTS, "..", "..", "strategies");
+const STRATEGIES = join(TESTS, "fixtures", "lunhui-strategies");
 const S01 = "lunhui-s01-repair";
 /** Friday 2026-10-23, 15:00 in China: after the close of the session the Eastmoney fixtures carry. */
 const FRIDAY = Date.parse("2026-10-23T07:00:00.000Z");
@@ -328,6 +330,8 @@ test("strategy run smoke: an S01 registered on Friday and graded on Monday - eac
     const booted = await bootFace({ profileName: "face", port: 0, dshHome: home, botsRoot: bots, rolesRoot: fixtureRoles });
     dispose = booted.dispose;
     const { ctx } = booted;
+    // The strategies are read from the scratch root's THESIS.md, where main.ts wires the memory's.
+    wireFolders(ctx, strategies);
 
     const requested = new Map<string, GenerateOptions[]>();
     const headers = new Map<string, Session["header"]>();
@@ -403,6 +407,7 @@ test("strategy run smoke: an S01 registered on Friday and graded on Monday - eac
     const base = `http://127.0.0.1:${ctx.webServer.port}`;
     mountClient(ctx);
     const service = createLunhuiRuns(strategies);
+    service.wire({ strategy: folderReader(strategies) });
 
     /** The digest a read built (lib/module-tool.mjs), rebuilt from the sealed runs, and the artifact validated against it again. */
     async function revalidate(strategy: string, run: string, module: string, market: string | null) {
@@ -531,7 +536,7 @@ test("strategy run smoke: an S01 registered on Friday and graded on Monday - eac
     assert.deepEqual([monday.mode.expectation_review.previous_run, monday.mode.expectation_review.grade], [friday.run, "符合"], "Monday's mode grades Friday's card");
 
     /* The runs card of lunhui-s01-repair: both strategy runs listed, Monday's the latest, citing Monday's market run, with the review line. */
-    const body = await readChannelBody(join(strategies, S01));
+    const body = await readAnalysisRuns(join(strategies, S01));
     for (const { run, market } of [friday, monday]) {
       const row = need(body.runs.find((r) => r.run === run), `the strategy run ${run} on the runs card`);
       assert.deepEqual([row.sealed, row.kind, row.marketRun], [true, "strategy", market]);
