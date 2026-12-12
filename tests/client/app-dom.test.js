@@ -79,7 +79,7 @@ function host({ rows = [], pages = {}, meta = { ok: true, archived: [], deleted:
     '/data/agents.json': { ok: true, main: { name: 'gravit', runtime: 'dsh 0.2.0-rc.2' }, local: [], candidates: [{ bin: 'claude', label: 'Claude Code', version: '2.1' }] },
     '/data/memory.json': { ok: true, groups: [] },
     '/data/bots.json': { ok: true, bots: [{ id: 'buffett', name: 'Buffett Type', description: '', homeCwd: '/r/bots/buffett/home', soul: '# B', revision: 'r1', isDefault: false, listed: true, skills: [], setupIssues: [] }] },
-    '/data/desk/feed': { ok: true, items: [], hasMore: false },
+        '/data/desk/feed': { ok: true, items: [], hasMore: false },
     '/data/desk/follows': { ok: true, load: { ok: true }, follows: [], proposals: [] },
   };
   const newest = () => [...rows].filter(r => !meta.archived.includes(r.sessionId)).sort((x, y) => y.updatedAt - x.updatedAt)[0]?.sessionId ?? null;

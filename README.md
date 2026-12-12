@@ -1404,7 +1404,7 @@ routes and the bar shows the new address. A strategy's card and a task line's st
 the record.
 
 **The record's drill (owed; keyed — spec §5.9 drill 1).** On the operator's face, after a restart
-on this code, hard-reloaded: the Desk's switch reads Feed, Routines, Memory and the nav has no
+on this code, hard-reloaded: the Desk's switch reads Feed, Routines, Following, Memory and the nav has no
 Memory item; Memory opens on Strategies with a card per strategy the memory holds; Lessons,
 Decisions, Waiting and Health read from the real home as they did on the old Memory screen; Open
 record › on a card opens its record with the sections above; an old `#/memory/lessons` and
@@ -8741,7 +8741,7 @@ routines drill's step 7.
 
 PASS is the desk page spec's drill (`docs/superpowers/specs/2026-11-14-desk-page-and-routines-design.md`
 §8; since the desk feed's plan 3 the Desk's tabs are the Feed and Routines, and since followed-news plan 3 Following
-too, "In the browser: the Desk screen"; the Following tab is drill 5's, below):
+too, and since strategies-in-memory plan 1 Memory, last, "In the browser: the Desk screen"; the Following tab is drill 5's, below):
 the Desk's Feed shows the day's alerts as the ledger has them, and a routine goes from one
 message in Messages to its card, your ✓, its row on Desk and its runs, changed and deleted only by
 your clicks.
@@ -8877,7 +8877,7 @@ step 6 needs a story pushed, a US session's the likeliest.
    `Stopped`, and the row leaves as in step 7. The first card still reads `Following`: a settled card says what its
    own answer did, not what holds now.
 9. **Chinese.** Settings' language to 中文 and back. PASS: the cards read `关注 · OpenAI` (`已关注`, **在值守台查看**),
-   `公司 · 未上市`, `取消关注 · OpenAI` (`已取消`); the switch `动态 · 例行任务 · 关注`; the list's head `来源 6 正常 · 2
+   `公司 · 未上市`, `取消关注 · OpenAI` (`已取消`); the switch `动态 · 例行任务 · 关注 · 记忆`; the list's head `来源 6 正常 · 2
    未开`, `未上市`, `大盘` `开`, **取消关注** and **保留**; the news card's `新闻`, `更新`; and no name, story line, source or
    brief (its `来源` part included) changes language.
 10. **The look.** Hold each screen against its mockup on the Design canvas the operator approved (the follow cards,
