@@ -85,12 +85,13 @@
  * A shares' 2026-12-02 too (Beijing's date in case 13); the watch and the clock row run on one WallClock
  * (tests/desk-fakes.ts) that moves only when told, each with a day-long tick, so only the test's own `tick()` calls
  * tick; the desk's own clock (installDesk's `now`: its conversation, its lanes, its routes) reads the same WallClock, so
- * a follow proposed and confirmed in case 14 is timed on it whatever the machine's date. SEC is a fake `EdgarFetch` serving a ticker map and NVDA's submissions. The read-through is wired as main.ts
- * wires it, over the same source and the fixture's root, its record under the harness home, and the re-installed
- * watch of case 3 is given its lane as installDesk gives it. The phone is a recorder set as the conversation's outlet.
- * A long tool is `mcp__smoke__daily_bars`, a global stand-in the desk's `mcp__*__daily_bars` admits, which answers
- * nothing but its call's abort. AKShare is off, the Account URL points at a closed port, `ALPHA_EDGAR_USER_AGENT` is
- * unset. Nothing leaves the machine.
+ * a follow proposed and confirmed in case 14 is timed on it whatever the machine's date. SEC is a fake `EdgarFetch`
+ * serving a ticker map and NVDA's submissions. The read-through is wired as main.ts wires it, over the same source and
+ * the fixture's root and on the same WallClock, its record under the harness home, and the re-installed watch of
+ * case 3 is given its lane as installDesk gives it. The phone is a recorder set as the conversation's outlet. A long
+ * tool is `mcp__smoke__daily_bars`, a global stand-in the desk's `mcp__*__daily_bars` admits, which answers nothing
+ * but its call's abort. AKShare is off, the Account URL points at a closed port, `ALPHA_EDGAR_USER_AGENT` is unset.
+ * Nothing leaves the machine.
  *
  * THE NEWS' STAND-INS. The Market's news bus is a fake over an array the test appends to (epoch `smoke-1`), its names
  * read a fake that knows NVDA alone, and the Account's identity read a fake whose `quiet` is the test's; installDesk is
@@ -150,7 +151,7 @@ import type { DeskConversationCtxLike } from "../src/desk-conversation.ts";
 import { deskFeed } from "../src/desk-feed.ts";
 import { deskJournalDir, type DeskSessionDeps } from "../src/desk-session.ts";
 import { EDGAR_SUBMISSIONS, EDGAR_TICKERS_URL, type EdgarFetch } from "../src/edgar.ts";
-import { bjDate, etClock, etDate } from "../src/et.ts";
+import { bjDate } from "../src/et.ts";
 import { isFilingRecord, type FilingRecord } from "../src/filings.ts";
 import { isFiringRecord, type FiringRecord } from "../src/firing.ts";
 import { listingPrice, type ListingReads } from "../src/follow-listing.ts";
@@ -711,7 +712,7 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
       log: (line) => { faceLog.push(line); },
       lessons,
     });
-    wireReadThrough(ctx, { quotes, root: ROOT });
+    wireReadThrough(ctx, { quotes, root: ROOT, now: () => wall.now() });
     const conversation = desk.conversation;
     assert.ok(conversation !== undefined, "an enabled desk with a root, a route and the root context has a conversation");
     const annotator = desk.annotator;
@@ -1102,7 +1103,7 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
 
     /* ---------- 11. THE READ-THROUGH ---------- */
     const record = createRecord(join(HOME, "face", "readthrough"));
-    type Line = { kind: string; id: string; t: string; sent?: boolean; caller?: { kind: string; pass?: string; sessionId?: string; ref?: string } };
+    type Line = { kind: string; id: string; sent?: boolean; caller?: { kind: string; pass?: string; sessionId?: string; ref?: string } };
     const lines = async (): Promise<Line[]> => (await record.all()) as Line[];
     assert.deepEqual(await lines(), [], "no direction before the case: the rule never fired");
     /* the rival and SPY trade first, then AVGO falls 6% past its 5% rule - the session's first judged print of it */
@@ -1119,11 +1120,8 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     const [reason, blank, ...block] = rtReply.text.split("\n");
     assert.deepEqual([rtReply.replyTo, reason, blank], [rtAt, RT_REASON, ""], `a reply under the alert: the reason, a blank line; saw ${JSON.stringify(rtReply.text)}`);
     assert.equal(block[0], "推演 · gravit 的推断，不是下单 · 确定度 中", "then the block's head");
-    /* the read-through service keeps the wall clock here (its row's `now` is test-only config, which a patch cannot
-     * carry), and a print of another New York day than its now is dated */
-    const stampDay = etDate(new Date()) === "2026-12-01" ? "" : "12-01 ";
-    assert.equal(block.find((l) => l.startsWith("· 盘面：")), `· 盘面：${RT} −6.0% · ${RIVAL} +2.1% · SPY −0.4%（ROBINHOOD ${stampDay}09:45 ET）`,
-      "its tape names the company, the rival and SPY");
+    assert.equal(block.find((l) => l.startsWith("· 盘面：")), `· 盘面：${RT} −6.0% · ${RIVAL} +2.1% · SPY −0.4%（ROBINHOOD 09:45 ET）`,
+      "its tape names the company, the rival and SPY, undated: the service's clock is the file's, on their New York day");
     heard([phone[expected.length], rtReply], "the alert, then the reason with its block");
     const rtSession = await annotationSession(rt.id);
     await waitFor("the direction's sent line", async () => (await lines()).some((l) => l.kind === "sent"));
@@ -1148,12 +1146,7 @@ test("watch smoke: a US and an A-share gap, restart, cooldown, cap and batch, a 
     assert.equal(againReply.replyTo, againAt, "its reply is under its alert");
     const last = againReply.text.split("\n").at(-1)!;
     assert.ok(last.startsWith("推演（") && last.includes("已给）：做多"), `it ends with the face's line for the direction given; saw ${JSON.stringify(againReply.text)}`);
-    /* the direction is recorded at the read-through row's own clock, the wall clock here (as for the tape's stampDay
-     * above), and a rival is re-priced only to a print later than its direction: the rival's 10:20 ET print of
-     * 2026-12-01 is in the past of every run, so the row names the rival with no figure. The figure itself is covered
-     * at row level by face/tests/readthrough-rows.test.ts */
-    const givenAt = etClock(new Date(direction.t)).slice(0, 5);
-    assert.equal(last, `推演（${givenAt} ET 已给）：做多 ${RIVAL}`, "the rival named with no figure: its print is not later than the direction's wall-clock time");
+    assert.equal(last, `推演（09:45 ET 已给）：做多 ${RIVAL}，此后 +1.0%`, "the rival re-priced from its recorded print, given at 09:45 ET on the file's clock");
     heard([phone[expected.length], againReply], "the alert, then the reply with the face's line");
     await waitFor("the second annotated record", async () => (await annotated()).some((r) => r.pass === again.pass));
     assert.equal((await annotated()).find((r) => r.pass === again.pass)?.directions, undefined, "it carried no block");

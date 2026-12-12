@@ -540,6 +540,13 @@ test('a routine line carries Routine, and 例行任务 in Chinese', () => {
   assert.match(renderMessage(deskMsg({ line: 'routine' }, '<b>x</b>'), conv(), state), /&lt;b&gt;x&lt;\/b&gt;/);
 });
 
+// the Feed drill (2026-11-26): a line noted before the face took bold out of headlines drew its ** in the summary
+test("a desk line's summary drops markdown's bold markers; its body under the fold keeps them", () => {
+  const h = renderMessage(deskMsg({ line: 'routine' }, '**4 candidates: none actionable**\n\n**1.** AMD'), conv(), state);
+  assert.match(h, /<span class="desk-text">4 candidates: none actionable<\/span>/);
+  assert.ok(h.includes('<pre>**4 candidates: none actionable**\n\n**1.** AMD</pre>'), 'the body as written');
+});
+
 test("a desk line folds: its first line clipped in the summary, its whole body under it", () => {
   const long = 'B'.repeat(DESK_SUMMARY_MAX + 30);
   const body = `\n${long}\n- hold NVDA\n- trim AMD`;

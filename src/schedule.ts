@@ -1211,8 +1211,8 @@ export type FiringRouteCtx = Parameters<typeof resolveFiringRoute>[0];
 const hasRoutes = (ctx: Partial<FiringRouteCtx>): ctx is FiringRouteCtx => ctx.agentDefaultModel !== undefined && ctx.llm !== undefined;
 
 /**
- * The face's builtin producers over the Market's one quote source, both on the schedule's clock: `report`, src/report.ts
- * `reportProducer`, and `brief`, src/brief.ts `briefProducer` (its takenAt and the reach of its watch blocks).
+ * The face's builtin producers over the Market's one quote source, both on the schedule's clock: `report`,
+ * src/report.ts `reportProducer`, and `brief`, src/brief.ts `briefProducer`.
  * @param opts - `quotes` the source, src/market-quotes.ts `unwiredMarketQuotes()` when there is none - then each
  *   builtin answers `quotes unavailable: <its reason>`, asking nothing; `root` the repository root; `home` the harness
  *   home the brief's watch blocks read; `memory` the brief's reader of the memory (src/memory-brief.ts), none when

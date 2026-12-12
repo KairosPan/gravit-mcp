@@ -159,6 +159,13 @@ test("runNote gives codes: an ended run its headline, other ends their outcome, 
   assert.equal(runNote({ ...base, kind: "interrupted", startedAt: base.t }), "interrupted");
 });
 
+// the Feed drill (2026-11-26): a run stored with a bold headline drew its ** in the run history
+test("runNote: a stored headline loses markdown's bold markers", () => {
+  const base = { t: "2026-11-13T14:00:00.000Z", key: "r-00000001:2026-11-13:09:00", routine: "r-00000001" };
+  assert.equal(runNote({ ...base, kind: "finished", outcome: "ended", headline: "**4 candidates: none actio…", reported: true, wallMs: 1 }), "4 candidates: none actio…");
+  assert.equal(runNote({ ...base, kind: "report", name: "Movers", headline: "**1 idea**", body: "x" }), "1 idea");
+});
+
 /* ---------- the key and the grace ---------- */
 
 test("dateOfKey reads a slot key's date and a test key's New York day; the day's pruning drops yesterday's keys", () => {

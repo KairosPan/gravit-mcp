@@ -15,9 +15,9 @@
  * row refuses a desk agent's call outside an annotation run.
  *
  * The face's half is here too: {@link wireReadThrough}, which main.ts calls with the Market's quotes whether the
- * desk is on or off, wires the service with the prices, the desk's own symbols and the XNYS clock, and
- * {@link readThroughLane} (src/readthrough-lane.ts, a leaf for src/desk.ts's module weight, re-exported here) is
- * the service as the annotator and the watch call it. src/ reaches the service through
+ * desk is on or off, wires the service with the prices, the desk's own symbols, the XNYS clock and the clock the
+ * service runs on, and {@link readThroughLane} (src/readthrough-lane.ts, a leaf for src/desk.ts's module weight,
+ * re-exported here) is the service as the annotator and the watch call it. src/ reaches the service through
  * the context alone, never by importing anything under plugins/. */
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -67,6 +67,8 @@ interface ReadThroughWiring {
   prices(symbols: string[]): Promise<ReadThroughPrint[]>;
   deskSymbols(): Promise<string[]>;
   usSessionOn(): boolean;
+  /** The service's clock, ms since the epoch: the face's, which the row's config cannot carry. */
+  now(): number;
 }
 
 /** The service's prices: each symbol asked of `quotes` as a US share, the prints in the order asked, each the quote
@@ -128,7 +130,7 @@ export function usSessionOn(now: number): boolean {
 /**
  * Wire the face's half into the `readThrough` service through `ctx.inject(["readThrough"], …)`, so a reloaded row
  * is wired again: the Market's prices from `quotes`, the desk's symbols under `root` on the ET date of the moment
- * asked, and the XNYS clock at `now`.
+ * asked, the XNYS clock at `now`, and `now` itself, the clock the service stamps its lines and measures its prints on.
  * @param ctx - the root context.
  * @param deps - the quote source, the repository root, and the clock (the wall clock by default).
  */
@@ -141,6 +143,7 @@ export function wireReadThrough(
     prices: readThroughPrices(deps.quotes),
     deskSymbols: () => deskFenceSymbols(deps.root, etDate(new Date(now()))),
     usSessionOn: () => usSessionOn(now()),
+    now,
   };
   ctx.inject(["readThrough"], (layer: { readThrough?: ReadThroughService }) => {
     layer.readThrough?.wire(wiring);

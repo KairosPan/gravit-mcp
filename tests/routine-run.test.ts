@@ -142,6 +142,11 @@ test("splitAnswer: the first line is the headline, the rest past its blank line 
   assert.deepEqual(splitAnswer(""), { headline: "", body: "" });
 });
 
+// the Feed drill (2026-11-26): a bold first line kept its ** in the run history, on the Feed and in the thread's Routine line
+test("splitAnswer: markdown's bold markers leave the headline, not the body", () => {
+  assert.deepEqual(splitAnswer("**4 candidates: none actionable**\n\n**1.** AMD"), { headline: "4 candidates: none actionable", body: "**1.** AMD" });
+});
+
 test("the rules are the face's text, exactly", () => {
   assert.equal(HEADLINE_MAX, 80);
   assert.equal(REPORT_BODY_MAX, 8_000);
