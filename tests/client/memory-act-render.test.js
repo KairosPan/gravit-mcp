@@ -16,7 +16,7 @@ import {
 } from './helpers/memory-page.js';
 
 const NOW = Date.parse('2026-11-16T15:00:00.000Z');
-const on = R.nav(emptyState(), { screen: 'memory', tab: 'lessons' });
+const on = R.nav(emptyState(), { screen: 'desk', id: 'memory', tab: 'lessons' });
 const opened = (act, subject, st = on) => R.memoryActOpen(st, { act, subject });
 const shown = (st, show) => R.memoryActShown(st, { show });
 const CARD = { kind: 'card', lesson: 'no-chasing', state: 'unarmed', text: '---\nid: no-chasing\n---\nDo not chase\n' };

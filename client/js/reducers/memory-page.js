@@ -12,8 +12,9 @@ const memoryPage = (s, patch) => ({ ...s, memoryPage: { ...s.memoryPage, ...patc
 export const isId = id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(id);
 // one read's fields changed; a name that is no read changes nothing
 const read = (s, name, patch) => (READS.includes(name) ? memoryPage(s, { [name]: { ...s.memoryPage[name], ...patch } }) : s);
-// a row's flag flipped: set only when the map holds it as its own true, so an id such as `constructor` reads as unset
-const flipped = (map, id) => ({ ...map, [id]: !(Object.hasOwn(map, id) && map[id] === true) });
+/** A row's flag flipped: set only when the map holds it as its own true, so an id such as `constructor` reads as unset
+ *  (reducers/strategies.js flips a record's notes with it too). */
+export const flipped = (map, id) => ({ ...map, [id]: !(Object.hasOwn(map, id) && map[id] === true) });
 
 /** The owner's acts the screen takes (src/memory-acts.ts ACTS), and those that take the owner's words. */
 export const MEMORY_ACTS = Object.freeze(['arm', 'retire', 'discard', 'accept', 'edit', 'reject', 'void']);

@@ -35,7 +35,8 @@ export function emptyState() {
     // a room member's trace by the answer it explains, under its conversation (host/traces.js)
     traces: {},
     channels: [],
-    // the channels read has answered — listed, empty or failed (host/live.js): an unknown strategy is then not found, not waited on
+    // the channels read has answered — listed, empty or failed (host/live.js): an old channel link naming none is then placed,
+    // not waited on (reducers/messages.js landingOf)
     channelsRead: false,
     // the operator's images in the thread by attachment id: a data: URL, or null for one the host cannot give back (plan 4)
     thumbs: {},
@@ -43,9 +44,6 @@ export function emptyState() {
     lightbox: null,
     // the shortcut sheet over the page, { q } (its box's words), or null (keys.js; ⌘/ opens and closes it)
     shortcuts: null,
-    // a strategy page's reads (host/channels.js): its channel's overview, and the paper positions of the venue its status.yaml
-    // names
-    channel: { id: null, status: 'idle', data: null, at: null, positions: { status: 'idle', venue: null, rows: [], message: null } },
     bots: [],
     status: { line: said('status.connecting'), bad: false, connected: false },
     orphanGates: {},
@@ -148,6 +146,14 @@ export function emptyState() {
     // the owner's act open in its drawer (host/memory-acts.js): null, or { act, subject, words, status, show, prepared,
     // message, done } - status 'reading' | 'words' | 'preparing' | 'ready' | 'signing' | 'done' | 'refused'
     memoryPage: { lessons: { ...MEMORY_READ }, decisions: { ...MEMORY_READ }, waiting: { ...MEMORY_READ }, health: { ...MEMORY_READ }, open: {}, diff: {}, symbol: '', before: '', act: null },
+    // the Desk's Memory strategies (host/desk-strategies.js, reducers/strategies.js): the list of cards and the record open
+    // (by its name, and whether the source refused it as no strategy), each as last answered, with the words of its last
+    // failure; the record's notes opened by id
+    strategies: {
+      list: { status: 'idle', data: null, at: null, message: null },
+      record: { name: null, status: 'idle', data: null, at: null, message: null, missing: false },
+      open: {},
+    },
     // the list's search (host/search.js): the box, the content read's phase, its items
     search: { query: '', contentPhase: 'idle', content: [], hasMore: false },
     // the open conversation's background jobs (host/jobs.js): the one watched, its rows, the job open in Details, the finished

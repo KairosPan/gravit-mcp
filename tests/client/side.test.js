@@ -33,11 +33,11 @@ test('the panel holds gravit, History and one row per strategy, root left out', 
   const s = listed([conv('c', { lastSeen: NOW }), conv('t1'), conv('h1', { updatedAt: NOW - 9 * MIN }), conv('h2', { updatedAt: NOW - MIN })], { conversation: 'c', tasks: [task('t1')] });
   const h = renderSide(s, NOW);
   const hrefs = [...h.matchAll(/<a class="row[^"]*"(?: aria-current="page")? href="([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(hrefs, ['#/messages', '#/history', '#/strategy/cn-market', '#/strategy/momentum'], 'gravit, History, the strategies by name');
+  assert.deepEqual(hrefs, ['#/messages', '#/history', '#/desk/memory/strategy/cn-market', '#/desk/memory/strategy/momentum'], 'gravit, History, the strategies by name, each to its record');
   assert.match(h, /href="#\/messages"><span class="dot"><\/span><span class="row-body"><span class="row-top"><span class="row-title">gravit<\/span><\/span><\/span><\/a>/);
   assert.match(h, /href="#\/history"><span class="row-body"><span class="row-top"><span class="row-title">History<\/span><span class="row-note">2<\/span>/, 'its count: neither the conversation nor a task');
   assert.match(h, /<div class="grp-head"><span class="grp-name">Strategies<\/span><\/div>/);
-  assert.match(h, /href="#\/strategy\/cn-market"><span class="row-body"><span class="row-top"><span class="row-title">CN market<\/span><span class="row-note">researching<\/span>/, "its title, its status word");
+  assert.match(h, /href="#\/desk\/memory\/strategy\/cn-market"><span class="row-body"><span class="row-top"><span class="row-title">CN market<\/span><span class="row-note">researching<\/span>/, "its title, its status word");
   assert.doesNotMatch(h, /workbench/, 'the root is no strategy');
   assert.doesNotMatch(h, /pin-key|grp-key|row-preview|data-action="open"/, 'no pins, folds, previews or row actions');
   assert.deepEqual(historyOf(s).map(c => c.id), ['h2', 'h1'], 'newest first');
@@ -62,7 +62,7 @@ test("the current route's row is marked current", () => {
   assert.deepEqual(current({ screen: 'messages', id: null }), ['#/messages']);
   assert.deepEqual(current({ screen: 'history', id: null }), ['#/history']);
   assert.deepEqual(current({ screen: 'history', id: 'h1' }), ['#/history']);
-  assert.deepEqual(current({ screen: 'strategy', id: 'momentum' }), ['#/strategy/momentum']);
+  assert.equal(renderSide(listed(convs, { route: { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'momentum' } }), NOW), '', 'a record stands on the Desk: no panel, no strategy row current');
   assert.deepEqual(current({ screen: 'task', id: 't1' }), [], 'a task is the rail\'s, no row here');
   for (const screen of ['markets', 'trade', 'discover', 'account']) assert.equal(renderSide(listed(convs, { route: { screen, id: null } }), NOW), '', `none beside ${screen}`);
   assert.match(renderSide(listed(convs, { route: { screen: 'task', id: 't1' } }), NOW), /class="list"/, 'beside a task page');
@@ -81,7 +81,7 @@ test('names are escaped', () => {
   const channels = [{ workspaceId: 'w0', name: 'root', isRoot: true }, { workspaceId: 'w1', name: 'a"b', title: '<b>x</b>', isRoot: false, status: '<i>s</i>' }];
   const h = renderSide(listed([conv('c')], { channels }), NOW);
   assert.doesNotMatch(h, /<b>x<\/b>|<i>s<\/i>/);
-  assert.match(h, /href="#\/strategy\/a%22b"><span class="row-body"><span class="row-top"><span class="row-title">&lt;b&gt;x&lt;\/b&gt;<\/span><span class="row-note">&lt;i&gt;s&lt;\/i&gt;<\/span>/);
+  assert.match(h, /href="#\/desk\/memory\/strategy\/a%22b"><span class="row-body"><span class="row-top"><span class="row-title">&lt;b&gt;x&lt;\/b&gt;<\/span><span class="row-note">&lt;i&gt;s&lt;\/i&gt;<\/span>/);
 });
 
 test('the box sits under the panel head with its placeholder and key hint', () => {

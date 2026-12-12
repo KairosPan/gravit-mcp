@@ -38,7 +38,6 @@ import { accountDown, marketDown } from '../../client/js/host/explore-join.js';
 import { accountDownWord } from '../../client/js/host/markets.js';
 import { notAnsweringWord } from '../../client/js/host/market-view.js';
 import { tradeDraftOf, fillWords } from '../../client/js/host/trade-view.js';
-import { startChannels } from '../../client/js/host/channels.js';
 import { startDiscover } from '../../client/js/host/discover.js';
 import { startRunSheet } from '../../client/js/host/run-sheet.js';
 import { ensureViews } from '../../client/js/host/lunhui.js';
@@ -410,14 +409,8 @@ test("Markets', Trade's and the desk's host lines as the store holds them: the d
   follows(fillWords({ data: { side: 'sell', kind: 'event', symbol: 'X' } }), 'Sold contracts · X');
 });
 
-test("a channel's, Discover's, the Run sheet's and the run view's host lines as the store or the editor holds them", async () => {
+test("Discover's, the Run sheet's and the run view's host lines as the store or the editor holds them", async () => {
   const odd = Object.assign(new Error("<no> & won't"), {});
-  const cs = createStore({ initial: emptyState(), reducers });
-  // a strategy's positions refused (host/channels.js): the Account's sentence, kept as it came
-  cs.dispatch('channelLoaded', { workspaceId: 'w', data: {}, at: 1 });
-  const ps = startChannels({ store: cs, postJson: async () => ({}), getJson: async () => { throw Object.assign(new Error('HTTP 409'), { status: 409, body: { ok: false, refusal: { message: "<no> & won't" } } }); } });
-  await ps.positions('paper-x', 'w');
-  asCame(cs.get().channel.positions.message, "<no> & won't");
   // Discover's line (host/discover.js): an agent write refused, in its words or none; a save refused; a new bot's refusals
   const ds = createStore({ initial: emptyState(), reducers });
   const discover = startDiscover({ store: ds, getJson: async () => ({ ok: true, bots: [], local: [] }), call: async () => ({}), postJson: async path => {

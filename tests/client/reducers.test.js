@@ -73,10 +73,10 @@ test('history/<id> and task/<id> land again when a later tasks read names the id
   assert.equal(settle(failed, '#/task/conv'), null);
 });
 
-test('settle: #/channel/<workspaceId> lands on a strategy page, the root or an unknown id on Messages', () => {
+test("settle: #/channel/<workspaceId> lands on its strategy's record on the Desk's Memory, the root or an unknown id on Messages", () => {
   const store = storeOf(ready(listed()));
-  assert.equal(settle(store, '#/channel/w1'), '#/strategy/cn-market');
-  assert.deepEqual(store.get().route, { screen: 'strategy', id: 'cn-market' });
+  assert.equal(settle(store, '#/channel/w1'), '#/desk/memory/strategy/cn-market');
+  assert.deepEqual(store.get().route, { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'cn-market' });
   assert.equal(settle(store, '#/channel/w0'), '#/messages', 'the root is the conversation');
   assert.equal(settle(store, '#/channel/w9'), '#/messages', 'an unknown workspace too');
   // before the channels land, the link waits for them
@@ -94,12 +94,18 @@ test('settle: #/task/<id> for a known session that is not a task is history; a t
   assert.equal(settle(loading, '#/task/old'), null, 'waits while tasks load');
 });
 
-test('settle: history and a strategy route as they are', () => {
+test("settle: history and the Desk's Memory route as they are; an old #/memory or #/strategy link moves to the Desk", () => {
   const store = storeOf(ready(listed()));
   assert.equal(settle(store, '#/history'), null);
   assert.deepEqual(store.get().route, { screen: 'history', id: null });
   assert.equal(settle(store, '#/history/old'), null);
-  assert.equal(settle(store, '#/strategy/cn-market'), null);
+  assert.equal(settle(store, '#/desk/memory'), null);
+  assert.equal(settle(store, '#/desk/memory/strategy/cn-market'), null);
+  assert.equal(settle(store, '#/memory/decisions'), '#/desk/memory/decisions');
+  assert.equal(settle(store, '#/memory'), '#/desk/memory');
+  assert.equal(settle(store, '#/strategy/cn-market'), '#/desk/memory/strategy/cn-market');
+  assert.equal(settle(store, '#/strategy'), '#/desk/memory');
+  assert.equal(settle(store, '#/desk/memory/strategies'), '#/desk/memory');
 });
 
 test('nav opens the conversation read: its dot clears and drawers close', () => {
@@ -375,4 +381,10 @@ test('boxQuote takes one > line within the limit; boxUnquote clears; the Desk ke
   const onDesk = R.nav(s1, { screen: 'desk', id: null });
   assert.equal(R.nav(onDesk, { screen: 'desk', id: 'routines' }).boxQuote, '> NVDA · 09:58 ET');
   assert.equal(R.nav(onDesk, { screen: 'markets', id: null }).boxQuote, null);
+  // entering the Memory position (any tab, or a record) drops it, as leaving the Desk does; Routines back to the Feed keeps it
+  const onRoutines = R.nav(onDesk, { screen: 'desk', id: 'routines' });
+  assert.equal(R.nav(onRoutines, { screen: 'desk', id: null }).boxQuote, '> NVDA · 09:58 ET');
+  assert.equal(R.nav(onDesk, { screen: 'desk', id: 'memory', tab: 'strategies' }).boxQuote, null);
+  assert.equal(R.nav(onRoutines, { screen: 'desk', id: 'memory', tab: 'lessons' }).boxQuote, null);
+  assert.equal(R.nav(onDesk, { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'cn-market' }).boxQuote, null);
 });

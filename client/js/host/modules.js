@@ -1,6 +1,6 @@
 // face/client/js/host/modules.js — a Lunhui module's page from the face (module cards spec §5.3): the latest run's
-// artifact, read through the overview of that run's channel (POST /data/channels/overview, as host/channels.js posts
-// it). Impure; nothing here draws. The listing is Discover's modules listing (host/discover.js), the run picked by
+// artifact, read through the overview of that run's channel (POST /data/channels/overview, as host/strategy-sources.js
+// posts it). Impure; nothing here draws. The listing is Discover's modules listing (host/discover.js), the run picked by
 // modules-view's latestOf; the overview's latestRun holds the json only when it is that same run. One read per page
 // entered, and only the latest-started read of a module lands.
 // The Runs this page sent (spec §5.7, G10; one-entry plan 2): trackRuns drops a record when the task it asked gravit for

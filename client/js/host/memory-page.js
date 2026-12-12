@@ -1,6 +1,7 @@
-// face/client/js/host/memory-page.js — the Memory screen's reads (memory screen plan Task 2): the open tab's read and the
-// waiting read, whose proposals the third tab counts, into the store's memoryPage slice, at once and every MEMORY_POLL_MS
-// while the screen is on screen in a visible tab; on Waiting the tab's read is the count's, read once a tick. A tab's name is
+// face/client/js/host/memory-page.js — the Memory panel's reads (memory screen plan Task 2; strategies-in-memory plan 1
+// Task 5): the open tab's read and the waiting read, whose proposals the Waiting tab counts, into the store's memoryPage
+// slice, at once and every MEMORY_POLL_MS while the panel is on screen in a visible tab; on Waiting the tab's read is the
+// count's, read once a tick, and on Strategies the count's is the only one (its list is host/desk-strategies.js's). A tab's name is
 // its read's name. One read of a path in flight at a time; a failed read keeps the data it had, with the route's words and its
 // why when it gave one. The decisions read carries the symbol and the decision before which it reads that the slice holds,
 // each only when set, and is read again when either changes. Nothing here touches the DOM, and nothing is read before the
@@ -21,8 +22,9 @@ const messageOf = err => {
 const whyOf = body => (typeof body?.why === 'string' && body.why !== '' ? body.why : null);
 // a call made now, at once, its throw a rejection
 const attempt = fn => { try { return Promise.resolve(fn()); } catch (err) { return Promise.reject(err); } };
-// the reads a tab polls: its own and the waiting read, one read on Waiting
-const readsOf = tab => (tab === 'waiting' ? ['waiting'] : [tab, 'waiting']);
+// the reads a tab polls: its own and the waiting read; one read on Waiting, and on Strategies, which reads no memory of its
+// own (host/desk-strategies.js reads its list), the waiting read alone, for the count
+const readsOf = tab => (tab === 'waiting' || tab === 'strategies' ? ['waiting'] : [tab, 'waiting']);
 
 export function startMemoryPage({ store, getJson, schedule, cancelTimer, now = Date.now }) {
   let closed = false;

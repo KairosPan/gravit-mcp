@@ -68,8 +68,9 @@ export function childRowsOf(items) {
 // the host moved it after the operator last looked
 export const unreadOf = conv => conv.updatedAt > (conv.lastSeen ?? 0);
 
-// the screens that show no conversation of their own: the gravit box stands on them once the conversation is known
-export const BOX_SCREENS = new Set(['desk', 'markets', 'trade', 'discover', 'plugin', 'module', 'account', 'strategy']);
+// the screens that show no conversation of their own: the gravit box stands on them once the conversation is known (a
+// strategy's record is the Desk's, under its Memory position)
+export const BOX_SCREENS = new Set(['desk', 'markets', 'trade', 'discover', 'plugin', 'module', 'account']);
 export function boxShown(state) {
   const conv = state.tasks?.conversation;
   return typeof conv === 'string' && conv !== '' && BOX_SCREENS.has(state.route.screen);
