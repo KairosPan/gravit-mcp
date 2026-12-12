@@ -804,10 +804,14 @@ test("dispose waits for a post under way", async (t) => {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
   const flush = tree.ctx.sessionPersistence!.flush;
-  tree.ctx.sessionPersistence!.flush = async () => { await gate; await flush(); };
+  let flushing = false;
+  tree.ctx.sessionPersistence!.flush = async () => { flushing = true; await gate; await flush(); };
   const order: string[] = [];
   const posted = handle.post(phonePost()).then(() => { order.push("post"); });
-  await settle();
+  /* the post reaches the gated flush only after its pause, directory and fence reads, real file I/O on libuv's thread
+   * pool that settle()'s turns do not wait for: a dispose before then has the post refused at ensure() rather than
+   * waited for, and both end before the check (CI, 2026-12-12) */
+  await until(() => flushing, "the post's flush");
   const disposed = handle.dispose().then(() => { order.push("dispose"); });
   await settle();
   assert.deepEqual(order, [], "dispose waits");
