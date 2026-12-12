@@ -1,7 +1,8 @@
-import { Moon, Sun } from "lucide-react";
-import { useState } from "react";
 import { Area, AreaChart, ResponsiveContainer, YAxis } from "recharts";
+import { Link, useLocation } from "react-router-dom";
 
+import { ThemePicker } from "@/theme";
+import { GravitIcon, Wordmark } from "@/components/brand";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 const swatches = [
   ["background", "bg-background"],
   ["foreground", "bg-foreground"],
-  ["primary", "bg-primary"],
+  ["brand", "bg-brand"],
   ["brand ink", "bg-brand-ink"],
   ["brand soft", "bg-brand-soft"],
   ["secondary", "bg-secondary"],
@@ -43,64 +44,40 @@ const series = [
   { i: 7, v: 146 },
 ];
 
-function applyTheme(next: "light" | "dark") {
-  document.documentElement.classList.toggle("dark", next === "dark");
-  document.documentElement.style.colorScheme = next;
-}
-
-export function KitchenSink() {
-  const [theme, setTheme] = useState<"light" | "dark">(
-    document.documentElement.classList.contains("dark") ? "dark" : "light",
-  );
-
-  function choose(next: "light" | "dark") {
-    applyTheme(next);
-    setTheme(next);
-  }
+export default function KitchenSink() {
+  const { search } = useLocation();
 
   return (
     <main className="mx-auto flex max-w-5xl flex-col gap-10 px-4 py-8 md:px-6 xl:px-8">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-caption text-muted-foreground">gravit. — tokens</p>
+          <div className="mb-5 flex items-center gap-3">
+            <GravitIcon className="size-10" aria-hidden="true" />
+            <Wordmark className="w-28 text-wordmark" />
+          </div>
           <h1 className="text-title">Kitchen sink</h1>
           <p className="mt-2 max-w-xl text-body-lg text-muted-foreground">
-            System is the default. Cyan is a fill; text on it is the ink. Green is up and red is down.
+            Mint actions, serif text and monospaced figures. The theme follows your system by default.
           </p>
         </div>
-        <div className="flex items-center gap-2" role="group" aria-label="Theme">
-          <Button
-            type="button"
-            size="sm"
-            variant={theme === "light" ? "default" : "outline"}
-            aria-pressed={theme === "light"}
-            onClick={() => choose("light")}
-          >
-            <Sun />
-            Light
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={theme === "dark" ? "default" : "outline"}
-            aria-pressed={theme === "dark"}
-            onClick={() => choose("dark")}
-          >
-            <Moon />
-            Dark
-          </Button>
-        </div>
+        <ThemePicker />
       </header>
 
-      <p className="text-caption text-muted-foreground" data-num>
-        <span className="md:hidden">Narrow, under 900</span>
-        <span className="hidden md:inline xl:hidden">Tablet, 900 to 1279</span>
-        <span className="hidden xl:inline">Desktop, 1280 and up</span>
+      <nav aria-label="Preview screens" className="flex gap-6 text-brand-ink">
+        {["Messages", "Desk", "Markets"].map((name) => (
+          <Link key={name} className="hover:underline" to={{ pathname: `/${name.toLowerCase()}`, search }}>{name}</Link>
+        ))}
+      </nav>
+
+      <p className="text-caption text-muted-foreground">
+        <span className="md:hidden">Narrow, under <span data-num>900</span></span>
+        <span className="hidden md:inline xl:hidden">Tablet, <span data-num>900</span> to <span data-num>1279</span></span>
+        <span className="hidden xl:inline">Desktop, <span data-num>1280</span> and up</span>
       </p>
 
       <section className="flex flex-col gap-4">
         <h2 className="text-heading">Colour</h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           {swatches.map(([name, tone]) => (
             <div key={name} className="overflow-hidden rounded-lg border border-border bg-card shadow-xs">
               <div className={`h-12 ${tone}`} />
@@ -130,7 +107,7 @@ export function KitchenSink() {
         <p className="text-body">Body. Default UI text, tables and inputs.</p>
         <p className="text-caption text-muted-foreground">Caption. Timestamps, meta, badges.</p>
         <p>
-          <code>order · mcp__account__portfolio_live_order</code>
+          <code className="break-all">order · mcp__account__portfolio_live_order</code>
         </p>
       </section>
 
@@ -146,7 +123,7 @@ export function KitchenSink() {
           ].map(([name, radius]) => (
             <div key={name} className="flex flex-col items-center gap-2">
               <div className={`size-16 border border-border bg-secondary ${radius}`} />
-              <span className="text-caption text-muted-foreground">{name}</span>
+              <span className="text-caption text-muted-foreground" data-num>{name}</span>
             </div>
           ))}
         </div>
@@ -186,8 +163,8 @@ export function KitchenSink() {
           <Badge>Paper</Badge>
           <Badge variant="secondary">Secondary</Badge>
           <Badge variant="outline">Outline</Badge>
-          <Badge variant="up">▲ +1.24%</Badge>
-          <Badge variant="down">▼ −0.51%</Badge>
+          <Badge variant="up" data-num>▲ +1.24%</Badge>
+          <Badge variant="down" data-num>▼ −0.51%</Badge>
           <Badge variant="destructive">Destructive</Badge>
         </div>
         <Card>
@@ -220,7 +197,7 @@ export function KitchenSink() {
                 10 shares · limit $179.50 · est. cost $1,795.00
               </TabsContent>
               <TabsContent value="rationale" className="text-body pt-3">
-                Price is 1.6% under the 20-day average.
+                Price is <span data-num>1.6%</span> under the <span data-num>20</span>-day average.
               </TabsContent>
             </Tabs>
           </CardContent>
@@ -230,13 +207,14 @@ export function KitchenSink() {
       <section className="flex flex-col gap-4">
         <h2 className="text-heading">Chart</h2>
         <p className="text-caption text-muted-foreground">
-          Series order is chart-1 through chart-5. A price line uses up or down, not that palette.
+          Series use chart-1 through chart-5. Price lines use the up and down colours.
         </p>
         <div className="h-40 rounded-lg border border-border bg-card p-3 shadow-xs">
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={series}>
               <YAxis hide domain={["dataMin - 8", "dataMax + 8"]} />
               <Area
+                isAnimationActive={false}
                 dataKey="v"
                 stroke="var(--up)"
                 fill="var(--up)"
