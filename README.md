@@ -1228,8 +1228,8 @@ init`.
 alert to the phone, it asks the memory which of the owner's lessons apply, as `gravit-face`,
 `main.ts` building the ask (`createAlertLessons`) and `installDesk` handing it to the watch. Asked:
 a hit of a level or a price rule, in either market, that the outlet took or queued. Not asked: a
-filing, an alert held by the hour's cap and sent with the next hour's batch line, an alert replayed
-after a restart, a hit with no quote or no positive price, a symbol off its market's shape. What
+filing, an alert held by the hour's cap and sent with the next hour's batch line, an alert sent
+late (replayed after a restart, or tried again after its send failed), a hit with no quote or no positive price, a symbol off its market's shape. What
 might be done is read from the desk's book and the hit's own quote: not held, `buy`; held and up on
 the day, `add`, `trim` and `hold`; held and down, `add`, `sell` and `hold`. The day's change is the
 quote's own change when it has one, else its price against its previous close, and only with neither
@@ -3099,7 +3099,8 @@ or someone else with the token — and `status` says `telegram conflict at …`;
 30 s and polls again. A revoked or mistyped token fails every poll, and `status` says `telegram
 poll failing since <time>: <reason>` until a poll answers. An account that does not answer the
 face is `the account has not answered since <time>: <reason>` on the phone line, and what the desk
-meant to send meanwhile is `send failed` in the ledger: the face queues nothing. Every value of a
+meant to send meanwhile is `send failed` in the ledger: the face queues nothing, but for the watch's
+alerts and batch lines, which it tries again for 10 minutes ("The ledgers", under the watch). Every value of a
 key in the face's environment goes out as `<secret>`, the token as `<token>`.
 
 **A card waiting.** When Gate 2 raises a card for a seat write (`src/orders.ts`), a face with the
@@ -3958,7 +3959,16 @@ routes); `events.jsonl` each mute, each file load and each page a desk turn open
 restart rebuilds the watch from the last five days of `alerts.jsonl`, so no gap fires twice, a
 long weekend does not forget Friday's after-hours alert, and the cooldowns and the hour's count
 hold (R75 has the edges); an alert a restart caught before it was sent goes late, `late: the face restarted …`, when
-it is younger than 10 minutes, and is named lost in one line otherwise (spec §16 H2, R92). The pre-close brief lists the alerts and filings since the last brief, and `desk_state`
+it is younger than 10 minutes, and is named lost in one line otherwise (spec §16 H2, R92). An alert whose send failed
+on the way to the account — `send failed: …`, or `the outlet did not answer in 60 s`, as when the account is
+restarting or hung — has no `delivered` record yet: the watch tries it again every 20 s or so, one alert after the
+other until one fails, as `late: the first send of this alert failed (raised <time>)` with no check after it, and
+records it `replayed` with the failure under `retried`; still failing 10 minutes after it was raised, it is named in
+one line, `1 alert could not be sent in 10 minutes: NVDA stop 10:21 ET`, recorded `lost` with its last reason, and
+leaves the hour's count. A batch line is tried again the same way, and recorded with its last reason past the 10
+minutes. A hold — paused, quiet hours, not routed, nothing connected, no phone — is final as before. A restart while
+one waits leaves it with no `delivered` record, an orphan the next face sends late. Neither failure proves the phone
+got nothing: the account may have sent it, so a try again can be a second copy, marked late. The pre-close brief lists the alerts and filings since the last brief, and `desk_state`
 carries the watch's state. Each market's watch status carries `lastPollAt` (its last poll's start), `lastGoodPollAt` (its last poll that priced a quote, kept across failed polls, absent before the first in this run) and `lastError` (why its last poll failed, cleared by a good one); the Desk page reads them from `/data/desk/status`.
 
 **In the browser: the Desk screen** ("In the browser" above). Its notice line carries the watch's

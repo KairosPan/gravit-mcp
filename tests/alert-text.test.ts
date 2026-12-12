@@ -252,12 +252,26 @@ test("lateAlertText opens with the late line and keeps the alert's text", () => 
     "late: the face restarted before this alert was sent (raised 2026-11-27 15:41 ET)");
 });
 
+test("lateAlertText for a send tried again says its first send failed", () => {
+  const later = NOW + 60_000;
+  const [first, ...rest] = lateAlertText(NVDA_STOP, later, "send").split("\n");
+  assert.equal(first, "late: the first send of this alert failed (raised 10:21 ET)");
+  assert.equal(rest.join("\n"), alertText(NVDA_STOP, later, "none"));
+  assert.equal(lateAlertText(NVDA_STOP, later, "restart"), lateAlertText(NVDA_STOP, later), "a restart's is the default");
+});
+
 test("lostAlertsLine names five and counts the rest", () => {
   const seven = Array.from({ length: 7 }, (_, i) => held(`S${i}`, "stop", "15:41"));
   assert.equal(lostAlertsLine(seven, NOW),
     "7 alerts raised before a restart were never sent: S0 stop 10:41 ET, S1 stop 10:41 ET, S2 stop 10:41 ET, S3 stop 10:41 ET, S4 stop 10:41 ET, and 2 more");
   assert.equal(lostAlertsLine(seven.slice(0, 5), NOW).includes("more"), false);
   assert.equal(lostAlertsLine([held("NVDA", "stop", "20:41", "2026-11-27")], NOW), "1 alert raised before a restart was never sent: NVDA stop 2026-11-27 15:41 ET");
+});
+
+test("lostAlertsLine for sends that kept failing names the ten minutes", () => {
+  assert.equal(lostAlertsLine([held("NVDA", "stop", "15:11")], NOW, "send"), "1 alert could not be sent in 10 minutes: NVDA stop 10:11 ET");
+  assert.equal(lostAlertsLine([held("NVDA", "stop", "15:11"), held("AMD", "watch", "15:11")], NOW, "send"),
+    "2 alerts could not be sent in 10 minutes: NVDA stop 10:11 ET, AMD watch 10:11 ET");
 });
 
 test("annotationPost: one alert keeps its rule's form, several become the alerts form", () => {

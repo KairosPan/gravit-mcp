@@ -10,7 +10,7 @@ import { nyInstant, type MarketSession } from "../src/market-clock.ts";
 import type { MarketQuote } from "../src/market-quotes.ts";
 import {
   ALERTS_PER_HOUR, GAP_RULE_WINDOW_MS, HOUR_MS, REBUILD_WINDOW_MS, THIN_ALONE_MS, THIN_SECOND_MS, THIN_STALE_MS,
-  ALERT_REPLAY_MS, CLOSE_PRINT_MS, alertId, batchDue, batchId, emptyDay, evaluatePass, findOrphans, gate, isAlertRecord, judgedDate, passId, pastOf, priceKeys, rebuildDay, snapOf,
+  ALERT_REPLAY_MS, ALERT_RETRY_MS, CLOSE_PRINT_MS, alertId, batchDue, batchId, emptyDay, evaluatePass, findOrphans, gate, isAlertRecord, isTransportFailure, judgedDate, passId, pastOf, priceKeys, rebuildDay, snapOf,
   takeBatch, referenceOf, usPhaseOf, watchQuoteOf,
   type AlertHit, type PriceKey, type UsSession, type WatchDay, type WatchQuote, type WatchSessions,
 } from "../src/watch-eval.ts";
@@ -671,6 +671,30 @@ test("rebuildDay leaves a lost send out of the hour's count and keeps its cooldo
   assert.equal(day.sends.length, 2, "a1 and a3, not a2");
   assert.equal(typeof day.keys.get(keyOf("a2"))?.lastHitAt, "number");
   assert.equal(rebuildDay(ORPHAN_RECORDS, ORPHANS_NOW).sends.length, 3, "without the set, a2 counts");
+});
+
+test("rebuildDay leaves a send whose delivered record says lost out of the hour's count, as it does an orphan named lost", () => {
+  const lostLine = { t: new Date(ORPHANS_NOW - 30_000).toISOString(), kind: "delivered", id: "a1", delivery: { undelivered: "send failed: x" }, latency: { tradeMs: null, receivedMs: null }, lost: true };
+  const day = rebuildDay([...ORPHAN_RECORDS, lostLine], ORPHANS_NOW);
+  assert.equal(day.sends.length, 2, "a2 and a3, not a1");
+  assert.equal(typeof day.keys.get(keyOf("a1"))?.lastHitAt, "number", "its cooldown kept");
+  const failed = { ...lostLine, lost: undefined };
+  assert.equal(rebuildDay([...ORPHAN_RECORDS, failed], ORPHANS_NOW).sends.length, 3, "an undelivered record alone still counts");
+});
+
+test("isTransportFailure: a failed send and the outlet's minute are tried again; every hold, a sent and a queued answer are final", () => {
+  assert.equal(ALERT_RETRY_MS, 20_000);
+  for (const d of [
+    { undelivered: "send failed: the account could not be asked: connect ECONNREFUSED 127.0.0.1:4820" },
+    { undelivered: "send failed: the account answered HTTP 502 with no send's answer" },
+    { undelivered: "the outlet did not answer in 60 s" },
+  ]) assert.equal(isTransportFailure(d), true, d.undelivered);
+  for (const d of [
+    { sent: ["telegram:1"] }, { sent: ["telegram:1"], queued: true as const }, { queued: true as const },
+    { undelivered: "paused" }, { undelivered: "no phone" }, { undelivered: "quiet hours" }, { undelivered: "not routed" }, { undelivered: "nothing connected" },
+    { undelivered: "the face shut down" }, { undelivered: "lost to a restart" },
+    { undelivered: "the pause could not be read: EACCES" }, { undelivered: "the desk could not load: x" },
+  ]) assert.equal(isTransportFailure(d), false, JSON.stringify(d));
 });
 
 test("isAlertRecord accepts the four kinds and rejects a torn or kindless line", () => {
