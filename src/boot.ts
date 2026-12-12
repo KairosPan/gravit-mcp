@@ -165,6 +165,7 @@ import {
   auditOrderTools, effectiveApprovalPolicy, isOrderTool, orderApprovalDecision, orderGuardReasonForSession,
   type ApprovalPolicyLike, type PreToolDecision, type ToolSchemaLike,
 } from "./orders.ts";
+import { cardExpiry } from "./order-card-expiry.ts";
 
 /** Diagnostic prefix dsh-app-boot puts on every error and warning raised from
  * here. Purely a label (nothing branches on it), so it names the face rather
@@ -791,8 +792,9 @@ const isGateNote = (v: unknown): v is GateNote =>
 const sessionIdOf = (exec: { agent?: { id?: unknown } }): string | undefined =>
   typeof exec.agent?.id === "string" ? exec.agent.id : undefined;
 
-/** The timer the ask listener bounds the check with; tests inject their own. */
-export interface OrderRecallTimers {
+/** The timers Gate 2 waits with - the memory's check, and a card's life (src/order-card-expiry.ts); tests inject their
+ * own. By default a card's life runs on an unref'd `setTimeout`, so a card left waiting never holds the process. */
+export interface OrderGateTimers {
   setTimer?: (run: () => void, ms: number) => unknown;
   clearTimer?: (timer: unknown) => void;
 }
@@ -885,20 +887,28 @@ interface GateEventsLike {
  * call with no override on record is refused in the owner's lesson's words, a call id kept for another session's
  * card or still being checked again is refused too. A recall unbound or a read that throws passes the call as
  * before (a throw is one line). An execution with no session id is not checked.
+ * A CARD'S LIFE. On the listener's own fiber, beside it, src/order-card-expiry.ts arms the card's life: a card left
+ * unanswered for `ORDER_CARD_TTL_MS` (src/orders.ts, thirty minutes) is withdrawn and answered `cancelled`, never
+ * approved, and the seat write is refused with `expiredCardReason`'s words. Its marks are kept per boot, across a
+ * re-arm.
  * @param hostCtx - the root context `boot()` hands `prepare`.
  * @param onCardAsked - {@link FaceBootOptions.onCardAsked}, if any.
  * @param recall - the memory gate's parts as bound now ({@link BootedFace.bindOrderRecall}), read at each call.
- * @param timers - the timer the check is bounded with; the process's own by default.
+ * @param timers - the timer the check is bounded with and a card's life runs on; the process's own by default.
  * @returns the two fibers, for {@link assertOrderGateArmed} once `boot()` settles.
  */
 export function armOrderGate(
   hostCtx: Context,
   onCardAsked?: (name: string, args: unknown, note?: GateNote) => void,
   recall?: () => OrderRecallParts | undefined,
-  timers: OrderRecallTimers = {},
+  timers: OrderGateTimers = {},
 ): OrderGateFibers {
   const setTimer = timers.setTimer ?? ((run: () => void, ms: number): unknown => setTimeout(run, ms));
   const clearTimer = timers.clearTimer ?? ((timer: unknown): void => clearTimeout(timer as ReturnType<typeof setTimeout>));
+  const cardLife = cardExpiry({
+    setTimer: timers.setTimer ?? ((run: () => void, ms: number): unknown => setTimeout(run, ms).unref()),
+    clearTimer,
+  });
   const fault = (what: string, err: unknown): void => {
     try {
       console.error(`${BIN}: ${what}: ${err instanceof Error ? err.message : String(err)}`);
@@ -1013,6 +1023,8 @@ export function armOrderGate(
       }
       return decision ?? next();
     }, { prepend: true });
+    /* a card's life, on this fiber (A CARD'S LIFE, above) */
+    cardLife.arm(gateCtx);
   });
   const guard = hostCtx.inject(["tools"], function orderGateGuard(gateCtx) {
     const tools = gateCtx.get("tools") as GateToolsLike | undefined;

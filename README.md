@@ -3110,7 +3110,9 @@ waiting in gravit` (`src/card-notice.ts`). You answer the card in the browser; t
 button. The notice carries no link: every link becomes `<link>` and every `.` not between two digits
 becomes `·` — `evil.com` reads `evil·com`, `NVDA.US` `NVDA·US` — so nothing in it is tappable. The
 account's Guard card for the same write sends a notice of its own, so one seat write is two notices;
-the Cards waiting row and quiet hours decide both, and `/pause` and `/mute` hold neither.
+the Cards waiting row and quiet hours decide both, and `/pause` and `/mute` hold neither. A card
+left unanswered for 30 minutes closes, not approved ("Gate 2 on the seat's writes"), and no second
+notice follows: the phone's last word on it is that it waits.
 
 **A lost phone.** The account admits by your user id, not by the device, so a phone that is still
 signed in to your Telegram account keeps talking to gravit — since one entry's plan 3 with the web
@@ -5990,6 +5992,26 @@ such row is `tool-jobs`, which always calls `next()`). Only the log proves a
 human said yes. The card's text is the order itself — `Account seat - <tool>:
 side=… usd=… symbol=… venue=…`, sent as both the audit `reason` and the display
 text, so whichever a client draws, it names the order.
+
+**A card lives 30 minutes** (`src/order-card-expiry.ts`, `ORDER_CARD_TTL_MS` in
+`src/orders.ts`), as the Account's own Guard card does: one left unanswered that
+long was raised for a plan that may no longer stand. dsh's approval seam has no
+timeout, and a request is withdrawn only by aborting its own signal, which dsh
+takes from the caller; so beside the ask listener, on the same `approval` fiber,
+an `approval/request` listener (prepended) hands the answerers a copy of each
+order card's request whose signal is the caller's joined to the card's own, and
+races their answer against the card's timer. An answer inside the 30 minutes —
+approve, reject — passes as it is; a `/stop` or a shutdown ends the card as
+before. At 30 minutes the card is withdrawn — every tab gets the gateway's
+`cancel`, so the card reads closed in the thread and leaves the task rail, and a
+click after that finds nothing to answer — and the request answers `cancelled`:
+the log holds `approval/asked` and `approval/decided` `cancelled`, the guard finds
+no grant, and the memory's gate marks the card answered and writes nothing in
+your name, as for a stop. A `tools/post-execute` listener then words the refusal
+gravit reads: `<tool>: its approval card went unanswered for 30 minutes and
+expired, so the order does not run. Nobody approved or refused it - propose the
+order again if it still stands.` The phone hears nothing more: its card notice
+said a card waits, and in gravit the card reads closed.
 
 The guard reads the log through `snapshotEvents()`, because 0.2.0 removed the
 `Session.events` getter it used to read — and that removal failed silently: the

@@ -48,10 +48,10 @@ import { join } from "node:path";
 import { Context, Service } from "@deepseek-ai/cordis";
 import { setupFaceProfile } from "../src/setup.ts";
 import { armOrderGate, bootFace, type OrderRecallParts } from "../src/boot.ts";
-import type { GateNote } from "../src/memory-gate.ts";
+import { followAnswers, type GateNote } from "../src/memory-gate.ts";
 import { DESK_PRESET } from "../src/desk-preset.ts";
 import {
-  orderGuardReasonForSession, unreadableSessionLogReason, type PreToolDecision,
+  expiredCardReason, ORDER_CARD_TTL_MS, orderGuardReasonForSession, unreadableSessionLogReason, type PreToolDecision,
 } from "../src/orders.ts";
 import { mountClient, remote, signIn } from "./remote.ts";
 
@@ -514,6 +514,260 @@ test("the guard: a red line refuses a granted call; no grant keeps the grant's r
     } finally {
       await throwing.done();
     }
+  }
+});
+
+/* ---------- a card's life: closed unanswered at ORDER_CARD_TTL_MS, never approved (src/order-card-expiry.ts) ---------- */
+
+/** Timers the test runs by hand: each one the gate set, for how long, and whether it was cleared. */
+function handTimers() {
+  const set: Array<{ run: () => void; ms: number; cleared: boolean }> = [];
+  return {
+    set,
+    timers: {
+      setTimer: (run: () => void, ms: number): unknown => { const t = { run, ms, cleared: false }; set.push(t); return t; },
+      clearTimer: (t: unknown): void => { (t as { cleared: boolean }).cleared = true; },
+    },
+  };
+}
+
+/** An approval request as the answerers' waterfall carries it (dsh-user-approval `ApprovalRequestEvent`). */
+interface CardReq { agent?: unknown; toolName?: unknown; callId?: unknown; reason?: unknown; displayReason?: unknown; signal?: AbortSignal }
+
+/** A tree's bus, reduced to the two calls these cases make. */
+const busOf = (root: Context) => root as unknown as {
+  on(name: string, listener: (...args: never[]) => unknown, options?: { prepend?: boolean }): () => boolean;
+  waterfall(...args: unknown[]): Promise<unknown>;
+};
+
+/** An answerer INSIDE the card listener, where api-remotes' forwarder sits: it records each request it is handed and
+ * the `this` it is called on, answers when the test says, and rejects once the request's signal aborts - as the
+ * gateway rejects a withdrawn card after it sends every tab its `cancel`. */
+function innerAnswerer(root: Context) {
+  const seen: Array<{ req: CardReq; self: unknown }> = [];
+  const answers: Array<(outcome: string) => void> = [];
+  const off = busOf(root).on("approval/request", function (this: unknown, req: CardReq) {
+    seen.push({ req, self: this });
+    return new Promise<string>((resolve, reject) => {
+      req.signal?.addEventListener("abort", () => { reject(new Error("the card was withdrawn")); }, { once: true });
+      answers.push(resolve);
+    });
+  } as (...args: never[]) => unknown);
+  return { seen, answers, off };
+}
+
+/** The answerers' waterfall as the approval service dispatches it: on a scoped carrier, ending in `unavailable`. */
+const fireCard = (root: Context, carrier: object, req: CardReq): Promise<unknown> =>
+  busOf(root).waterfall(carrier, "approval/request", req, () => Promise.resolve("unavailable"));
+
+/** dsh-tools' `tools/post-execute` waterfall, ending in its own `accept`. */
+const firePost = (root: Context, exec: object, result: object): Promise<unknown> =>
+  busOf(root).waterfall("tools/post-execute", exec, result, () => Promise.resolve({ kind: "accept" }));
+
+const ticks = async (): Promise<void> => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+
+/** dsh-tools' refusal of a cancelled approval, as `serviceAsk` words it and post-execute receives it. */
+const cancelledResult = (name: string) => ({
+  content: [{ type: "text", text: `Error: approval for tool "${name}" was cancelled` }], isError: true,
+  error: { message: `approval for tool "${name}" was cancelled` },
+});
+
+/** A seat order's card from a worker, and the call it is for. */
+function cardFor(callId: string, caller = new AbortController()) {
+  const agent = { id: "s-worker", session: emptySession() };
+  const reason = `Account seat - ${SEAT_ORDER}: side=buy qty=10 symbol=NVDA`;
+  return {
+    caller,
+    req: { agent, toolName: SEAT_ORDER, callId, reason, displayReason: { en: reason }, signal: caller.signal } satisfies CardReq,
+    exec: { name: SEAT_ORDER, callId, arguments: SEAT_ARGS, agent, signal: caller.signal },
+  };
+}
+
+test("a card left unanswered for thirty minutes is withdrawn and answered cancelled; the seat write is refused in the gate's words", async () => {
+  const hand = handTimers();
+  const g = await armed({ timers: hand.timers });
+  const inner = innerAnswerer(g.root);
+  try {
+    const { caller, req, exec } = cardFor("call-1");
+    const carrier = { carrier: "s-worker" };
+    let outcome: unknown;
+    const asking = fireCard(g.root, carrier, req).then((o) => { outcome = o; return o; });
+    await ticks();
+    assert.equal(inner.seen.length, 1, "one card reaches the answerers");
+    const handed = inner.seen[0]!;
+    assert.notEqual(handed.req, req, "a copy of the request, under a signal of the gate's own");
+    assert.deepEqual({ ...handed.req, signal: null }, { ...req, signal: null }, "the same agent, tool, call, reason and display line");
+    assert.equal(handed.self, carrier, "on the same scoped carrier");
+    assert.equal(handed.req.signal?.aborted, false);
+    assert.deepEqual(hand.set.map((t) => t.ms), [ORDER_CARD_TTL_MS]);
+    assert.equal(outcome, undefined, "the card waits");
+
+    hand.set[0]!.run();
+    assert.equal(await asking, "cancelled", "closed unanswered: never a grant");
+    assert.equal(handed.req.signal?.aborted, true, "the card is withdrawn wherever it is drawn");
+    assert.equal(caller.signal.aborted, false, "the caller's own signal is left alone");
+    inner.answers[0]!("allowed-once");
+    await ticks();
+    assert.equal(outcome, "cancelled", "a late answer is heard by nobody");
+
+    assert.deepEqual(await firePost(g.root, exec, cancelledResult(SEAT_ORDER)), {
+      kind: "block", feedback: [{ type: "text", text: `Error: ${expiredCardReason(SEAT_ORDER)}` }],
+    }, "gravit reads why");
+    assert.deepEqual(await firePost(g.root, exec, cancelledResult(SEAT_ORDER)), { kind: "accept" }, "once: the mark is taken");
+    assert.deepEqual(g.lines, []);
+  } finally {
+    inner.off();
+    await g.done();
+  }
+});
+
+test("an answer inside the card's life passes as it is, its timer cleared and nothing marked", async () => {
+  for (const answer of ["allowed-once", "rejected", "unavailable"]) {
+    const hand = handTimers();
+    const g = await armed({ timers: hand.timers });
+    const inner = innerAnswerer(g.root);
+    try {
+      const { req, exec } = cardFor(`call-${answer}`);
+      const asking = fireCard(g.root, {}, req);
+      await ticks();
+      inner.answers[0]!(answer);
+      assert.equal(await asking, answer);
+      assert.deepEqual(hand.set.map((t) => [t.ms, t.cleared]), [[ORDER_CARD_TTL_MS, true]], answer);
+      assert.deepEqual(await firePost(g.root, exec, cancelledResult(SEAT_ORDER)), { kind: "accept" }, `${answer}: no words of the gate's`);
+    } finally {
+      inner.off();
+      await g.done();
+    }
+  }
+});
+
+test("a stop withdraws the card as before: the answerers' rejection passes on, the timer is cleared, and a stopped call keeps its own result", async () => {
+  const hand = handTimers();
+  const g = await armed({ timers: hand.timers });
+  const inner = innerAnswerer(g.root);
+  try {
+    const { caller, req, exec } = cardFor("call-stop");
+    const asking = fireCard(g.root, {}, req);
+    await ticks();
+    caller.abort();
+    await assert.rejects(asking, /the card was withdrawn/, "the rejection is the answerers' own: the service has already answered cancelled");
+    assert.equal(inner.seen[0]!.req.signal?.aborted, true, "the caller's abort reaches the card through the joined signal");
+    assert.deepEqual(hand.set.map((t) => t.cleared), [true]);
+    assert.deepEqual(await firePost(g.root, exec, cancelledResult(SEAT_ORDER)), { kind: "accept" });
+
+    /* expired, then stopped before its result: the stop's result stands */
+    const late = cardFor("call-late");
+    const lapsing = fireCard(g.root, {}, late.req);
+    await ticks();
+    hand.set[1]!.run();
+    assert.equal(await lapsing, "cancelled");
+    late.caller.abort();
+    assert.deepEqual(await firePost(g.root, late.exec, cancelledResult(SEAT_ORDER)), { kind: "accept" });
+  } finally {
+    inner.off();
+    await g.done();
+  }
+});
+
+test("any other card is next()'s: the answerers get the very request, and no timer is set", async () => {
+  const hand = handTimers();
+  const g = await armed({ timers: hand.timers });
+  const inner = innerAnswerer(g.root);
+  try {
+    const req: CardReq = { agent: { id: "s-worker", session: emptySession() }, toolName: "bash", callId: "call-bash", reason: "escalation", signal: new AbortController().signal };
+    const asking = fireCard(g.root, {}, req);
+    await ticks();
+    assert.equal(inner.seen[0]!.req, req);
+    assert.deepEqual(hand.set, []);
+    inner.answers[0]!("rejected");
+    assert.equal(await asking, "rejected");
+    const read = { ...req, toolName: "mcp__account__portfolio_read", callId: "call-read" };
+    const reading = fireCard(g.root, {}, read);
+    await ticks();
+    assert.equal(inner.seen[1]!.req, read, "a seat read is never carded, and never timed");
+    inner.answers[1]!("allowed-once");
+    assert.equal(await reading, "allowed-once");
+    assert.deepEqual(hand.set, []);
+  } finally {
+    inner.off();
+    await g.done();
+  }
+});
+
+/** A session log the real ApprovalService reads and writes: `seq`, `eventAt`, `append`, a turn already open; and
+ * `snapshotEvents`, the guard's read. */
+function logSession() {
+  const events: Array<{ type: string; data: Record<string, unknown> }> = [{ type: "turn/start", data: { turn: 1 } }];
+  return {
+    events,
+    get seq(): number { return events.length; },
+    eventAt: (seq: number) => events[seq],
+    append: (type: string, data: Record<string, unknown>) => { events.push({ type, data }); },
+    snapshotEvents: () => events,
+  };
+}
+
+/* The real service, loaded by name at run time: the face composes it through its profile and does not depend on the
+ * package, and its type augmentations stay out of this compilation. */
+const APPROVAL_PACKAGE = "@deepseek-ai/dsh-user-approval";
+const SCOPE_PACKAGE = "@deepseek-ai/dsh-scope";
+
+test("with the real ApprovalService: an expired card is logged asked + decided cancelled, the guard finds no grant, and the memory hears cancelled", async () => {
+  const { ApprovalService } = await import(APPROVAL_PACKAGE) as { ApprovalService: unknown };
+  const root = new Context();
+  const hand = handTimers();
+  const gate = armOrderGate(root, undefined, undefined, hand.timers);
+  try {
+    await (root as unknown as { plugin(plugin: unknown, config: unknown): PromiseLike<unknown> }).plugin(ApprovalService, { policy: "ask" });
+    await gate.listener.await();
+    const inner = innerAnswerer(root);
+    const approval = root.get("approval") as unknown as { request(req: object): Promise<string> };
+    const session = logSession();
+    const agent = { id: "s-worker", session };
+    const reason = `Account seat - ${SEAT_ORDER}: side=buy qty=10 symbol=NVDA`;
+
+    /* approved inside its life: the grant stands, and the guard passes it */
+    const approving = approval.request({ agent, toolName: SEAT_ORDER, callId: "call-ok", reason, signal: new AbortController().signal });
+    await ticks();
+    inner.answers[0]!("allowed-once");
+    assert.equal(await approving, "allowed-once");
+    assert.equal(orderGuardReasonForSession(SEAT_ORDER, session, "call-ok"), undefined);
+    assert.equal(hand.set[0]!.cleared, true);
+
+    /* left unanswered: closed at its life's end */
+    const asking = approval.request({ agent, toolName: SEAT_ORDER, callId: "call-9", reason, signal: new AbortController().signal });
+    await ticks();
+    assert.equal(inner.seen.length, 2);
+    /* the copy rides the service's own scoped carrier, keyed by the agent: api-remotes' forwarder routes by it */
+    const { carrierKeyOf } = await import(SCOPE_PACKAGE) as { carrierKeyOf(value: unknown): unknown };
+    assert.equal(carrierKeyOf(inner.seen[1]!.self), agent);
+    assert.equal((inner.seen[1]!.req as { agent?: unknown }).agent, agent);
+    hand.set[1]!.run();
+    assert.equal(await asking, "cancelled");
+    inner.answers[1]!("allowed-once");
+    await ticks();
+    const audit = session.events.filter((e) => e.type.startsWith("approval/")).slice(2);
+    assert.equal(audit.length, 2, "one pair, and no second decision from the late answer");
+    const [asked, decided] = audit;
+    assert.deepEqual([asked!.type, asked!.data.toolName, asked!.data.callId, asked!.data.reason], ["approval/asked", SEAT_ORDER, "call-9", reason]);
+    assert.deepEqual([decided!.type, decided!.data.id, decided!.data.outcome], ["approval/decided", asked!.data.id, "cancelled"]);
+    assert.match(orderGuardReasonForSession(SEAT_ORDER, session, "call-9") ?? "", /without a logged allowed-once approval/,
+      "an expiry never reads as approval");
+
+    /* the memory's gate hears it as it hears every closed card: answered, cancelled - nothing in the owner's name */
+    const answered: unknown[][] = [];
+    let onEvent: ((session: unknown, event: unknown) => void) | undefined;
+    followAnswers({
+      on: (name, listener) => {
+        if (name === "session/event") onEvent = listener as unknown as typeof onEvent;
+        return () => {};
+      },
+    }, { answered: (...a) => { answered.push(a); }, settled: () => {}, view: () => ({ callId: "", state: "checked", lines: [], redLine: false, overridden: false }) });
+    for (const event of session.events) onEvent?.({ id: "s-worker" }, event);
+    assert.deepEqual(answered, [["call-ok", "allowed-once", "s-worker"], ["call-9", "cancelled", "s-worker"]]);
+    inner.off();
+  } finally {
+    await root.fiber.dispose();
   }
 });
 

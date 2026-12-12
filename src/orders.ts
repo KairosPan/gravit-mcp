@@ -359,6 +359,21 @@ function unshowableKeyField(args: unknown): { key: string; why: string } | undef
   return unshowableIn(args as Record<string, unknown>, "", 0);
 }
 
+/** How long a Gate 2 card waits for its answer before the face closes it unanswered (src/order-card-expiry.ts):
+ * thirty minutes, the life the Account gives its own Guard card for the same seat write
+ * (`account/src/portfolio/account/mode-rules.ts` `CARD_TTL_MS`) - kin, not imported: the face takes nothing from
+ * `account/`. A card left longer was raised for a plan that may no longer stand, and approving it would send a stale
+ * order. dsh's approval seam has no timeout of its own. */
+export const ORDER_CARD_TTL_MS = 30 * 60_000;
+
+/** The refusal of a seat write whose card went unanswered for {@link ORDER_CARD_TTL_MS}: in the gate's own words, as
+ * its other refusals are - nobody approved or refused it, the order does not run, and gravit may propose it again.
+ * @param name - the registered tool name (`exec.name`). */
+export function expiredCardReason(name: string): string {
+  return `${name}: its approval card went unanswered for ${ORDER_CARD_TTL_MS / 60_000} minutes and expired, so the order ` +
+    `does not run. Nobody approved or refused it - propose the order again if it still stands.`;
+}
+
 /** One line an operator can actually decide on.
  *
  * The approval card renders `reason` (or its `displayReason` twin) and nothing
