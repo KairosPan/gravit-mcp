@@ -1,8 +1,8 @@
 // face/client/js/render/task.js — a task's full process (one-entry plan 2 Task 8): #/task/<id> is its worker's transcript,
 // read-only. The head: back to Messages, the task's title, its state (the rail's dot and short status), its strategy, the
 // keys its state allows (Stop, Continue), Working and the jobs chip and Details as on Messages. The thread as the thread
-// draws it — a Lunhui composed answer included, its follow-ups sent to gravit by app.js — with its gates answerable as on
-// the task's line. In place of a composer one line: to change course, tell gravit (a link to Messages).
+// draws it, with its gates answerable as on the task's line. In place of a composer one line: to change course, tell
+// gravit (a link to Messages).
 import { esc, cls } from '../html.js';
 import { th } from '../i18n/words.js';
 import { icon } from '../icons.js';
@@ -52,6 +52,6 @@ export function renderTaskScreen(state, now, page = {}) {
   }
   const thread = `<div class="thread-box"><div class="thread" id="thread">${eventTablesHtml(state, pageViews(state, id))}${earlierKey(conv)}${renderThread(conv, state, now, page)}</div></div>`;
   const foot = `<div class="task-foot"><a class="task-tell" href="#/messages">${th('tasks.page.tell')}</a></div>`;
-  return `<main class="${cls('main', (state.detailsOpen || state.lunhui?.stock) && 'with-drawer', state.lunhui?.stock && 'with-stock')}">${head}${thread}${foot}` +
+  return `<main class="${cls('main', state.detailsOpen && 'with-drawer')}">${head}${thread}${foot}` +
     `${state.detailsOpen ? renderDetails(conv, state, now, { worker: true, task: found?.line.task ?? null }) : ''}</main>`;
 }

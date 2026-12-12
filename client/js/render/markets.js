@@ -33,8 +33,8 @@ import {
   localPageOf, localWord, localDownWord, localRefreshWord, localStateWord, regionWord, optionPageOf, compactNumber, DOLLAR_UNITS,
   computePageOf, computeCandleRanges,
 } from '../host/market-view.js';
-import { yuan, fix2 } from './lunhui/block.js';
-import { intradaySvg } from './lunhui/intraday.js';
+import { yuan, fix2 } from './cn-numbers.js';
+import { intradaySvg } from './intraday.js';
 import { tradeableOf } from '../host/trade-view.js';
 import { isCnKey } from '../wire/china.js';
 import { isLocalKey } from '../wire/local.js';

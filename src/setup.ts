@@ -43,12 +43,7 @@ const PATCH_HEADER = `# face profile patch layer. The face's own host rows (webs
 # MCP server of their own) per dsh/README.md. The face composes its Account
 # seat row (mcp-account) and the market row (mcp-market, the market's keyless
 # reads, AKShare among them) itself, below this file: a patch here reaches
-# either row, and disables it by its id. The twelve Lunhui rows (lunhui-runs, lunhui-freeze-quotes,
-# lunhui-freeze-limit-up, lunhui-freeze-boards, lunhui-freeze-index,
-# lunhui-environment, lunhui-sentiment, lunhui-theme, lunhui-leader,
-# lunhui-mode, lunhui-review, lunhui-present)
-# compose beside it the same way, and a patch replacing lunhui-runs' config
-# restates strategiesRoot and marketRemoved: true (the market read is removed).
+# either row, and disables it by its id.
 #
 # Face-owned rows are applied AFTER this file and win over it, silently: a
 # patch here targeting webserver, connection, api-remotes, file-upload,

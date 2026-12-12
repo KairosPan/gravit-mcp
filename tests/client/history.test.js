@@ -32,10 +32,10 @@ test('rows exclude the conversation and today\'s tasks', () => {
 });
 
 test('History labels a session by its strategy, none for the workbench', () => {
-  const s = listed([conv('c'), conv('h1', { title: 'Lunhui read', strategy: 's1', preview: 'Held the line\nsold half' }), conv('h2', { strategy: null, channel: { workspaceId: 'w0', name: 'workbench' }, updatedAt: NOW - 6 * MIN }), conv('h3', { channel: { workspaceId: 'w1', name: 'cn-market' }, updatedAt: NOW - 7 * MIN })]);
+  const s = listed([conv('c'), conv('h1', { title: 'Morning read', strategy: 's1', preview: 'Held the line\nsold half' }), conv('h2', { strategy: null, channel: { workspaceId: 'w0', name: 'workbench' }, updatedAt: NOW - 6 * MIN }), conv('h3', { channel: { workspaceId: 'w1', name: 'cn-market' }, updatedAt: NOW - 7 * MIN })]);
   const h = renderHistoryScreen(s, NOW);
   const [first, second, third] = h.split('<a class="hist-row"').slice(1);
-  assert.match(first, /<span class="hist-title">Lunhui read<\/span>/);
+  assert.match(first, /<span class="hist-title">Morning read<\/span>/);
   assert.match(first, /<span class="hist-strategy">s1<\/span>/, 'the strategy its cwd names');
   assert.ok(first.includes(`<span class="hist-when">${rowTime(NOW - 5 * MIN, NOW)}</span>`), 'when');
   assert.match(first, /<span class="hist-preview">Held the line sold half<\/span>/, 'one line');
@@ -72,22 +72,22 @@ test('a history page the list does not carry reads Loading… then Not found', (
   assert.match(renderHistoryScreen(listed([conv('c')], { route: { screen: 'history', id: 'gone' } }), NOW), /Not found/);
 });
 
-test("a history page draws no Lunhui follow-ups and the stock drawer no Ask: nothing there would send", async () => {
-  const { VIEW_1027 } = await import('./helpers/lunhui-view.js');
-  const { stockDrawerHtml } = await import('../../client/js/render/lunhui/stock.js');
-  const composed = { id: 'p1', seq: 1, at: NOW, from: 'gravit', kind: 'composed', text: '弱势日', data: { callId: 'k1', strategy: VIEW_1027.strategy, run: VIEW_1027.run, summary: '弱势日', blocks: [], choices: [{ label: '再看龙头' }], modules: [] } };
-  const key = `${VIEW_1027.strategy}/${VIEW_1027.run}/`;
-  const at = (route, tasks = []) => {
-    const s = listed([conv('c', { messages: [composed], loaded: true }), conv('h1', { messages: [composed], loaded: true })], { route, tasks });
-    return { ...s, lunhui: { ...s.lunhui, views: { [key]: { status: 'loaded', view: VIEW_1027 } }, stock: { key, code: '600001' } } };
-  };
-  const h = renderHistoryScreen(at({ screen: 'history', id: 'h1' }), NOW);
-  assert.match(h, /lh-answer/, 'the composed answer is drawn');
-  assert.doesNotMatch(h, /lh-choice|lunhuiChoice/, 'its follow-ups are not');
-  assert.doesNotMatch(stockDrawerHtml(at({ screen: 'history', id: 'h1' })), /lunhuiAsk/);
-  assert.match(stockDrawerHtml(at({ screen: 'task', id: 'h1' }, [task('h1')])), /lunhuiAsk/, 'a task page keeps its Ask');
-  const { renderTaskScreen } = await import('../../client/js/render/task.js');
-  assert.match(renderTaskScreen(at({ screen: 'task', id: 'h1' }, [task('h1')]), NOW), /lunhuiChoice/, 'and its follow-ups');
+// an old session holding a lunhui_present answer (spec 2026-12-10 C5): the answer, a tool row, draws nothing; the Working notes
+// it folded are gravit's ordinary messages
+test("a history session holding an old Lunhui answer draws it as nothing and its notes as gravit's words", async () => {
+  const { toMessages, rememberCall } = await import('../../client/js/host/kinds.js');
+  const { mapFrame } = await import('../../client/js/wire/mapper.js');
+  const ev = (seq, event) => ({ type: 'session/event', sessionId: 'h1', event: { seq, time: NOW, ...event } });
+  const frames = [
+    ev(2, { type: 'tool/call', data: { turn: 1, step: 2, callId: 'k1', name: 'lunhui_present', arguments: JSON.stringify({ strategy: 'cn-market', run: 'r1', summary: '弱势日', blocks: [] }) } }),
+    ev(3, { type: 'tool/result', surfaceOp: 'append', data: { turn: 1, step: 3, message: { id: 'm-3', role: 'tool', source: { kind: 'tool', callId: 'k1' }, toolCallId: 'k1', content: [{ type: 'text', text: JSON.stringify({ ok: true, blocks: [], modules: [] }) }], isError: false } } }),
+  ];
+  const calls = new Map();
+  const answer = frames.flatMap(f => { rememberCall(calls, f); return toMessages(mapFrame(f), calls, NOW); });
+  const messages = [{ id: 'n1', seq: 1, at: NOW, from: 'gravit', kind: 'text', text: 'Reading the run.', data: {} }, ...answer];
+  const h = renderHistoryScreen(listed([conv('c'), conv('h1', { messages, loaded: true })], { route: { screen: 'history', id: 'h1' } }), NOW);
+  assert.match(h, /Reading the run\./);
+  assert.doesNotMatch(h, /弱势日|Working notes|composed/);
 });
 
 // ---- a task off the rail lands here once its New York day is over: its page still draws its event tables (fix wave, spec §4.1)

@@ -1,6 +1,6 @@
 // A strategy's record on the Desk's Memory (strategies-in-memory plan 1 Task 4, render/strategy-record.js) over states built
 // with the real reducers from the helper wires: the head back to Memory; Where it stands, Decisions under it, Thesis and
-// Journal on the left; Numbers, Research runs (drawn as the strategy page drew them), Worked on, Working folder and the
+// Journal on the left; Numbers, Worked on, Working folder and the
 // positions line on the right; the record's states by the slice's record against the route's name; text made visible and
 // escaped; no positions table, no backtests, no Stop or Continue.
 import { test } from 'node:test';
@@ -41,7 +41,7 @@ test('the head: back to Memory, the title, the name, the status chip; no positio
   assert.match(renderStrategyRecord(recordState(recordWire({ card: cardWire({ title: null }) })), NOW), /<h1 class="sr-title">lunhui-s01-repair<\/h1>/, 'no title: the name');
   assert.ok(html.indexOf('<div class="sr-left">') < html.indexOf('<div class="sr-right">'), 'two columns');
   for (const label of ['Where it stands', 'Decisions under it', 'Thesis', 'Journal']) assert.ok(html.indexOf(`>${label}</h2>`) < html.indexOf('<div class="sr-right">'), `${label} on the left`);
-  for (const label of ['Numbers', 'Research runs', 'Worked on', 'Working folder']) assert.ok(html.indexOf(`>${label}</h2>`) > html.indexOf('<div class="sr-right">'), `${label} on the right`);
+  for (const label of ['Numbers', 'Worked on', 'Working folder']) assert.ok(html.indexOf(`>${label}</h2>`) > html.indexOf('<div class="sr-right">'), `${label} on the right`);
 });
 
 test('Where it stands names who set the status and how many changes are kept', () => {
@@ -72,17 +72,10 @@ test('a first version: version 1, no earlier version, no decisions with the expl
   assert.match(section(html, 'Thesis'), /<div class="sr-label">Falsification<\/div>/);
 });
 
-test('Research runs draws the fixture run as the strategy page drew it: the latest run\'s line and its chips', () => {
+test('the record draws no Research runs section, whatever the wire carries', () => {
   const html = renderStrategyRecord(recordState(recordWire()), NOW);
-  const runs = html.slice(html.indexOf('>Research runs<'));
-  assert.match(runs, /^>Research runs<\/h2><span class="sr-aside">3 runs<\/span>/);
-  assert.match(runs, /<span class="chip grey">leader<\/span><span class="chip grey">mode: WAIT<\/span><span class="chip grey">counterevidence: 5 items<\/span>/);
-  assert.match(runs, /as of [^<]* · session 2026-10-28/, "the latest run's line");
-  assert.match(runs, /<details class="acct-shown"><summary>mode<\/summary>/);
-  assert.match(runs, /class="chan-row-meta">[^<]*unsealed/, 'the unsealed run says so');
-  const none = renderStrategyRecord(recordState(recordWire({ analysis: { runs: [], runsOmitted: 0, latestRun: null } })), NOW);
-  assert.match(none, />no runs yet</);
-  assert.match(none, />Research runs<\/h2><\/div>/, 'no count with no run, the section drawn all the same');
+  assert.doesNotMatch(html, /Research runs|no runs yet|unsealed/);
+  assert.doesNotMatch(withTable(ZH, () => renderStrategyRecord(recordState(recordWire()), NOW)), /研究运行/);
 });
 
 test('a long note is clamped with More; the toggle reads Less', () => {
@@ -175,7 +168,7 @@ test('the right column: numbers, the tasks as links only, the folder with its fi
   const folder = section(html, 'Working folder');
   assert.match(folder, /<div class="sr-folder mono">strategies\/lunhui-s01-repair\/<\/div>/);
   assert.match(folder, /THESIS\.md<\/span><span class="chan-row-meta">4\.7 KB<\/span>/);
-  assert.match(folder, /Its files and Lunhui&#39;s runs stay here\./);
+  assert.match(folder, />Its files stay here\.</);
 });
 
 test('the record states: loading, not found, unavailable with Retry, not connected, stale', () => {
@@ -213,7 +206,7 @@ test('a record is drawn only for the name the route shows: another name ready or
 
 test('the record under ZH', () => {
   const html = withTable(ZH, () => renderStrategyRecord(recordState(recordWire()), NOW));
-  for (const word of ['现状', '名下的决策', '第 3 版', '工作文件夹', '做过的任务', '早先的版本', '‹ 记忆', '状态：研究中，由 gravit 设定。保留了 3 次状态变更。', '它的战绩，按每日收盘衡量', '3 次运行'])
+  for (const word of ['现状', '名下的决策', '第 3 版', '工作文件夹', '做过的任务', '早先的版本', '‹ 记忆', '状态：研究中，由 gravit 设定。保留了 3 次状态变更。', '它的战绩，按每日收盘衡量', '它的文件留在这里。'])
     assert.ok(html.includes(word), word);
   const folder = withTable(ZH, () => renderStrategyRecord(recordState(firstVersionWire()), NOW));
   for (const word of ['第 1 版', '暂无', '名下还没有决策']) assert.ok(folder.includes(word), word);

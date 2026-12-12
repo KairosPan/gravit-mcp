@@ -1823,29 +1823,26 @@ test("a failed report turn sends P2's could-not-answer line, then any outside-re
   }
 });
 
-test("a strategy whose analysis/ holds 2,100 files, with a turn that writes only reports/, sends no outside-reports line", async () => { // R1
+test("a strategy folder's analysis/ is walked like any other subfolder", async () => {
   const run = "20261127T120000Z-demo";
   const { fx, r, running } = await strategyRun({
     prepare: async (f) => {
       await mkdir(join(f.dir, "analysis", run), { recursive: true });
       await mkdir(join(f.dir, "reports"));
-      await Promise.all(Array.from({ length: 2_100 }, (_, i) => writeFile(join(f.dir, "analysis", run, `f${i}.json`), "{}")));
+      await writeFile(join(f.dir, "analysis", run, "old.json"), "{}");
     },
   });
   await writeFile(join(fx.dir, "reports", "2026-11-30-premarket.md"), "report");
   await writeFile(join(fx.dir, "analysis", run, "x.json"), "{}");
   r.sup.calls[0].onTurnEnd(turnEnd({ finalText: "REPORT TEXT" }));
   const finished = await running;
-  assert.deepEqual(finished?.files, [{ path: "reports/2026-11-30-premarket.md", change: "added" }]);
-  assert.equal(finished?.filesTruncated, undefined);
-  assert.deepEqual(r.out.texts, ["REPORT TEXT"]);
-  /* the walk's seam: top-level names left out, a deeper one of the same name walked */
-  await mkdir(join(fx.dir, "notes", "analysis"), { recursive: true });
-  await writeFile(join(fx.dir, "notes", "analysis", "n.md"), "n");
-  const walked = await snapshotFiles(fx.dir, FILES_WALK_MAX, new Set(["analysis"]));
-  assert.equal(walked.truncated, false);
-  assert.ok(walked.files.has("notes/analysis/n.md"));
-  assert.ok(![...walked.files.keys()].some((path) => path.startsWith("analysis/")));
+  assert.deepEqual(finished?.files, [
+    { path: `analysis/${run}/x.json`, change: "added" },
+    { path: "reports/2026-11-30-premarket.md", change: "added" },
+  ]);
+  assert.deepEqual(r.out.texts, ["REPORT TEXT", `demo-report · 2026-11-30 wrote outside reports/: strategies/demo/analysis/${run}/x.json`]);
+  const walked = await snapshotFiles(fx.dir);
+  assert.ok(walked.files.has(`analysis/${run}/old.json`));
 });
 
 test("a phoned record is a firing record that reads phoned", () => {

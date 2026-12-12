@@ -29,18 +29,11 @@
  * @property {number} notes
  * @property {number} versions - the thesis' versions.
  * @property {{ count: number, measured: number }} decisions
- * @property {{ count: number, newest: string | null }} runs - the working folder's analysis/ runs; newest, a run id.
  */
 
 /**
  * The strategies, newest `last` first.
  * @typedef {NotConnected | { connected: true, strategies: StrategyCardWire[] }} StrategiesWire
- */
-
-/**
- * A strategy's research runs: face/src/channels.ts AnalysisRuns, readAnalysisRuns' shape (its RunRow and LatestRun objects),
- * drawn by host/runs-view.js runsView.
- * @typedef {{ runs: object[], runsOmitted: number, latestRun: object | null }} AnalysisRuns
  */
 
 /**
@@ -60,7 +53,6 @@
  *   - newest first, each with its id.
  * @property {boolean} notesMore - older notes left out of `notes`.
  * @property {DecisionRow[]} decisions
- * @property {AnalysisRuns} analysis - { runs: [], runsOmitted: 0, latestRun: null } when the working folder has no analysis/.
  * @property {Array<{ path: string, size: number }>} files - the working folder's top level, dot files skipped.
  * @property {Array<{ id: string, title: string, state: string }>} tasks - the tasks whose cwd is the folder, newest first.
  * @property {string} folder - "strategies/<name>/".

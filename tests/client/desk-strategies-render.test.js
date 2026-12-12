@@ -29,7 +29,7 @@ test('a card: name link, status chip, date, title, Conclusion, Next, numbers, Re
   assert.match(html, />Next<\/span><p class="sg-text">a strategy run citing the day&#39;s cn-market run/);
   assert.match(html, /<span class="sg-num mono">registered_stocks 4<\/span><span class="sg-num mono">seal_ratio 0.7051<\/span>/);
   assert.match(html, />Record<\/span><span class="sg-record-v">No decisions under it yet</);
-  assert.match(html, /<span class="sg-foot-line">Journal Oct 28 · 3 research runs<\/span>/);
+  assert.match(html, /<span class="sg-foot-line">Journal Oct 28<\/span>/);
   assert.match(html, /<a class="sg-open" href="#\/desk\/memory\/strategy\/lunhui-s01-repair">Open record ›<\/a>/);
   const lead = strategiesHtml(listOf([cardWire({ oneLine: null })]), NOW);
   assert.match(lead, />Thesis<\/span><p class="sg-text">假设：主线分歧后/, 'the first line as plain text');
@@ -39,11 +39,11 @@ test('a card: name link, status chip, date, title, Conclusion, Next, numbers, Re
   assert.match(strategiesHtml(listOf([cardWire({ decisions: { count: 1, measured: 0 } })]), NOW), />1 decision · 0 measured</);
 });
 
-test('a card with only what a bare folder has: no title, no lead, no next, no numbers, no journal, no run', () => {
-  const html = strategiesHtml(listOf([cardWire({ title: null, oneLine: null, thesisFirstLine: null, next: null, numbers: [], last: null, journalLast: null, runs: { count: 0, newest: null } })]), NOW);
-  assert.doesNotMatch(html, /sg-title|sg-when|sg-nums|>Next<|>Conclusion<|>Thesis<|Journal/);
-  assert.match(html, /<span class="sg-foot-line">no research run yet<\/span>/);
-  assert.match(strategiesHtml(listOf([cardWire({ runs: { count: 1, newest: 'r' } })]), NOW), />Journal Oct 28 · 1 research run</);
+test('a card with only what a bare folder has: no title, no lead, no next, no numbers, no journal', () => {
+  const html = strategiesHtml(listOf([cardWire({ title: null, oneLine: null, thesisFirstLine: null, next: null, numbers: [], last: null, journalLast: null })]), NOW);
+  assert.doesNotMatch(html, /sg-title|sg-when|sg-nums|>Next<|>Conclusion<|>Thesis<|Journal|research run/);
+  assert.match(html, /<span class="sg-foot-line"><\/span><a class="sg-open"/);
+  assert.doesNotMatch(strategiesHtml(listOf([cardWire({ runs: { count: 1, newest: 'r' } })]), NOW), /research run/, 'a runs count an old face sends is not drawn');
 });
 
 test('the cards stand in the order given, in a grid', () => {
@@ -92,7 +92,7 @@ test('the words under ZH', () => {
   assert.match(html, />下一步<\/span>/);
   assert.match(html, />研究中<\/span>/);
   assert.match(html, />2 个决策 · 1 个已衡量</);
-  assert.match(html, /3 次研究运行/);
+  assert.doesNotMatch(html, /研究运行/);
   assert.match(withTable(ZH, () => strategiesHtml(listOf([cardWire()]), NOW)), />名下还没有决策</);
   assert.match(withTable(ZH, () => strategiesHtml(listOf([]), NOW)), />还没有策略</);
 });

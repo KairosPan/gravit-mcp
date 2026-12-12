@@ -153,10 +153,10 @@ test('the Messages key goes to Messages, the conversation, never to a session by
   assert.doesNotMatch(h, /href="#\/messages\/[az]"/);
 });
 
-test('Discover is in the first level, current on Discover, on a plugin page and on a module page', () => {
+test('Discover is in the first level, current on Discover and on a plugin page', () => {
   const base = listed([conv('a')]);
   assert.match(renderNav(base), /class="nav-item" href="#\/discover"[^>]*>[\s\S]*?Discover/);
-  for (const route of [{ screen: 'discover', id: null }, { screen: 'plugin', id: 'bot:buffett' }, { screen: 'module', id: 'theme' }]) {
+  for (const route of [{ screen: 'discover', id: null }, { screen: 'plugin', id: 'bot:buffett' }]) {
     assert.match(renderNav(R.nav(base, route)), /class="nav-item current" aria-current="page" href="#\/discover"/, route.screen);
   }
 });

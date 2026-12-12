@@ -48,7 +48,7 @@ export function renderNav(state) {
     ${navItem('#/desk', 'eye', t('nav.desk'), screen === 'desk', mini)}
     ${navItem('#/markets', 'markets', t('nav.markets'), screen === 'markets', mini)}
     ${navItem('#/trade', 'trade', t('nav.trade'), screen === 'trade', mini)}
-    ${navItem('#/discover', 'compass', t('nav.discover'), screen === 'discover' || screen === 'plugin' || screen === 'module', mini)}
+    ${navItem('#/discover', 'compass', t('nav.discover'), screen === 'discover' || screen === 'plugin', mini)}
   </div>
   <div class="rail-foot">
     <div class="rail-lines"><button type="button" class="line-key" data-action="openSettings" aria-label="${th('nav.settings')}" title="${th('nav.settings')}">${icon('bars', 20, 2)}<span class="rail-setting-label">${th('nav.settings')}</span></button></div>

@@ -20,7 +20,7 @@ test('one tag per screen', () => {
   assert.equal(pageTagOf(at({ screen: 'markets', id: 'stock:NVDA', event: { at: '2026-11-12' } })), '[on screen · Markets · stock:NVDA · at 2026-11-12]');
   assert.equal(pageTagOf(at({ screen: 'trade', id: 'stock:NVDA' }, { trade: { ticket: { id: 'stock:NVDA', side: 'buy', venue: null, outcome: 0 } } })), '[on screen · Trade · buy stock:NVDA]');
   assert.equal(pageTagOf(at({ screen: 'account', tab: 'money' })), '[on screen · Account · money]');
-  assert.equal(pageTagOf(at({ screen: 'module', id: 'theme' })), '[on screen · Discover · theme]');
+  assert.equal(pageTagOf(at({ screen: 'module', id: 'theme' })), null, 'a retired module page is no screen with a box');
   assert.equal(pageTagOf(at({ screen: 'messages', id: null })), null);
   assert.equal(pageTagOf(at({ screen: 'task', id: 'w1' })), null);
 });
@@ -51,7 +51,6 @@ test('a record is named when the connected list has its card; else, a record ans
 test('an id the store does not know gives the screen alone', () => {
   assert.equal(pageTagOf(at({ screen: 'plugin', id: 'ability:nope' })), '[on screen · Discover]');
   assert.equal(pageTagOf(at({ screen: 'markets', id: 'us:NVDA' })), '[on screen · Markets]');
-  assert.equal(pageTagOf(at({ screen: 'module', id: 'x]y' })), '[on screen · Discover]');
 });
 test('a tag over the limit is the screen alone, and an id outside the pattern is left out', () => {
   assert.equal(pageTagOf(at({ screen: 'markets', id: 'stock:' + 'A'.repeat(70) })), '[on screen · Markets]');

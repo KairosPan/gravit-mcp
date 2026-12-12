@@ -1,17 +1,15 @@
 // face/client/js/host/strategies-view.js — the Desk's Memory strategies' view model (strategies-in-memory plan 1 Task 3): a
 // card and a record shaped from the wire of interfaces §B for the renderers. Pure: no DOM, no store, and never the source a
-// wire came from. Its words are runsView's alone, but for bytesWord's `channel.bytes.*` (render/strategy-record.js imports
-// it from here). Every string is the wire's, passed through as data for the view to escape; anything off its type reads
-// as the empty value of its field.
+// wire came from. Its words are bytesWord's `channel.bytes.*` alone (render/strategy-record.js imports it from here).
+// Every string is the wire's, passed through as data for the view to escape; anything off its type reads as the empty
+// value of its field.
 import { t } from '../i18n/words.js';
-import { runsView, valueWord } from './runs-view.js';
+import { valueWord } from './value-word.js';
 
 // a status's chip class in app.css
 export const STATUS_TONE = Object.freeze({ idea: 'grey', researching: 'live', validated: 'ok', paper: 'warn', retired: 'down' });
 // a note longer than this many characters draws clamped to three lines with More
 export const NOTE_CLAMP = 240;
-// the record's research runs when the wire carries none (a folder with no analysis/)
-export const EMPTY_ANALYSIS = Object.freeze({ runs: [], runsOmitted: 0, latestRun: null });
 
 export const recordHref = name => '#/desk/memory/strategy/' + encodeURIComponent(name);
 
@@ -50,7 +48,7 @@ export function splitRules(text) {
   return { body: [before, rest].filter(Boolean).join('\n\n'), rules };
 }
 
-// a number as a word: an integer as itself, else rounded to four places (runs-view's valueWord); '' for no number
+// a number as a word: an integer as itself, else rounded to four places (value-word.js valueWord); '' for no number
 export const numberWord = v => (typeof v === 'number' && Number.isFinite(v) ? valueWord(v) : '');
 
 export function bytesWord(n) {
@@ -96,7 +94,7 @@ export function cardViewOf(card) {
     numbers: list(c.numbers).filter(n => plain(n) && typeof n.k === 'string' && typeof n.v === 'number' && Number.isFinite(n.v))
       .map(n => ({ k: n.k, v: numberWord(n.v) })),
     decisions: { count: count(decisions.count), measured: count(decisions.measured) },
-    journalMs: dayMsOf(c.journalLast), runs: count(plain(c.runs) ? c.runs.count : null),
+    journalMs: dayMsOf(c.journalLast),
   };
 }
 
@@ -131,7 +129,6 @@ export function recordViewOf(record) {
     // older notes the record leaves out; nothing draws it yet (no paging, no new words: plan 4 F7)
     notesMore: r.notesMore === true,
     decisions: list(r.decisions).filter(plain),
-    analysis: runsView(plain(r.analysis) ? r.analysis : EMPTY_ANALYSIS),
     files: list(r.files).filter(f => plain(f) && typeof f.path === 'string').map(f => ({ path: f.path, size: typeof f.size === 'number' && Number.isFinite(f.size) ? f.size : 0 })),
     tasks: list(r.tasks).filter(k => plain(k) && typeof k.id === 'string')
       .map(k => ({ id: k.id, href: `#/task/${encodeURIComponent(k.id)}`, title: str(k.title) ?? '', state: str(k.state) ?? '' })),

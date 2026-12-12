@@ -31,8 +31,9 @@
 import { chmodSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
-/** The schema's `user_version`: 2 adds `marks.size` (an unstamped file, 0, predates both). */
-export const SEARCH_INDEX_VERSION = 2;
+/** The schema's `user_version`: 2 adds `marks.size` (an unstamped file, 0, predates both); 3 indexes no tool call's
+ * text, so an index stamped earlier is rebuilt and every log read again. */
+export const SEARCH_INDEX_VERSION = 3;
 
 export const SEARCH_QUERY_MAX = 500;   // code points
 export const SEARCH_ITEMS_MAX = 20;

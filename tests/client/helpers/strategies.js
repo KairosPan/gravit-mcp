@@ -7,10 +7,8 @@ import { memoryDecisionRows } from './memory-page.js';
 const S01 = 'lunhui-s01-repair';
 const S02 = 'lunhui-s02-rotation';
 
-// S01's runs under analysis/, newest first (the newest sealed, one opened and never sealed, an older sealed one), and the
-// cn-market runs its notes cite
+// the runs S01's notes cite
 const RUN_NEW = '20261028T012958Z-3f9a1c2e';
-const RUN_OPEN = '20261027T093012Z-77c0de11';
 const RUN_OLD = '20261027T013004Z-0a1b2c3d';
 const MARKET_NEW = '20261028T012455Z-5a6b7c8d';
 const MARKET_OLD = '20261027T012501Z-9e8d7c6b';
@@ -35,46 +33,13 @@ const s01Journal = () => [
   { date: '2026-10-19', text: 'created from _template; thesis copied from evolving-alpha codex/lunhui-agent-design @ 2ae4df0 strategy-spec.md §3 (S01) / §4 (S02).' },
 ];
 
-// the newest run's three artifacts, each whole (src/channels.ts MODULE_HEADLINES picks the headline fields it carries)
-const SNAPSHOT = `snap_${'3f9a'.repeat(16)}`;
-const AS_OF = '2026-10-28T01:30:41.512Z';
-const envelope = module => ({ module, contract_version: `${module}-v1`, run: RUN_NEW, as_of: AS_OF, session: '2026-10-28', snapshot_id: SNAPSHOT, status: 'OK', market_run: MARKET_NEW });
-const ITEMS = ['分钟级确认没有来源', '公告没有来源', '题材广度只来自收盘快照', '核心的封单比较前一日下降', '负尾部只看了跌停家数']
-  .map((text, i) => ({ text, evidence_ids: [`ev_boards_${String(i + 1).padStart(4, '0')}`] }));
-const artifactsOf = () => {
-  const leader = { ...envelope('leader'), leader_candidates: [] };
-  const mode = { ...envelope('mode'), mode: 'WAIT' };
-  const counterevidence = { ...envelope('counterevidence'), items: ITEMS.map(i => ({ ...i, evidence_ids: [...i.evidence_ids] })) };
-  return { leader: { headline: { leader_candidates: [] }, json: leader }, mode: { headline: { mode: 'WAIT' }, json: mode }, counterevidence: { headline: { items: counterevidence.items }, json: counterevidence } };
-};
-// a module accepted into a run's row (src/channels.ts RunArtifact)
-const accepted = ({ headline, json }) => ({ accepted: true, status: json.status, contractVersion: json.contract_version, headline, missingSources: [], marketRun: json.market_run });
-const runRow = (run, over) => ({ run, asOf: null, session: null, snapshotId: null, sealed: false, kind: 'strategy', artifacts: {}, marketRun: null, bytes: 0, openedAt: null, sealedAt: null, frozen: [], boardsProvider: null, ...over });
-
-// S01's three run blocks as readAnalysisRuns serves them (the record's `analysis`)
-function s01Analysis() {
-  const whole = artifactsOf();
-  const older = artifactsOf();
-  return {
-    runs: [
-      runRow(RUN_NEW, { asOf: AS_OF, session: '2026-10-28', snapshotId: SNAPSHOT, sealed: true, artifacts: { leader: accepted(whole.leader), mode: accepted(whole.mode), counterevidence: accepted(whole.counterevidence) },
-        marketRun: MARKET_NEW, bytes: 18432, openedAt: '2026-10-28T01:29:58.104Z', sealedAt: '2026-10-28T01:31:20.377Z', frozen: ['boards', 'quotes'], boardsProvider: '东方财富' }),
-      runRow(RUN_OPEN, { bytes: 412, openedAt: '2026-10-27T09:30:12.880Z' }),
-      runRow(RUN_OLD, { asOf: '2026-10-27T01:30:39.020Z', session: '2026-10-27', snapshotId: `snap_${'0a1b'.repeat(16)}`, sealed: true, artifacts: { leader: accepted(older.leader), mode: accepted(older.mode) },
-        marketRun: MARKET_OLD, bytes: 12288, openedAt: '2026-10-27T01:30:04.311Z', sealedAt: '2026-10-27T01:31:02.950Z', frozen: ['boards', 'quotes'], boardsProvider: '东方财富' }),
-    ],
-    runsOmitted: 0,
-    latestRun: { run: RUN_NEW, asOf: AS_OF, session: '2026-10-28', snapshotId: SNAPSHOT, artifacts: whole, marketRun: MARKET_NEW },
-  };
-}
-
 /** S01's card as the memory serves it (StrategyCardWire): a conclusion and a next step, two numbers, no decision under
- *  it, three runs; `over` on top. */
+ *  it; `over` on top. */
 export const cardWire = (over = {}) => ({
   name: S01, title: S01_TITLE, status: 'researching', oneLine: S01_ONE_LINE, next: S01_NEXT,
   numbers: [{ k: 'registered_stocks', v: 4 }, { k: 'seal_ratio', v: 0.7051 }],
   thesisFirstLine: S01_FIRST, last: '2026-10-28T01:40:12.000Z', journalLast: '2026-10-28', notes: 3, versions: 3,
-  decisions: { count: 0, measured: 0 }, runs: { count: 3, newest: RUN_NEW },
+  decisions: { count: 0, measured: 0 },
   ...over,
 });
 
@@ -86,10 +51,8 @@ const refs = (runs = []) => ({ runs, decisions: [], views: [] });
 /** S01's record as the memory serves it (StrategyWire, connected): set by gravit with three changes of status kept, the
  *  thesis in its third version (a Rules section in its text) with the two before it, newest first, the newer replaced for a
  *  reason; three notes, newest first, each with its id, the newest longer than 240 characters citing two runs, no older
- *  note left out; two decisions under it (helpers/memory-page.js); S01's run blocks as readAnalysisRuns serves them; two
- *  files; its two tasks, newest first; `over` on the record. */
+ *  note left out; two decisions under it (helpers/memory-page.js); two files; its two tasks, newest first; `over` on the record. */
 export const recordWire = (over = {}) => {
-  const { runs, runsOmitted, latestRun } = s01Analysis();
   const thesisV1 = [`# ${S01_TITLE}`, '', '## Thesis', S01_FIRST, '', ...S01_RULES.slice(0, 2)].join('\n');
   const thesisV2 = [`# ${S01_TITLE}`, '', '## Thesis', S01_FIRST, '', ...S01_RULES].join('\n');
   const thesisV3 = [thesisV2, '- Daily registration: 每日运行只做登记，不做决定；分钟级确认没有来源，写作 `unmet: no source`。'].join('\n');
@@ -111,7 +74,6 @@ export const recordWire = (over = {}) => {
       ],
       notesMore: false,
       decisions: memoryDecisionRows().slice(0, 2),
-      analysis: { runs, runsOmitted, latestRun },
       files: [{ path: 'THESIS.md', size: 4776 }, { path: 'status.yaml', size: 343 }],
       tasks: [{ id: 't2', title: 'Register S01 for 2026-10-28', state: 'running' }, { id: 't1', title: 'Register S01 for 2026-10-27', state: 'done' }],
       folder: `strategies/${S01}/`,
@@ -121,10 +83,10 @@ export const recordWire = (over = {}) => {
 };
 
 /** S02's card: an idea led by the first line under its thesis' Thesis, one thesis version, no conclusion, next step,
- *  number, note, decision or run; `over` on top. */
+ *  number, note or decision; `over` on top. */
 export const s02CardWire = (over = {}) => cardWire({
   name: S02, title: S02_TITLE, status: 'idea', oneLine: null, next: null, numbers: [], thesisFirstLine: S02_FIRST,
-  last: null, journalLast: null, notes: 0, versions: 1, runs: { count: 0, newest: null },
+  last: null, journalLast: null, notes: 0, versions: 1,
   ...over,
 });
 
@@ -133,7 +95,7 @@ const dayNote = (id, i, runs) => ({ id, t: `${s01Journal()[i].date}T00:00:00.000
 
 /** S01's record at its first thesis version (StrategyWire, connected): its card as of 2026-10-27; no status set by anyone
  *  and no change kept; the thesis with its Status line and two rules, no earlier version; three short notes by no one
- *  named, newest first, the two newer citing two runs each; no decision; S01's run blocks; three files; its two tasks. */
+ *  named, newest first, the two newer citing two runs each; no decision; three files; its two tasks. */
 export const firstVersionWire = () => recordWire({
   card: cardWire({ last: '2026-10-27T00:00:00.000Z', journalLast: '2026-10-27', versions: 1 }),
   setBy: null, statusChanges: 0,

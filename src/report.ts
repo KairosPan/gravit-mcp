@@ -3,24 +3,16 @@
  *
  * WHAT IT GIVES. A strategy's standing order runs this producer before its turn, and the firing quotes its text in the
  * wake message beside the order's own (a copy of `desk/STANDING.report.example.md`). The text is a
- * {@link Report} as JSON: the strategy's screen line, its status as the memory holds it, the last print of each
- * symbol its levels name and each level against it - the block the model writes the operator's pre-market message
- * from.
+ * {@link Report} as JSON: the strategy's status as the memory holds it, the last print of each symbol its levels name
+ * and each level against it - the block the model writes the operator's pre-market message from.
  *
  * WHAT IT READS (P4-1). Nothing but:
- * - the strategy's Lunhui runs, `<dir>/analysis/<run>/run.json`, through channels.ts `readRunManifests` - the screen;
  * - the strategy's status from the memory, through `deps.strategy` (src/strategy-memory.ts `reportStatusReader`), the
  *   strategy being the firing's folder's name; no file under the folder is read for it - `status.yaml` is no source;
  * - the firing's verified `levels.yml` bytes, `input.levels` - never the file, which a research session can write
  *   between the firing's check and this read;
  * - the Market's quote source: ONE snapshot per market that has symbols, the two in parallel.
- * The screen is read first, before any quote is asked.
- *
- * THE SCREEN (ruling 3). No screen exists apart from the strategy's Lunhui research run, so the screen line is the
- * newest sealed run, by its `sealed_at` instant, never by string: a run sealed for the previous session or later
- * covers it, and the line names the latest-sealed covering run, else the latest-sealed run. An open run is neither
- * taken nor counted; a manifest that cannot be used and a `sealed_at` that is no time are counted in `skipped`. A
- * strategy with no `analysis/` - or one that is a link - has {@link NO_SCREEN}.
+ * The status is read first, before any quote is asked.
  *
  * EACH PRINT ON ITS OWN MARKET (ruling 4). A quote is judged on its own market's date (`dateOf`), whatever the
  * order's market: `pre-market` before that date's session opens, `session` after; `close` when it is dated the
@@ -39,16 +31,14 @@
  * {@link reportProducer} never rejects. Informs only (B2): it measures distances to the operator's own levels and
  * proposes nothing.
  *
- * MODULE WEIGHT. It brings desk-book.ts, channels.ts and js-yaml, so only a firing loads it - through the schedule,
+ * MODULE WEIGHT. It brings desk-book.ts and js-yaml, so only a firing loads it - through the schedule,
  * itself loaded on first use - and the pause switch never does.
  * @module
  */
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import { priceStamp } from "./alert-text.ts";
-import { readRunManifests } from "./channels.ts";
 import { levelDistancePct, parseLevels, type Level, type LevelKind, type LoadRefusal } from "./desk-book.ts";
-import { deskTime } from "./desk.ts";
-import { cut, escaped } from "./echo.ts";
+import { cut } from "./echo.ts";
 import { bjDate, bjSessionTime, dateOf, etClock, etDate, etTime } from "./et.ts";
 import { HttpError } from "./http.ts";
 import { sessionFor, xnysWindow, type MarketSession } from "./market-clock.ts";
@@ -61,8 +51,6 @@ import { xshgSession } from "./xshg-clock.ts";
 
 /* ---------- the limits and the words ---------- */
 
-/** The most Lunhui runs the screen reads, the newest by id. */
-export const SCREEN_RUNS_MAX = 200;
 /** The most characters (code points) a status text keeps; a longer one keeps one fewer and ends `…`. */
 export const STATUS_TEXT_MAX = 300;
 /** The most `numbers` keys a status keeps; the rest are one `"…": "<k> more"`. */
@@ -71,15 +59,9 @@ export const STATUS_NUMBERS_MAX = 20;
 export const NO_STATUS_READER = "the report has no handle on the memory";
 /** The status's why when the reader itself failed: a fixed sentence, never the thrown message, which may hold a path. */
 const STATUS_READ_FAILED = "the memory could not be read";
-/** The screen line of a strategy with no `analysis/`. */
-export const NO_SCREEN = "no screen is wired for this strategy";
 
 /** The most days {@link previousSessionDate} walks back. */
 const SESSION_WALK_DAYS = 10;
-/** A manifest's string the line names, or this when it holds none. */
-const UNKNOWN = "unknown";
-/** `sealed_at` as a time: an ISO date-time `Date.parse` reads. */
-const ISO_RE = /^\d{4}-\d{2}-\d{2}T/;
 /** A quote's status when its market was not priced, or the snapshot holds none for it. */
 const UNAVAILABLE = "unavailable";
 /** The error when no symbol asked for is priced and no reason was given. */
@@ -90,16 +72,6 @@ const MARKET_WORDS: Readonly<Record<Market, string>> = { us: "US", cn: "A-share"
 const MARKETS: readonly Market[] = ["us", "cn"];
 
 /* ---------- the shapes ---------- */
-
-/** The screen line and the run it names. `skipped` counts the unusable manifests and the `sealed_at`s that are no
- * time, present only when above 0. */
-export interface Screen {
-  wired: boolean;
-  ran: boolean | null;
-  line: string;
-  run?: { id: string; kind: string; session: string; sealedAt: string; artifacts: string[] };
-  skipped?: number;
-}
 
 /** How a print stands to its market's date (ruling 4). */
 export type Print = "pre-market" | "session" | "close" | "earlier" | "none";
@@ -148,14 +120,13 @@ export interface ReportStatus {
   numbers?: Record<string, string>;
 }
 
-/** The block, in the key order its text is written in: the screen near the front, so a cut keeps it. */
+/** The block, in the key order its text is written in. */
 export interface Report {
   strategy: string;
   market: Market;
   date: string;
   takenAt: string;
   session: { open: string; close: string; early: boolean };
-  screen: Screen;
   statusFrom: StrategyStatusRead["from"];
   statusWhy?: string;
   status: ReportStatus;
@@ -164,13 +135,12 @@ export interface Report {
   levels: { file: string; rows: ReportLevel[]; refusals: LoadRefusal[]; missing?: true; error?: string };
 }
 
-/** What the report closes over: the Market's quote source, the repository root, `now` (default `Date.now`), and
- * `strategy`, the reader of a strategy's status from the memory - none, and the status is `not connected`. The
- * report awaits `strategy` before any quote and sets no time limit of its own, so it must be bounded: it answers
- * (late, at worst) within its own bound and never hangs (src/strategy-memory.ts `reportStatusReader`, 5,000 ms). */
+/** What the report closes over: the Market's quote source, `now` (default `Date.now`), and `strategy`, the reader of
+ * a strategy's status from the memory - none, and the status is `not connected`. The report awaits `strategy` before
+ * any quote and sets no time limit of its own, so it must be bounded: it answers (late, at worst) within its own
+ * bound and never hangs (src/strategy-memory.ts `reportStatusReader`, 5,000 ms). */
 export interface ReportDeps {
   quotes: Pick<MarketQuoteSource, "snapshot" | "unavailable">;
-  root: string;
   now?: () => number;
   strategy?: (name: string) => Promise<StrategyStatusRead>;
 }
@@ -182,12 +152,6 @@ function messageOf(error: unknown): string {
   if (error instanceof Error) return error.message;
   const message = (error as { message?: unknown } | null | undefined)?.message;
   return typeof message === "string" ? message : String(error);
-}
-
-/** A thrown value's errno code, else its message. */
-function codeOf(error: unknown): string {
-  const code = (error as { code?: unknown } | null | undefined)?.code;
-  return typeof code === "string" ? code : messageOf(error);
 }
 
 /** Whether `value` is a price: a finite number above 0. */
@@ -206,18 +170,13 @@ function dayBefore(date: string): string {
   return new Date(Date.parse(`${date}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 }
 
-/** A manifest's text as a line names it: one plain line, at most 60 characters, else {@link UNKNOWN}. */
-function named(value: unknown): string {
-  return typeof value === "string" && value !== "" ? escaped(cut(value)) : UNKNOWN;
-}
-
 /** A market's session on its own date, or `undefined` for a closed day or one the calendar does not cover. */
 function sessionOn(market: Market, date: string): MarketSession | undefined {
   const session = market === "cn" ? xshgSession(date) : sessionFor(xnysWindow(date, 1), date);
   return typeof session === "object" ? session : undefined;
 }
 
-/* ---------- the screen ---------- */
+/* ---------- the previous session ---------- */
 
 /**
  * The market's last session before `date`: walked back day by day, at most 10 days, on the XNYS rules or the XSHG
@@ -240,76 +199,6 @@ export function previousSessionDate(market: Market, date: string): string | { er
   } catch (error) {
     return { error: messageOf(error) };
   }
-}
-
-/** A sealed run, as the screen weighs it. */
-interface Sealed {
-  id: string;
-  at: number;
-  sealedAt: string;
-  manifest: Record<string, unknown>;
-}
-
-/**
- * The strategy's screen line (ruling 3; see the module header).
- * @param root - the repository root.
- * @param dir - the strategy's directory, repo-relative (`strategies/<name>`).
- * @param market - the order's market: whose previous session a run must cover.
- * @param date - the order's market date.
- * @param now - the time the line is written at, for {@link deskTime}.
- */
-export async function readScreen(root: string, dir: string, market: Market, date: string, now: number): Promise<Screen> {
-  let manifests: Awaited<ReturnType<typeof readRunManifests>>;
-  try {
-    manifests = await readRunManifests(join(root, dir), SCREEN_RUNS_MAX);
-  } catch (error) {
-    const code = codeOf(error);
-    if (code === "ENOENT" || code === "ENOTDIR") return { wired: false, ran: null, line: NO_SCREEN };
-    return { wired: true, ran: null, line: `cannot tell whether the screen ran: ${dir}/analysis/ cannot be read (${code})` };
-  }
-  let skipped = 0;
-  const sealed: Sealed[] = [];
-  for (const entry of manifests) {
-    if ("missing" in entry) continue;
-    if ("unusable" in entry) {
-      skipped += 1;
-      continue;
-    }
-    const at = entry.manifest.sealed_at;
-    if (at === undefined || at === null) continue; // open: neither taken nor counted
-    const ms = typeof at === "string" && ISO_RE.test(at) ? Date.parse(at) : Number.NaN;
-    if (!Number.isFinite(ms)) {
-      skipped += 1;
-      continue;
-    }
-    sealed.push({ id: entry.run, at: ms, sealedAt: at as string, manifest: entry.manifest });
-  }
-  const tail = skipped > 0 ? { skipped } : {};
-  if (sealed.length === 0) return { wired: true, ran: false, line: `not run: no Lunhui run in ${dir}/analysis/ is sealed`, ...tail };
-  const prev = previousSessionDate(market, date);
-  if (typeof prev !== "string") return { wired: true, ran: null, line: `cannot tell whether the screen ran: ${prev.error}`, ...tail };
-
-  /* the latest by instant, the newer id winning a tie (the list is newest first) */
-  const latest = (runs: readonly Sealed[]): Sealed | undefined => runs.reduce<Sealed | undefined>((best, run) => (best === undefined || run.at > best.at ? run : best), undefined);
-  const covers = (run: Sealed): boolean => {
-    const session = run.manifest.session;
-    return typeof session === "string" && isEtDate(session) && session >= prev;
-  };
-  const covering = latest(sealed.filter(covers));
-  const chosen = (covering ?? latest(sealed)) as Sealed;
-  const raw = chosen.manifest.artifacts;
-  const run = {
-    id: chosen.id,
-    kind: named(chosen.manifest.kind),
-    session: named(chosen.manifest.session),
-    sealedAt: chosen.sealedAt,
-    artifacts: Array.isArray(raw) && raw.every((item) => typeof item === "string") ? raw.map((item: string) => escaped(cut(item))) : [],
-  };
-  const sealedTime = deskTime(new Date(chosen.at), new Date(now));
-  const line = covering !== undefined
-    ? `ran: Lunhui run ${run.id} (${run.kind}) sealed ${sealedTime} covers the ${run.session} session; artifacts: ${run.artifacts.length === 0 ? "none" : run.artifacts.join(", ")}`
-    : `not run for the ${prev} session: the last sealed Lunhui run is ${run.id} (${run.kind}), for the ${run.session} session, sealed ${sealedTime}`;
-  return { wired: true, ran: covering !== undefined, line, run, ...tail };
 }
 
 /* ---------- the status ---------- */
@@ -480,7 +369,7 @@ function sessionTime(market: Market, instant: string): string {
 
 /**
  * Build one strategy's pre-market report for one firing (see the module header).
- * @param deps - the quote source, the repository root and the clock.
+ * @param deps - the quote source, the clock and the status reader.
  * @param input - the firing: `dir` the strategy, `market` its market (absent is `us`), `date` that market's date,
  *   `session` the times shown, `levels` the verified bytes.
  * @returns `{ ok: true, text }`, the {@link Report} as JSON; `{ ok: false, error, text }` when no symbol asked for is
@@ -495,8 +384,7 @@ export async function buildReport(deps: ReportDeps, input: ProducerInput): Promi
   }
   const clock = deps.now ?? Date.now;
   const market: Market = input.market ?? "us";
-  /* the screen first, before any quote is asked */
-  const screen = await readScreen(deps.root, input.dir, market, input.date, clock());
+  /* the status first, before any quote is asked */
   const status = await readStatus(deps, basename(input.dir));
 
   const verified = input.levels;
@@ -522,7 +410,6 @@ export async function buildReport(deps: ReportDeps, input: ProducerInput): Promi
     date: input.date,
     takenAt: `${etClock(new Date(now))} ET`,
     session: { open: sessionTime(market, input.session.open), close: sessionTime(market, input.session.close), early: input.session.early },
-    screen,
     statusFrom: status.statusFrom,
     ...(status.statusWhy === undefined ? {} : { statusWhy: status.statusWhy }),
     status: status.status,
@@ -550,7 +437,7 @@ function stopped(signal: AbortSignal): ProducerOutput {
  * stops when `signal` aborts - the firing's deadline - settling at once with `{ ok: false, error: "stopped: <reason>"
  * }`, and starts nothing when the signal has already aborted; what it started runs on to its own end, unread. It never
  * rejects: anything the report did not expect is `{ ok: false, error: "the report failed: <message>" }`.
- * @param deps - the quote source, the repository root and the clock.
+ * @param deps - the quote source, the clock and the status reader.
  */
 export function reportProducer(deps: ReportDeps): BuiltinProducer {
   return (input, signal) => {

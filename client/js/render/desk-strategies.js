@@ -1,8 +1,8 @@
 // face/client/js/render/desk-strategies.js — the Desk's Memory Strategies tab (strategies-in-memory plan 1 Task 4, the canvas
 // DeskMemory.dc.html): its intro, then a card per strategy in the order the wire gives them, newest work first, two to a row -
 // the name in mono linking to the record, the status chip and the newest date; the title; Conclusion (else the thesis's
-// first line under Thesis); Next; the numbers as small mono chips; the Record line; the foot (the newest journal day and the
-// research runs) and Open record ›. Loading… before the first answer; a failed read with nothing kept, Unavailable with its
+// first line under Thesis); Next; the numbers as small mono chips; the Record line; the foot (the newest journal day) and
+// Open record ›. Loading… before the first answer; a failed read with nothing kept, Unavailable with its
 // words and Retry; one with cards kept, the stale line and Retry above them; a memory not connected, its words and its
 // command; no strategy, a line saying so. Every string from the wire is made visible (visible.js), line by line, and then
 // escaped; a class comes from the face's own tables alone.
@@ -54,9 +54,7 @@ function cardHtml(card, now) {
   const numbers = v.numbers.length ? `<div class="sg-nums">${v.numbers.map(n => `<span class="sg-num mono">${shownLines(n.k)} ${esc(n.v)}</span>`).join('')}</div>` : '';
   const record = `<div class="sg-record"><span class="sg-label">${esc(t('strategy.card.record'))}</span><span class="sg-record-v">${esc(v.decisions.count
     ? tn('strategy.card.decisions', v.decisions.count, { measured: v.decisions.measured }) : t('strategy.card.noDecisions'))}</span></div>`;
-  const journal = v.journalMs !== null ? t('strategy.card.journal', { date: dayOf(v.journalMs, now) }) : null;
-  const runs = v.runs ? tn('strategy.card.runs', v.runs) : t('strategy.card.noRuns');
-  const foot = [journal, runs].filter(Boolean).join(' · '); // words-order: two facts under the visual separator
+  const foot = v.journalMs !== null ? t('strategy.card.journal', { date: dayOf(v.journalMs, now) }) : '';
   return `<article class="sg-card">${top}${title}${ledHtml(v)}${numbers}${record}` +
     `<div class="sg-foot"><span class="sg-foot-line">${esc(foot)}</span><a class="sg-open" href="${esc(v.href)}">${esc(t('strategy.card.open'))}</a></div></article>`;
 }

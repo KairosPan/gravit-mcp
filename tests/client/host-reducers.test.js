@@ -173,63 +173,12 @@ test("hostList keeps a conversation's subagentCatalog and stores the child rows"
   assert.deepEqual(R.hostList(s, { conversations: [conv('p')] }).childRows, childRows, 'a list without child rows keeps the last');
 });
 
-test("a module page's latest artifact: loading, then ready with its run and json or failed, each module alone; a module page keeps lastDiscover as a plugin page", () => {
-  let s = emptyState(NOW);
-  assert.deepEqual(s.discover.artifacts, {});
-  s = R.moduleArtifactLoading(s, { module: 'theme' });
-  assert.deepEqual(s.discover.artifacts.theme, { status: 'loading', run: null, json: null });
-  s = R.moduleArtifactLoaded(s, { module: 'theme', run: 'r1', json: { module: 'theme' } });
-  assert.deepEqual(s.discover.artifacts.theme, { status: 'ready', run: 'r1', json: { module: 'theme' } });
-  s = R.moduleArtifactLoading(s, { module: 'theme' });
-  assert.deepEqual(s.discover.artifacts.theme, { status: 'loading', run: 'r1', json: { module: 'theme' } }, 'a re-read keeps what it had');
-  s = R.moduleArtifactFailed(R.moduleArtifactLoading(s, { module: 'mode' }), { module: 'mode' });
-  assert.deepEqual(s.discover.artifacts.mode, { status: 'failed', run: null, json: null });
-  assert.equal(s.discover.artifacts.theme.status, 'loading');
-  assert.equal(R.moduleArtifactLoaded(s, { module: 'mode', run: 'r2', json: undefined }).discover.artifacts.mode.json, null);
-  // a module page opened from outside Discover goes back to Discover; from a Discover view, to that view
-  const shelf = R.nav(emptyState(NOW), { screen: 'discover', id: 'research' });
-  assert.deepEqual(R.nav(shelf, { screen: 'module', id: 'theme' }).lastDiscover, { screen: 'discover', id: 'research' });
-  assert.deepEqual(R.nav(emptyState(NOW), { screen: 'module', id: 'theme' }).lastDiscover, { screen: 'discover', id: null });
-  const fromModule = R.nav(R.nav(shelf, { screen: 'module', id: 'theme' }), { screen: 'plugin', id: 'bot:b' });
-  assert.deepEqual(fromModule.lastDiscover, { screen: 'discover', id: 'research' }, 'a page opened from a module page keeps the view');
-});
-
-test("a module card's run sheet: open closes the other drawers, set replaces it whole, said, close; the runs sent per module", () => {
-  const sheet = { module: 'theme', where: 'cn-market', on: 'new', run: 'r1', cites: null, stocks: '', note: '', said: null };
-  let s = emptyState(NOW);
-  assert.equal(s.runSheet, null);
-  assert.deepEqual(s.moduleRuns, {});
-  assert.equal(R.runSheetSaid(s, { line: 'x' }), s, 'no sheet, nothing said');
-  s = R.runSheetOpen(R.openStatement(R.openSettings(s)), sheet);
-  assert.deepEqual(s.runSheet, sheet);
-  assert.equal(s.settingsOpen, false);
-  assert.equal(s.account.statementOpen, false);
-  s = R.runSheetSaid(s, { line: 'choose a run' });
-  assert.equal(s.runSheet.said, 'choose a run');
-  const next = { ...sheet, on: 'latest', note: 'n' };
-  s = R.runSheetSet(s, next);
-  assert.deepEqual(s.runSheet, next, 'replaced whole, said with it');
-  assert.equal(R.runSheetSet(R.runSheetClose(s), next).runSheet, null, 'a closed sheet is not set again');
-  s = R.runSheetClose(s);
-  assert.equal(s.runSheet, null);
-  // the owner sheet open under it closes too: two drawers never stack
-  const owned = R.runSheetOpen({ ...s, sheet: { kind: 'grant' } }, sheet);
-  assert.equal(owned.sheet, null);
-  assert.deepEqual(owned.runSheet, sheet);
-  // another drawer opened over the sheet closes it: two drawers never stack
-  for (const over of [R.openSettings, R.openStatement, R.toggleDetails]) {
-    assert.equal(over(R.runSheetOpen(s, sheet)).runSheet, null, over.name);
-  }
-  // a Run records its task's title and when it was sent: no session, the conversation is the one entry (one-entry plan 2)
-  s = R.moduleRunStarted(s, { module: 'theme', title: 'Theme · 10-28', startedAt: NOW });
-  s = R.moduleRunStarted(s, { module: 'leader', title: 'Leader · 10-28', startedAt: NOW + 1 });
-  assert.deepEqual(s.moduleRuns, { theme: { title: 'Theme · 10-28', startedAt: NOW }, leader: { title: 'Leader · 10-28', startedAt: NOW + 1 } });
-  s = R.moduleRunCleared(s, { module: 'theme' });
-  assert.deepEqual(Object.keys(s.moduleRuns), ['leader']);
-  assert.equal(R.moduleRunCleared(s, { module: 'theme' }), s, 'clearing what is not there changes nothing');
-  const runs = { mode: { title: 'Mode · 10-28', startedAt: NOW } };
-  assert.deepEqual(R.moduleRunsLoaded(s, { runs }).moduleRuns, runs);
-  assert.deepEqual(R.moduleRunsLoaded(s, { runs: null }).moduleRuns, {});
+test("a plugin page keeps lastDiscover: the Discover view it was opened from, Discover itself from outside", () => {
+  const shelf = R.nav(emptyState(NOW), { screen: 'discover', id: 'bots' });
+  assert.deepEqual(R.nav(shelf, { screen: 'plugin', id: 'bot:b' }).lastDiscover, { screen: 'discover', id: 'bots' });
+  assert.deepEqual(R.nav(emptyState(NOW), { screen: 'plugin', id: 'bot:b' }).lastDiscover, { screen: 'discover', id: null });
+  const fromPage = R.nav(R.nav(shelf, { screen: 'plugin', id: 'bot:b' }), { screen: 'plugin', id: 'skill:rules' });
+  assert.deepEqual(fromPage.lastDiscover, { screen: 'discover', id: 'bots' }, 'a page opened from a page keeps the view');
 });
 
 test('hostThumb keeps a src or a null by attachment id', () => {

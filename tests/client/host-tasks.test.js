@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createStore } from '../../client/js/store.js';
 import { reducers } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
-import { startTasks, followUpText, TASKS_POLL_MS } from '../../client/js/host/tasks.js';
+import { startTasks, TASKS_POLL_MS } from '../../client/js/host/tasks.js';
 import { spoken } from './helpers/spoken.js';
 
 const tick = () => new Promise(r => setTimeout(r, 0));
@@ -124,11 +124,6 @@ test('a failed stop is a status line, not a throw', async () => {
   assert.equal(spoken(r.store.get().status.line), 'Could not stop the task');
   await r.tasks.resume('a');
   assert.equal(spoken(r.store.get().status.line), 'Could not continue the task');
-});
-
-test('followUpText puts the tag on its own first line', () => {
-  assert.equal(followUpText({ id: 'session-1', title: 'CRWV' }, '再看一下'), '[follow-up · task session-1 · CRWV]\n再看一下');
-  assert.equal(followUpText({ id: 's', title: 'a\nb] c' }, 'x'), '[follow-up · task s · a b c]\nx');
 });
 
 test('a body without desk leaves the desk lines empty', async () => {
