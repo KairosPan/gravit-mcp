@@ -62,20 +62,16 @@ export const ZH = Object.freeze({
   'nav.account': '账户',
   'nav.worthPaper': '{worth} · 模拟',
 
-  // the side panel beside Messages (render/side.js), the search's channel names (host/search-view.js), a session's
+  // an archived hit in the right column (render/column.js), the search's channel names (host/search-view.js), a session's
   // title (host/sessions.js) and who speaks in it
-  'list.title': '消息',
-  'list.show': '展开对话列表',
-  'list.hide': '收起对话列表',
   'list.archived': '已归档',
   'list.desk': '值守台',
   'list.noChannel': '未分频道',
-  'list.strategies': '策略',
   'list.untitled': '未命名',
   'list.you': '你',
   'list.role': '角色 · {name}',
 
-  // the side panel's search (render/side.js, host/search-view.js)
+  // the search in the right column (render/column.js, host/search-view.js)
   'search.box': '搜索对话',
   'search.searching': '正在搜索所有对话…',
   'search.empty': '没有匹配的对话',
@@ -105,6 +101,9 @@ export const ZH = Object.freeze({
   'tasks.stop.failed': '无法停止任务',
   'tasks.resume.failed': '无法继续任务',
   'tasks.rail': '在办的事',
+  // the right column beside Messages, a task and History (render/column.js): its name, and its task part with no line
+  'side.label': '搜索、任务与历史',
+  'tasks.none': '没有在办的事',
   'tasks.fold': '在办的事 · 等你 {n}',
   'tasks.group.you': '等你',
   'tasks.group.running': '进行中',

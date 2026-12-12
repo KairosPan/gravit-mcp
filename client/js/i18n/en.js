@@ -60,20 +60,16 @@ export const EN = Object.freeze({
   'nav.account': 'Account',
   'nav.worthPaper': '{worth} · Paper',
 
-  // the side panel beside Messages (render/side.js), the search's channel names (host/search-view.js), a session's
+  // an archived hit in the right column (render/column.js), the search's channel names (host/search-view.js), a session's
   // title (host/sessions.js) and who speaks in it
-  'list.title': 'Messages',
-  'list.show': 'Show conversations',
-  'list.hide': 'Hide conversations',
   'list.archived': 'Archived',
   'list.desk': 'Desk',
   'list.noChannel': 'No channel',
-  'list.strategies': 'Strategies',
   'list.untitled': 'Untitled',
   'list.you': 'You',
   'list.role': 'Role · {name}',
 
-  // the side panel's search (render/side.js, host/search-view.js)
+  // the search in the right column (render/column.js, host/search-view.js)
   'search.box': 'Search conversations',
   'search.searching': 'Searching every conversation…',
   'search.empty': 'No matching conversations',
@@ -103,6 +99,9 @@ export const EN = Object.freeze({
   'tasks.stop.failed': 'Could not stop the task',
   'tasks.resume.failed': 'Could not continue the task',
   'tasks.rail': 'Tasks under way',
+  // the right column beside Messages, a task and History (render/column.js): its name, and its task part with no line
+  'side.label': 'Search, tasks and history',
+  'tasks.none': 'Nothing under way',
   'tasks.fold': 'Tasks under way · {n} waiting on you',
   'tasks.group.you': 'Waiting on you',
   'tasks.group.running': 'Running',
