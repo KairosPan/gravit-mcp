@@ -788,7 +788,7 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; }
 .back-link { color: var(--dim); font-size: calc(13px * var(--fs)); font-weight: 600; }
 /* the Desk page (#/desk, desk-feed plan 3 Task 5): its own scroll; no head bar - the switch alone in the 76 px top row (Feed
-   with its badge, Routines with its count), then the notice line and the tab's panel in a column at most 900 px wide. Nothing
+   with its badge, Routines and Following with their counts, Memory; tighter on a phone, below), then the notice line and the tab's panel in a column at most 900 px wide. Nothing
    between main.dk and a Feed card is positioned (the scroll keep reads a card's offsetTop against main; the pill sticks) */
 .main.dk { overflow-y: auto; }
 .dk-head { flex-wrap: nowrap; }
@@ -1598,11 +1598,18 @@ button.tk-at:hover { border-color: var(--dim); }
   .drawer-head { min-height: 64px; }
   .drawer-body { padding: 20px; }
 }
+/* a phone: the Desk's four positions (Feed, Routines, Following, Memory) fit a 390-wide window */
+@media (max-width: 479px) {
+  .dk-tab { padding: 0 11px; gap: 5px; }
+}
 @media (max-width: 370px) {
   .rail, .rail.mini { padding-left: 8px; padding-right: 8px; gap: 2px; }
   .rail .brand { margin-right: 2px; }
   .rail .rail-group { gap: 1px; }
   .rail .nav-item, .rail .account, .rail .rail-lines .line-key { width: 38px; }
+  /* the Desk's switch fits a 360-wide window; on a narrower one it scrolls sideways, so no position is cut off */
+  .dk-tabs { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow-x: auto; }
+  .dk-tab { flex: none; padding: 0 8px; gap: 4px; }
 }
 /* the display face (kairos-studio's titles): the brand, the page heads, the big numbers, in Instrument Serif at its one weight */
 .brand-name, .list-title, .empty-title, .plug-name, .disc-head .head-title, .acct-head .head-title, .mk-head .head-title, .tp-head .head-title, .mk-who .head-title, .networth, .mk-big { font-family: var(--font-display); font-weight: 400; letter-spacing: -0.01em; }

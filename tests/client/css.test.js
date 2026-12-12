@@ -147,6 +147,32 @@ test('the narrow layout: one dynamic viewport, a scrollable thread and a collaps
   assert.match(rule('.composer'), /background: var\(--bg\)/, 'the thread does not show through it');
 });
 
+// the Desk's switch at a phone's width (step 1 of catching followed-news up with main): its four positions - Feed, Routines,
+// Following, Memory - fit a 390-wide window under 480 px and a 360-wide one under 370 px; narrower still the switch scrolls
+// sideways, so no position is cut off; at 480 px and wider the switch is as it was
+test("the Desk's switch: four positions fit a phone's width, tighter under 480 px and 370 px, and scroll sideways rather than cut one off", () => {
+  const block = width => css.match(new RegExp(`@media \\(max-width: ${width}px\\) \\{\\n([\\s\\S]*?)\\n\\}`))?.[1] ?? '';
+  const inBlock = (text, sel) => text.match(new RegExp(`^\\s*${sel.replace(/[.]/g, '\\.')} \\{([^}]*)\\}`, 'm'))?.[1] ?? '';
+  const top = sel => css.match(new RegExp(`^${sel.replace(/[.]/g, '\\.')} \\{([^}]*)\\}`, 'm'))?.[1] ?? '';
+  // at 480 px and wider: the switch as it was
+  assert.match(top('.dk-tab'), /gap: 7px; min-height: 34px; padding: 0 18px;/);
+  assert.match(top('.dk-tabs'), /display: inline-flex; flex: 0 0 auto; gap: 2px; padding: 3px;/);
+  assert.doesNotMatch(css, /@media \(max-width: 480px\)/, 'a 480-wide window keeps the wide switch');
+  // under 480 px: drawn and checked at 390
+  const phone = block(479);
+  assert.equal(inBlock(phone, '.dk-tab'), ' padding: 0 11px; gap: 5px; ');
+  // under 370 px: tighter still, for a 360-wide window, and the switch scrolls sideways on anything narrower
+  const narrowest = block(370);
+  const tab = inBlock(narrowest, '.dk-tab');
+  const pad = Number(tab.match(/padding: 0 (\d+)px;/)?.[1]);
+  assert.ok(pad < 11, `tighter than under 480 px (${tab})`);
+  assert.match(tab, /flex: none;/, 'a position keeps its width; the switch scrolls instead');
+  const tabs = inBlock(narrowest, '.dk-tabs');
+  for (const want of [/flex: 0 1 auto;/, /min-width: 0;/, /max-width: 100%;/, /overflow-x: auto;/]) assert.match(tabs, want);
+  // the blocks in that order, so the narrowest wins
+  assert.ok(css.indexOf('@media (max-width: 479px)') < css.indexOf('@media (max-width: 370px)'));
+});
+
 test('Details never covers the conversation: it makes room, folding the list away on a medium window', () => {
   assert.match(css, /\.main\.with-drawer > \.head, \.main\.with-drawer > \.conv-cols \{ margin-right: 400px; \}/);
   assert.match(css, /\.main\.with-drawer\.with-stock > \.head, \.main\.with-drawer\.with-stock > \.conv-cols \{ margin-right: 460px; \}/);
