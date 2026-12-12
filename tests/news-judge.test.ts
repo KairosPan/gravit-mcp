@@ -522,20 +522,24 @@ test("cleanText reads the NFKC form, and drops a surrogate pair's lone half", ()
 
 test("cleanText reads at most its first 2,000 units, so it costs no more on a long answer", () => {
   assert.equal(CLEAN_RAW_MAX, 2_000);
+  /* the fastest of three tries: a busy machine can stall one call past the bound, a full scan is slow on every try */
+  const fastestMs = (run: () => unknown): number => Math.min(...[0, 1, 2].map(() => {
+    const started = performance.now();
+    run();
+    return performance.now() - started;
+  }));
   const long = [
     "-".repeat(1_000_000), "a.".repeat(500_000), "w".repeat(1_000_000), "http".repeat(250_000), "1.".repeat(500_000), `<${"x".repeat(1_000_000)}`,
     String.fromCodePoint(0x2488).repeat(1_000_000),
   ];
   for (const text of long) {
-    const started = performance.now();
-    cleanText(text, 60);
-    const ms = performance.now() - started;
+    const ms = fastestMs(() => cleanText(text, 60));
     assert.ok(ms < 50, `${JSON.stringify(text.slice(0, 8))}… took ${ms.toFixed(1)} ms`);
   }
   /* the re-review's case, through the answer's check */
-  const started = performance.now();
-  const checked = checkVerdicts(JSON.stringify([answer({ line: "-".repeat(32_000) })]), CTX);
-  assert.ok(performance.now() - started < 50, "a 32K line is checked quickly");
+  const verdicts = JSON.stringify([answer({ line: "-".repeat(32_000) })]);
+  assert.ok(fastestMs(() => checkVerdicts(verdicts, CTX)) < 50, "a 32K line is checked quickly");
+  const checked = checkVerdicts(verdicts, CTX);
   assert.deepEqual(checked.ok ? checked.verdicts.get("c1")?.line : undefined, "-".repeat(60));
   /* a long text whose first 60 code points are clean comes out as those 60 */
   assert.equal(cleanText("英".repeat(3_000), 60), "英".repeat(60));
