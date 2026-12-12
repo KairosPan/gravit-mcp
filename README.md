@@ -3057,8 +3057,9 @@ from the Slack DM (since plan B2), the time you wrote it; a photo, a file or a v
 `Chat with gravit is off on Telegram: Account › Identity turns it on.` (or `… on Slack: …`) and
 reaches no one — but the five commands below still reach the bridge, so the phone can always
 pause or mute. A phone text's answer and a command's reply go back to the network the text came
-through; a line no text names (a restart's cut-turn line, or a turn an older face recorded with
-no network) goes to every network the Chat with gravit row ticks. Five commands are the bridge's
+through; a line no text names (with `FACE_ROUTER=0` a restart's cut-turn line, or a turn an older
+face recorded with no network) goes to every network the Chat with gravit row ticks — the one
+conversation's restart line goes to the network of the text the restart cut. Five commands are the bridge's
 own, in any letter case, with or without `@<bot>` after them — **on Slack typed with `!`**
 (`!status`, `!pause 30m`, `!mute 30m`, `!new`, `!stop`), since Slack's composer keeps a leading
 `/` for its own commands (`/status` and `/mute` are Slack's built-ins); the account rewrites the
@@ -4046,7 +4047,11 @@ page's plan 1 it holds tasks and approvals only, and the alerts and the standing
 Desk screen ("The desk" above; `GET /data/tasks` still carries its `desk`). A restart while a phone text is
 queued, claimed or being answered answers it once after the boot: a graceful stop writes it to the
 ledger as a `desk-carry`, and the next boot sends it again, `(carried over a restart)`, with the cut
-turn's restart line.
+turn's restart line. A crash — a `kill -9`, an out-of-memory kill, a power loss — writes no carry:
+the texts still queued are sent again from the inbox dsh kept, and the turn it cut while a phone
+text was in it gets `a restart cut your message of <time> before it was answered; send it again`
+once, on the network that text came through, recorded in `events.jsonl` as a `desk-turn` with
+`"cancel":"restart"` and `"wallMs":0` — the one `desk-turn` the conversation writes.
 
 **What to ask it.** A question — "what is AAPL at", "what does <name>'s status say" (`<name>` a strategy the
 memory holds) — it answers itself. A piece of work — "check <name>'s levels against today's prices
@@ -4199,7 +4204,10 @@ running, and at least one standing order armed. Hard-reload the page first.
    once, then `npm run service -- restart`. PASS: after the boot the phone gets `a restart cut your
    message of <time> before it was answered; send it again` for the first and an answer for the
    second, each once; `events.jsonl` has a `desk-carry` before the `shutdown` and a `desk-carried`
-   after the boot.
+   after the boot. Then again with `kill -9 <pid>` (the pid `status` prints) in place of the
+   restart. PASS: the same two, each once, the line on the network the first text came from;
+   `events.jsonl` has no `desk-carry` for that run, and a `desk-turn` with `"cancel":"restart"` and
+   `"wallMs":0` after the boot.
 
 **PASS is steps 1–7.** Record the date, the commit, the network and what each step met in
 `DEVELOPMENT.md` §7.4's one-entry plan 3 row. With `FACE_ROUTER=0` the phone is the desk

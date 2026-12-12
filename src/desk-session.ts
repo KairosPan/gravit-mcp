@@ -924,12 +924,22 @@ function timeOf(event: EventLike | undefined): number | undefined {
  * - that one only when `carried` does not hold the turn's number: a `desk-carry` that names the turn sends its line from
  * the boot's carry instead, so it is never sent twice; and only when the turn's first `user/message` that is not the desk state names it as the
  * phone's (`source.kind` `telegram`), as the supervisor names a turn. `at` is when that message was logged (ISO-8601
- * UTC), else when the turn started; dsh stamps every event, and a log with neither time names no cut. A turn that ended any other way - a shutdown's cancel among them, which its own
+ * UTC), else when the turn started; dsh stamps every event, and a log with neither time names no cut. `network` is that
+ * message's source's `network` when it names one (a desk's older log may not). A turn that ended any other way - a shutdown's cancel among them, which its own
  * record covers - is no cut; nor is a browser's, an alert's or a wake's.
+ *
+ * With `opts.anyText`, the router conversation's rule (src/conversation.ts ANSWERS: a turn that logged a phone text
+ * answers the phone, whatever message named it): the turn is the phone's when any `user/message` in it is a phone
+ * text - after an injected alert line or a browser steer too - and `at` and `network` are the last such text's.
  * @param events - the session's log, in order (src/desk-session.ts {@link readSessionEvents}).
  * @param carried - the turns of this session a `desk-carry` in the ledger names as cut (none by default).
+ * @param opts - `anyText`, for the conversation's rule (the desk's by default).
  */
-export function cutPhoneTurn(events: readonly EventLike[], carried: ReadonlySet<number> = new Set()): { turn: number; at: string } | undefined {
+export function cutPhoneTurn(
+  events: readonly EventLike[],
+  carried: ReadonlySet<number> = new Set(),
+  opts: { anyText?: boolean } = {},
+): { turn: number; at: string; network?: string } | undefined {
   let start = -1;
   for (let i = events.length - 1; i >= 0; i--) {
     if (events[i].type === "turn/start") {
@@ -941,6 +951,7 @@ export function cutPhoneTurn(events: readonly EventLike[], carried: ReadonlySet<
   const turn = (events[start].data as { turn?: unknown } | undefined)?.turn;
   if (typeof turn !== "number") return undefined;
   let named: EventLike | undefined;
+  let last: EventLike | undefined; // the turn's last phone text
   for (const event of events.slice(start + 1)) {
     const data = event.data as { turn?: unknown; reason?: { kind?: unknown; reason?: { kind?: unknown } }; source?: { kind?: unknown } } | undefined;
     if (event.type === "turn/end" && data?.turn === turn) {
@@ -948,11 +959,16 @@ export function cutPhoneTurn(events: readonly EventLike[], carried: ReadonlySet<
       if (data.reason?.kind !== "interrupted" && !disposed) return undefined;
       break;
     }
-    if (event.type === "user/message" && named === undefined && data?.source?.kind !== "desk") named = event;
+    if (event.type !== "user/message") continue;
+    if (named === undefined && data?.source?.kind !== "desk") named = event;
+    if (data?.source?.kind === "telegram") last = event;
   }
-  if ((named?.data as { source?: { kind?: unknown } } | undefined)?.source?.kind !== "telegram") return undefined;
-  const at = timeOf(named) ?? timeOf(events[start]);
-  return at === undefined ? undefined : { turn, at: new Date(at).toISOString() };
+  const text = opts.anyText === true ? last : named;
+  const source = (text?.data as { source?: { kind?: unknown; network?: unknown } } | undefined)?.source;
+  if (source?.kind !== "telegram") return undefined;
+  const at = timeOf(text) ?? timeOf(events[start]);
+  if (at === undefined) return undefined;
+  return { turn, at: new Date(at).toISOString(), ...(typeof source.network === "string" ? { network: source.network } : {}) };
 }
 
 /**

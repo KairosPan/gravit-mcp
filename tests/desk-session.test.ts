@@ -1560,6 +1560,40 @@ test("cutPhoneTurn names a phone turn a dispose aborted, unless a desk-carry cov
   ])), undefined, "a browser turn a dispose aborted is no phone's");
 });
 
+/* The router conversation's rule (src/conversation.ts ANSWERS): a turn that logged a phone text is the phone's, whatever
+ * message named it - an injected alert line claimed first, a browser steer - and its line goes to that text's network. */
+test("cutPhoneTurn names the network of its phone text, and with anyText takes a turn that logged one anywhere", () => {
+  const slack = { kind: "telegram", network: "slack", messageId: "slack:2" };
+  const named = logOf([
+    ["turn/start", { turn: 2 }, T0], ["user/message", logMessage("slack:2", slack), T0 + 1],
+    ["turn/end", { turn: 2, reason: { kind: "interrupted" } }, T0 + 9],
+  ]);
+  assert.deepEqual(cutPhoneTurn(named), { turn: 2, at: new Date(T0 + 1).toISOString(), network: "slack" });
+  assert.deepEqual(cutPhoneTurn(named, new Set(), { anyText: true }), { turn: 2, at: new Date(T0 + 1).toISOString(), network: "slack" });
+  for (const [label, first] of [["an alert line", ALERT_SOURCE], ["a browser steer", { kind: "user" }]] as const) {
+    const joined = logOf([
+      ["turn/start", { turn: 3 }, T0], ["user/message", logMessage("m-3", first), T0 + 1],
+      ["user/message", logMessage("telegram:3", PHONE_SOURCE), T0 + 2],
+      ["user/message", logMessage("imessage:3", { kind: "telegram", network: "imessage", messageId: "imessage:3" }), T0 + 3],
+      ["turn/end", { turn: 3, reason: { kind: "interrupted" } }, T0 + 9],
+    ]);
+    assert.equal(cutPhoneTurn(joined), undefined, `${label} names the turn: no phone's, by the desk's rule`);
+    assert.deepEqual(cutPhoneTurn(joined, new Set(), { anyText: true }), { turn: 3, at: new Date(T0 + 3).toISOString(), network: "imessage" },
+      `${label} first: the phone's by the conversation's, its last phone text's time and network`);
+  }
+  /* the carry's exclusion and the closers are the same under either rule */
+  const aborted = logOf([
+    ["turn/start", { turn: 4 }, T0], ["user/message", logMessage("m-4", { kind: "user" }), T0], ["user/message", logMessage("slack:4", slack), T0 + 1],
+    ["turn/end", { turn: 4, reason: { kind: "aborted", reason: { kind: "disposed" } } }, T0 + 9],
+  ]);
+  assert.deepEqual(cutPhoneTurn(aborted, new Set(), { anyText: true }), { turn: 4, at: new Date(T0 + 1).toISOString(), network: "slack" });
+  assert.equal(cutPhoneTurn(aborted, new Set([4]), { anyText: true }), undefined);
+  assert.equal(cutPhoneTurn(logOf([
+    ["turn/start", { turn: 5 }, T0], ["user/message", logMessage("m-5", { kind: "user" }), T0],
+    ["turn/end", { turn: 5, reason: { kind: "interrupted" } }, T0 + 9],
+  ]), new Set(), { anyText: true }), undefined, "a turn with no phone text is no phone's");
+});
+
 test("the deadline's cut keeps the operator's later messages and wakes the agent for them; the fence's leaves them parked", async () => {
   const late = inboxAgent();
   const h = supervise({ agent: late.agent });
