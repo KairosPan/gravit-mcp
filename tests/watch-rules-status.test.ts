@@ -18,6 +18,7 @@ const RULES = [
   "- id: crwv-move\n  kind: move_pct\n  symbols: [CRWV]\n  move_pct: 8\n",
   "- id: book-move\n  kind: move_pct\n  symbols: holdings\n  move_pct: 4\n",
   "- id: filings\n  kind: filing\n  symbols: [NVDA]\n  forms: [8-K, 4]\n",
+  "- id: news\n  kind: news\n  symbols: [holdings, NVDA]\n  market: true\n",
 ].join("");
 
 const LEVEL = "- symbol: NVDA\n  kind: stop\n  price: 170\n  when: cross_down\n  plan: trim\n  expires: 2027-12-31\n";
@@ -50,12 +51,13 @@ async function watchOver(files: Record<string, string>): Promise<WatchHandle> {
   return watch;
 }
 
-test("the status lists each rule in file order, with its kind, its threshold or forms and what it follows; no levels counts 0", async () => {
+test("the status lists each rule in file order, with its kind, its threshold, forms or market and what it follows; no levels counts 0", async () => {
   const watch = await watchOver({ "desk/rules.yml": RULES });
   assert.deepEqual(watch.status().rules, [
     { id: "crwv-move", kind: "move_pct", pct: 8, symbols: ["CRWV"], holdings: false, levels: false },
     { id: "book-move", kind: "move_pct", pct: 4, symbols: [], holdings: true, levels: false },
     { id: "filings", kind: "filing", forms: ["8-K", "4"], symbols: ["NVDA"], holdings: false, levels: false },
+    { id: "news", kind: "news", market: true, symbols: ["NVDA"], holdings: true, levels: false },
   ]);
   assert.equal(watch.status().levels, 0);
   await watch.dispose();

@@ -6,10 +6,12 @@ import { fileURLToPath } from "node:url";
 
 /* China is the market's (market/src/live/cn-*.ts), reached through the Account: the face reads
  * it through the proxy and reaches no market host of its own, with no
- * direct-to-upstream fallback. face/plugins/ is walked too: its rows reach the
- * market at its loopback origin (plugins/lib/market-origin.mjs), never upstream. */
+ * direct-to-upstream fallback. So is the news: Benzinga's (through Alpaca) and Finnhub's are
+ * read by the Market alone, with its keys, and the face names neither vendor's host.
+ * face/plugins/ is walked too: its rows reach the market at its loopback origin
+ * (plugins/lib/market-origin.mjs), never upstream. */
 const FACE = join(dirname(fileURLToPath(import.meta.url)), "..");
-const MARKET_HOST = /gtimg\.cn|finance\.qq\.com|eastmoney\.com|51ifind\.com|naver\.com|twse\.com\.tw|sinajs\.cn/;
+const MARKET_HOST = /gtimg\.cn|finance\.qq\.com|eastmoney\.com|51ifind\.com|naver\.com|twse\.com\.tw|sinajs\.cn|alpaca\.markets|finnhub\.io/;
 
 function sources(dir: string): [string, string][] {
   const out: [string, string][] = [];

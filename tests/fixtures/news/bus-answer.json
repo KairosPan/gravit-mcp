@@ -1,0 +1,86 @@
+{
+  "epoch": "e-fixture",
+  "next": 5,
+  "items": [
+    {
+      "seq": 1,
+      "id": "cls:2210001",
+      "source": "cls",
+      "outlet": "财联社",
+      "time": "2026-12-04T13:58:00.000Z",
+      "seenAt": "2026-12-04T13:58:20.000Z",
+      "title": "央行宣布下调存款准备金率0.5个百分点",
+      "summary": "央行宣布，自下周起下调金融机构存款准备金率0.5个百分点。",
+      "url": null,
+      "symbols": [],
+      "lang": "zh",
+      "importance": "high"
+    },
+    {
+      "seq": 2,
+      "id": "futu:5503002",
+      "source": "futu",
+      "outlet": "富途牛牛",
+      "time": "2026-12-04T14:01:00.000Z",
+      "seenAt": "2026-12-04T14:01:30.000Z",
+      "title": "特斯拉(TSLA.O)公布十一月交付数据",
+      "summary": "特斯拉公布十一月交付数据。",
+      "url": "https://example.com/a/2",
+      "symbols": ["TSLA"],
+      "lang": "zh",
+      "importance": null
+    },
+    {
+      "seq": 3,
+      "id": "em:202612043003",
+      "source": "em",
+      "outlet": "东方财富",
+      "time": "2026-12-04T14:02:00.000Z",
+      "seenAt": "2026-12-04T14:02:10.000Z",
+      "title": "美股盘前三大期指小幅波动",
+      "summary": "",
+      "url": "https://example.com/a/3",
+      "symbols": [],
+      "lang": "zh",
+      "importance": null
+    },
+    {
+      "seq": 4,
+      "id": "nasdaq:https://example.com/a/4",
+      "source": "nasdaq",
+      "outlet": "GlobeNewswire",
+      "time": "2026-12-04T14:05:00.000Z",
+      "seenAt": "2026-12-04T14:06:00.000Z",
+      "title": "Example Corp announces quarterly results",
+      "summary": "Example Corp reported its quarterly results.",
+      "url": "https://example.com/a/4",
+      "symbols": [],
+      "lang": "en",
+      "importance": null
+    },
+    {
+      "seq": 5,
+      "id": "sina:4405005",
+      "source": "sina",
+      "outlet": "新浪财经",
+      "time": "2026-12-04T14:07:00.000Z",
+      "seenAt": "2026-12-04T14:07:15.000Z",
+      "title": "美联储官员发表讲话",
+      "summary": "美联储官员就利率前景发表讲话。",
+      "url": null,
+      "symbols": [],
+      "lang": "zh",
+      "importance": null
+    }
+  ],
+  "sources": [
+    { "id": "benzinga", "state": "off", "reason": "set NEWS_ALPACA_KEY_ID and NEWS_ALPACA_SECRET_KEY in .env.news" },
+    { "id": "finnhub", "state": "off", "reason": "set NEWS_FINNHUB_KEY in .env.news" },
+    { "id": "nasdaq", "state": "ok", "lastOkAt": "2026-12-04T14:06:00.000Z", "lastItemAt": "2026-12-04T14:05:00.000Z" },
+    { "id": "cls", "state": "ok", "lastOkAt": "2026-12-04T14:07:00.000Z", "lastItemAt": "2026-12-04T13:58:00.000Z" },
+    { "id": "futu", "state": "ok", "lastOkAt": "2026-12-04T14:07:00.000Z", "lastItemAt": "2026-12-04T14:01:00.000Z" },
+    { "id": "em", "state": "ok", "lastOkAt": "2026-12-04T14:07:00.000Z", "lastItemAt": "2026-12-04T14:02:00.000Z" },
+    { "id": "sina", "state": "ok", "lastOkAt": "2026-12-04T14:07:15.000Z", "lastItemAt": "2026-12-04T14:07:00.000Z" },
+    { "id": "ths", "state": "ok", "lastOkAt": "2026-12-04T14:07:00.000Z" }
+  ]
+}

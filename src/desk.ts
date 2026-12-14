@@ -23,9 +23,12 @@
  *
  * Why a budget (P2, ruling P2-8): the desk spends tokens unattended - the phone's turns, the
  * standing orders' firings - so `standing.yml`'s `budget.dailyTokens` caps the day's: the plain sum
- * of the four buckets of every `desk-turn` since 00:00 ET, whatever opened it and however it ended
- * ({@link budgetState}). Once it is spent, firings are refused and each phone post is answered with
- * one line ({@link budgetReplyLine}) instead of a turn; the pause outranks it.
+ * of the four buckets of every `desk-turn` since 00:00 ET, whatever opened it and however it ended,
+ * but a news brief's ({@link budgetState}). Once it is spent, firings are refused and each phone
+ * post is answered with one line ({@link budgetReplyLine}) instead of a turn; the pause outranks it.
+ * A news brief's turn (source `news-brief`, spec 2026-12-04 §5.8) counts against
+ * `budget.newsBriefTokens` alone ({@link newsBriefBudgetState}), so a busy news day spends the
+ * briefs' cap and never the day's.
  *
  * Why a ledger: a service that launchd restarts after a crash or a `kill -9` looks healthy from
  * outside - it is running again. Read back as runs ({@link runsOf}), the ledger says otherwise: a
@@ -87,6 +90,9 @@ import { linksOf } from "./desk-sources.ts";
 import type { DeskClock, DeskSessionCtxLike, DeskSessionDeps, DeskSessionPersistenceLike, SessionEventsOn } from "./desk-session.ts";
 import { deskToolDefinitions, installDeskGuard, installDeskTools, type DeskFetch, type DeskGuardCtxLike } from "./desk-tools.ts";
 import { etDate, etDayStart, etTime } from "./et.ts";
+import type { ListingReads } from "./follow-listing.ts";
+import { registerFollowRoutes } from "./follow-routes.ts";
+import { followNames, followOps } from "./follows.ts";
 import { fencedGet, fencedPost, HttpError, isTrustedDataRequest } from "./http.ts";
 import type { MarketQuoteSource } from "./market-quotes.ts";
 import type { AlertLessonsAnswer } from "./memory-alert.ts";
@@ -106,7 +112,16 @@ import { DSH_PIN } from "./version.ts";
 import type { DeskCalendars } from "./market-clock.ts";
 import type { EdgarFetch } from "./edgar.ts";
 import type { NewsAnswer } from "./market-news.ts";
-import type { WatchHandle, WatchStatus } from "./watch.ts";
+import { NEWS_BRIEF_INVITE, NEWS_BRIEF_SOURCE, NEWS_BRIEF_TOKENS_DEFAULT } from "./news-brief.ts";
+import type { NewsBriefs } from "./news-brief-lane.ts";
+import { createBusHeadlines } from "./news-headlines.ts";
+import type { AccountHoldings, AccountRead } from "./news-holdings.ts";
+import type { NewsJudgeCall } from "./news-judge.ts";
+import type { NewsBusRead, NewsNamesRead } from "./news-read.ts";
+import type { NewsStatus, NewsStepDeps } from "./news-step.ts";
+import { quietOfIdentity } from "./quiet-hours.ts";
+import type { UpstreamAnswer } from "./upstream-proxy.ts";
+import type { WatchDeps, WatchHandle, WatchStatus } from "./watch.ts";
 import type { AlertHit } from "./watch-eval.ts";
 
 /** Diagnostic label, the same string every other `${BIN}:`-prefixed line in this program uses
@@ -155,7 +170,8 @@ export interface TurnUsage {
  * (`source`), its number, whether it ended, the face's deadline cut it off, something else cancelled
  * it - with what `cancel`led it: `shutdown`, `stopped from the phone`, `stopped in the browser` - or it
  * failed - with the `error` it failed on - its wall time and, when the harness reported them, its
- * tokens. A
+ * tokens: a news brief's turn (`source` `news-brief`) counts them against `budget.newsBriefTokens` alone
+ * ({@link newsBriefBudgetState}), every other turn against the day's ({@link budgetState}). A
  * `desk-refused` is a turn the face would not open: why, and the path that made it refuse when a path
  * did. P2's clock adds three: a `standing-error`, when `standing.yml` is refused or the firing ledger
  * cannot be read - the errors that say why; a `calendar-error`, a session date the market calendar did
@@ -176,7 +192,9 @@ export interface TurnUsage {
  * every page a desk turn opened (src/desk-tools.ts `installDeskGuard`'s fetch record). A `conversation` names gravit's one
  * router conversation when the face opens one (src/conversation.ts, spec 2026-11-08 §5.10): `created` when the ledger
  * named none, `new` when the one it named could not be had or was not the conversation; a face resumes the last
- * ({@link lastConversation}). */
+ * ({@link lastConversation}). A `news-judge` is one call of the followed-news judge (spec 2026-12-04 §5.6): the
+ * `items` it was handed, the `tokens` the call reported, its `model` and how it ended - its tokens count against the
+ * judge's own cap, `budget.newsTokens` ({@link newsBudgetState}), never the day's. */
 export type DeskEvent =
   | { t: string; kind: "boot"; pid: number; version: string; deskEnabled: boolean }
   | { t: string; kind: "shutdown"; pid: number; code: number }
@@ -202,7 +220,8 @@ export type DeskEvent =
   }
   | { t: string; kind: "desk-carried"; of: string; posted: number; skipped: number }
   | { t: string; kind: "desk-fetch"; sessionId: string; url: string }
-  | { t: string; kind: "phone-sent"; what: PhoneWhat; as: PhoneKind; queued?: true };
+  | { t: string; kind: "phone-sent"; what: PhoneWhat; as: PhoneKind; queued?: true }
+  | { t: string; kind: "news-judge"; items: number; tokens: number; model: string; outcome: "judged" | "malformed" | "failed" | "timed-out" };
 
 /** Every kind {@link DeskEvent} has, and only those. A record over the union rather than a list,
  * so a kind added to the type and not here fails to compile instead of reading back as skipped. */
@@ -226,6 +245,7 @@ const KINDS: Readonly<Record<DeskEvent["kind"], true>> = {
   "desk-carried": true,
   "desk-fetch": true,
   "phone-sent": true,
+  "news-judge": true,
 };
 
 /** What a failure is reported as - in the append's failure line and the status's `ledgerError`:
@@ -1014,8 +1034,9 @@ export function deskTime(at: Date, now: Date): string {
 
 /** The day's tokens against its cap (ruling P2-8). `dailyTokens` is `standing.yml`'s
  * `budget.dailyTokens`, present only when there is one - no key, no cap. `used` is the four buckets
- * of every `desk-turn` since 00:00 America/New_York and their plain sum, `total`; `spent`, whether a
- * cap is set and `total` has reached it. `error` is present only when the ledger could not be read -
+ * of every `desk-turn` since 00:00 America/New_York but a news brief's ({@link DAY_TURNS}) and their
+ * plain sum, `total`; `spent`, whether a cap is set and `total` has reached it. `error` is present
+ * only when the ledger could not be read -
  * its code, or its message when it has none - and `used` is then zeros: an unreadable ledger never
  * spends the budget (the plan's ruling 8), and the status names it. */
 export interface BudgetState {
@@ -1029,14 +1050,29 @@ export interface BudgetState {
  * reader checks a line's `t` and `kind` only, so a hand-written `desk-turn` may carry anything. */
 const tokensOf = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
 
-/** The `desk-turn` events at or after `since`, ISO-8601 UTC strings ordering as their times do: how
- * many, and their tokens bucket by bucket with the plain sum. A turn without usage counts and adds
- * nothing. */
-function turnsSince(events: readonly DeskEvent[], since: string): { count: number; used: BudgetState["used"] } {
+/** Which `desk-turn`s a sum takes, by their `source`: every one but `leaveOut`'s, or `only`'s. */
+type TurnSources = { leaveOut: string } | { only: string };
+
+/** The turns the day's budget counts: every one but a news brief's, which counts against `budget.newsBriefTokens`
+ * alone ({@link newsBriefBudgetState}) - one value, so {@link budgetState} and {@link deskStatus}'s budget leave out
+ * the same turns. */
+const DAY_TURNS: TurnSources = { leaveOut: NEWS_BRIEF_SOURCE };
+
+/** Whether a sum over `which` takes a turn of `source`; with no `which`, every turn. The ledger's reader checks a line's
+ * `t` and `kind` only, so a hand-written `desk-turn`'s `source` may be anything, or absent: it is then no brief's. */
+function takesTurn(source: unknown, which: TurnSources | undefined): boolean {
+  if (which === undefined) return true;
+  return "only" in which ? source === which.only : source !== which.leaveOut;
+}
+
+/** The `desk-turn` events at or after `since`, ISO-8601 UTC strings ordering as their times do - every one, or those
+ * `which` takes ({@link takesTurn}): how many, and their tokens bucket by bucket with the plain sum. A turn without
+ * usage counts and adds nothing. */
+function turnsSince(events: readonly DeskEvent[], since: string, which?: TurnSources): { count: number; used: BudgetState["used"] } {
   const used = { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, total: 0 };
   let count = 0;
   for (const e of events) {
-    if (e.kind !== "desk-turn" || e.t < since) continue;
+    if (e.kind !== "desk-turn" || e.t < since || !takesTurn(e.source, which)) continue;
     count += 1;
     const usage = e.usage as Partial<Record<keyof TurnUsage, unknown>> | undefined;
     used.uncachedInputTokens += tokensOf(usage?.uncachedInputTokens);
@@ -1061,14 +1097,16 @@ function budgetOf(used: BudgetState["used"], dailyTokens: number | undefined, er
 /**
  * The day's budget from the ledger's events: the four buckets of every `desk-turn` from 00:00
  * America/New_York on the ET date of `now` ({@link etDayStart}) - the phone's, the browser's, a
- * firing's, whatever opened it, and however it ended: a cancelled, failed or timed-out turn spent its
- * tokens too - summed; spent once that sum reaches `dailyTokens`. No cap, never spent.
+ * firing's, an annotation's, whatever opened it but a news brief, and however it ended: a cancelled,
+ * failed or timed-out turn spent its tokens too - summed; spent once that sum reaches `dailyTokens`.
+ * No cap, never spent. A news brief's turn adds nothing here ({@link DAY_TURNS}): it counts against
+ * the briefs' own cap ({@link newsBriefBudgetState}).
  * @param events - the ledger's events, as {@link readEvents} returns them.
  * @param now - when the budget is read, in ms since the epoch: what today is.
  * @param dailyTokens - the day's cap, `standing.yml`'s `budget.dailyTokens`; none when absent.
  */
 export function budgetState(events: readonly DeskEvent[], now: number, dailyTokens?: number): BudgetState {
-  return budgetOf(turnsSince(events, new Date(etDayStart(now)).toISOString()).used, dailyTokens);
+  return budgetOf(turnsSince(events, new Date(etDayStart(now)).toISOString(), DAY_TURNS).used, dailyTokens);
 }
 
 /**
@@ -1085,6 +1123,141 @@ export async function readBudget(home: string, now: number, dailyTokens?: number
   } catch (err) {
     return budgetOf({ uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, total: 0 }, dailyTokens, reasonOf(err));
   }
+}
+
+/** The news judge's cap on its tokens for an ET day when `standing.yml` sets no `budget.newsTokens` (spec 2026-12-04 §5.6). */
+export const NEWS_TOKENS_DEFAULT = 5_000_000;
+/** The share of the news judge's cap at which its budget is `narrowed`, the cue that narrows the market-wide gate (spec 2026-12-04 §5.6). */
+export const NEWS_NARROW_SHARE = 0.8;
+
+/** The news judge's tokens for the day against its own cap (spec 2026-12-04 §5.6), which the day's cap
+ * ({@link BudgetState}) never counts. `newsTokens` is the cap - `standing.yml`'s `budget.newsTokens`, else
+ * {@link NEWS_TOKENS_DEFAULT}; `used`, the plain sum of the `tokens` of every `news-judge` since 00:00
+ * America/New_York; `narrowed`, whether `used` has reached {@link NEWS_NARROW_SHARE} of the cap; `spent`, whether it
+ * has reached the cap. `error` is present only when the ledger could not be read - its code, or its message when it
+ * has none - and `used` is then 0: as with the day's budget, an unreadable ledger never narrows or spends it. */
+export interface NewsBudgetState {
+  newsTokens: number;
+  used: number;
+  narrowed: boolean;
+  spent: boolean;
+  error?: string;
+}
+
+/** The `tokens` of the `news-judge` events at or after `since`, ISO-8601 UTC strings ordering as their times do,
+ * summed; a line whose `tokens` is no count adds nothing ({@link tokensOf}). */
+function newsTokensSince(events: readonly DeskEvent[], since: string): number {
+  let used = 0;
+  for (const e of events) {
+    if (e.kind === "news-judge" && e.t >= since) used += tokensOf(e.tokens);
+  }
+  return used;
+}
+
+/** The state of `used` against `newsTokens`, `error` present only when it has a value. */
+function newsBudgetOf(used: number, newsTokens: number, error?: string): NewsBudgetState {
+  return {
+    newsTokens,
+    used,
+    narrowed: used >= newsTokens * NEWS_NARROW_SHARE,
+    spent: used >= newsTokens,
+    ...(error === undefined ? {} : { error }),
+  };
+}
+
+/**
+ * The news judge's budget from the ledger's events: the `tokens` of every `news-judge` from 00:00 America/New_York
+ * on the ET date of `now` ({@link etDayStart}) - however the call ended: a malformed, failed or timed-out call spent
+ * what it reported too - summed; narrowed once that sum reaches {@link NEWS_NARROW_SHARE} of the cap, spent once it
+ * reaches the cap. A `desk-turn` adds nothing here, as a `news-judge` adds nothing to {@link budgetState}.
+ * @param events - the ledger's events, as {@link readEvents} returns them.
+ * @param now - when the budget is read, in ms since the epoch: what today is.
+ * @param newsTokens - the cap, `standing.yml`'s `budget.newsTokens`; {@link NEWS_TOKENS_DEFAULT} when absent.
+ */
+export function newsBudgetState(events: readonly DeskEvent[], now: number, newsTokens: number = NEWS_TOKENS_DEFAULT): NewsBudgetState {
+  return newsBudgetOf(newsTokensSince(events, new Date(etDayStart(now)).toISOString()), newsTokens);
+}
+
+/**
+ * The news judge's budget as the ledger has it now: {@link newsBudgetState} over {@link readEvents}. Never rejects: a
+ * ledger that cannot be read is 0 used, neither narrowed nor spent, with `error` its code - the judge's budget fails
+ * open, as the day's does ({@link readBudget}).
+ * @param home - the harness home.
+ * @param now - when the budget is read, in ms since the epoch.
+ * @param newsTokens - the cap; {@link NEWS_TOKENS_DEFAULT} when absent.
+ */
+export async function readNewsBudget(home: string, now: number, newsTokens: number = NEWS_TOKENS_DEFAULT): Promise<NewsBudgetState> {
+  try {
+    return newsBudgetState((await readEvents(home)).events, now, newsTokens);
+  } catch (err) {
+    return newsBudgetOf(0, newsTokens, reasonOf(err));
+  }
+}
+
+/** The news briefs' tokens for the day against their own cap (spec 2026-12-04 §5.8, decision 29), which the day's cap
+ * ({@link BudgetState}) never counts. `newsBriefTokens` is the cap - `standing.yml`'s `budget.newsBriefTokens`, else
+ * src/news-brief.ts `NEWS_BRIEF_TOKENS_DEFAULT`; `used`, the plain sum of the four buckets of every `desk-turn` of
+ * source `news-brief` since 00:00 America/New_York; `spent`, whether it has reached the cap. `error` is present only
+ * when the ledger could not be read - its code, or its message when it has none - and `used` is then 0: as with the
+ * day's budget, an unreadable ledger never spends it. */
+export interface NewsBriefBudgetState {
+  newsBriefTokens: number;
+  used: number;
+  spent: boolean;
+  error?: string;
+}
+
+/** The state of `used` against `newsBriefTokens`, `error` present only when it has a value. */
+function newsBriefBudgetOf(used: number, newsBriefTokens: number, error?: string): NewsBriefBudgetState {
+  return {
+    newsBriefTokens,
+    used,
+    spent: used >= newsBriefTokens,
+    ...(error === undefined ? {} : { error }),
+  };
+}
+
+/**
+ * The news briefs' budget from the ledger's events: the four buckets of every `desk-turn` of source `news-brief` from
+ * 00:00 America/New_York on the ET date of `now` ({@link etDayStart}) - however the turn ended: a cancelled, failed or
+ * timed-out brief spent its tokens too - summed; spent once that sum reaches the cap. Every other turn adds nothing
+ * here, as a brief's adds nothing to {@link budgetState}.
+ * @param events - the ledger's events, as {@link readEvents} returns them.
+ * @param now - when the budget is read, in ms since the epoch: what today is.
+ * @param newsBriefTokens - the cap, `standing.yml`'s `budget.newsBriefTokens`; src/news-brief.ts
+ *   `NEWS_BRIEF_TOKENS_DEFAULT` when absent.
+ */
+export function newsBriefBudgetState(events: readonly DeskEvent[], now: number, newsBriefTokens: number = NEWS_BRIEF_TOKENS_DEFAULT): NewsBriefBudgetState {
+  return newsBriefBudgetOf(turnsSince(events, new Date(etDayStart(now)).toISOString(), { only: NEWS_BRIEF_SOURCE }).used.total, newsBriefTokens);
+}
+
+/**
+ * The news briefs' budget as the ledger has it now: {@link newsBriefBudgetState} over {@link readEvents}. Never
+ * rejects: a ledger that cannot be read is 0 used and not spent, with `error` its code - the briefs' budget fails
+ * open, as the day's ({@link readBudget}) and the news judge's ({@link readNewsBudget}) do.
+ * @param home - the harness home.
+ * @param now - when the budget is read, in ms since the epoch.
+ * @param newsBriefTokens - the cap; src/news-brief.ts `NEWS_BRIEF_TOKENS_DEFAULT` when absent.
+ */
+export async function readNewsBriefBudget(home: string, now: number, newsBriefTokens: number = NEWS_BRIEF_TOKENS_DEFAULT): Promise<NewsBriefBudgetState> {
+  try {
+    return newsBriefBudgetState((await readEvents(home)).events, now, newsBriefTokens);
+  } catch (err) {
+    return newsBriefBudgetOf(0, newsBriefTokens, reasonOf(err));
+  }
+}
+
+/**
+ * The line that stands in for a brief once the briefs' budget is spent (spec 2026-12-04 §5.8, "when it fails"): `the
+ * news briefs' token budget for today is spent: 3,012,000 of 3,000,000 tokens since 00:00 ET. Briefs wait for midnight
+ * ET, or raise budget.newsBriefTokens in standing.yml and restart the face` - numbers as `en-US` writes them. A raise
+ * needs the restart: once the cap has refused a brief, the briefs' runner asks for none until 00:00 ET or a restart
+ * (src/news-brief-lane.ts, THE CAP SPENT).
+ * @param state - the briefs' budget.
+ */
+export function newsBriefBudgetLine(state: NewsBriefBudgetState): string {
+  return `the news briefs' token budget for today is spent: ${state.used.toLocaleString("en-US")} of ${state.newsBriefTokens.toLocaleString("en-US")} `
+    + "tokens since 00:00 ET. Briefs wait for midnight ET, or raise budget.newsBriefTokens in standing.yml and restart the face";
 }
 
 /**
@@ -1164,11 +1337,13 @@ export interface PhoneStatus {
  * its files are; `asleep` is this run's gaps; `runs` is every run in the current ledger. `off` is
  * the pause in force, present only while one is; `deskSession`, the desk conversation the ledger
  * names last ({@link lastDeskSession}), present only when it names one; `turnsToday`, the desk
- * turns recorded since 00:00 America/New_York and their tokens; `budget`, those tokens against the
- * day's cap ({@link BudgetState}) - optional in the type, so a status built by hand may leave it out,
+ * turns recorded since 00:00 America/New_York and their tokens, every turn, a news brief's among
+ * them; `budget`, those tokens but a news brief's against the day's cap ({@link BudgetState}) -
+ * optional in the type, so a status built by hand may leave it out,
  * and always set by {@link deskStatus}; `standing`, the standing orders as their clock reports them
  * (src/standing.ts `StandingStatus`), present only while a provider has one; `watch`, the watch's status
- * (src/watch.ts `WatchStatus`), present only while the watch runs; `phone`, the bridge's
+ * (src/watch.ts `WatchStatus`), present only while the watch runs; `news`, the watch's news step's status
+ * (src/news-step.ts `NewsStatus`), present only once the watch has made the step; `phone`, the bridge's
  * state, present only when a provider is passed - {@link installDesk} always passes one, so the route
  * and `desk_state` always carry it; `fetchesToday`, today's `desk-fetch` lines ({@link fetchesSince}) -
  * optional in the type as `budget` is, always set by {@link deskStatus}, and left out of `desk_state`'s answer
@@ -1193,6 +1368,7 @@ export interface DeskStatus {
   standing?: StandingStatus;
   phone?: PhoneStatus;
   watch?: WatchStatus;
+  news?: NewsStatus;
   fetchesToday?: OpenedPage[];
   phoneToday?: PhoneToday;
   ledgerError?: string;
@@ -1318,8 +1494,9 @@ export function deliverAs<R>(what: PhoneWhat, deliver: (text: string, opts: Deli
  * those of the runs before it; ISO-8601 UTC strings order as their times do, so the comparison is
  * on the strings, as it is for `turnsToday`: the `desk-turn` events whose `t` is at or after the
  * start of today in New York ({@link etDayStart}), counted, their tokens summed - a turn recorded
- * without usage counts and adds nothing. `budget` is the same turns' tokens against `dailyTokens`'
- * cap ({@link budgetState}). `fetchesToday` is {@link fetchesSince} from the same start of the day.
+ * without usage counts and adds nothing. `budget` is the same turns' tokens but a news brief's
+ * against `dailyTokens`' cap ({@link budgetState}): two sums, so the count names every turn and the
+ * budget the turns it caps. `fetchesToday` is {@link fetchesSince} from the same start of the day.
  * `runs` is {@link runsOf} over the whole current file.
  * `off` is {@link readOffState}'s state unless it has expired: a pause past its `until` is no
  * longer in force, though its file waits for whoever lifts it. Never rejects on the ledger: a read
@@ -1330,8 +1507,8 @@ export function deliverAs<R>(what: PhoneWhat, deliver: (text: string, opts: Deli
  *   `enabled`, whether the desk's rows are mounted; `now`, `pid` and `version`, defaulting to
  *   `Date.now`, `process.pid` and {@link DSH_PIN}; `phone`, the bridge's status, `dailyTokens`,
  *   the day's cap (the standing orders' last good load), `standing`, the standing orders'
- *   status, and `watch`, the watch's (src/watch.ts) - each read once per call when given,
- *   `dailyTokens`, `standing` and `watch` answering `undefined` while there is none.
+ *   status, `watch`, the watch's (src/watch.ts), and `news`, its news step's - each read once per call when given,
+ *   `dailyTokens`, `standing`, `watch` and `news` answering `undefined` while there is none.
  */
 export async function deskStatus(deps: {
   home: string;
@@ -1344,6 +1521,7 @@ export async function deskStatus(deps: {
   dailyTokens?: () => number | undefined;
   standing?: () => StandingStatus | undefined;
   watch?: () => WatchStatus | undefined;
+  news?: () => NewsStatus | undefined;
 }): Promise<DeskStatus> {
   const at = (deps.now ?? Date.now)();
   const since = new Date(deps.bootedAt).toISOString();
@@ -1369,9 +1547,10 @@ export async function deskStatus(deps: {
   const phoneToday = phoneSince(events, dayStart, etDate(new Date(at)));
   const { uncachedInputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = today.used;
   const turnsToday = { count: today.count, usage: { uncachedInputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } };
-  const budget = budgetOf(today.used, deps.dailyTokens?.(), ledgerError);
+  const budget = budgetOf(turnsSince(events, dayStart, DAY_TURNS).used, deps.dailyTokens?.(), ledgerError);
   const standing = deps.standing?.();
   const watch = deps.watch?.();
+  const news = deps.news?.();
   const deskSession = lastDeskSession(events);
   return {
     ok: true,
@@ -1389,6 +1568,7 @@ export async function deskStatus(deps: {
     ...(standing === undefined ? {} : { standing }),
     ...(deps.phone === undefined ? {} : { phone: deps.phone() }),
     ...(watch === undefined ? {} : { watch }),
+    ...(news === undefined ? {} : { news }),
     fetchesToday,
     phoneToday,
     ...(ledgerError === undefined ? {} : { ledgerError }),
@@ -1745,7 +1925,8 @@ function withPersistence(ctx: DeskSessionCtxLike): DeskSessionCtxLike {
  * `ready` settles once the `boot` event is written or its failure logged, and never rejects;
  * `conversation` is the desk session's owner (src/desk-conversation.ts), present only when the
  * desk is on and `installDesk` was given what it needs; `annotator`, the alert annotations' lane (src/annotator.ts),
- * present with the conversation; `schedule`, present with the conversation,
+ * present with the conversation; `newsBriefLane`, the news briefs' lane (a second src/annotator.ts lane: its own cap,
+ * the invitation as its tail), present with the alerts' lane; `schedule`, present with the conversation,
  * settles to the standing orders' clock (src/schedule.ts) once its module has loaded - `undefined` when it
  * could not load, or when the desk was disposed first - and never rejects; `watchRow`, present with the schedule
  * when `installDesk` was given `watchRow`, settles to the watch (src/watch.ts) once its module has loaded -
@@ -1760,6 +1941,7 @@ export interface DeskHandle {
   ready: Promise<void>;
   conversation?: DeskConversation;
   annotator?: Annotator;
+  newsBriefLane?: Annotator;
   schedule?: Promise<ScheduleHandle | undefined>;
   watchRow?: Promise<WatchHandle | undefined>;
   routines?: Promise<RoutineClock | undefined>;
@@ -1782,6 +1964,13 @@ export interface DeskHandle {
  * news): 240 s from its own `turn/start` in the annotation lane (src/annotator.ts), then the turn is cut with its own
  * line as a reply. */
 export const ALERT_DEADLINE_MS = 240_000;
+
+/** Every lane's dispose begun at once, then awaited together: two lanes' bounds never add up past launchd's 20 s. A
+ * dispose that throws or rejects stops none of the others; `undefined`, a lane not made, is passed over. Never rejects.
+ * @param lanes - the lanes, or anything shut down as one (the news briefs' runner). */
+export async function disposeLanes(lanes: readonly (Pick<Annotator, "dispose"> | undefined)[]): Promise<void> {
+  await Promise.allSettled(lanes.map(async (lane) => lane?.dispose()));
+}
 
 /** The watch's timers: the wall clock, `unref`'d, so the watch never holds the process open. */
 const watchClock = (now: () => number): DeskClock => ({
@@ -1956,10 +2145,18 @@ async function readAlertsCached(home: string): Promise<{ records: (RailAlert | R
  * (src/annotator.ts, spec §16 H1: each a fresh desk agent of its own, its turn cut at `alertDeadlineMs`, its reply
  * through the conversation's `deliver`, its run noted on the watch), the conversation's desk state is its
  * `stateText`, and the status route and
- * `desk_state` carry its status. `dispose(code)` stops the clock first - the firing under way
+ * `desk_state` carry its status and its news step's (`news`). Beside the alerts' lane, with it, runs the news briefs'
+ * lane (spec 2026-12-04 §5.8; {@link DeskHandle.newsBriefLane}): a second src/annotator.ts lane on the same session,
+ * deliver and deadline, its cap `budget.newsBriefTokens` ({@link readNewsBriefBudget}, refusing with
+ * {@link newsBriefBudgetLine}; the day's never read), src/news-brief.ts `NEWS_BRIEF_INVITE` its tail, its reply noted
+ * through the briefs' runner and its `annotated` record marked `post: "news-brief"` on the watch; no read-through. With
+ * the news step's reads wired, the runner (src/news-brief-lane.ts, loaded on the watch's chain) posts each brief there:
+ * its word, its push and the day's count from the watch's first read are merged into the hooks `newsSeams` built.
+ * `dispose(code)` stops the clock first - the firing under way
  * aborted, waited for two seconds at most - then the watch - its passes and posts waited for two seconds at most,
- * its lease released - then the annotation lane - a check under way cancelled as `shutdown`, its agent let go,
- * waited for 12 s at most -
+ * its lease released - then, begun together ({@link disposeLanes}), the briefs' runner - no brief sent or recorded from
+ * then on, waited for two seconds at most - and both annotation lanes - a check under way cancelled as `shutdown`, its
+ * agent let go, waited for 12 s at most -
  * then the bridge - no phone text is posted from then on,
  * and its read of the account's inbox is cut, its cursor kept for the next boot -
  * then the conversation, which cancels the desk turns under way as `shutdown`, gives each cut agent
@@ -2004,9 +2201,23 @@ async function readAlertsCached(home: string): Promise<{ records: (RailAlert | R
  *   schedule's), whether a pid lives, `edgar`, SEC's fetch and contact: `null` for none, absent for the face's
  *   own, the global `fetch` with `ALPHA_EDGAR_USER_AGENT` when that is set - the watch's filings poll and its why
  *   posts' filings read both use it - and `news`, a why post's headline read: `null` for none, absent for the
- *   Market's (src/market-news.ts `marketNews`, loaded with the watch or on the first `desk_headlines` call, which
- *   reads the Market's whatever this says); the watch's posts wait on the annotation
- *   lane's `idle`, so passes that come while a turn runs fold into one post; `lessons`, the owner's lessons on a
+ *   Market's (src/news-headlines.ts `createBusHeadlines`: the news bus beside src/market-news.ts `marketNews`, made
+ *   with the watch or on the first `desk_headlines` call, which reads the Market's whatever this says) - and the news
+ *   step's (src/news-step.ts, which the watch runs): `bus` and `newsNames`, the news bus and names reads, the Market's
+ *   (src/news-read.ts, the one pair the headline read uses too) when absent, and no news step when either is `null`;
+ *   `judge`, the news judge's call, `null` for none, and when absent
+ *   src/news-judge.ts `newsJudgeCall` on the desk's `route` over `sessionCtx`'s `llm` when it streams, else none - the
+ *   step's news budget is {@link readNewsBudget} on the standing orders' `budget.newsTokens`, its quiet window
+ *   `identity`'s (src/quiet-hours.ts `quietOfIdentity`), none without it; the watch's posts wait on the annotation
+ *   lane's `idle`, so passes that come while a turn runs fold into one post - and, with the news reads, the step's
+ *   plan 3 hooks (src/watch.ts THE FOLLOWS): the follow store's read (src/follows.ts `followNames`), which the watch
+ *   asks each tick; over `account`, one holdings reader (src/news-holdings.ts `createAccountHoldings`, loaded there) on
+ *   the watch's clock, whose US holdings join the news rule's `holdings`; over `listing`, a follow's price abroad
+ *   (src/follow-listing.ts `listingPrice`, loaded there); `identity`, the Account's identity read
+ *   in process (src/account-proxy.ts `identity`), the news step's quiet window; `account`, the Account's holdings and
+ *   seat reads in process and the composed seat's name (src/news-holdings.ts `AccountRead`) - none, the news rule's
+ *   `holdings` is the file's alone; `listing`, the Market's explore and quotes reads in process (src/follow-listing.ts
+ *   `ListingReads`) - none, a follow listed abroad is pushed with no price read; `lessons`, the owner's lessons on a
  *   price alert the phone got (src/memory-alert.ts `createAlertLessons`), handed to the watch as it is - none, the
  *   watch asks nothing; `pictures`, the links' picture store (src/desk-pictures.ts) - made over `home` when absent,
  *   the desk on or off, and fed the links of every `annotated` and routine `report` record (a test passes a stand-in);
@@ -2045,7 +2256,13 @@ export function installDesk(
       edgar?: { fetch: EdgarFetch; userAgent: string } | null;
       news?: ((symbols: readonly string[], since: string) => Promise<Map<string, NewsAnswer>>) | null;
       alive?: (pid: number) => boolean;
+      bus?: NewsBusRead | null;
+      newsNames?: NewsNamesRead | null;
+      judge?: NewsJudgeCall | null;
     };
+    identity?: () => Promise<UpstreamAnswer>;
+    account?: AccountRead;
+    listing?: ListingReads;
     lessons?: (hit: AlertHit) => Promise<AlertLessonsAnswer | undefined>;
     pictures?: PictureStore;
     log?: (line: string) => void;
@@ -2072,6 +2289,7 @@ export function installDesk(
     dailyTokens: () => schedule?.dailyTokens(),
     standing: () => schedule?.status(),
     watch: () => watch?.status(),
+    news: () => watch?.newsStatus(),
   };
   registerDeskRoutes(webServer, status);
   /* the Desk screen's Feed (src/desk-feed.ts): the ledgers read with the desk on or off */
@@ -2082,14 +2300,23 @@ export function installDesk(
    * the store's alone and a test is `paused` (src/routine-routes.ts). The acts are the store's, the desk on or off. */
   let routineClock: RoutineClock | undefined;
   registerRoutineRoutes(webServer, { ops: routineOps({ home, now, log }), clock: () => routineClock, home, now });
+  /* the follows' read, the card's two answers and the list's Stop (src/follow-routes.ts), the desk on or off */
+  registerFollowRoutes(webServer, { ops: followOps({ home, now, log }), home, now });
   /* every desk web_fetch that reaches dispatch is a desk-fetch line, the desk on or off (spec 2026-11-07 §5.6) */
   const recordFetch = ({ sessionId, url }: DeskFetch): Promise<void> =>
     appendEvent(home, { t: new Date(now()).toISOString(), kind: "desk-fetch", sessionId, url }, { log });
   const removeGuard = deps.ctx === undefined ? async () => {} : installDeskGuard(deps.ctx, deps.root, { log, recordFetch });
-  /* The Market's headline read (src/market-news.ts), loaded on its first use - a desk_headlines call or the watch's
-   * start - and shared by both, so a desk that never reads one never loads the module. */
+  /* The Market's news reads (src/news-read.ts): one bus read and one names read, made on their first use and shared by
+   * the headline read below and the watch's news step (`newsSeams`), so a desk that reads neither never loads the
+   * module. */
+  let newsReads: Promise<{ bus: NewsBusRead; names: NewsNamesRead }> | undefined;
+  const marketNewsReads = () => newsReads ??= import("./news-read.ts").then((module) => ({ bus: module.newsBusRead(), names: module.newsNamesRead() }));
+  /* The Market's headline read (src/news-headlines.ts): the bus over those reads beside the per-symbol read
+   * (src/market-news.ts), made on its first use - a desk_headlines call or the watch's start - and shared by both, its
+   * mirror with them, so a desk that never reads one loads neither module. */
   let newsRead: Promise<(symbols: readonly string[], since: string) => Promise<Map<string, NewsAnswer>>> | undefined;
-  const marketNewsRead = () => newsRead ??= import("./market-news.ts").then((module) => module.marketNews());
+  const marketNewsRead = () => newsRead ??= Promise.all([marketNewsReads(), import("./market-news.ts")])
+    .then(([reads, module]) => createBusHeadlines({ bus: reads.bus, names: reads.names, legacy: module.marketNews() }));
   const removeTools = deps.ctx === undefined || deps.quotes === undefined ? () => {} : installDeskTools(deps.ctx, deskToolDefinitions({
     quotes: deps.quotes,
     readState: () => deskStatus(status),
@@ -2153,6 +2380,31 @@ export function installDesk(
       deadlineMs: deps.alertDeadlineMs ?? ALERT_DEADLINE_MS,
       onAnnotated: (r) => { watch?.noteAnnotated(r); pictures.enqueue(linksOf(r.sources)); },
       readThrough,
+      clock,
+      log,
+    });
+  /* The news briefs' runner (src/news-brief-lane.ts), made on the watch's chain when the news reads are wired; until
+   * then, and in a desk that makes none, nothing calls it. */
+  let newsBriefs: NewsBriefs | undefined;
+  /* The news briefs' lane (spec 2026-12-04 §5.8): a second annotation lane beside the alerts', so a brief never waits
+   * behind a why post - its own cap (`budget.newsBriefTokens`, the day's never read) and the invitation as its tail; its
+   * reply noted through the runner (the story's id and links first), its record marked a brief's; no read-through. */
+  const newsBriefLane = annotator === undefined || wiring === undefined || conversation === undefined
+    ? undefined
+    : createAnnotator({
+      session: wiring.session,
+      home,
+      root: wiring.root,
+      on: wiring.on,
+      deliver: deliverAs("check", (text, opts) => conversation.deliver(text, opts)),
+      note: (line) => { note(newsBriefs?.noteLine(line) ?? line); },
+      spentLine: async () => {
+        const state = await readNewsBriefBudget(home, now(), schedule?.newsBriefTokens());
+        return state.spent ? newsBriefBudgetLine(state) : undefined;
+      },
+      tail: NEWS_BRIEF_INVITE,
+      deadlineMs: deps.alertDeadlineMs ?? ALERT_DEADLINE_MS,
+      onAnnotated: (r) => { watch?.noteAnnotated({ ...r, post: NEWS_BRIEF_SOURCE }); pictures.enqueue(linksOf(r.sources)); },
       clock,
       log,
     });
@@ -2254,6 +2506,116 @@ export function installDesk(
    * a module that cannot load is one line and `undefined`; one that arrives once dispose has begun starts nothing. */
   const watchRow = deps.watchRow;
   const quotes = deps.quotes;
+  /* The news step's seams for the watch (src/news-step.ts; see `watchRow` above): the reads - `watchRow`'s, else the
+   * Market's pair the headline read uses (`marketNewsReads`) - the judge, and plan 3's hooks (src/watch.ts THE FOLLOWS:
+   * the follow store, the one Account holdings reader on the watch's clock `watchTime`, a follow's price abroad), their
+   * modules loaded here, on the watch's chain; none when `bus` or `newsNames` is null. The reads' module that cannot
+   * load is one line, and the watch runs without the step; a judge that cannot be wired is one line, and the step runs
+   * without a judge; a holdings reader that cannot be made is one line, and the news rule's `holdings` is the file's; a
+   * price module that cannot load is one line, and a follow listed abroad is pushed with no price read. */
+  const identity = deps.identity;
+  const account = deps.account;
+  const listing = deps.listing;
+  const newsSeams = async (
+    row: NonNullable<typeof watchRow>,
+    watchTime: DeskClock,
+  ): Promise<Pick<WatchDeps, "newsRead" | "judge" | "newsBudget" | "quiet" | "newsHooks">> => {
+    if (row.bus === null || row.newsNames === null) return {};
+    try {
+      const reads = row.bus === undefined || row.newsNames === undefined ? await marketNewsReads() : undefined;
+      const newsRead = { bus: row.bus ?? reads!.bus, names: row.newsNames ?? reads!.names };
+      let judge: NewsJudgeCall | undefined;
+      if (row.judge !== null) {
+        if (row.judge !== undefined) judge = row.judge;
+        else if (wiring !== undefined) {
+          /* a judge that cannot be wired costs the judge alone: the step runs without one, its fallback pushes */
+          try {
+            const llm = (wiring.sessionCtx as { llm?: unknown }).llm;
+            const judgeModule = await import("./news-judge.ts");
+            if (judgeModule.hasStream(llm)) judge = judgeModule.newsJudgeCall(llm, wiring.session.route);
+          } catch (err) {
+            log(`${BIN}: desk: the news judge could not be wired: ${reasonOf(err)}; the news step runs without it`);
+          }
+        }
+      }
+      /* the Account's holdings: one reader, on the watch's clock and the composed seat's name; a reader that cannot be
+       * made costs the Account's names alone */
+      let holdings: AccountHoldings | undefined;
+      if (account !== undefined) {
+        try {
+          holdings = (await import("./news-holdings.ts")).createAccountHoldings(account, { now: () => watchTime.now() });
+        } catch (err) {
+          log(`${BIN}: desk: the Account's holdings could not be wired: ${reasonOf(err)}; the news rule's holdings are the file's`);
+        }
+      }
+      /* a follow's price abroad through the Market's quotes read: a module that cannot load costs that price alone */
+      let followPrice: NewsStepDeps["followPrice"];
+      if (listing !== undefined) {
+        try {
+          const { listingPrice } = await import("./follow-listing.ts");
+          /* the step asks only for a follow listed abroad; any other has no price here */
+          followPrice = async ({ listing: on, symbol }) => {
+            if (on === null || on === "US" || on === "unlisted") return { unavailable: `no price read for ${on ?? "a person"}` };
+            if (symbol === undefined) return { unavailable: `no symbol on ${on}` };
+            return listingPrice(listing, on, symbol);
+          };
+        } catch (err) {
+          log(`${BIN}: desk: a follow's price abroad could not be wired: ${reasonOf(err)}; a follow listed abroad is pushed with no price read`);
+        }
+      }
+      return {
+        newsRead,
+        ...(judge === undefined ? {} : { judge }),
+        newsBudget: () => readNewsBudget(home, now(), schedule?.newsTokens()),
+        ...(identity === undefined ? {} : { quiet: async () => quietOfIdentity(await identity()) }),
+        newsHooks: {
+          follows: () => followNames(home),
+          ...(holdings === undefined ? {} : { holdings }),
+          ...(followPrice === undefined ? {} : { followPrice }),
+        },
+      };
+    } catch (err) {
+      log(`${BIN}: desk: the news step could not be wired: ${reasonOf(err)}; the watch runs without it`);
+      return {};
+    }
+  };
+  /* The news briefs' runner (src/news-brief-lane.ts, heavy: loaded here, on the watch's chain) over the briefs' lane -
+   * made only when the news reads are wired, so with no news step none is made and nothing is read - and bound late to
+   * the watch it is made before: the rule's `brief` and the names from the watch's news status, its records through the
+   * watch; its holdings the one Account reader `newsSeams` made (none without it), each read bounded on the watch's
+   * clock's timers; the watch's clock. Its hooks for the
+   * step: the word, the push, and the day's count from the watch's first read as the step keeps it (`rebuilt`: the lost
+   * orphans left out, never the raw `alerts.jsonl`), counted before the step's first poll and never awaited. A module
+   * that cannot load is one line, and the pushes go without a word or a brief. */
+  const newsBriefsOf = async (
+    newsDeps: Pick<WatchDeps, "newsRead" | "newsHooks">,
+    watchTime: DeskClock,
+  ): Promise<Pick<NewsStepDeps, "briefWord" | "onPushed" | "rebuilt"> | undefined> => {
+    if (newsDeps.newsRead === undefined || newsBriefLane === undefined || conversation === undefined) return undefined;
+    const reader = newsDeps.newsHooks?.holdings;
+    try {
+      const { createNewsBriefs } = await import("./news-brief-lane.ts");
+      const briefs = createNewsBriefs({
+        home,
+        lane: newsBriefLane,
+        deliver: deliverAs("check", (text, opts) => conversation.deliver(text, opts)),
+        note,
+        record: { annotation: (r) => { watch?.noteAnnotation(r); }, annotated: (r) => { watch?.noteAnnotated(r); } },
+        briefOn: () => watch?.newsStatus()?.brief === true,
+        names: () => watch?.newsStatus()?.names ?? [],
+        holdings: async () => (reader === undefined ? { ok: false, reason: "the face has no Account read" } : reader.read()),
+        now: () => watchTime.now(),
+        clock: watchTime,
+        log,
+      });
+      newsBriefs = briefs;
+      /* `rebuilt` answers the load, so the step's guard would see a rejection (load never rejects) */
+      return { briefWord: briefs.briefWord, onPushed: briefs.onPushed, rebuilt: (records) => briefs.load(records) };
+    } catch (err) {
+      log(`${BIN}: desk: the news briefs could not be wired: ${reasonOf(err)}; the pushes go without a brief`);
+      return undefined;
+    }
+  };
   const watching = scheduling === undefined || watchRow === undefined || conversation === undefined || annotator === undefined ? undefined : scheduling
     .then(async (made) => {
       if (made === undefined || calendars === undefined || quotes === undefined || quotes.unavailable !== undefined) return undefined;
@@ -2263,13 +2625,17 @@ export function installDesk(
       const edgar = watchRow.edgar === null ? undefined
         : watchRow.edgar ?? (userAgent ? { fetch: globalThis.fetch as EdgarFetch, userAgent } : undefined);
       const news = watchRow.news === null ? undefined : watchRow.news ?? await marketNewsRead();
+      const watchTime = watchRow.clock ?? watchClock(now);
+      const newsDeps = await newsSeams(watchRow, watchTime);
+      if (disposing !== undefined) return undefined;
+      const briefHooks = await newsBriefsOf(newsDeps, watchTime);
       if (disposing !== undefined) return undefined;
       const handle = watchModule.installWatch({
         home,
         root: wiring?.root ?? "",
         quotes,
         calendars,
-        clock: watchRow.clock ?? watchClock(now),
+        clock: watchTime,
         deliver: deliverAs("alert", (text, opts) => conversation.deliver(text, opts)),
         note,
         post: (input) => annotator.post(input),
@@ -2281,6 +2647,9 @@ export function installDesk(
         ...(watchRow.alive === undefined ? {} : { alive: watchRow.alive }),
         ...(watchRow.tickMs === undefined ? {} : { tickMs: watchRow.tickMs }),
         ...(deps.lessons === undefined ? {} : { lessons: deps.lessons }),
+        ...newsDeps,
+        /* the runner's hooks merged INTO the ones newsSeams built: follows, holdings and followPrice kept */
+        ...(briefHooks === undefined || newsDeps.newsHooks === undefined ? {} : { newsHooks: { ...newsDeps.newsHooks, ...briefHooks } }),
         log,
       });
       watch = handle;
@@ -2329,6 +2698,7 @@ export function installDesk(
     ready,
     ...(conversation === undefined ? {} : { conversation }),
     ...(annotator === undefined ? {} : { annotator }),
+    ...(newsBriefLane === undefined ? {} : { newsBriefLane }),
     ...(scheduling === undefined ? {} : { schedule: scheduling }),
     ...(watching === undefined ? {} : { watchRow: watching }),
     ...(routining === undefined ? {} : { routines: routining }),
@@ -2345,7 +2715,8 @@ export function installDesk(
         await (await scheduling)?.dispose();
         await (await routining)?.dispose();
         await (await watching)?.dispose();
-        await annotator?.dispose();
+        /* the briefs' runner and both lanes at once (each 2 s or 12 s at most, together never more than the longest) */
+        await disposeLanes([newsBriefs, annotator, newsBriefLane]);
         conversation?.setState(undefined);
         await bridging;
         await bridge?.dispose();

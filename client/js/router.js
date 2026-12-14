@@ -1,22 +1,23 @@
-// face/client/js/router.js — hash routes: #/messages · #/task/<id> · #/history[/<id>] · #/desk[/routines] · #/desk/memory[/<tab>] ·
-// #/desk/memory/strategy/<name> · #/markets[/<id>] · #/trade[/<id>] · #/account/<tab> · #/discover[/<shelf>] · #/plugin/<id>.
-// A market id is the Account's key (coin:BTC, event:predict:…) or the face's (us:AAPL, crypto:BTC/USD, cn:600519): everything
-// after #/markets/, so a coin keeps its slash, written back raw; Trade's market to open (an Account key), a plugin's id, a
-// task's or a history session's id and a strategy's name read the same way. Old forms still parse, for settle to place
-// (app.js): #/messages/<id> (Messages with the id it named), #/channel/<workspaceId> (Messages carrying the workspace),
-// #/memory[/<tab>] (the Desk's Memory on that tab), #/strategy/<name> (that strategy's record on the Desk's Memory) and a
-// retired module page's #/module/<name> (Discover). A stock's page at an event
+// face/client/js/router.js — hash routes: #/messages · #/task/<id> · #/history[/<id>] · #/desk[/routines|/following] ·
+// #/desk/memory[/<tab>] · #/desk/memory/strategy/<name> · #/markets[/<id>] · #/trade[/<id>] · #/account/<tab> ·
+// #/discover[/<shelf>] · #/plugin/<id>. A market id is the Account's key (coin:BTC, event:predict:…) or the face's (us:AAPL,
+// crypto:BTC/USD, cn:600519): everything after #/markets/, so a coin keeps its slash, written back raw; Trade's market to open
+// (an Account key), a plugin's id, a task's or a history session's id and a strategy's name read the same way. Old forms still
+// parse, for settle to place (app.js): #/messages/<id> (Messages with the id it named), #/channel/<workspaceId> (Messages
+// carrying the workspace), #/memory[/<tab>] (the Desk's Memory on that tab), #/strategy/<name> (that strategy's record on the
+// Desk's Memory) and a retired module page's #/module/<name> (Discover). A stock's page at an event
 // (spec 2026-11-12 §4.3) is #/markets/stock:<SYM>?at=<YYYY-MM-DD>&view=<view id>&case=<case id>: the id is what comes before
 // the `?`, and the query its `event` when the id is a stock's and `at` a real day — any other market's query is dropped. Its
 // `after` (event analog redesign §4.5), the sessions drawn after day 0, is kept only from 61 to 250: 60 is the page's own.
-// The Desk's position is its id (desk-feed plan 3 R1, strategies-in-memory plan 1 Task 6): #/desk the Feed (no id),
-// #/desk/routines Routines, #/desk/memory Memory on its Strategies tab, #/desk/memory/<tab> another of its tabs (an unknown
-// one is Strategies) and #/desk/memory/strategy/<name> a strategy's record; any other id is the Feed.
+// The Desk's position is its id (desk-feed plan 3 R1, followed-news plan 3 Task 10, strategies-in-memory plan 1 Task 6):
+// #/desk the Feed (no id), #/desk/routines Routines, #/desk/following Following, #/desk/memory Memory on its Strategies tab,
+// #/desk/memory/<tab> another of its tabs (an unknown one is Strategies) and #/desk/memory/strategy/<name> a strategy's
+// record; any other id is the Feed.
 const TABS = ['portfolio', 'money', 'venues', 'agents', 'cards', 'rules', 'identity'];
 /** The Memory panel's tabs, in the order drawn; the first is the one an address with no tab, or an unknown one, opens. */
 export const MEMORY_TABS = Object.freeze(['strategies', 'lessons', 'decisions', 'waiting', 'health']);
-/** The Desk's positions with an id, in the switch's order after the Feed (which has none). */
-export const DESK_TABS = Object.freeze(['routines', 'memory']);
+/** The Desk's positions with an id, in the switch's order after the Feed (which has none): Memory last. */
+export const DESK_TABS = Object.freeze(['routines', 'following', 'memory']);
 /** A route on the Desk's Memory position: any of its tabs, `{ screen: 'desk', id: 'memory', tab }`, or a strategy's record,
  *  `{ screen: 'desk', id: 'memory', tab: 'strategies', strategy }`. */
 export const isMemoryRoute = r => r?.screen === 'desk' && r.id === 'memory';
@@ -75,7 +76,7 @@ export function parseHash(hash) {
   const path = (hash ?? '').replace(/^#\/?/, '');
   const [screen, a] = path.split('/').filter(Boolean);
   switch (screen) {
-    case 'desk': return a === 'memory' ? memoryOf(after(path, 'desk', 'memory')) : { screen: 'desk', id: a === 'routines' ? 'routines' : null };
+    case 'desk': return a === 'memory' ? memoryOf(after(path, 'desk', 'memory')) : { screen: 'desk', id: a === 'routines' || a === 'following' ? a : null };
     case 'discover': return { screen: 'discover', id: a ?? null };
     case 'plugin': return { screen: 'plugin', id: restOf(path) };
     case 'module': return { screen: 'discover', id: null };

@@ -66,8 +66,8 @@ export const reducers = {
     let s = { ...state, route, detailsOpen: false, settingsOpen: false, edit: null, confirm: null, lightbox: null, shortcuts: null };
     // the box's page tag dropped on a page (× on its chip) comes back on any other page, and on returning to that one
     if (s.boxDetached != null && toHash(route) !== toHash(state.route)) s.boxDetached = null;
-    // the quote stands only on the Desk's Feed and Routines: leaving the Desk, or entering its Memory position (a tab or a
-    // record), drops it
+    // the quote stands only on the Desk's Feed, Routines and Following: leaving the Desk, or entering its Memory position (a
+    // tab or a record), drops it
     if (s.boxQuote != null && (route.screen !== 'desk' || (isMemoryRoute(route) && !isMemoryRoute(state.route)))) s.boxQuote = null;
     // the Statement and a venue's Details belong to Account
     if (route.screen !== 'account' && (s.account.statementOpen || s.account.detailsVenue)) s.account = { ...s.account, statementOpen: false, detailsVenue: null };

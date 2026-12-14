@@ -134,6 +134,35 @@ test('the narrow layout: one dynamic viewport, a scrollable thread, the column s
   assert.match(rule('.composer'), /background: var\(--bg\)/, 'the thread does not show through it');
 });
 
+// the Desk's switch at a phone's width: under 480 px its four positions - Feed, Routines, Following, Memory - are tighter,
+// tighter still under 370 px, and wherever the switch is still wider than the screen (a badge and counts beside the words)
+// it scrolls sideways, each position keeping its width, so none is cut off; at 480 px and wider the switch is as it was
+test("the Desk's switch: tighter under 480 px and 370 px, and under 480 px it scrolls sideways rather than cut a position off", () => {
+  const block = width => css.match(new RegExp(`@media \\(max-width: ${width}px\\) \\{\\n([\\s\\S]*?)\\n\\}`))?.[1] ?? '';
+  const inBlock = (text, sel) => text.match(new RegExp(`^\\s*${sel.replace(/[.]/g, '\\.')} \\{([^}]*)\\}`, 'm'))?.[1] ?? '';
+  const top = sel => css.match(new RegExp(`^${sel.replace(/[.]/g, '\\.')} \\{([^}]*)\\}`, 'm'))?.[1] ?? '';
+  // at 480 px and wider: the switch as it was
+  assert.match(top('.dk-tab'), /gap: 7px; min-height: 34px; padding: 0 18px;/);
+  assert.match(top('.dk-tabs'), /display: inline-flex; flex: 0 0 auto; gap: 2px; padding: 3px;/);
+  assert.doesNotMatch(css, /@media \(max-width: 480px\)/, 'a 480-wide window keeps the wide switch');
+  // under 480 px: tighter, and the switch shrinks to the screen and scrolls sideways, each position keeping its width
+  const phone = block(479);
+  const phoneTab = inBlock(phone, '.dk-tab');
+  assert.match(phoneTab, /padding: 0 11px; gap: 5px;/);
+  assert.match(phoneTab, /flex: none;/, 'a position keeps its width; the switch scrolls instead');
+  const tabs = inBlock(phone, '.dk-tabs');
+  for (const want of [/flex: 0 1 auto;/, /min-width: 0;/, /max-width: 100%;/, /overflow-x: auto;/]) assert.match(tabs, want);
+  // under 370 px: tighter still; the scrolling stands from the block above
+  const narrowest = block(370);
+  const tab = inBlock(narrowest, '.dk-tab');
+  const pad = Number(tab.match(/padding: 0 (\d+)px;/)?.[1]);
+  assert.ok(pad < 11, `tighter than under 480 px (${tab})`);
+  assert.doesNotMatch(tab, /flex:/, 'the 479 px block already keeps each position whole');
+  assert.equal(inBlock(narrowest, '.dk-tabs'), '', 'the 479 px block already lets the switch scroll');
+  // the blocks in that order, so the narrowest wins
+  assert.ok(css.indexOf('@media (max-width: 479px)') < css.indexOf('@media (max-width: 370px)'));
+});
+
 test('Details never covers the conversation: it makes room, and takes the right column\'s side from 861 px', () => {
   assert.match(css, /\.main\.with-drawer > \.head, \.main\.with-drawer > \.conv-cols \{ margin-right: 400px; \}/);
   const wide = css.match(/@media \(min-width: 861px\) \{\n([\s\S]*?)\n\}/)?.[1] ?? '';

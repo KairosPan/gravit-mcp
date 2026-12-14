@@ -19,7 +19,7 @@ import { askedOf } from '../../../client/js/host/sheet.js';
 import { renderDiscover, renderPlugin } from '../../../client/js/render/discover.js';
 import { renderDeskScreen } from '../../../client/js/render/desk-page.js';
 import { renderFeed } from '../../../client/js/render/desk-feed.js';
-import { deskFeed, feedAlert, feedRow, feedReason, FEED_ITEMS } from './desk-feed.js';
+import { deskFeed, feedAlert, feedRow, feedReason, FEED_ITEMS, MIXED_ITEMS } from './desk-feed.js';
 import { renderMemoryAct } from '../../../client/js/render/memory-act.js';
 import { renderBox } from '../../../client/js/render/box.js';
 import { t, said } from '../../../client/js/i18n/words.js';
@@ -36,7 +36,7 @@ import { emptyState } from '../../../client/js/data/empty.js';
 import { MIN } from '../../../client/js/time.js';
 import { EVENT_VIEW, EVENT_VIEW_ID, EVENT_VIEW_WITH_B, EVENT_VIEW_V2, EVENT_VIEW_V2_ID, EVENT_VIEW_V2_RAW } from './event-view.js';
 import { deskStatus, DESK_NOW } from './desk-status.js';
-import { deskPageStatus, deskRoutines } from './desk-page.js';
+import { deskPageStatus, deskRoutines, deskFollows, followProposal, deskFollow, followingNews, FOLLOWING } from './desk-page.js';
 import {
   memoryLessons, memoryNotConnected, memoryWaiting, memoryProposals, armedLesson, changedLesson, unarmedLesson, retiredLesson, refusedLesson, brokenLesson, memoryReseal,
   memoryDecisions, memoryDecisionRows, memoryWaitingProposals, memoryHealthFull,
@@ -510,6 +510,93 @@ export function namedStates() {
     // strategies' cards; S01's record at its first thesis version; the memory's record while the page signs, Void… on its
     // decisions
     ...deskMemoryStates(),
+    // the follow card in Messages (followed-news plan 3 Task 9): OpenAI pending, the turn's closing words left out; 腾讯控股
+    // pending, listed in Hong Kong; OpenAI's stop pending; OpenAI followed, with View on Desk; a confirm refused for the limit
+    ...followCardStates(),
+    // the Following list (followed-news plan 3 Task 10), the approved mockups' boards: the four follows, the rule's, a holding,
+    // a level and market-wide; the sources opened; Stop asked; the store and the Account's holdings unreadable; then the
+    // refusal under a row, the follows held through an unreadable store, the Market's names failed, the news ledger unreadable,
+    // the head before the bus's first read and with the bus down, nothing followed yet, and the desk off
+    ...followingStates(),
+    // the Feed's news cards (followed-news plan 4 Task 11), the approved boards: NEWS_ITEMS beside the price cards; then More
+    // opened and the sources unfolded on NVDA's news card, and More opened on OpenAI's as the main board draws it
+    ...deskFeedNewsStates(),
+  ];
+}
+
+// the Feed's news cards (followed-news plan 4 Task 11) under the News chip's row, the box standing (Ask gravit on each card),
+// read at the desk status' own clock
+function deskFeedNewsStates() {
+  const boxed = st => R.tasksLoaded(R.hostList(st, { conversations: [], channels: [], bots: [] }), { conversation: 'c-gravit', tasks: [], at: DESK_NOW });
+  const mixed = boxed(deskAt({ feed: deskFeed(MIXED_ITEMS()) }));
+  const opened = R.deskFeedMore(R.deskFeedSources(R.deskFeedMore(mixed, { id: 'news:s-nvda' }), { id: 'news:s-nvda' }), { id: 'news:s-openai' });
+  // plan 3's final fix wave (I3): the 大盘 story held for quiet hours, then brought by the morning's catch-up
+  const caughtUp = MIXED_ITEMS().map(it => (it.id === 'news:s-market' ? { ...it, alerts: it.alerts.map(r => ({ ...r, caughtUp: true })) } : it));
+  return [
+    ['desk-feed-news', mixed],
+    ['desk-feed-news-open', opened],
+    ['desk-feed-news-caught-up', boxed(deskAt({ feed: deskFeed(caughtUp) }))],
+  ];
+}
+
+// the Following list's states (followed-news plan 3 Task 10), on #/desk/following under a desk status carrying the news step's
+// status, read at the desk status' own clock
+function followingStates() {
+  const { OPENAI, TENCENT, ALTMAN, NIKKEI } = FOLLOWING;
+  const four = deskFollows({ follows: [OPENAI, TENCENT, ALTMAN, NIKKEI].map(deskFollow) });
+  const at = ({ news = followingNews(), follows = four, status = deskPageStatus({ news }) } = {}) =>
+    R.deskFollowsLoaded(deskAt({ id: 'following', status }), { data: follows, at: DESK_NOW });
+  const book = followingNews().names.slice(4);
+  const unreadable = deskFollows({ load: { ok: false, error: 'follows.json is not JSON: Unexpected end of JSON input' } });
+  const { watch: _watch, ...off } = deskPageStatus({ desk: { enabled: false } });
+  return [
+    ['desk-page-following', at()],
+    ['desk-page-following-sources', R.deskFollowSources(at())],
+    ['desk-page-following-stop', R.deskFollowAsk(at(), { id: OPENAI.id })],
+    ['desk-page-following-unreadable', at({ follows: unreadable, news: followingNews({ names: book, follows: 'follows.json is not JSON: Unexpected end of JSON input', holdings: 'the Account did not answer: ECONNREFUSED' }) })],
+    ['desk-page-following-refused', R.deskFollowSaid(at(), { id: TENCENT.id, message: `No follow ${TENCENT.id}.` })],
+    ['desk-page-following-held', at({ follows: unreadable, news: followingNews({ follows: 'follows.json is not JSON: Unexpected end of JSON input' }) })],
+    ['desk-page-following-names', at({ news: followingNews({ namesError: 'the Market answered 503', names: [...followingNews().names.slice(0, 4), ...book.map(r => ({ ...r, matchedBy: [r.key], noChineseName: true }))] }) })],
+    ['desk-page-following-ledger', at({ news: followingNews({ names: [], ledgerError: 'EACCES: permission denied', marketLast: undefined }) })],
+    ['desk-page-following-unread', at({ news: followingNews({ bus: 'not read yet', sources: [] }) })],
+    ['desk-page-following-bus', at({ news: followingNews({ bus: 'the Market did not answer: ECONNREFUSED' }) })],
+    ['desk-page-following-none', at({ follows: deskFollows(), news: followingNews({ names: book }) })],
+    ['desk-page-following-off', at({ status: off })],
+  ];
+}
+
+// the follow card's states (followed-news plan 3 Task 9): gravit's one conversation with the operator's ask, the words before
+// the call, the card lifted from the result and the closing words the thread leaves out, under a follows read at the desk
+// status' own clock
+function followCardStates() {
+  const OPENAI = { callId: 'f1', proposal: 'fp_0a1b2c3d', sha256: 'c'.repeat(64), name: 'OpenAI', kind: 'company', listing: 'unlisted', names: ['OpenAI', '奥特曼', 'Sam Altman', 'ChatGPT'] };
+  const TENCENT = { callId: 'f1', proposal: 'fp_1b2c3d4e', sha256: 'd'.repeat(64), name: '腾讯控股', kind: 'company', listing: 'HK', symbol: '00700', names: ['腾讯控股', '腾讯', 'TENCENT'] };
+  const STOP = { ...OPENAI, proposal: 'fp_2c3d4e5f', sha256: 'e'.repeat(64), replaces: 'f_7c1e04b9', remove: true };
+  const thread = (card, ask) => [
+    m('fc1', { seq: 1, from: 'you', text: ask }),
+    m('fc2', { seq: 2, text: card.remove ? 'Proposing to stop following it.' : 'Proposing it as a follow.', data: { markdown: true } }),
+    m('tf1', { seq: 3, kind: 'tool', text: '', data: { callId: 'f1', name: 'follow_propose', result: '', isError: false } }),
+    m('ff1', { seq: 3, kind: 'follow', text: card.name, data: card }),
+    m('fc4', { seq: 4, text: "I've proposed it; confirm the card above.", data: { markdown: true } }),
+  ];
+  // the proposal the read holds for a card, as src/follow-routes.ts answers it
+  const held = (card, over = {}) => {
+    const { callId: _callId, proposal, ...fields } = card;
+    return followProposal({ id: proposal, ...fields, ...over });
+  };
+  const at = (card, proposal, ask) => R.deskFollowsLoaded(onConv(R.hostList(emptyState(), { conversations: [conv('s1', { messages: thread(card, ask), loaded: true })], channels: [], bots: [] }), 's1'),
+    { data: deskFollows({ proposals: [proposal] }), at: DESK_NOW });
+  const ask = "Follow OpenAI's news for me. Count Sam Altman and ChatGPT too.";
+  return [
+    ['messages-follow-card', at(OPENAI, held(OPENAI), ask)],
+    ['messages-follow-listed', at(TENCENT, held(TENCENT), 'Follow Tencent in Hong Kong.')],
+    ['messages-follow-stop', at(STOP, held(STOP), 'Stop following OpenAI.')],
+    ['messages-follow-followed', at(OPENAI, held(OPENAI, { state: 'confirmed', settledAt: '2026-11-02T15:00:00.000Z', follow: 'f_7c1e04b9' }), ask)],
+    ['messages-follow-limit', R.deskFollowProposalSaid(at(OPENAI, held(OPENAI), ask), { proposal: OPENAI.proposal, said: 'limit' })],
+    // plan 3's final fix wave: a refused answer in the route's own words (I1: a second card for a name followed meanwhile);
+    // a card under a store that cannot be read, saying so, with no keys (M5)
+    ['messages-follow-refused', R.deskFollowProposalSaid(at(OPENAI, held(OPENAI), ask), { proposal: OPENAI.proposal, said: { words: `Proposal ${OPENAI.proposal} is superseded, not pending.` } })],
+    ['messages-follow-unreadable', R.deskFollowsLoaded(at(OPENAI, held(OPENAI), ask), { data: deskFollows({ load: { ok: false, error: 'follows.json is not JSON: Unexpected end of JSON input' }, proposals: [] }), at: DESK_NOW })],
   ];
 }
 
@@ -1535,7 +1622,10 @@ const STRATEGIES_CONTENT = [
 // order (venue · side size · type · status · who) and an agent's limit (scope · status · allow); an event analog view and its
 // task as the face read them (the worker's and web pages' words); the desk's news as the face answered it (its ledgers' and
 // gravit's words), and a routine's when line and instruction (the face's line, the operator's words), a routine card's too
-// (gravit's call and the face's when line) and a proposal's the read holds; the gate the face kept for an order card's call
+// (gravit's call and the face's when line) and a proposal's the read holds, and the names a follow card's proposal is matched
+// by (gravit's and the Market's, as the store holds them), a follow's names on the Following list, a Stop's refusal (the route's
+// words), what the news step matches each name by and its reasons (the store's, the Account's, the Market's, the ledger's, the
+// bus's); the gate the face kept for an order card's call
 // (the face's order words and sentences, the memory's lessons); and of a Memory screen's read not connected the face's words and the
 // command that makes the home, and of a failed read the memory's own why; of its lessons read the memory's texts - each card's
 // id, fault, texts and their faults, a card's words and codes and scope, what it checks (each fact, operator and value) and how
@@ -1549,7 +1639,9 @@ const CONTENT = [['memoryGate', '*', 'gate'], ...STRATEGIES_CONTENT, ['**', 'sho
   ['account', 'data', 'orders'], ['account', 'agents', 'data', 'agents', 'limits'], ['analog', 'views', '*', 'view'], ['analog', 'tasks', '*', 'task'],
   ['deskPage', 'feed', 'items'], ['deskPage', 'feed', 'arrived'], ['desk', 'data', 'watch', 'markets', 'us', 'lastError'],
   ['deskPage', 'routines', 'data', 'routines', 'when'], ['deskPage', 'routines', 'data', 'routines', 'instruction'],
-  ['conversations', 'messages', 'data', 'when'], ['conversations', 'messages', 'data', 'instruction'],
+  ['conversations', 'messages', 'data', 'when'], ['conversations', 'messages', 'data', 'instruction'], ['conversations', 'messages', 'data', 'names'],
+  ['deskPage', 'follows', 'data', 'follows', 'names'], ['deskPage', 'fSaid', '*'], ['desk', 'data', 'news', 'names', 'matchedBy'], ['desk', 'data', 'news', 'follows'],
+  ['desk', 'data', 'news', 'holdings'], ['desk', 'data', 'news', 'bus'], ['desk', 'data', 'news', 'namesError'], ['desk', 'data', 'news', 'ledgerError'],
   ['deskPage', 'routines', 'data', 'proposals', 'when'], ['deskPage', 'routines', 'data', 'proposals', 'instruction'], ['deskPage', 'routines', 'data', 'proposals', 'replacesName'],
   ['memoryPage', '*', 'data', 'say'], ['memoryPage', '*', 'data', 'command'], ['memoryPage', '*', 'why'], ['memoryPage', 'lessons', 'data', 'reseal'],
   ['memoryPage', 'lessons', 'data', 'lessons', 'id'], ['memoryPage', 'lessons', 'data', 'lessons', 'fault'], ['memoryPage', 'lessons', 'data', 'lessons', '*', 'text'], ['memoryPage', 'lessons', 'data', 'lessons', '*', 'fault'],

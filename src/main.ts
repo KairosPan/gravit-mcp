@@ -604,9 +604,17 @@ desk = installDesk(booted.ctx.webServer, {
   /* the one conversation is coming: the phone waits for it (desk.bindRouter below), and the desk session is never
    * opened unless its install fails */
   router: routerEnabled(process.env),
-  /* the watch (src/watch.ts) on the production defaults: the wall clock, the face's calendars, and SEC's filings
-   * only once ALPHA_EDGAR_USER_AGENT names a contact */
+  /* the watch (src/watch.ts) on the production defaults: the wall clock, the face's calendars, SEC's filings only once
+   * ALPHA_EDGAR_USER_AGENT names a contact, and the news step over the Market's news reads and the desk's route */
   watchRow: {},
+  /* the news step's quiet window: the Account's identity, read in process through its route's cache */
+  identity: () => proxy.identity(""),
+  /* the news rule's holdings: the Account's holdings and seat reads, in process through their routes' caches, and the
+   * seat's name as the tree composed its row - reads only (src/news-holdings.ts); none for a disabled row, as the phone,
+   * and the rule's holdings are then the file's alone */
+  ...(seatRow?.disabled === true ? {} : { account: { holdings: proxy.holdings, account: proxy.reader, ...(seatRow === undefined ? {} : { seatName: seatRow.seatName }) } }),
+  /* a follow listed abroad, its price: the Market's quotes read, in process (src/follow-listing.ts) */
+  listing: { explore: marketProxy.explore, quotes: marketProxy.quotes },
   lessons,
 });
 console.log(`${BIN}: desk: ${desk.enabled ? `ledger at ${deskDir(dshHome)}` : "rows disabled (FACE_DESK=0)"}`);
@@ -619,7 +627,8 @@ if (memoryClockEnabled()) {
  * `FACE_ROUTER=0`: gravit's one router session on `gravit-router` in `$DSH_HOME/face/conversation/`, found again
  * through the desk's ledger and supervised (src/conversation.ts), ensured here before any route can use it - a
  * conversation the face cannot open or trust is one line and the face starts without it (installRouter) - then the tasks over its
- * workers (src/tasks.ts): the five task tools and the two routine tools, `task_report`, `GET /data/tasks`, the relays, the boot's recovery notes,
+ * workers (src/tasks.ts): the five task tools, the two routine tools, the two follow tools (`follow_propose`,
+ * `follow_list`) and `news_stories` (src/news-tools.ts), `task_report`, `GET /data/tasks`, the relays, the boot's recovery notes,
  * the stalls. Its route is `FACE_ROUTER_MODEL`, read as `FACE_DESK_MODEL` is; the workers run on the same route. The
  * root is this process's cwd, as the desk's is. */
 if (routerEnabled(process.env)) {
@@ -650,8 +659,10 @@ if (routerEnabled(process.env)) {
       /* a strategy task's strategy: one the memory knows, its folder strategies/<name> made on demand */
       strategy: workerStrategy(openMemory, process.cwd()),
       ...(desk?.enabled ? { deskLines: () => desk!.lines() } : {}),
-      /* the routine tools' store, the desk's home, the desk on or off */
+      /* the routine and follow tools' stores, the desk's home, the desk on or off */
       home: dshHome,
+      /* a listed follow is checked against the Market's own reads, in process */
+      listing: { explore: marketProxy.explore, quotes: marketProxy.quotes },
       isTrusted: isTrustedDataRequest,
     }),
     fence: () => conversationFence(conversationDir(dshHome)),

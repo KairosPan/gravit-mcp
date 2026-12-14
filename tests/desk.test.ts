@@ -9,11 +9,15 @@ import { fileURLToPath } from "node:url";
 import { withFileLock } from "@deepseek-ai/dsh-atomic-write";
 import {
   ALERTS_FILE, ASLEEP_THRESHOLD_MS, ASLEEP_TICK_MS, EVENTS_FILE, FILINGS_FILE, FIRINGS_FILE, LEDGER_ROTATE_BYTES, MUTE_FILE, MUTE_USAGE, OFF_FILE,
-  ALERT_DEADLINE_MS, WATCH_LEASE_FILE, deskLines, RAIL_TEXT_MAX, appendChain, appendEvent, appendRecord, appendRecordOnce, budgetLine, budgetPhoneLine, budgetReplyLine, budgetState, clearMute, clearOff, deliverAs, deskDir, deskStatus, deskStatusLines, deskTime, installAsleepWatch, installDesk, lastConversation, lastDeskSession, noteBudgetSpent,
-  muteReplyLine, parseDuration, phoneLine, phoneSentRecorder, readBudget, readEvents, readMuteState, readOffState, readRecords, registerDeskRoutes, runsOf, standingLines, watchLines, writeMute,
-  writeOff,
+  ALERT_DEADLINE_MS, WATCH_LEASE_FILE, deskLines, RAIL_TEXT_MAX, appendChain, appendEvent, appendRecord, appendRecordOnce, budgetLine,
+  budgetPhoneLine, budgetReplyLine, budgetState, clearMute, clearOff, deliverAs, deskDir, deskStatus, deskStatusLines, deskTime, installAsleepWatch,
+  installDesk, lastConversation, lastDeskSession, noteBudgetSpent, muteReplyLine, parseDuration, phoneLine, phoneSentRecorder, readBudget,
+  readEvents, readMuteState, readOffState, readRecords, registerDeskRoutes, runsOf, standingLines, watchLines, writeMute, writeOff, disposeLanes,
+  NEWS_NARROW_SHARE, NEWS_TOKENS_DEFAULT, newsBriefBudgetLine, newsBriefBudgetState, newsBudgetState, readNewsBriefBudget, readNewsBudget,
   type BudgetState, type DeskEvent, type DeskStatus, type PhoneStatus, type TurnUsage,
 } from "../src/desk.ts";
+import { NEWS_BRIEF_INVITE, NEWS_BRIEF_SOURCE, NEWS_BRIEF_TOKENS_DEFAULT } from "../src/news-brief.ts";
+import { followOps } from "../src/follows.ts";
 import type { PhoneClient } from "../src/phone.ts";
 import type { DeliverOpts, DeskConversationCtxLike } from "../src/desk-conversation.ts";
 import type { DeskLine } from "../src/conversation.ts";
@@ -28,6 +32,9 @@ import { bjDate } from "../src/et.ts";
 import { recorder } from "./route-recorder.ts";
 import type { PictureStore } from "../src/desk-pictures.ts";
 import type { MarketWatchStatus, WatchStatus } from "../src/watch.ts";
+import type { NewsBusRead, NewsNamesRead } from "../src/news-read.ts";
+import type { NewsStatus } from "../src/news-step.ts";
+import type { BusItem } from "../src/news-wire.ts";
 
 /** Every harness home made with {@link home}, removed once the file's tests are done. */
 const homes: string[] = [];
@@ -298,6 +305,7 @@ test("installDesk: enabled writes boot and shutdown; disabled writes nothing and
     "/data/desk/status", "/data/desk/pause", "/data/desk/feed", "/data/desk/media",
     "/data/desk/routines", "/data/desk/routines/switch", "/data/desk/routines/test", "/data/desk/routines/delete",
     "/data/desk/routines/confirm", "/data/desk/routines/dismiss",
+    "/data/desk/follows", "/data/desk/follows/confirm", "/data/desk/follows/dismiss", "/data/desk/follows/remove",
   ], "every route whatever enabled says: the switch is the home's, not this face's");
   assert.equal((JSON.parse(await rec.call("/data/desk/feed")) as { status: number }).status, 200, "a desk that is off still reads its Feed");
   assert.equal((await rec.raw("/data/desk/media/" + "0".repeat(32))).status, 404, "a desk that is off has its picture store: an unknown id is a 404");
@@ -1364,6 +1372,140 @@ test("budgetState: a cancelled, failed or timed-out turn's tokens count; a turn 
   });
 });
 
+/* The news judge's cap is its own (spec 2026-12-04 §5.6): its calls never spend the day's budget, which the price
+ * alerts' annotations live on, and the day's turns never spend its. */
+
+/** One call of the news judge recorded at `t`, with the tokens it reported. */
+const judged = (t: string, tokens: number): DeskEvent => ({ t, kind: "news-judge", items: 20, tokens, model: "deepseek-official/deepseek-v4-flash", outcome: "judged" });
+
+test("news-judge lines count against the news budget, never the day's", () => {
+  assert.equal(NEWS_TOKENS_DEFAULT, 5_000_000);
+  assert.equal(NEWS_NARROW_SHARE, 0.8);
+  const now = Date.parse("2026-11-27T17:00:00Z");   // 12:00 ET
+  const events: DeskEvent[] = [
+    judged("2026-11-27T04:59:00.000Z", 900_000),                                  // 23:59 ET on the 26th
+    tokenTurn("2026-11-27T14:00:00.000Z", "telegram", [600, 400, 0, 0]),
+    judged("2026-11-27T15:00:00.000Z", 3_000_000),
+    { t: "2026-11-27T16:00:00.000Z", kind: "news-judge", items: 3, tokens: 1_500_000, model: "deepseek-official/deepseek-v4-flash", outcome: "malformed" },
+  ];
+  assert.equal(budgetState(events, now).used.total, 1_000, "the day's cap counts the desk turn alone");
+  assert.deepEqual(newsBudgetState(events, now), { newsTokens: 5_000_000, used: 4_500_000, narrowed: true, spent: false });
+  assert.deepEqual(newsBudgetState(events, now, 4_000_000), { newsTokens: 4_000_000, used: 4_500_000, narrowed: true, spent: true });
+  assert.deepEqual(newsBudgetState(events, now, 4_500_000), { newsTokens: 4_500_000, used: 4_500_000, narrowed: true, spent: true }, "spent at 100%");
+  assert.deepEqual(newsBudgetState(events, now, 5_625_000), { newsTokens: 5_625_000, used: 4_500_000, narrowed: true, spent: false }, "narrowed at 80%");
+  assert.deepEqual(newsBudgetState(events, now, 5_625_005), { newsTokens: 5_625_005, used: 4_500_000, narrowed: false, spent: false }, "and not below it");
+  assert.deepEqual(newsBudgetState([], now), { newsTokens: 5_000_000, used: 0, narrowed: false, spent: false });
+
+  /* a count is a finite number above 0: anything else a hand-written line carries adds nothing */
+  const handWritten = ["7", -3, 0, null, undefined].map((tokens) => ({ ...judged("2026-11-27T16:30:00.000Z", 1), tokens }) as unknown as DeskEvent);
+  assert.equal(newsBudgetState([...handWritten, judged("2026-11-27T16:40:00.000Z", 2.5)], now).used, 2.5);
+
+  /* 00:00 ET on a day the clocks change: EDT's midnight on 2026-11-01, EST's on 2026-03-08 */
+  const fallBack = [judged("2026-11-01T03:59:00.000Z", 7), judged("2026-11-01T04:00:00.000Z", 11)];
+  assert.equal(newsBudgetState(fallBack, Date.parse("2026-11-01T18:00:00Z")).used, 11);
+  const springForward = [judged("2026-03-08T04:59:00.000Z", 7), judged("2026-03-08T05:00:00.000Z", 11)];
+  assert.equal(newsBudgetState(springForward, Date.parse("2026-03-08T18:00:00Z")).used, 11);
+});
+
+test("readEvents keeps a news-judge line", async () => {
+  const h = await home();
+  const lines: DeskEvent[] = (["judged", "malformed", "failed", "timed-out"] as const).map((outcome, i) => ({
+    t: `2026-11-27T15:0${i}:00.000Z`, kind: "news-judge", items: 20 - i, tokens: 41_230 + i, model: "deepseek-official/deepseek-v4-flash", outcome,
+  }));
+  for (const line of lines) await appendEvent(h, line);
+  assert.deepEqual(await readEvents(h), { events: lines, skipped: 0 });
+});
+
+test("readNewsBudget fails open", async () => {
+  const now = Date.parse("2026-11-27T17:00:00Z");
+  const broken = await home();
+  await mkdir(join(deskDir(broken), EVENTS_FILE), { recursive: true }); // a directory where the ledger should be: EISDIR
+  assert.deepEqual(await readNewsBudget(broken, now), { newsTokens: 5_000_000, used: 0, narrowed: false, spent: false, error: "EISDIR" });
+  assert.deepEqual(await readNewsBudget(broken, now, 1), { newsTokens: 1, used: 0, narrowed: false, spent: false, error: "EISDIR" }, "never spent, whatever the cap");
+  const h = await home();
+  assert.deepEqual(await readNewsBudget(h, now), { newsTokens: 5_000_000, used: 0, narrowed: false, spent: false }, "no ledger yet: nothing used");
+  await appendEvent(h, judged("2026-11-27T15:00:00.000Z", 3_000_000));
+  await appendEvent(h, judged("2026-11-27T16:00:00.000Z", 1_500_000));
+  assert.deepEqual(await readNewsBudget(h, now, 4_000_000), { newsTokens: 4_000_000, used: 4_500_000, narrowed: true, spent: true });
+});
+
+/* The news briefs' cap is their own (spec 2026-12-04 §5.8, decision 29): a busy news day spends the briefs' cap, never
+ * the day's, which the standing orders and the price alerts' annotations live on. */
+
+/** The ledger of a news day at 12:00 ET on 2026-11-27: a price alert's annotation (1,000 tokens), two briefs today
+ * (2,000,000 and 1,000,000, in mixed buckets) and one brief of yesterday 23:59 ET. */
+const BRIEF_DAY_NOW = Date.parse("2026-11-27T17:00:00Z");
+const BRIEF_DAY: DeskEvent[] = [
+  tokenTurn("2026-11-27T04:59:00.000Z", NEWS_BRIEF_SOURCE, [900_000, 0, 0, 0]),                     // 23:59 ET on the 26th
+  tokenTurn("2026-11-27T14:00:00.000Z", "alert", [600, 400, 0, 0]),
+  tokenTurn("2026-11-27T15:00:00.000Z", NEWS_BRIEF_SOURCE, [1_200_000, 300_000, 400_000, 100_000]),
+  tokenTurn("2026-11-27T16:00:00.000Z", NEWS_BRIEF_SOURCE, [500_000, 0, 500_000, 0], "timed-out"),
+];
+
+test("news-brief turns count against the briefs' cap, never the day's", () => {
+  assert.equal(NEWS_BRIEF_SOURCE, "news-brief");
+  assert.equal(NEWS_BRIEF_TOKENS_DEFAULT, 3_000_000);
+  const now = BRIEF_DAY_NOW;
+  assert.deepEqual(budgetState(BRIEF_DAY, now, 5_000),
+    { dailyTokens: 5_000, used: { uncachedInputTokens: 600, outputTokens: 400, cacheReadTokens: 0, cacheWriteTokens: 0, total: 1_000 }, spent: false },
+    "the day's cap counts the alert's turn alone");
+  assert.deepEqual(newsBriefBudgetState(BRIEF_DAY, now), { newsBriefTokens: 3_000_000, used: 3_000_000, spent: true }, "spent at the cap");
+  assert.deepEqual(newsBriefBudgetState(BRIEF_DAY, now, 4_000_000), { newsBriefTokens: 4_000_000, used: 3_000_000, spent: false });
+  assert.deepEqual(newsBriefBudgetState(BRIEF_DAY, now, 3_000_001), { newsBriefTokens: 3_000_001, used: 3_000_000, spent: false }, "and not below it");
+  assert.deepEqual(newsBriefBudgetState([], now), { newsBriefTokens: 3_000_000, used: 0, spent: false });
+  assert.equal(newsBudgetState(BRIEF_DAY, now).used, 0, "a brief's turn adds nothing to the news judge's cap either");
+
+  /* the briefs' cap counts their turns alone: a news-judge line, any other source and a turn without usage add nothing */
+  const others: DeskEvent[] = [
+    ...BRIEF_DAY,
+    { t: "2026-11-27T16:10:00.000Z", kind: "news-judge", items: 3, tokens: 50_000, model: "deepseek-official/deepseek-v4-flash", outcome: "judged" },
+    tokenTurn("2026-11-27T16:20:00.000Z", "schedule", [7, 0, 0, 0]),
+    { t: "2026-11-27T16:30:00.000Z", kind: "desk-turn", sessionId: "s", source: NEWS_BRIEF_SOURCE, turn: 1, outcome: "failed", wallMs: 1 },
+    { ...tokenTurn("2026-11-27T16:40:00.000Z", NEWS_BRIEF_SOURCE, [0, 0, 0, 0]),
+      usage: { uncachedInputTokens: "7", outputTokens: -3, cacheReadTokens: null, cacheWriteTokens: 2.5, routes: [] } } as unknown as DeskEvent,
+  ];
+  assert.equal(newsBriefBudgetState(others, now).used, 3_000_002.5);
+  assert.equal(budgetState(others, now).used.total, 1_007, "the day's cap: the alert's turn and the firing's, no brief");
+
+  /* 00:00 ET on a day the clocks change: EDT's midnight on 2026-11-01, EST's on 2026-03-08 */
+  const fallBack = [tokenTurn("2026-11-01T03:59:00.000Z", NEWS_BRIEF_SOURCE, [7, 0, 0, 0]), tokenTurn("2026-11-01T04:00:00.000Z", NEWS_BRIEF_SOURCE, [11, 0, 0, 0])];
+  assert.equal(newsBriefBudgetState(fallBack, Date.parse("2026-11-01T18:00:00Z")).used, 11);
+  const springForward = [tokenTurn("2026-03-08T04:59:00.000Z", NEWS_BRIEF_SOURCE, [7, 0, 0, 0]), tokenTurn("2026-03-08T05:00:00.000Z", NEWS_BRIEF_SOURCE, [11, 0, 0, 0])];
+  assert.equal(newsBriefBudgetState(springForward, Date.parse("2026-03-08T18:00:00Z")).used, 11);
+});
+
+test("deskStatus counts every turn today and budgets the day without the briefs", async () => {
+  const h = await home();
+  for (const e of BRIEF_DAY) await appendEvent(h, e);
+  const now = () => BRIEF_DAY_NOW;
+  const s = await deskStatus({ home: h, bootedAt: BRIEF_DAY_NOW - 60_000, enabled: true, now, dailyTokens: () => 5_000 });
+  assert.equal(s.turnsToday.count, 3, "every turn of the day, the briefs among them");
+  assert.deepEqual(s.turnsToday.usage, { uncachedInputTokens: 1_700_600, outputTokens: 300_400, cacheReadTokens: 900_000, cacheWriteTokens: 100_000 },
+    "and every turn's tokens");
+  assert.deepEqual(s.budget, { dailyTokens: 5_000, used: { uncachedInputTokens: 600, outputTokens: 400, cacheReadTokens: 0, cacheWriteTokens: 0, total: 1_000 }, spent: false },
+    "the day's budget leaves the briefs out");
+  assert.equal(s.budget?.used.total, 1_000);
+  assert.deepEqual(await readBudget(h, BRIEF_DAY_NOW, 5_000), s.budget, "readBudget, which refuses a firing or an annotation, reads the same sum");
+});
+
+test("readNewsBriefBudget fails open", async () => {
+  const now = BRIEF_DAY_NOW;
+  const broken = await home();
+  await mkdir(join(deskDir(broken), EVENTS_FILE), { recursive: true }); // a directory where the ledger should be: EISDIR
+  assert.deepEqual(await readNewsBriefBudget(broken, now), { newsBriefTokens: 3_000_000, used: 0, spent: false, error: "EISDIR" });
+  assert.deepEqual(await readNewsBriefBudget(broken, now, 1), { newsBriefTokens: 1, used: 0, spent: false, error: "EISDIR" }, "never spent, whatever the cap");
+  const h = await home();
+  assert.deepEqual(await readNewsBriefBudget(h, now), { newsBriefTokens: 3_000_000, used: 0, spent: false }, "no ledger yet: nothing used");
+  for (const e of BRIEF_DAY) await appendEvent(h, e);
+  assert.deepEqual(await readNewsBriefBudget(h, now), { newsBriefTokens: 3_000_000, used: 3_000_000, spent: true });
+  assert.deepEqual(await readNewsBriefBudget(h, now, 4_000_000), { newsBriefTokens: 4_000_000, used: 3_000_000, spent: false });
+});
+
+test("the brief cap's line, word for word", () => {
+  assert.equal(newsBriefBudgetLine({ newsBriefTokens: 3_000_000, used: 3_012_000, spent: true }),
+    "the news briefs' token budget for today is spent: 3,012,000 of 3,000,000 tokens since 00:00 ET. Briefs wait for midnight ET, or raise budget.newsBriefTokens in standing.yml and restart the face");
+});
+
 test("budgetPhoneLine: the fallback's refusal says the text was not taken and when the budget opens again", () => {
   assert.equal(budgetPhoneLine(SPENT),
     "the desk's token budget for today is spent: 2,013,402 of 2,000,000 tokens since 00:00 ET; your text was not taken. It opens again at 00:00 ET, or raise budget.dailyTokens in standing.yml");
@@ -1523,6 +1665,27 @@ test("deskStatus carries the budget and passes the standing provider through", a
   assert.deepEqual(await readBudget(h, now(), 1_170), { dailyTokens: 1_170, used, spent: true });
   assert.deepEqual(await readBudget(h, now()), { used, spent: false });
   assert.deepEqual(await readBudget(await home(), now(), 1), { dailyTokens: 1, used: zeros, spent: false }, "no ledger yet: nothing used");
+});
+
+test("deskStatus carries news when the watch gives it; with no provider, or one that has none yet, no news key", async () => {
+  const h = await home();
+  const now = () => Date.parse("2026-11-27T17:00:00Z");
+  const news: NewsStatus = {
+    rule: true, marketWide: false, brief: true, bus: "ok", sources: [{ id: "cls", state: "ok" }], perSymbolLeftOut: 0, queued: { names: 0, market: 0 },
+    names: [{ key: "NVDA", label: "NVDA", from: "rules", matchedBy: ["NVDA", "英伟达"], noChineseName: false }],
+  };
+  let asked = 0;
+  const s = await deskStatus({ home: h, bootedAt: now() - 60_000, enabled: true, now, news: () => { asked += 1; return news; } });
+  assert.deepEqual(s.news, news);
+  assert.equal(asked, 1, "read once a call");
+  const none = await deskStatus({ home: h, bootedAt: now() - 60_000, enabled: true, now });
+  assert.equal(Object.hasOwn(none, "news"), false, "no provider: no key");
+  const unmade = await deskStatus({ home: h, bootedAt: now() - 60_000, enabled: true, now, news: () => undefined });
+  assert.equal(Object.hasOwn(unmade, "news"), false, "no news step yet: no key");
+  const rec = recorder();
+  registerDeskRoutes(rec, { home: h, bootedAt: now(), enabled: true, now, news: () => news });
+  const routed = JSON.parse(await rec.call("/data/desk/status")) as { body: DeskStatus };
+  assert.deepEqual(routed.body.news, news, "the route carries it");
 });
 
 /* The pause switch (scripts/desk.ts) imports desk.ts, and standing.ts brings js-yaml: desk.ts names it for its types alone. */
@@ -2063,6 +2226,206 @@ test("an annotation's sources reach alerts.jsonl, and their links the picture st
   await desk.dispose(0);
 });
 
+test("installDesk hands the watch the news step: watchRow's reads, a judge on the desk's route over the root context's llm, the news budget and the identity's window; the status carries the step's, and watchRow's null makes none", async () => {
+  const root = join(TMP, "repo-news");
+  await mkdir(join(root, "desk", "journal"), { recursive: true });
+  await writeFile(join(root, "desk", "rules.yml"), "- id: news\n  kind: news\n  symbols: [NVDA]\n");
+  const timer = fakeTimer();
+  const base = {
+    enabled: true, watch: { setInterval: timer.setInterval, clearInterval: timer.clearInterval },
+    root, route: { provider: "stub", model: "echo" }, installModelSelection: () => () => {}, log: () => {},
+  };
+  const quotes: MarketQuoteSource = { snapshot: async () => ({ ok: true, generated_at: "2026-11-30T15:20:45Z", quotes: [], providers: [] }) };
+  const schedule = () => ({ clock: new WallClock("2026-11-30T15:20:45Z"), calendar: fakeCalendar({ "2026-11-30": "closed" }), tickMs: 86_400_000 });
+  const items: BusItem[] = [];
+  const asks: number[] = [];
+  const bus: NewsBusRead = async (after) => {
+    asks.push(after);
+    return { epoch: "e1", next: items.at(-1)?.seq ?? 0, items: items.filter((i) => i.seq > after), sources: [] };
+  };
+  const names: NewsNamesRead = async () => ({ NVDA: { en: "NVIDIA Corporation", zh: ["英伟达"] } });
+  /* the root context's llm: each judgment pushes every candidate it reads */
+  const routes: string[] = [];
+  const fake = conversationRoot(() => "");
+  (fake.ctx as { llm?: unknown }).llm = {
+    async *stream(options: { provider: string; model: string; messages: { content: { text: string }[] }[] }) {
+      routes.push(`${options.provider}/${options.model}`);
+      const ids = [...options.messages[0]!.content[0]!.text.matchAll(/^candidate (\S+) · /gm)].map((m) => m[1]!);
+      yield { type: "text-delta", text: JSON.stringify(ids.map((id) => ({ id, about: "NVDA", decision: "push", story: "new", category: "监管与诉讼", certainty: "媒体报道", line: "L", why: "", fact: "" }))) };
+      yield { type: "finish", reason: { kind: "stop" } };
+    },
+  };
+  let identities = 0;
+  const watchClock = new WallClock("2026-11-30T15:20:45Z");
+  const h = join(TMP, "news-home");
+  const rec = recorder();
+  const desk = installDesk(rec, {
+    ...base, home: h, sessionCtx: fake.ctx, quotes, schedule: schedule(),
+    identity: async () => { identities += 1; return { status: 200, body: JSON.stringify({ quiet: null, zone: "America/New_York" }) }; },
+    watchRow: { clock: watchClock, tickMs: 5_000, edgar: null, alive: () => false, bus, newsNames: names },
+  });
+  const handle = await desk.watchRow;
+  assert.ok(handle !== undefined);
+  await watchClock.advance(0);
+  /* the step's first poll waits for the follow store's first answer, which a real read may give after the first tick */
+  await until("the follow store's first answer", () => handle.newsStatus()?.follows === "ok");
+  await watchClock.advance(5_000);
+  await until("the seeding poll", () => asks.length === 1);
+  assert.equal(handle.status().state, "watching", "the news rule alone is something to watch");
+  await until("the conversation's start", () => fake.listeners.size === 1);
+  const phone: string[] = [];
+  desk.conversation?.setOutlet({ send: async (text) => { phone.push(text); return { sent: [`telegram:${phone.length}`] }; } });
+  await until("the seeding poll's cursor", () => existsSync(join(deskDir(h), "news.cursor")));
+  const time = "2026-11-30T15:21:00Z";
+  items.push({ seq: 1, id: "cls:1", source: "cls", outlet: "财联社", time, seenAt: time, title: "英伟达遭SEC调查", summary: "", url: null, symbols: [], lang: "zh", importance: null });
+  await watchClock.advance(35_000);
+  await until("the push on the phone", () => phone.length === 1);
+  assert.match(phone[0]!, /监管与诉讼/);
+  assert.deepEqual(routes, ["stub/echo"], "one judgment, on the desk's route");
+  assert.equal(identities, 1, "the window read once, for the poll that sent");
+  const routed = JSON.parse(await rec.call("/data/desk/status")) as { body: DeskStatus };
+  assert.deepEqual([routed.body.news?.rule, routed.body.news?.bus, routed.body.news?.budget], [true, "ok", { newsTokens: NEWS_TOKENS_DEFAULT, used: 0, narrowed: false, spent: false }],
+    "the route carries the step's status, its budget on the default cap");
+  await desk.dispose(0);
+
+  /* watchRow's null: no news step, no news in the status, and the news rule alone is nothing to watch */
+  const offClock = new WallClock("2026-11-30T15:20:45Z");
+  const offRec = recorder();
+  const off = installDesk(offRec, {
+    ...base, home: join(TMP, "news-home-off"), sessionCtx: conversationRoot(() => "").ctx, quotes, schedule: schedule(),
+    watchRow: { clock: offClock, tickMs: 5_000, edgar: null, alive: () => false, bus: null },
+  });
+  const offHandle = await off.watchRow;
+  assert.ok(offHandle !== undefined);
+  await offClock.advance(0);
+  assert.equal(offHandle.newsStatus(), undefined);
+  assert.equal(offHandle.status().state, "idle");
+  const offRouted = JSON.parse(await offRec.call("/data/desk/status")) as { body: DeskStatus };
+  assert.equal(Object.hasOwn(offRouted.body, "news"), false);
+  await off.dispose(0);
+});
+
+test("the desk hands the watch the follows, the Account's symbols and a follow's price: a confirmed follow in the store is judged and its push priced abroad, the Account's US holdings join the rule's, and the status says both are ok", async () => {
+  const root = join(TMP, "repo-follows");
+  await mkdir(join(root, "desk", "journal"), { recursive: true });
+  await writeFile(join(root, "desk", "rules.yml"), "- id: news\n  kind: news\n  symbols: [holdings]\n");
+  const h = join(TMP, "follows-home");
+  /* a follow confirmed through the store's own acts, as the card's click does: its ids are the store's */
+  const ops = followOps({ home: h, now: () => Date.parse("2026-11-30T15:00:00Z"), log: () => {} });
+  const proposal = await ops.propose({ name: "腾讯控股", kind: "company", listing: "HK", symbol: "00700", names: ["腾讯", "Tencent"], origin: { kind: "web" } });
+  const { follow } = await ops.confirm(proposal.id);
+  const timer = fakeTimer();
+  const quotes: MarketQuoteSource = { snapshot: async () => ({ ok: true, generated_at: "2026-11-30T15:20:45Z", quotes: [], providers: [] }) };
+  const items: BusItem[] = [];
+  const asks: { after: number; symbols: string[] }[] = [];
+  const bus: NewsBusRead = async (after, symbols) => {
+    asks.push({ after, symbols: [...symbols] });
+    return { epoch: "e1", next: items.at(-1)?.seq ?? 0, items: items.filter((i) => i.seq > after), sources: [] };
+  };
+  const names: NewsNamesRead = async () => ({});
+  /* the root context's llm: each judgment pushes every candidate it reads, about the key it matched */
+  const fake = conversationRoot(() => "");
+  (fake.ctx as { llm?: unknown }).llm = {
+    async *stream(options: { messages: { content: { text: string }[] }[] }) {
+      const text = options.messages[0]!.content[0]!.text;
+      const verdicts = [...text.matchAll(/^candidate (\S+) · .*? · (\S+) by (?:name|tag|ticker) /gm)].map((m) => ({
+        id: m[1]!, about: m[2]!, decision: "push", story: "new", category: "监管与诉讼", certainty: "媒体报道", line: "L", why: "", fact: "",
+      }));
+      yield { type: "text-delta", text: JSON.stringify(verdicts) };
+      yield { type: "finish", reason: { kind: "stop" } };
+    },
+  };
+  /* the Account: MSFT held on a real venue, nothing on paper, and a seat read with no seat */
+  const holdingsAsked: string[] = [];
+  const account = {
+    holdings: async (query: string) => {
+      holdingsAsked.push(query);
+      const rows = query === "" ? [{ class: "equity", key: "equity:MSFT", venues: [{ venue: "robinhood", venueName: "Robinhood", amount: 3 }] }] : [];
+      return { status: 200, body: JSON.stringify({ rows }) };
+    },
+    account: { read: async () => ({ status: 200, body: "{}" }) },
+  };
+  /* the Market: Tencent's quote in Hong Kong */
+  const quoteAsks: string[] = [];
+  const listing = {
+    explore: async () => ({ unreachable: "ECONNREFUSED" }),
+    quotes: async (query: string) => {
+      quoteAsks.push(query);
+      const market = { price: 400, quoteAt: "2026-11-30T08:08:00Z", change24h: 4, changePct24h: 1.01, quoteFrom: "hk" };
+      return { status: 200, body: JSON.stringify({ ok: true, quotes: [{ venue: "hk", symbol: "00700", market }] }) };
+    },
+  };
+  const watchClock = new WallClock("2026-11-30T15:20:45Z");
+  const rec = recorder();
+  const desk = installDesk(rec, {
+    enabled: true, watch: { setInterval: timer.setInterval, clearInterval: timer.clearInterval },
+    root, route: { provider: "stub", model: "echo" }, installModelSelection: () => () => {}, log: () => {},
+    home: h, sessionCtx: fake.ctx, quotes, account, listing,
+    schedule: { clock: new WallClock("2026-11-30T15:20:45Z"), calendar: fakeCalendar({ "2026-11-30": "closed" }), tickMs: 86_400_000 },
+    watchRow: { clock: watchClock, tickMs: 5_000, edgar: null, alive: () => false, bus, newsNames: names },
+  });
+  const handle = await desk.watchRow;
+  assert.ok(handle !== undefined);
+  await watchClock.advance(0);
+  /* the step's first poll waits for the follow store's first answer, which a real read may give after the first tick */
+  await until("the follow store's first answer", () => handle.newsStatus()?.follows === "ok");
+  await watchClock.advance(5_000);
+  await until("the seeding poll", () => asks.length === 1);
+  await until("the conversation's start", () => fake.listeners.size === 1);
+  const phone: string[] = [];
+  desk.conversation?.setOutlet({ send: async (text) => { phone.push(text); return { sent: [`telegram:${phone.length}`] }; } });
+  await until("the seeding poll's cursor", () => existsSync(join(deskDir(h), "news.cursor")));
+  assert.deepEqual(asks[0]?.symbols, ["MSFT"], "the Account's US holding joins the rule's holdings");
+  assert.deepEqual(holdingsAsked.sort(), ["", "paper=1"], "the real and the paper holdings, read once");
+
+  const time = "2026-11-30T15:21:00Z";
+  items.push({ seq: 1, id: "cls:1", source: "cls", outlet: "财联社", time, seenAt: time, title: "腾讯发布三季度业绩", summary: "", url: null, symbols: [], lang: "zh", importance: null });
+  await watchClock.advance(35_000);
+  await until("the push on the phone", () => phone.length === 1);
+  assert.match(phone[0]!, /^腾讯控股 · 监管与诉讼 · 媒体报道\nL\n来源：财联社 10:21 \(ET\)\n00700\.HK 400 /, "the follow judged, priced in Hong Kong");
+  assert.deepEqual(quoteAsks, ["pairs=hk%7C00700"]);
+  const routed = JSON.parse(await rec.call("/data/desk/status")) as { body: DeskStatus };
+  assert.deepEqual([routed.body.news?.follows, routed.body.news?.holdings], ["ok", "ok"]);
+  assert.ok(routed.body.news?.names.some((n) => n.key === follow.id && n.follow === follow.id), JSON.stringify(routed.body.news?.names));
+  await desk.dispose(0);
+});
+
+test("a news judge that cannot be wired costs the judge alone: the reads stand, the step runs, and one line says so", async () => {
+  const root = join(TMP, "repo-news-no-judge");
+  await mkdir(join(root, "desk", "journal"), { recursive: true });
+  await writeFile(join(root, "desk", "rules.yml"), "- id: news\n  kind: news\n  symbols: [NVDA]\n");
+  const timer = fakeTimer();
+  const asks: number[] = [];
+  const bus: NewsBusRead = async (after) => {
+    asks.push(after);
+    return { epoch: "e1", next: 0, items: [], sources: [] };
+  };
+  const names: NewsNamesRead = async () => ({});
+  const fake = conversationRoot(() => "");
+  /* an llm whose `stream` cannot even be looked at: src/news-judge.ts `hasStream` throws */
+  (fake.ctx as { llm?: unknown }).llm = Object.defineProperty({}, "stream", { get: () => { throw new Error("the model registry is torn"); } });
+  const logs: string[] = [];
+  const watchClock = new WallClock("2026-11-30T15:20:45Z");
+  const quotes: MarketQuoteSource = { snapshot: async () => ({ ok: true, generated_at: "2026-11-30T15:20:45Z", quotes: [], providers: [] }) };
+  const desk = installDesk(recorder(), {
+    enabled: true, watch: { setInterval: timer.setInterval, clearInterval: timer.clearInterval },
+    root, route: { provider: "stub", model: "echo" }, installModelSelection: () => () => {}, log: (line) => { logs.push(line); },
+    home: join(TMP, "news-home-no-judge"), sessionCtx: fake.ctx, quotes,
+    schedule: { clock: new WallClock("2026-11-30T15:20:45Z"), calendar: fakeCalendar({ "2026-11-30": "closed" }), tickMs: 86_400_000 },
+    watchRow: { clock: watchClock, tickMs: 5_000, edgar: null, alive: () => false, bus, newsNames: names },
+  });
+  const handle = await desk.watchRow;
+  assert.ok(handle !== undefined);
+  await watchClock.advance(0);
+  /* the step's first poll waits for the follow store's first answer, which a real read may give after the first tick */
+  await until("the follow store's first answer", () => handle.newsStatus()?.follows === "ok");
+  await watchClock.advance(5_000);
+  await until("the bus read", () => asks.length === 1);
+  assert.equal(handle.newsStatus()?.rule, true);
+  assert.deepEqual(logs.filter((line) => line.includes("news")), ["gravit-face: desk: the news judge could not be wired: the model registry is torn; the news step runs without it"]);
+  await desk.dispose(0);
+});
+
 test("a delivered alert reaches the bound conversation's note with its source; unbound, nothing is noted", async () => {
   const run = async (label: string, bind: boolean): Promise<{ notes: DeskLine[]; phone: string[] }> => {
     const h = join(TMP, `note-${label}`);
@@ -2124,6 +2487,226 @@ test("a delivered alert reaches the bound conversation's note with its source; u
   const unbound = await run("unbound", false);
   assert.ok(unbound.phone.length >= 1, "the alert still went to the phone");
   assert.deepEqual(unbound.notes, [], "no conversation bound: nothing noted");
+});
+
+/* Plan 4 Task 8: the news briefs' lane beside the alerts' lane, and the briefs' runner on the watch's chain. */
+
+/** The wiring the conversation tests use, over a repository of its own under {@link TMP} and the schedule's fake clock. */
+async function briefWiring(name: string, fake: ReturnType<typeof conversationRoot>) {
+  const root = join(TMP, `repo-${name}`);
+  await mkdir(join(root, "desk", "journal"), { recursive: true });
+  const timer = fakeTimer();
+  return {
+    enabled: true, watch: { setInterval: timer.setInterval, clearInterval: timer.clearInterval },
+    root, route: { provider: "stub", model: "echo" }, sessionCtx: fake.ctx, installModelSelection: () => () => {}, log: () => {},
+    schedule: { clock: new WallClock("2026-11-27T17:00:00Z"), calendar: fakeCalendar({ "2026-11-27": "closed" }), tickMs: 86_400_000 },
+  };
+}
+
+test("an enabled desk has a news-brief lane of its own beside the alerts' lane; a desk with no conversation has neither", async () => {
+  const fake = conversationRoot(() => "");
+  const desk = installDesk(recorder(), { ...await briefWiring("brief-lane", fake), home: join(TMP, "brief-lane-home") });
+  assert.ok(desk.annotator !== undefined, "the alerts' lane");
+  assert.ok(desk.newsBriefLane !== undefined, "and the briefs' lane");
+  assert.notEqual(desk.newsBriefLane, desk.annotator, "a lane of its own");
+  await desk.dispose(0);
+  const timer = fakeTimer();
+  const bare = installDesk(recorder(), { home: join(TMP, "brief-lane-bare"), enabled: true, watch: { setInterval: timer.setInterval, clearInterval: timer.clearInterval }, log: () => {} });
+  assert.deepEqual([bare.annotator, bare.newsBriefLane], [undefined, undefined]);
+  await bare.dispose(0);
+});
+
+test("the news-brief lane refuses with its own cap's line while the alerts' lane opens on the same ledger", async (t) => {
+  const h = join(TMP, "brief-cap-home");
+  const now = Date.parse("2026-11-27T17:00:00Z"); // 12:00 ET
+  /* today's briefs spent 3,000,000 tokens: their cap, the default (no standing.yml); the day's cap is unset */
+  await appendEvent(h, tokenTurn("2026-11-27T15:00:00.000Z", NEWS_BRIEF_SOURCE, [1_000_000, 0, 2_000_000, 0]));
+  const fake = conversationRoot(() => "");
+  const desk = installDesk(recorder(), { ...await briefWiring("brief-cap", fake), home: h, now: () => now });
+  /* disposed whatever the test finds: the alerts' lane's check waits for a turn that never comes */
+  t.after(() => desk.dispose(0));
+  await until("the conversation's start", () => fake.listeners.size === 1);
+  const made = fake.state.creates;
+  const post = {
+    text: "the brief's post", source: { kind: "alert" as const, symbol: "NVDA", rule: "news" }, replyTo: "telegram:1",
+    message: { kind: NEWS_BRIEF_SOURCE, story: "s-000000000001", alert: "a-000000000001", symbol: "NVDA", pass: "p-000000000001" },
+  };
+  assert.deepEqual(await desk.newsBriefLane!.post(post),
+    { refused: "budget", line: newsBriefBudgetLine({ newsBriefTokens: NEWS_BRIEF_TOKENS_DEFAULT, used: 3_000_000, spent: true }) });
+  assert.equal(fake.state.creates, made, "a spent cap makes no agent");
+  const opened = await desk.annotator!.post({ ...post, message: { kind: "alert", alert: "a-000000000002", symbol: "NVDA", pass: "p-000000000002" } });
+  assert.equal("opened" in opened, true, JSON.stringify(opened));
+  assert.equal(fake.state.creates, made + 1, "the alerts' lane, on the same ledger, made its agent");
+});
+
+test("disposeLanes begins every lane's dispose before any ends, and resolves once all have", async () => {
+  const started: string[] = [];
+  const release = new Map<string, () => void>();
+  const lane = (name: string) => ({
+    dispose: () => {
+      started.push(name);
+      return new Promise<void>((done) => { release.set(name, done); });
+    },
+  });
+  let resolved = false;
+  const all = disposeLanes([lane("runner"), undefined, lane("alerts"), lane("briefs")]).then(() => { resolved = true; });
+  assert.deepEqual(started, ["runner", "alerts", "briefs"], "each begun at once, before any is released");
+  release.get("alerts")!();
+  release.get("runner")!();
+  await new Promise((done) => setImmediate(done));
+  assert.equal(resolved, false, "one still under way");
+  release.get("briefs")!();
+  await all;
+  assert.equal(resolved, true);
+  /* a dispose that throws stops none of the others */
+  const after: string[] = [];
+  await disposeLanes([{ dispose: () => { throw new Error("torn"); } }, { dispose: async () => { after.push("next"); } }]);
+  assert.deepEqual(after, ["next"]);
+});
+
+/** An enabled desk on a news rule over NVDA, as main.ts wires one: a judge on the root context's llm that pushes every
+ * candidate, the watch's news reads over a scripted bus, gravit's one conversation bound (what it is noted), the phone
+ * recorded; `ledger`, alerts.jsonl's lines before it starts; `briefsSpent`, today's briefs' token cap spent before it
+ * starts (the desk then on the watch's clock, so the cap reads that day). Resolves once the seeding poll wrote its
+ * cursor; a bus item pushed then and the clock advanced 35 s is judged and pushed. Monday 2026-11-30, 10:20:45 ET. */
+async function newsDesk(name: string, ledger: readonly Record<string, unknown>[] = [], opts: { briefsSpent?: true } = {}) {
+  const fake = conversationRoot(() => "");
+  const wiring = await briefWiring(name, fake);
+  await writeFile(join(wiring.root, "desk", "rules.yml"), "- id: news\n  kind: news\n  symbols: [NVDA]\n");
+  (fake.ctx as { llm?: unknown }).llm = {
+    async *stream(options: { messages: { content: { text: string }[] }[] }) {
+      const ids = [...options.messages[0]!.content[0]!.text.matchAll(/^candidate (\S+) · /gm)].map((m) => m[1]!);
+      yield { type: "text-delta", text: JSON.stringify(ids.map((id) => ({ id, about: "NVDA", decision: "push", story: "new", category: "监管与诉讼", certainty: "媒体报道", line: "L", why: "", fact: "" }))) };
+      yield { type: "finish", reason: { kind: "stop" } };
+    },
+  };
+  const items: BusItem[] = [];
+  const bus: NewsBusRead = async (after) => ({ epoch: "e1", next: items.at(-1)?.seq ?? 0, items: items.filter((i) => i.seq > after), sources: [] });
+  const names: NewsNamesRead = async () => ({ NVDA: { en: "NVIDIA Corporation", zh: ["英伟达"] } });
+  const quotes: MarketQuoteSource = { snapshot: async () => ({ ok: true, generated_at: "2026-11-30T15:20:45Z", quotes: [], providers: [] }) };
+  const watchClock = new WallClock("2026-11-30T15:20:45Z");
+  const h = join(TMP, `${name}-home`);
+  await mkdir(deskDir(h), { recursive: true });
+  if (ledger.length > 0) await writeFile(join(deskDir(h), ALERTS_FILE), ledger.map((l) => `${JSON.stringify(l)}\n`).join(""));
+  if (opts.briefsSpent === true) await appendEvent(h, tokenTurn("2026-11-30T15:00:00.000Z", NEWS_BRIEF_SOURCE, [1_000_000, 0, 2_000_000, 0]));
+  const desk = installDesk(recorder(), {
+    ...wiring, home: h, router: true, quotes, ...(opts.briefsSpent === true ? { now: () => watchClock.now() } : {}),
+    schedule: { clock: new WallClock("2026-11-30T15:20:45Z"), calendar: fakeCalendar({ "2026-11-30": "closed" }), tickMs: 86_400_000 },
+    watchRow: { clock: watchClock, tickMs: 5_000, edgar: null, alive: () => false, bus, newsNames: names },
+  });
+  const notes: DeskLine[] = [];
+  desk.bindRouter({
+    post: async () => ({ opened: true, sessionId: "conv-1" }), stop: async () => false, carry: async () => {},
+    status: async () => ({ running: 0, waiting: 0 }), note: (line) => { notes.push(line); },
+  });
+  const phone: { text: string; replyTo?: string }[] = [];
+  desk.conversation!.setOutlet({ send: async (text, opts) => { phone.push({ text, ...(opts.replyTo === undefined ? {} : { replyTo: opts.replyTo }) }); return { sent: [`telegram:${phone.length}`] }; } });
+  const handle = await desk.watchRow;
+  assert.ok(handle !== undefined);
+  await watchClock.advance(0);
+  await until("the follow store's first answer", () => handle.newsStatus()?.follows === "ok");
+  await watchClock.advance(5_000);
+  await until("the seeding poll's cursor", () => existsSync(join(deskDir(h), "news.cursor")));
+  return { desk, fake, h, items, notes, phone, watchClock };
+}
+
+/** A bus item of 财联社's at `time`, its link `url`. */
+const clsItem = (seq: number, title: string, time: string, url: string | null = null): BusItem =>
+  ({ seq, id: `cls:${seq}`, source: "cls", outlet: "财联社", time, seenAt: time, title, summary: "", url, symbols: [], lang: "zh", importance: null });
+
+test("a news push's brief runs on the briefs' lane: its annotation and annotated lines carry post news-brief and the push's pass, its turn is a news-brief turn, its reply ends with the invitation under the push, and its note starts with the story", async (t) => {
+  const { desk, fake, h, items, notes, phone, watchClock } = await newsDesk("brief-run");
+  /* disposed whatever the test finds: a brief left waiting on its lane holds the process for its deadline */
+  t.after(() => desk.dispose(0));
+  items.push(clsItem(1, "英伟达遭SEC调查", "2026-11-30T15:21:00Z", "https://www.cls.cn/detail/1"));
+  await watchClock.advance(35_000);
+  await until("the push on the phone", () => phone.length === 1);
+  assert.equal(phone[0]!.text.split("\n").at(-1), "简报随后", "the push promises its brief");
+
+  /* the brief: a fresh desk agent of the briefs' lane, its message's source the brief's */
+  await until("the brief's agent", () => fake.agents.length === 1 && fake.agents[0]!.followups.length === 1);
+  const agent = fake.agents[0]!;
+  const source = (agent.followups[0] as { source: Record<string, unknown> }).source;
+  const lines = (): Record<string, unknown>[] => readFileSync(join(deskDir(h), ALERTS_FILE), "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as Record<string, unknown>);
+  const push = lines().find((l) => l.kind === "alert")!;
+  assert.deepEqual(source, { kind: NEWS_BRIEF_SOURCE, story: String(push.key).slice("news:".length), alert: push.id, symbol: "NVDA", pass: push.pass });
+  const emit = (type: string, data: Record<string, unknown>): void => {
+    for (const listener of fake.listeners) (listener as (session: { id: string }, event: EventLike) => void)({ id: agent.id }, { type, seq: 0, data });
+  };
+  const B = "发生了什么：据路透报道，SEC 调查英伟达的会计处理。";
+  emit("turn/start", { turn: 1 });
+  emit("user/message", { turn: 1, source });
+  emit("assistant/message", {
+    turn: 1, step: 1, usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 120 },
+    message: { id: "a-brief", role: "assistant", content: [{ type: "text", text: B }], source: { kind: "model", provider: "stub", model: "echo" } },
+  });
+  emit("step/end", { turn: 1, step: 1 });
+  emit("turn/end", { turn: 1, reason: { kind: "completed" } });
+  await until("the brief's annotated line", () => lines().some((l) => l.kind === "annotated"));
+
+  const reply = `${B}\n${NEWS_BRIEF_INVITE}`;
+  assert.deepEqual(phone[1], { text: reply, replyTo: "telegram:1" }, "the brief under the push, the invitation its last line");
+  assert.deepEqual(lines().filter((l) => l.kind === "annotation").map((l) => [l.pass, l.alerts, l.result, l.sessionId, l.post]),
+    [[push.pass, [push.id], "opened", agent.id, NEWS_BRIEF_SOURCE]]);
+  assert.deepEqual(lines().filter((l) => l.kind === "annotated").map((l) => [l.pass, l.sessionId, l.outcome, l.text, l.post]),
+    [[push.pass, agent.id, "ended", reply, NEWS_BRIEF_SOURCE]], "the lane's own record, marked and under the push's pass");
+  const turns = (await readEvents(h)).events.flatMap((e) => (e.kind === "desk-turn" ? [e] : []));
+  assert.deepEqual(turns.map((e) => [e.sessionId, e.source]), [[agent.id, NEWS_BRIEF_SOURCE]], "the briefs' cap sums this turn");
+  const story = String(push.key).slice("news:".length);
+  assert.deepEqual(notes.map((n) => (n.kind === "alert" ? [n.label, n.text] : [n.kind])), [
+    ["news", `${phone[0]!.text}\n\nnews story: ${story}\nsources: https://www.cls.cn/detail/1`],
+    [NEWS_BRIEF_SOURCE, `news story: ${story}\nsources: https://www.cls.cn/detail/1\nnames in the brief: none\n\n${reply}`],
+  ]);
+});
+
+test("the desk counts the day's briefs from the watch's first read: eleven words and an orphan found lost, the next push promises the twelfth and the one after is full", async (t) => {
+  /* eleven of today's pushes ended 简报随后 and went; a twelfth, raised 30 minutes before the start, never went: the
+   * watch finds it lost, though alerts.jsonl alone still reads it as a word given */
+  const pushAlert = (id: string, t: string, story: string): Record<string, unknown> => ({
+    t, kind: "alert", id, pass: `p-${id}`, date: "2026-11-30", key: `news:${story}`, market: "us", symbol: "NVDA", label: "news",
+    gap: false, quote: null, holding: null, plan: null, source: { file: "desk/rules.yml", index: 0 }, decision: "send", annotate: false,
+    trigger: {
+      type: "news", story, items: [`cls:9${id.slice(2)}`], category: "监管与诉讼", certainty: "媒体报道", about: "NVDA", decision: "push", judged: true,
+      label: "NVDA", line: "L", text: "NVDA · 监管与诉讼 · 媒体报道\nL\n简报随后",
+    },
+  });
+  const ledger = [
+    ...Array.from({ length: 11 }, (_, i) => {
+      const t = new Date(Date.parse("2026-11-30T06:00:00.000Z") + i * 1_800_000).toISOString();
+      return [pushAlert(`a-${i}`, t, `s-0000000002${String(i).padStart(2, "0")}`), { t, kind: "delivered", id: `a-${i}`, delivery: { sent: [`telegram:${50 + i}`] }, latency: { tradeMs: null, receivedMs: null } }];
+    }).flat(),
+    pushAlert("a-orphan", "2026-11-30T14:50:45.000Z", "s-000000000299"),
+  ];
+  const { desk, items, phone, watchClock } = await newsDesk("brief-count", ledger);
+  /* disposed whatever the test finds: a brief left waiting on its lane holds the process for its deadline */
+  t.after(() => desk.dispose(0));
+  items.push(clsItem(1, "英伟达遭SEC调查", "2026-11-30T15:21:00Z"), clsItem(2, "英伟达CFO辞职", "2026-11-30T15:21:10Z"));
+  await watchClock.advance(35_000);
+  const pushed = (): (string | undefined)[] => phone.filter((p) => p.text.startsWith("NVDA · ")).map((p) => p.text.split("\n").at(-1));
+  await until("the two pushes", () => pushed().length === 2);
+  assert.deepEqual(pushed(), ["简报随后", "今日简报已满"], "eleven counted, the orphan not: the first is the twelfth promised");
+});
+
+test("with the briefs' cap spent, the first push's brief is refused under it in the cap's line, once, and the pushes after it say 今日简报已满 with nothing under them", async (t) => {
+  const { desk, fake, h, items, phone, watchClock } = await newsDesk("brief-spent", [], { briefsSpent: true });
+  /* disposed whatever the test finds: a brief left waiting on its lane holds the process for its deadline */
+  t.after(() => desk.dispose(0));
+  items.push(clsItem(1, "英伟达遭SEC调查", "2026-11-30T15:21:00Z"));
+  await watchClock.advance(35_000);
+  await until("the push and the line under it", () => phone.length === 2);
+  assert.equal(phone[0]!.text.split("\n").at(-1), "简报随后", "the first push promises: the runner learns the cap from the lane's refusal");
+  const spent = newsBriefBudgetLine({ newsBriefTokens: NEWS_BRIEF_TOKENS_DEFAULT, used: 3_000_000, spent: true });
+  assert.deepEqual(phone[1], { text: `${spent}\n${NEWS_BRIEF_INVITE}`, replyTo: "telegram:1" }, "the cap's line under the headline, the invitation last");
+  /* the next poll's two pushes: the day is full, and nothing goes under either */
+  items.push(clsItem(2, "英伟达CFO辞职", "2026-11-30T15:21:30Z"), clsItem(3, "英伟达获新订单", "2026-11-30T15:21:40Z"));
+  await watchClock.advance(35_000);
+  await until("the next two pushes", () => phone.length === 4);
+  assert.deepEqual(phone.slice(2).map((p) => [p.text.split("\n").at(-1), p.replyTo]), [["今日简报已满", undefined], ["今日简报已满", undefined]]);
+  await desk.dispose(0);
+  assert.equal(phone.length, 4, "no second line of the cap's");
+  assert.equal(fake.agents.length, 0, "and no brief's agent made");
+  const lines = readFileSync(join(deskDir(h), ALERTS_FILE), "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as Record<string, unknown>);
+  assert.deepEqual(lines.filter((l) => l.kind === "annotated").map((l) => [l.outcome, l.post]), [["refused", NEWS_BRIEF_SOURCE]], "one refusal recorded");
 });
 
 /* P3: the watch's lines (the P3 plan's Task 10), appended by deskStatusLines after P2's. */

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   FEED_LIMIT, pictureSrc, feedItemsOf, mergeFeed, appendEarlier, takeArrived, latestUpdate, isUnseen, picturesOf,
 } from '../../client/js/host/desk-feed-items.js';
-import { PIC_A, PIC_B, feedRow, feedAlert, feedReport, deskFeed, FEED_ITEMS } from './helpers/desk-feed.js';
+import { PIC_A, PIC_B, feedRow, feedAlert, feedReport, deskFeed, FEED_ITEMS, feedNews, newsStory, newsBrief, NEWS_ITEMS } from './helpers/desk-feed.js';
 
 const IDS = ['p-3', 'p-2', 'a-7', 'p-1', 'p-0', 'report:idea-screening:2026-10-30'];
 const ids = list => list.map(it => it.id);
@@ -123,6 +123,17 @@ test('picturesOf', () => {
   }
   assert.deepEqual(picturesOf(feedReport({ sources: [{ outlet: 'Reuters', picture: PIC_A }] })), [{ src: '/data/desk/media/' + PIC_A, caption: 'Reuters' }]);
   assert.deepEqual(picturesOf(item('a-7')), []);
+});
+
+// A20: a news card draws its story's sources, so the lightbox reads those, never the brief's
+test("picturesOf a news card: its story's sources, never its brief's", () => {
+  const it = feedNews({
+    news: newsStory({ sources: [{ outlet: 'Benzinga', title: 'T', url: 'https://www.benzinga.com/a', picture: PIC_B }, { outlet: '财联社', title: 'U' }] }),
+    reason: newsBrief({ sources: [{ outlet: 'X', url: 'https://x.example/', picture: PIC_A }] }),
+  });
+  assert.deepEqual(picturesOf(it), [{ src: '/data/desk/media/' + PIC_B, caption: 'Benzinga · T' }]);
+  assert.deepEqual(picturesOf(feedNews({ news: newsStory({ sources: 'x' }), reason: newsBrief({ sources: [{ outlet: 'X', picture: PIC_A }] }) })), []);
+  assert.deepEqual(ids(feedItemsOf(deskFeed(NEWS_ITEMS()))), NEWS_ITEMS().map(it => it.id), 'a news card is an item the page holds');
 });
 
 // Final review I1: more than one page of arrivals leaves a hole between the held run and the fresh page

@@ -30,6 +30,7 @@ import { startDesk } from './host/desk.js';
 import { startDeskFeed } from './host/desk-feed.js';
 import { picturesOf } from './host/desk-feed-items.js';
 import { startDeskRoutines } from './host/desk-routines.js';
+import { startDeskFollows } from './host/desk-follows.js';
 import { startMemoryPage } from './host/memory-page.js';
 import { startMemoryActs, rereadAfterAct } from './host/memory-acts.js';
 import { startAccount } from './host/account.js';
@@ -506,7 +507,7 @@ export function boot(win, host = {}) {
   // the desk's status beside the markets (plan 2026-11-01-desk-p3-watch Task 11): the level marks on the rows;
   // and on the Desk page (desk-page plan 1), for its notice line
   const desk = startDesk({ store, getJson, schedule, cancelTimer, now });
-  // the Desk's Feed (desk-feed plan 3): read while the Desk shows, on either tab; a poll's arrivals enter at once while the Feed
+  // the Desk's Feed (desk-feed plan 3): read while the Desk shows, on any position; a poll's arrivals enter at once while the Feed
   // shows at its top (R3), else wait behind the pill
   const atTop = () => {
     const r = store.get().route;
@@ -515,6 +516,10 @@ export function boot(win, host = {}) {
   const deskFeed = startDeskFeed({ store, getJson, schedule, cancelTimer, now, atTop });
   // the Desk page's routines: read while the Desk shows; a switch, a Test and a Delete, each read again after it answers
   const deskRoutines = startDeskRoutines({ store, getJson, postJson, schedule, cancelTimer, now });
+  // the follows (followed-news plan 3 Task 9): read while the Desk or Messages, where the follow cards are, shows; a card's
+  // Follow and Dismiss, the follows read again after each answers; the Following list's Stop (Task 10), the follows and the
+  // desk's status read again after it
+  const deskFollows = startDeskFollows({ store, getJson, postJson, schedule, cancelTimer, now, readStatus: () => desk.read() });
   // the Desk's Memory reads: its open tab's and what waits, read while it shows
   const memoryPage = startMemoryPage({ store, getJson, schedule, cancelTimer, now });
   // and its strategies: the cards' list and the record a route names, read on entering, from the memory
@@ -537,9 +542,9 @@ export function boot(win, host = {}) {
   // a room member's trace, read without activating the member's session
   const traces = startTraces({ store, call, loadMemberTrace, now });
   // the quotes run only while Markets is on screen in a visible tab, the desk's status while Markets or the Desk is, the Desk's
-  // Feed while the Desk is (any position), the routines while the Desk, Messages or the open gravit box (their routine cards) is,
-  // the memory's reads and the strategies while the Desk's Memory is, on its open tab (a record's is Strategies'); Trade's picks
-  // only while Trade is
+  // Feed while the Desk is (any position), the routines and the follows while the Desk, Messages or the open gravit box (their
+  // routine and follow cards) is, the memory's reads and the strategies while the Desk's Memory is, on its open tab (a record's
+  // is Strategies'); Trade's picks only while Trade is
   const showMarkets = () => {
     const route = store.get().route;
     const { screen } = route;
@@ -547,6 +552,7 @@ export function boot(win, host = {}) {
     desk.show((screen === 'markets' || screen === 'desk') && !doc.hidden);
     deskFeed.show(screen === 'desk' && !doc.hidden);
     deskRoutines.show((screen === 'desk' || screen === 'messages' || boxOpenHere(store.get())) && !doc.hidden);
+    deskFollows.show((screen === 'desk' || screen === 'messages' || boxOpenHere(store.get())) && !doc.hidden);
     const mem = isMemoryRoute(route) && !doc.hidden;
     memoryPage.show(mem, route.strategy ? 'strategies' : route.tab);
     strategies.show(mem, route.strategy ?? null);
@@ -652,7 +658,7 @@ export function boot(win, host = {}) {
   // the task lines the operator opened in the right column, by task id (render/tasks.js): the page's, so a render (the tasks'
   // poll, a stream frame) never folds one, nor does a visit to another screen
   const tasksOpen = new Set();
-  let last = { lightbox: false, shortcuts: false, overlay: null, opener: null, under: null, screen: null, drawer: null, thread: null, start: null, anchor: null, editor: null, confirm: null, query: '', key: null };
+  let last = { lightbox: false, shortcuts: false, overlay: null, opener: null, under: null, screen: null, drawer: null, thread: null, start: null, anchor: null, editor: null, confirm: null, query: '', key: null, deskOn: null };
   let confirmFrom = null;
   // the turn rail's page state (D22): the turn the view is on, the hovered or focused tick (its card drawn), the tick that
   // has focus (the rail's one Tab stop), the tick pulsing while its pages load and the jump waiting for its mark; forgotten
@@ -704,6 +710,18 @@ export function boot(win, host = {}) {
     const docAt = doc.scrollingElement?.scrollTop ?? null;
     const scrolls = { main: root.querySelector('main')?.scrollTop, rows: root.querySelector('.tasks-body')?.scrollTop, results: root.querySelector('.conv-results')?.scrollTop, drawer: root.querySelector('.drawer-body')?.scrollTop, waiting: root.querySelector('.gbox-waiting')?.scrollTop };
     if (scrolls.rows != null) rowsAt = scrolls.rows;
+    // the Desk's switch where it scrolls sideways (a phone's width): where it stood, the position it showed, and whether that
+    // position stood whole in its visible part. tabCut: how far the position is cut on each side (above 0: cut)
+    const tabs0 = root.querySelector('.dk-tabs');
+    const tabsAt = tabs0 && tabs0.scrollWidth > tabs0.clientWidth ? tabs0.scrollLeft : null;
+    const deskOn = s.route.screen !== 'desk' ? null : DESK_TABS.includes(s.route.id) ? s.route.id : 'feed';
+    const tabCut = box => {
+      const at = doc.getElementById(`dk-tab-${deskOn}`)?.getBoundingClientRect();
+      const left = box.getBoundingClientRect().left + box.clientLeft;
+      return at ? { left: left - at.left, right: at.right - (left + box.clientWidth) } : null;
+    };
+    const cut0 = tabsAt !== null && deskOn === last.deskOn ? tabCut(tabs0) : null;
+    const tabsWhole = cut0 !== null && cut0.left <= 0 && cut0.right <= 0;
     // a disclosure the person opened (its Raw, a trace; tool calls are stored but not drawn) is the page's, not the store's: open again by its id
     // (a job's disclosure is the store's: open while it is the job open, never kept open by the page)
     const opened = [...root.querySelectorAll('details[id][open]')].map(el => el.id).filter(id => !id.startsWith('jobd-'));
@@ -819,6 +837,18 @@ export function boot(win, host = {}) {
     // where the operator scrolled it, or every quote's redraw would put it back at the top
     const strip = root.querySelector('.gbox-waiting');
     if (strip && scrolls.waiting != null) strip.scrollTop = scrolls.waiting;
+    // the Desk's switch, only where it scrolls sideways: on the same position it stays where the operator scrolled it, or every
+    // redraw would put it back at its left end, and brought back whole if it stood whole before (a badge or a count that landed
+    // or went before it moved it), else left where the operator scrolled it; a position pressed or arrived at (or a switch
+    // that did not scroll before) is brought whole into its visible part, by whole pixels so no fraction is left cut
+    const tabs = root.querySelector('.dk-tabs');
+    if (tabs && tabs.scrollWidth > tabs.clientWidth) {
+      const same = tabsAt !== null && deskOn === last.deskOn;
+      if (same) tabs.scrollLeft = tabsAt;
+      const cut = !same || tabsWhole ? tabCut(tabs) : null;
+      if (cut && cut.left > 0) tabs.scrollLeft -= Math.ceil(cut.left);
+      else if (cut && cut.right > 0) tabs.scrollLeft += Math.ceil(cut.right);
+    }
     // a section asked for (a pill's Usage): scrolled to after the drawer's own keep, once
     if (detailsAt !== null) {
       doc.getElementById(detailsAt)?.scrollIntoView?.({ block: 'start' });
@@ -935,7 +965,7 @@ export function boot(win, host = {}) {
     }
     if (railStale) drawRail();
     if (!scUp) scFrom = null;
-    last = { lightbox: lightUp, shortcuts: scUp, overlay, opener, under, screen: screenOf(s), drawer: drawerOf(s), thread: threadSig, start: threadStart, anchor: anchorSeq, editor: editorOf(s.edit), confirm: s.confirm, query, key };
+    last = { lightbox: lightUp, shortcuts: scUp, overlay, opener, under, screen: screenOf(s), drawer: drawerOf(s), thread: threadSig, start: threadStart, anchor: anchorSeq, editor: editorOf(s.edit), confirm: s.confirm, query, key, deskOn };
     // the clocks ticking while a live job is drawn
     tickClocks(false);
     // an event table's task or view not read yet, now that the page is whole (its dispatches render again); called on every render so it sees each screen entered (a task
@@ -2029,6 +2059,15 @@ export function boot(win, host = {}) {
     // a routine card's two answers in the thread (plan 3 Task 3): ✓ adds the routine, ✗ dismisses it; the card settles on the read after
     routineYes: el => { void deskRoutines.confirm(el.dataset.proposal); },
     routineNo: el => { void deskRoutines.dismiss(el.dataset.proposal); },
+    // a follow card's two answers (followed-news plan 3 Task 9): Follow (a removal's Stop) confirms, Dismiss (its Keep) dismisses;
+    // the card settles on the read after
+    followYes: el => { void deskFollows.confirm(el.dataset.proposal); },
+    followNo: el => { void deskFollows.dismiss(el.dataset.proposal); },
+    // the Following list (Task 10): its sources head opened or closed; a follow's Stop asked once more, answered Stop or Keep
+    dkSources: () => store.dispatch('deskFollowSources'),
+    dkFollowStop: el => store.dispatch('deskFollowAsk', { id: el.dataset.id }),
+    dkFollowStopYes: el => { void deskFollows.remove(el.dataset.id); },
+    dkFollowStopNo: () => store.dispatch('deskFollowAskOff'),
     // the star, on or off as it is drawn: an Account key in the Account's own list (signed, on a page that signs) or store, a cn
     // id on the face's list
     toggleWatch: el => {

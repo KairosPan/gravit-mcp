@@ -3,6 +3,7 @@ import { TASKS_POLL_MS } from '../../client/js/host/tasks.js';
 import { DESK_POLL_MS } from '../../client/js/host/desk-view.js';
 import { DESK_FEED_POLL_MS } from '../../client/js/host/desk-feed.js';
 import { DESK_ROUTINES_POLL_MS } from '../../client/js/host/desk-routines.js';
+import { DESK_FOLLOWS_POLL_MS } from '../../client/js/host/desk-follows.js';
 import { MEMORY_POLL_MS } from '../../client/js/host/memory-page.js';
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,7 +21,7 @@ import { rebuildQuery } from '../../src/account-proxy.ts';
 import { sayOf, setTable, said as wordLine, wordsEpoch } from '../../client/js/i18n/words.js';
 import { EN } from '../../client/js/i18n/en.js';
 import { ZH } from '../../client/js/i18n/zh.js';
-import { deskPageStatus, deskRoutines } from './helpers/desk-page.js';
+import { deskPageStatus, deskRoutines, deskFollows, followProposal, deskFollow, followingNews, FOLLOWING } from './helpers/desk-page.js';
 import { deskFeed, feedAlert, feedRow, feedReason, FEED_ITEMS } from './helpers/desk-feed.js';
 import { memoryDecisions, memoryDecisionRows, memoryLessons, armedLesson, changedLesson, memoryWaiting, memoryWaitingProposals } from './helpers/memory-page.js';
 import { cardWire, s02CardWire, recordWire } from './helpers/strategies.js';
@@ -79,6 +80,7 @@ function host({ rows = [], pages = {}, meta = { ok: true, archived: [], deleted:
     '/data/memory.json': { ok: true, groups: [] },
     '/data/bots.json': { ok: true, bots: [{ id: 'buffett', name: 'Buffett Type', description: '', homeCwd: '/r/bots/buffett/home', soul: '# B', revision: 'r1', isDefault: false, listed: true, skills: [], setupIssues: [] }] },
         '/data/desk/feed': { ok: true, items: [], hasMore: false },
+    '/data/desk/follows': { ok: true, load: { ok: true }, follows: [], proposals: [] },
   };
   const newest = () => [...rows].filter(r => !meta.archived.includes(r.sessionId)).sort((x, y) => y.updatedAt - x.updatedAt)[0]?.sessionId ?? null;
   inventory['/data/tasks'] = () => ({ ok: true, conversation: conversation === undefined ? newest() : conversation, tasks });
@@ -832,44 +834,46 @@ test("typing in the search box searches; a star watches and writes the face's ke
 });
 
 // the Desk page (desk-page plan 1 Task 3, desk-feed plan 3 Task 5): the desk's status polls on Markets and on the Desk, the Feed
-// and the routines on the Desk alone - either tab - and a hidden tab stops them all
-test('the Desk reads its Feed, its routines and the desk status; the Feed polls on either tab, not on Markets, not hidden', async () => {
+// on the Desk alone, the routines and the follows (followed-news plan 3 Task 9) on the Desk and Messages - either tab - and a
+// hidden tab stops them all
+test('the Desk reads its Feed, its routines, its follows and the desk status; the Feed polls on either tab, not on Markets, not hidden', async () => {
   const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
   const h = host({ rows: [row('s1')] });
   const timers = new HeldTimers(ms => ms === DESK_POLL_MS || ms === DESK_FEED_POLL_MS);
   const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers, now: () => 1_000_000 });
   await h.ready();
   // a clock that stands still, so a screen shown again inside a poll re-arms it whole; counted against Markets, as the tasks'
-  // poll may share the Feed's and the routines' period (one period: the Desk holds both)
+  // poll may share the Feed's, the routines' and the follows' period (one period: the Desk holds all three)
   assert.equal(DESK_ROUTINES_POLL_MS, DESK_FEED_POLL_MS);
+  assert.equal(DESK_FOLLOWS_POLL_MS, DESK_FEED_POLL_MS);
   const held = ms => timers.delays().filter(x => x === ms).length;
   assert.deepEqual(store.get().route, { screen: 'desk', id: null });
-  assert.ok(['/data/desk/feed', '/data/desk/status', '/data/desk/routines'].every(p => h.reads.includes(p)), 'all three read on entering the Desk');
+  assert.ok(['/data/desk/feed', '/data/desk/status', '/data/desk/routines', '/data/desk/follows'].every(p => h.reads.includes(p)), 'all four read on entering the Desk');
   assert.equal(held(DESK_POLL_MS), 1, 'the status polls on the Desk');
   const onDesk = held(DESK_FEED_POLL_MS);
   f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'routines' } });
   await settle();
   assert.equal(f.win.location.hash, '#/desk/routines');
   assert.equal(held(DESK_POLL_MS), 1, 'the status polls on Routines');
-  assert.equal(held(DESK_FEED_POLL_MS), onDesk, 'and the Feed and the routines, as on the Feed');
+  assert.equal(held(DESK_FEED_POLL_MS), onDesk, 'and the Feed, the routines and the follows, as on the Feed');
   f.win.location.hash = '#/markets';
   await settle();
   assert.equal(held(DESK_POLL_MS), 1, 'and on Markets');
-  assert.equal(held(DESK_FEED_POLL_MS), onDesk - 2, 'neither the Feed nor the routines poll on Markets');
+  assert.equal(held(DESK_FEED_POLL_MS), onDesk - 3, 'neither the Feed, the routines nor the follows poll on Markets');
   f.win.location.hash = '#/desk';
   await settle();
   assert.equal(held(DESK_POLL_MS), 1);
-  assert.equal(held(DESK_FEED_POLL_MS), onDesk, 'back on the Desk both poll again');
+  assert.equal(held(DESK_FEED_POLL_MS), onDesk, 'back on the Desk all three poll again');
   f.doc.hidden = true;
   f.fire('doc', 'visibilitychange');
   assert.equal(held(DESK_POLL_MS), 0, 'hidden: the status stops');
-  assert.equal(held(DESK_FEED_POLL_MS), onDesk - 2, 'and the Feed and the routines');
+  assert.equal(held(DESK_FEED_POLL_MS), onDesk - 3, 'and the Feed, the routines and the follows');
   f.doc.hidden = false;
   f.fire('doc', 'visibilitychange');
   f.win.location.hash = '#/messages';
   await settle();
   assert.equal(held(DESK_POLL_MS), 0, 'on Messages neither the status');
-  assert.equal(held(DESK_FEED_POLL_MS), onDesk - 1, 'nor the Feed; the routines poll there, for the routine cards (plan 3 Task 3)');
+  assert.equal(held(DESK_FEED_POLL_MS), onDesk - 1, 'nor the Feed; the routines and the follows poll there, for their cards');
 });
 
 // the Desk's switch (desk-feed plan 3 R1): the tab is the route's id, so the address bar, a reload and a link keep it
@@ -910,6 +914,253 @@ test('the switch: Routines puts #/desk/routines in the bar and its panel on scre
   assert.equal(g.win.location.hash, '#/desk', 'any other tab is the Feed, the bar set back');
   store.timers.clear();
   again.timers.clear();
+});
+
+// the Desk's third position (followed-news plan 3 Task 10): #/desk/following in the bar and its panel, Following counting the
+// follows; the Feed-only checks read the route's id as none, so a Feed poll's arrival waits behind the pill while Following
+// shows; the sources pressed open; Stop asked once more, Keep closing it, Stop posting { id } and the follows and the desk's
+// status read again; a boot there keeps it (the follow card's View on Desk)
+test("the switch: Following puts #/desk/following in the bar and its panel on screen; the Feed's arrivals wait while Following shows", async () => {
+  const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
+  const h = host({ rows: [row('s1')] });
+  h.inventory['/data/desk/status'] = deskPageStatus({ news: followingNews() });
+  h.inventory['/data/desk/feed'] = deskFeed();
+  h.inventory['/data/desk/follows'] = deskFollows({ follows: [FOLLOWING.OPENAI, FOLLOWING.TENCENT].map(deskFollow) });
+  const timers = new HeldTimers(() => true);
+  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers, now: () => 1_000_000 });
+  await h.ready();
+  await settle();
+  assert.match(f.html(), /data-value="following">Following<span class="dk-count">2<\/span><\/button>/, 'the count from the Feed too');
+  f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'following' } });
+  await settle();
+  assert.equal(f.win.location.hash, '#/desk/following');
+  assert.deepEqual(store.get().route, { screen: 'desk', id: 'following' });
+  assert.match(f.html(), /id="dk-tab-following" aria-selected="true"/);
+  assert.match(f.html(), /role="tabpanel" aria-labelledby="dk-tab-following"><div class="dk-following">/);
+  assert.match(f.html(), /<span class="dk-n">6 ok · 2 off<\/span>/);
+  assert.doesNotMatch(f.html(), /fd-card/);
+  // a Feed poll's arrival while Following shows: it waits behind the pill, as on Routines
+  const arrival = feedAlert({ id: 'p-9', t: '2026-11-02T15:20:00.000Z', updatedAt: '2026-11-02T15:20:00.000Z', alerts: [feedRow({ id: 'a-9', t: '2026-11-02T15:20:00.000Z', symbol: 'QQQ', movePct: 1.53 })] });
+  h.inventory['/data/desk/feed'] = deskFeed([arrival, ...FEED_ITEMS()]);
+  for (const [id, t] of [...timers.held]) if (t.ms === DESK_FEED_POLL_MS) { timers.held.delete(id); t.fn(); }
+  await settle();
+  assert.deepEqual(store.get().deskPage.feed.arrived.map(it => it.id), ['p-9'], 'it waits: Following is not the Feed');
+  // the sources opened
+  f.click({ tagName: 'BUTTON', dataset: { action: 'dkSources' } });
+  assert.match(f.html(), /<div class="fw-sources"><span class="fw-src">Benzinga<\/span>/);
+  // Stop asked once more; Keep closes it
+  f.click({ tagName: 'BUTTON', dataset: { action: 'dkFollowStop', id: 'f_7c1e04b9' } });
+  assert.match(f.html(), /<strong>Stop following OpenAI\?<\/strong>/);
+  f.click({ tagName: 'BUTTON', dataset: { action: 'dkFollowStopNo' } });
+  assert.doesNotMatch(f.html(), /dk-ask/);
+  // Stop: { id } posted, the follows and the status read again; the step's last poll still names OpenAI, drawn with no Stop
+  f.click({ tagName: 'BUTTON', dataset: { action: 'dkFollowStop', id: 'f_7c1e04b9' } });
+  h.inventory['/data/desk/follows'] = deskFollows({ follows: [deskFollow(FOLLOWING.TENCENT)] });
+  const count = path => h.reads.filter(p => p === path).length;
+  const [follows, status] = [count('/data/desk/follows'), count('/data/desk/status')];
+  f.click({ tagName: 'BUTTON', dataset: { action: 'dkFollowStopYes', id: 'f_7c1e04b9' } });
+  await settle();
+  assert.deepEqual(h.posted.filter(([p]) => p === '/data/desk/follows/remove').map(([, b]) => b), [{ id: 'f_7c1e04b9' }]);
+  assert.equal(count('/data/desk/follows'), follows + 1, 'the follows read again');
+  assert.equal(count('/data/desk/status'), status + 1, 'and the status');
+  assert.doesNotMatch(f.html(), /data-id="f_7c1e04b9"|dk-ask/);
+  assert.match(f.html(), /<strong class="fw-name">OpenAI<\/strong>/, 'still judged until the step polls: a row, no Stop');
+  assert.match(f.html(), /data-value="following">Following<span class="dk-count">1<\/span><\/button>/);
+  // a boot on Following keeps it
+  const g = fakeWindow({ hash: '#/desk/following', storage: memoryStorage() });
+  const h2 = host({ rows: [row('s1')] });
+  const again = boot(g.win, { editor: valueEditor, openMux: h2.openMux, call: h2.call, getJson: h2.getJson, postJson: h2.postJson, markdown: h2.markdown, timers: new HeldTimers(() => true), now: () => 1_000_000 });
+  await h2.ready();
+  await settle();
+  assert.equal(g.win.location.hash, '#/desk/following');
+  assert.match(g.html(), /role="tabpanel" aria-labelledby="dk-tab-following"/);
+  store.timers.clear();
+  again.timers.clear();
+});
+
+// the switch at a phone's width: under 480 px a switch wider than the screen scrolls sideways (app.css), and every render writes
+// it afresh, its scroll back at 0. The fake DOM lays nothing out, so the switch is given its widths here (520 px of positions in
+// a box `width` wide from x = 10, behind a 1 px border) and each position its box: where it sits in the row, less the scroll
+const SWITCH_ROW = { feed: [3, 123], routines: [125, 265], following: [267, 423], memory: [425, 517] };
+function switchRig(f, width) {
+  const tabs = f.withSelector('.dk-tabs', { presentIf: /class="dk-tabs"/, scrollWidth: 520, clientWidth: width, clientLeft: 1, getBoundingClientRect: () => ({ left: 10, right: 12 + width }) });
+  for (const [id, [x0, x1]] of Object.entries(SWITCH_ROW)) {
+    f.withId(`dk-tab-${id}`, { presentIf: new RegExp(`id="dk-tab-${id}"`), getBoundingClientRect: () => ({ left: 11 + x0 - tabs.scrollLeft, right: 11 + x1 - tabs.scrollLeft }) });
+  }
+  return tabs;
+}
+const deskBoot = (f, h, timers) => boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers, now: () => 1_000_000 });
+const deskPolls = timers => { for (const [id, t] of [...timers.held]) if (t.ms === DESK_FEED_POLL_MS) { timers.held.delete(id); t.fn(); } };
+// the position's box inside the switch's visible part (x from 11 to 11 + width)
+const inView = (f, id, width) => { const at = f.doc.getElementById(`dk-tab-${id}`).getBoundingClientRect(); return at.left >= 11 && at.right <= 11 + width; };
+
+test("a switch scrolled sideways stays where the operator scrolled it across a redraw on the same position", async () => {
+  const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
+  const tabs = switchRig(f, 380);
+  const h = host({ rows: [row('s1')] });
+  const timers = new HeldTimers(() => true);
+  const store = deskBoot(f, h, timers);
+  await h.ready();
+  await settle();
+  tabs.scrollLeft = 90;   // the operator scrolled it towards Memory
+  const writes = f.writes;
+  deskPolls(timers);   // the Desk's reads every 15 s
+  await settle();
+  assert.ok(f.writes > writes, 'the reads redrew the page');
+  assert.equal(tabs.scrollLeft, 90, 'the switch is where it stood, not back at its left end');
+  store.timers.clear();
+});
+
+test('a position pressed, or arrived at by its address, is drawn whole inside a switch that scrolls sideways', async () => {
+  const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
+  const tabs = switchRig(f, 380);
+  const h = host({ rows: [row('s1')] });
+  const timers = new HeldTimers(() => true);
+  const store = deskBoot(f, h, timers);
+  await h.ready();
+  await settle();
+  assert.equal(tabs.scrollLeft, 0, 'at its left end, the Feed in view');
+  assert.equal(inView(f, 'memory', 380), false, 'Memory past the right edge');
+  f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'memory' } });
+  await settle();
+  assert.equal(f.win.location.hash, '#/desk/memory');
+  assert.ok(inView(f, 'memory', 380), 'Memory, pressed, is in view after the redraw');
+  deskPolls(timers);
+  await settle();
+  assert.ok(inView(f, 'memory', 380), 'and stays there across the next one');
+  f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'feed' } });
+  await settle();
+  assert.ok(inView(f, 'feed', 380), 'the Feed pressed from there is in view too');
+  // a reload on #/desk/memory (a link, back and forward): the first switch drawn shows Memory
+  const g = fakeWindow({ hash: '#/desk/memory', storage: memoryStorage() });
+  switchRig(g, 380);
+  const h2 = host({ rows: [row('s1')] });
+  const again = deskBoot(g, h2, new HeldTimers(() => true));
+  await h2.ready();
+  await settle();
+  assert.ok(inView(g, 'memory', 380), 'Memory in view on arriving');
+  store.timers.clear();
+  again.timers.clear();
+});
+
+test('a switch that does not scroll sideways is never scrolled', async () => {
+  const f = fakeWindow({ hash: '#/desk', storage: memoryStorage() });
+  const tabs = switchRig(f, 520);
+  // every write of the switch's scroll counted: the fake DOM's own, one at each render, and any of the app's
+  let left = 0;
+  let sets = 0;
+  Object.defineProperty(tabs, 'scrollLeft', { get: () => left, set: v => { left = v; sets++; }, configurable: true });
+  const h = host({ rows: [row('s1')] });
+  const timers = new HeldTimers(() => true);
+  const store = deskBoot(f, h, timers);
+  await h.ready();
+  await settle();
+  f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'memory' } });
+  await settle();
+  deskPolls(timers);
+  await settle();
+  f.click({ tagName: 'BUTTON', dataset: { action: 'deskTab', value: 'feed' } });
+  await settle();
+  assert.equal(f.win.location.hash, '#/desk');
+  assert.equal(sets, f.writes, "the renders' own resets alone: the app set no scroll");
+  assert.equal(left, 0);
+  store.timers.clear();
+});
+
+// the switch as the page grows it: each position's width follows what the markup draws in it (the Feed's badge and a count
+// make it wider), so the Desk's reads landing one by one after the first draw widen the switch under the selected position;
+// the scroll keeps whole pixels, as the browser did (a scroll of 8 where 8.2 was asked)
+function growingSwitchRig(f, width) {
+  const W = { feed: 60, routines: 95, following: 100, memory: 85.2 };
+  const ids = Object.keys(W);
+  const rowOf = () => {
+    const out = {};
+    let x = 3;
+    for (const id of ids) {
+      const inner = new RegExp(`id="dk-tab-${id}"[^>]*>(.*?)</button>`).exec(f.html())?.[1] ?? '';
+      const w = W[id] + (inner.includes('dk-badge') ? 28 : 0) + (inner.includes('dk-count') ? 16 : 0);
+      out[id] = [x, x + w];
+      x += w + 2;
+    }
+    out.total = x - 2 + 3;
+    return out;
+  };
+  let left = 0;
+  const tabs = f.withSelector('.dk-tabs', { presentIf: /class="dk-tabs"/, clientWidth: width, clientLeft: 1, getBoundingClientRect: () => ({ left: 10, right: 12 + width }) });
+  Object.defineProperty(tabs, 'scrollWidth', { get: () => Math.ceil(Math.max(width, rowOf().total)) });
+  Object.defineProperty(tabs, 'scrollLeft', { get: () => left, set: v => { left = Math.max(0, Math.floor(v)); }, configurable: true });
+  for (const id of ids) {
+    f.withId(`dk-tab-${id}`, { presentIf: new RegExp(`id="dk-tab-${id}"`), getBoundingClientRect: () => { const [x0, x1] = rowOf()[id]; return { left: 11 + x0 - left, right: 11 + x1 - left }; } });
+  }
+  return tabs;
+}
+// the Desk's four reads held, each landed on its own (a render each), as they answer in the page
+function heldDeskReads(h) {
+  const bodies = {
+    '/data/desk/status': deskPageStatus({ news: followingNews() }),
+    '/data/desk/feed': deskFeed(),
+    '/data/desk/routines': deskRoutines(),
+    '/data/desk/follows': deskFollows({ follows: [FOLLOWING.OPENAI, FOLLOWING.TENCENT].map(deskFollow) }),
+  };
+  const waiting = {};
+  for (const path of Object.keys(bodies)) h.inventory[path] = () => new Promise(r => { (waiting[path] ??= []).push(r); });
+  return async path => {
+    h.inventory[path] = bodies[path];
+    for (const r of waiting[path] ?? []) r(bodies[path]);
+    delete waiting[path];
+    await settle();
+  };
+}
+const lastReads = ['/data/desk/status', '/data/desk/feed', '/data/desk/routines', '/data/desk/follows'];
+// a seen mark older than the Feed's cards, so the Feed's badge counts them from the other positions
+const seenBefore = () => { const storage = memoryStorage(); storage.setItem(PREFS_KEY, JSON.stringify({ feedSeen: '2026-11-01T00:00:00.000Z' })); return storage; };
+
+test('arriving on #/desk/memory, Memory stays whole in view while the badge and the counts land and widen the switch', async () => {
+  // 340: the switch overflows at its first draw; 360: it fits until the badge lands
+  for (const width of [340, 360]) {
+    const f = fakeWindow({ hash: '#/desk/memory', storage: seenBefore() });
+    growingSwitchRig(f, width);
+    const h = host({ rows: [row('s1')] });
+    const land = heldDeskReads(h);
+    const timers = new HeldTimers(() => true);
+    const store = deskBoot(f, h, timers);
+    await h.ready();
+    await settle();
+    assert.match(f.html(), /id="dk-tab-memory" aria-selected="true"/);
+    assert.ok(inView(f, 'memory', width), `${width}: Memory in view at the first draw`);
+    for (const path of lastReads) {
+      await land(path);
+      assert.ok(inView(f, 'memory', width), `${width}: Memory whole in view after ${path} landed`);
+    }
+    assert.match(f.html(), /class="dk-badge"/, 'the badge drawn');
+    assert.equal((f.html().match(/class="dk-count"/g) ?? []).length, 2, 'both counts drawn');
+    deskPolls(timers);
+    await settle();
+    assert.ok(inView(f, 'memory', width), `${width}: and after a poll`);
+    store.timers.clear();
+  }
+});
+
+test('the badge and the counts landing leave alone a switch the operator scrolled away from the selected position', async () => {
+  const f = fakeWindow({ hash: '#/desk/memory', storage: seenBefore() });
+  const tabs = growingSwitchRig(f, 340);
+  const h = host({ rows: [row('s1')] });
+  const land = heldDeskReads(h);
+  const timers = new HeldTimers(() => true);
+  const store = deskBoot(f, h, timers);
+  await h.ready();
+  await settle();
+  assert.ok(tabs.scrollLeft > 0 && inView(f, 'memory', 340), 'Memory brought in at the first draw');
+  tabs.scrollLeft = 0;   // the operator scrolled back to look at the Feed
+  assert.equal(inView(f, 'memory', 340), false);
+  for (const path of lastReads) {
+    await land(path);
+    assert.equal(tabs.scrollLeft, 0, `the scroll where they left it after ${path} landed`);
+  }
+  deskPolls(timers);
+  await settle();
+  assert.equal(tabs.scrollLeft, 0, 'and after a poll');
+  store.timers.clear();
 });
 
 // R3: a poll's arrivals enter while the Feed shows at its top (main scrolled at most FEED_TOP_PX), else wait behind the pill
@@ -1296,6 +1547,89 @@ test("a routine card in Messages: the reply is the card alone; ✓ adds it and t
   await settle();
   assert.match(f.html(), /That schedule was refused; which time\?/, "a refused proposal's words are drawn");
   assert.equal(store.get().route.screen, 'messages');
+  store.timers.clear();
+});
+
+// the follow card (followed-news plan 3 Task 9): an ok follow_propose drawn as the card alone; the follows read on Messages
+// (the Desk's own read is pinned with the Desk's polls above); Follow posts { proposal } to confirm and the card settles on the
+// read after it; Dismiss posts to dismiss
+test('a follow card in Messages: the follows read there; Follow posts to confirm and the card settles; Dismiss dismisses', async () => {
+  const f = fakeWindow({ hash: '#/messages', storage: memoryStorage() });
+  const h = host({ rows: [row('s1', { agentAvailable: true })], conversation: 's1' });
+  const pending = followProposal();
+  const P = pending.id;
+  h.inventory['/data/desk/follows'] = deskFollows({ proposals: [pending] });
+  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers: new HeldTimers(() => true), now: () => Date.parse('2026-11-02T15:00:00.000Z') });
+  await h.ready();
+  await settle();
+  assert.ok(h.reads.includes('/data/desk/follows'), 'the follows read on Messages');
+  const follow = [...h.streams].reverse().find(x => x.name === 'session/follow' && x.args.request.address.sessionId === 's1');
+  follow.cbs.onItem({ type: 'snapshot', records: [] });
+  const event = e => follow.cbs.onItem({ type: 'event', event: e });
+  const words = (seq, text) => event({ type: 'assistant/message', seq, time: 1756512200000 + seq, surfaceOp: 'append', data: { turn: 4, step: seq, message: { id: `m-${seq}`, role: 'assistant', content: [{ type: 'text', text }], source: { kind: 'model' } } } });
+  const result = { ok: true, proposal: P, sha256: pending.sha256, name: pending.name, kind: pending.kind, listing: pending.listing, names: pending.names };
+  words(40, 'Proposing it as a follow.');
+  event({ type: 'tool/call', seq: 41, time: 1756512200041, data: { turn: 4, step: 41, callId: 'f1', name: 'follow_propose', arguments: JSON.stringify({ name: 'OpenAI', kind: 'company', listing: 'unlisted', names: ['OpenAI', 'Sam Altman'] }) } });
+  event({ type: 'tool/result', seq: 42, time: 1756512200042, surfaceOp: 'append', data: { turn: 4, step: 41, message: { id: 'm-42', role: 'tool', source: { kind: 'tool', callId: 'f1' }, toolCallId: 'f1', content: [{ type: 'text', text: JSON.stringify(result) }], isError: false } } });
+  words(43, 'The card is waiting above.');
+  await settle();
+  assert.match(f.html(), /Proposing it as a follow\./);
+  assert.match(f.html(), /<div class="card-title">Follow · OpenAI<\/div><span class="chip grey">New<\/span>/);
+  assert.match(f.html(), /OpenAI · 奥特曼 · Sam Altman · ChatGPT/, "the proposal's names, as stored");
+  assert.doesNotMatch(f.html(), /The card is waiting above/, 'the closing words are not drawn');
+  h.inventory['/data/desk/follows'] = deskFollows({ proposals: [followProposal({ state: 'confirmed', settledAt: '2026-11-02T15:00:00.000Z', follow: 'f_7c1e04b9' })] });
+  const before = h.reads.filter(p => p === '/data/desk/follows').length;
+  f.click({ tagName: 'BUTTON', dataset: { action: 'followYes', proposal: P } });
+  await settle();
+  assert.deepEqual(h.posted.filter(([p]) => p === '/data/desk/follows/confirm').map(([, b]) => b), [{ proposal: P }]);
+  assert.equal(h.reads.filter(p => p === '/data/desk/follows').length, before + 1, 'read again after the answer');
+  assert.match(f.html(), /<span class="chip up">Following<\/span>/);
+  assert.match(f.html(), /<div class="fl-done"><a href="#\/desk\/following">View on Desk<\/a><\/div>/);
+  assert.doesNotMatch(f.html(), /data-action="followYes"/);
+  f.click({ tagName: 'BUTTON', dataset: { action: 'followNo', proposal: P } });
+  await settle();
+  assert.deepEqual(h.posted.filter(([p]) => p === '/data/desk/follows/dismiss').map(([, b]) => b), [{ proposal: P }]);
+  store.timers.clear();
+});
+
+// Task 9 fix round 1 (F1): the follows on screen were read before follow_propose stored its proposal; the card that lands is
+// never drawn Closed by that read: the follows are read again at once, and it shows New with its keys without the poll's tick;
+// a later tick, with no click, settles it
+test('a follow card landing after the follows were read is never drawn Closed: read again at once, New with its keys; a tick settles it', async () => {
+  const f = fakeWindow({ hash: '#/messages', storage: memoryStorage() });
+  const h = host({ rows: [row('s1', { agentAvailable: true })], conversation: 's1' });
+  const pending = followProposal();
+  const P = pending.id;
+  h.inventory['/data/desk/follows'] = deskFollows();
+  const timers = new HeldTimers(() => true);
+  const store = boot(f.win, { editor: valueEditor, openMux: h.openMux, call: h.call, getJson: h.getJson, postJson: h.postJson, markdown: h.markdown, timers, now: () => Date.parse('2026-11-02T15:00:00.000Z') });
+  await h.ready();
+  await settle();
+  const reads = () => h.reads.filter(p => p === '/data/desk/follows').length;
+  assert.deepEqual(store.get().deskPage.follows.data.proposals, [], 'the read on screen holds no proposal');
+  const before = reads();
+  const drawnSince = [];
+  store.subscribe(() => drawnSince.push(f.html()));
+  const follow = [...h.streams].reverse().find(x => x.name === 'session/follow' && x.args.request.address.sessionId === 's1');
+  follow.cbs.onItem({ type: 'snapshot', records: [] });
+  const event = e => follow.cbs.onItem({ type: 'event', event: e });
+  // the tool stores the proposal, then its result lands
+  h.inventory['/data/desk/follows'] = deskFollows({ proposals: [pending] });
+  const result = { ok: true, proposal: P, sha256: pending.sha256, name: pending.name, kind: pending.kind, listing: pending.listing, names: pending.names };
+  event({ type: 'tool/call', seq: 41, time: 1756512200041, data: { turn: 4, step: 41, callId: 'f1', name: 'follow_propose', arguments: JSON.stringify({ name: 'OpenAI', kind: 'company', listing: 'unlisted', names: ['OpenAI'] }) } });
+  event({ type: 'tool/result', seq: 42, time: 1756512200042, surfaceOp: 'append', data: { turn: 4, step: 41, message: { id: 'm-42', role: 'tool', source: { kind: 'tool', callId: 'f1' }, toolCallId: 'f1', content: [{ type: 'text', text: JSON.stringify(result) }], isError: false } } });
+  await settle();
+  assert.equal(reads(), before + 1, 'read again at once, without the poll');
+  assert.ok(drawnSince.some(html => /Follow · OpenAI/.test(html)), 'the card was drawn');
+  assert.ok(drawnSince.every(html => !/>Closed</.test(html)), 'never Closed in between');
+  assert.match(f.html(), /<div class="card-title">Follow · OpenAI<\/div><span class="chip grey">New<\/span>/);
+  assert.match(f.html(), /data-action="followYes" data-proposal="fp_0a1b2c3d">Follow<\/button>/);
+  // confirmed in another tab: the poll's tick, no click here, settles the card
+  h.inventory['/data/desk/follows'] = deskFollows({ proposals: [followProposal({ state: 'confirmed', settledAt: '2026-11-02T15:00:00.000Z', follow: 'f_7c1e04b9' })] });
+  for (const [id, t] of [...timers.held]) if (t.ms === DESK_FOLLOWS_POLL_MS) { timers.held.delete(id); t.fn(); }
+  await settle();
+  assert.match(f.html(), /<span class="chip up">Following<\/span>/);
+  assert.doesNotMatch(f.html(), /data-action="followYes"/);
   store.timers.clear();
 });
 

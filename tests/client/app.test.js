@@ -47,6 +47,9 @@ test('parseHash and toHash round-trip; Messages and Markets route, every other s
   // its tab is its id (desk-feed plan 3 R1): Routines at #/desk/routines; any other id is the Feed, written back as #/desk
   assert.deepEqual(routeOf('#/desk/routines'), { screen: 'desk', id: 'routines' });
   assert.equal(toHash(routeOf('#/desk/routines')), '#/desk/routines');
+  // Following at #/desk/following (followed-news plan 3 Task 10): the third position, the follow card's View on Desk
+  assert.deepEqual(routeOf('#/desk/following'), { screen: 'desk', id: 'following' });
+  assert.equal(toHash(routeOf('#/desk/following')), '#/desk/following');
   assert.deepEqual(routeOf('#/desk/x'), { screen: 'desk', id: null });
   assert.equal(toHash(routeOf('#/desk/x')), '#/desk');
   // the Desk's Memory position (strategies-in-memory plan 1 Task 6): a tab under #/desk/memory, Strategies its first and
@@ -68,7 +71,7 @@ test('parseHash and toHash round-trip; Messages and Markets route, every other s
   assert.equal(toHash(parseHash('#/memory/health')), '#/desk/memory/health');
   assert.equal(toHash(parseHash('#/strategy/cn-market')), '#/desk/memory/strategy/cn-market');
   assert.equal(recordHref('lunhui-s01-repair'), toHash({ screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'lunhui-s01-repair' }));
-  assert.deepEqual(DESK_TABS, ['routines', 'memory']);
+  assert.deepEqual(DESK_TABS, ['routines', 'following', 'memory']);
   // a task and history (the list or one session) take everything after the screen, decoded, as a market does
   for (const h of ['#/task/session-1', '#/history', '#/history/session-1']) assert.equal(toHash(parseHash(h)), h);
   assert.deepEqual(routeOf('#/task/session-1'), { screen: 'task', id: 'session-1' });

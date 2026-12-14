@@ -469,6 +469,14 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .rt-said { font-size: calc(13px * var(--fs)); color: var(--warn-text); }
 .rt-done { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: calc(13px * var(--fs)); }
 .rt-done a { font-weight: 600; white-space: nowrap; }
+/* the follow card (followed-news plan 3 Task 9, the approved mockup): its labelled rows - Matched by, Note, News - a grid of
+   label and value; its text keys centred on one line; a settled card's View on Desk at its right */
+.fl-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; align-items: baseline; }
+.fl-label { font-size: calc(12px * var(--fs)); font-weight: 600; color: var(--dim); white-space: nowrap; }
+.fl-value { font-size: calc(13px * var(--fs)); line-height: 1.55; }
+.fl-keys { align-items: center; }
+.fl-done { display: flex; justify-content: flex-end; font-size: calc(13px * var(--fs)); }
+.fl-done a { font-weight: 600; white-space: nowrap; }
 
 /* ---- the composer ---- */
 .composer { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 12px 28px 18px; border-top: 1px solid var(--border); margin: 0; }
@@ -634,7 +642,7 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; }
 .back-link { color: var(--dim); font-size: calc(13px * var(--fs)); font-weight: 600; }
 /* the Desk page (#/desk, desk-feed plan 3 Task 5): its own scroll; no head bar - the switch alone in the 76 px top row (Feed
-   with its badge, Routines with its count), then the notice line and the tab's panel in a column at most 900 px wide. Nothing
+   with its badge, Routines and Following with their counts, Memory; tighter on a phone, below), then the notice line and the tab's panel in a column at most 900 px wide. Nothing
    between main.dk and a Feed card is positioned (the scroll keep reads a card's offsetTop against main; the pill sticks) */
 .main.dk { overflow-y: auto; }
 .dk-head { flex-wrap: nowrap; }
@@ -674,6 +682,32 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .dk-run .chip { padding: 1px 8px; }
 .dk-ask { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; background: var(--down-fill); color: var(--down); font-size: calc(13px * var(--fs)); }
 .dk-spent { margin: 0; font-size: calc(13px * var(--fs)); font-weight: 600; color: var(--warn-text); }
+/* the Following list (followed-news plan 3 Task 10, the approved mockups): the sources head a pill at the top of the panel
+   (pressed while open, its chevron turned; the warn tone with the bus down) over a grid of each source's name, state and
+   reason; the lines above the rows in the warn text; each name a routine's row (.dk-rt): its label and listing word, what it
+   is matched by with the no-Chinese-name chip beside it, its last story's time and line, Stop or where it comes from */
+.dk-following { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.fw-head { align-self: flex-start; max-width: 100%; }
+.fw-k { color: var(--dim); }
+/* the word takes the head's colour: the full warn colour with the bus down (board H), at .8 on the pressed pill (board A) */
+.fw-head.pressed .fw-k, .fw-head.warn .fw-k { color: inherit; }
+.fw-head.pressed .fw-k { opacity: .8; }
+.fw-head.warn { background: var(--warn-fill); color: var(--warn-text); white-space: normal; text-align: left; overflow-wrap: anywhere; }
+/* opened with the bus down it stays pressed */
+.fw-head.warn.pressed { background: var(--primary); color: var(--on-primary); }
+.fw-none { margin: 0; }
+.fw-head[aria-expanded="true"] svg { transform: rotate(180deg); }
+.fw-sources { display: grid; grid-template-columns: 120px 64px minmax(0, 1fr); gap: 8px 12px; align-items: center; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; font-size: calc(13px * var(--fs)); }
+.fw-sources .chip { justify-self: start; }
+.fw-src { font-weight: 600; }
+.fw-why { color: var(--dim); overflow-wrap: anywhere; }
+.fw-warn { margin: 0; font-size: calc(13px * var(--fs)); color: var(--warn-text); overflow-wrap: anywhere; }
+.fw-b { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.fw-t { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+.fw-name { font-size: calc(15px * var(--fs)); overflow-wrap: anywhere; }
+.fw-names { font-size: calc(13px * var(--fs)); color: var(--dim); overflow-wrap: anywhere; }
+.fw-last { display: flex; align-items: baseline; gap: 10px; font-size: calc(13px * var(--fs)); overflow-wrap: anywhere; }
+.fw-time { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* the Desk's Feed (desk-feed plan 3): no positioned element between main.dk and a card (the scroll keep reads offsetTop against main) */
 .fd-filters { display: flex; flex-wrap: wrap; gap: 8px; }
 .fd-pill-row { position: sticky; top: 0; z-index: 2; display: flex; justify-content: center; padding: 6px 0; }
@@ -701,6 +735,13 @@ details.et-group[open] > summary.et-group-head::before { content: '⌄'; }
 .fd-checking, .fd-outcome { color: var(--dim); }
 .fd-basis, .fd-fold, .fd-cut { margin: 0; font-size: calc(13px * var(--fs)); color: var(--dim); overflow-wrap: anywhere; }
 .fd-rt-chip { align-self: flex-start; }
+/* a news card (followed-news plan 4 Task 11): the story's head and line, the late line, an update row ruled on its left */
+.fd-news-head { font-size: calc(13px * var(--fs)); color: var(--dim); overflow-wrap: anywhere; }
+.fd-unjudged { flex: 0 0 auto; }
+.fd-news-line { margin: 0; font-size: calc(15px * var(--fs)); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.fd-late { margin: 0; font-size: calc(13px * var(--fs)); color: var(--dim); overflow-wrap: anywhere; }
+.fd-news .fd-update { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; min-width: 0; padding-left: 12px; border-left: 2px solid var(--border); }
+.fd-update-line { min-width: 0; font-size: calc(14px * var(--fs)); overflow-wrap: anywhere; }
 .fd-label { display: block; font-size: calc(12px * var(--fs)); font-weight: 600; color: var(--dim); }
 .fd-sources { display: flex; flex-direction: column; gap: 6px; }
 .fd-source { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
@@ -1364,11 +1405,19 @@ button.tk-at:hover { border-color: var(--dim); }
   .drawer-head { min-height: 64px; }
   .drawer-body { padding: 20px; }
 }
+/* a phone: the Desk's four positions (Feed, Routines, Following, Memory) tighter; a switch still wider than the screen (a
+   badge and counts beside the words) scrolls sideways, each position keeping its width, so none is cut off */
+@media (max-width: 479px) {
+  .dk-tabs { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow-x: auto; }
+  .dk-tab { flex: none; padding: 0 11px; gap: 5px; }
+}
 @media (max-width: 370px) {
   .rail, .rail.mini { padding-left: 8px; padding-right: 8px; gap: 2px; }
   .rail .brand { margin-right: 2px; }
   .rail .rail-group { gap: 1px; }
   .rail .nav-item, .rail .account, .rail .rail-lines .line-key { width: 38px; }
+  /* the Desk's switch tighter still (it scrolls sideways as under 480 px) */
+  .dk-tab { padding: 0 8px; gap: 4px; }
 }
 /* the display face (kairos-studio's titles): the brand, the page heads, the big numbers, in Instrument Serif at its one weight */
 .brand-name, .empty-title, .plug-name, .disc-head .head-title, .acct-head .head-title, .mk-head .head-title, .tp-head .head-title, .mk-who .head-title, .networth, .mk-big { font-family: var(--font-display); font-weight: 400; letter-spacing: -0.01em; }

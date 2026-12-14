@@ -3,7 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deskHeadOf, routinesViewOf, runNoteOf, deskNoticeOf, routineCountOf, NO_PRICES_MS } from '../../client/js/host/desk-page-view.js';
-import { deskPageStatus, deskRoutines } from './helpers/desk-page.js';
+import { followCountOf } from '../../client/js/host/follow-view.js';
+import { deskPageStatus, deskRoutines, deskFollows, deskFollow, FOLLOWING } from './helpers/desk-page.js';
 import { deskStatus, DESK_NOW } from './helpers/desk-status.js';
 
 const NOW = new Date(DESK_NOW).toISOString();
@@ -105,4 +106,12 @@ test("routineCountOf: a RoutinesStatus read's routines, 0 with none", () => {
   assert.equal(routineCountOf(deskRoutines({ load: { ok: false, error: 'x' }, routines: [] })), 0);
   assert.equal(routineCountOf(null), 0);
   assert.equal(routineCountOf({ ok: true }), 0);
+});
+
+test("followCountOf: a FollowsStatus read's follows for the Following tab, 0 with none, no read or a store that cannot be read", () => {
+  assert.equal(followCountOf(deskFollows({ follows: [FOLLOWING.OPENAI, FOLLOWING.TENCENT, FOLLOWING.ALTMAN].map(deskFollow) })), 3);
+  assert.equal(followCountOf(deskFollows()), 0);
+  assert.equal(followCountOf(deskFollows({ load: { ok: false, error: 'x' } })), 0);
+  assert.equal(followCountOf(null), 0);
+  assert.equal(followCountOf({ ok: true }), 0);
 });

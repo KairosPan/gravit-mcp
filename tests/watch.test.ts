@@ -751,6 +751,34 @@ test("an orphan younger than ten minutes is delivered once at the first read, re
   await h.watch.dispose();
 });
 
+test("a news alert is not counted in a market's today", async () => {
+  const delivered = (id: string, t: string): Record<string, unknown> => ({
+    t, kind: "delivered", id, delivery: { sent: ["telegram:90"] }, latency: { tradeMs: 1000, receivedMs: 1000 },
+  });
+  /* news alerts as the news step records them: key news:<story>, label news, symbol the message's label - one sent,
+   * one held by the cap, one held in quiet hours */
+  const news = (id: string, t: string, story: string, gate: Record<string, unknown>): Record<string, unknown> => ({
+    t, kind: "alert", id, pass: "p-000000000002", date: "2026-11-30", key: `news:${story}`, market: "us",
+    symbol: "NVDA", label: "news", gap: false, quote: null, holding: null, plan: null, source: { file: "desk/rules.yml", index: 0 },
+    ...gate, annotate: false,
+    trigger: {
+      type: "news", story, items: ["benzinga:1"], category: "监管与诉讼", certainty: "媒体报道", about: "NVDA",
+      decision: "push", judged: true, label: "NVDA", line: "l", text: "NVDA · 监管与诉讼 · 媒体报道\nl",
+    },
+  });
+  const h = await overLedger([
+    orphan("a-sent", "2026-11-30T15:10:00.000Z"), delivered("a-sent", "2026-11-30T15:10:01.000Z"),
+    news("a-news-sent", "2026-11-30T15:12:00.000Z", "s-000000000001", { decision: "send" }), delivered("a-news-sent", "2026-11-30T15:12:01.000Z"),
+    news("a-news-cap", "2026-11-30T15:14:00.000Z", "s-000000000002", { decision: "suppressed", suppressed: "cap" }),
+    news("a-news-quiet", "2026-11-30T15:15:00.000Z", "s-000000000003", { decision: "suppressed", suppressed: "quiet" }),
+  ]);
+  await h.wall.advance(0);
+  await until("the first poll", () => h.source.calls.length === 1);
+  assert.deepEqual(h.watch.status().markets.us.today, { sent: 1, suppressed: { cooldown: 0, cap: 0, muted: 0, off: 0, window: 0 }, repeats: 0 },
+    "the one price alert; the news alerts, sent or held, are no market's count");
+  await h.watch.dispose();
+});
+
 test("noteAnnotated appends the lane's annotated record to alerts.jsonl, and a later read takes it back with the rest", async () => {
   const note = {
     t: "2026-11-30T15:20:50.000Z", kind: "annotated" as const, pass: "p-000000000001", sessionId: "session-annotation-1",
@@ -1293,9 +1321,12 @@ test("a batch whose send failed is tried again and recorded once", async () => {
   await until("the batch's first try", () => h.sent.length === 1);
   await h.wall.advance(0);
   assert.deepEqual((await h.alertRecords()).filter((r) => r.kind === "batch"), [], "no record while it waits");
+  /* the batch goes on the send chain after its flags' reads, so its failure - and the minute counted from it - can
+   * land at 16:00:00 or, on a slow disk, after the 5 s advance has ended, at 16:00:05: 50 s on, neither is due; 10 s
+   * more, both are */
   await h.wall.advance(50_000);
   assert.equal(h.sent.length, 1, "an unanswered send waits a minute");
-  await h.wall.advance(5_000);
+  await h.wall.advance(10_000);
   await until("the second try", () => h.sent.length === 2);
   assert.equal(h.sent[1].text, h.sent[0].text);
   await until("the batch record", async () => (await h.alertRecords()).some((r) => r.kind === "batch"));
@@ -1440,6 +1471,8 @@ test("a face that loses the lease drops its waiting sends to the face that took 
   h.source.tables.us.set("NVDA", us(169, "2026-11-30T15:20:44Z"));
   await h.wall.advance(0);
   await until("the failed send", () => h.sent.length === 1);
+  /* the alert's record is appended on its own chain: on a slow disk it lands after the send */
+  await until("the alert's record", async () => (await h.alertRecords()).some((r) => r.kind === "alert"));
   const id = (await h.alertRecords()).find((r) => r.kind === "alert")?.id as string;
   await h.wall.advance(5_000);
   await writeFile(join(deskDir(h.home), WATCH_LEASE_FILE), `${JSON.stringify({ pid: 999, since: new Date(h.wall.now()).toISOString(), beat: new Date(h.wall.now()).toISOString() })}\n`);
@@ -2231,6 +2264,10 @@ test("a US move alert's post is a why post: its alert, its headlines since its r
   assert.ok(text.includes("Headlines for NVDA:\n- 08:05 ET · Reuters · Nvidia cuts its outlook · https://example.com/a"), text);
   assert.ok(text.includes("Filings for NVDA in the last 24 h:\n- 8-K · items 2.02 · accepted 07:00 ET"), text);
   assert.ok(!text.includes("0001045810-26-000009"), "a filing accepted 30 hours ago is left out");
+  /* the headlines and filings inside one news-data fence right under the outside line, the instructions after it */
+  const fence = new RegExp(`\\n${WHY_OUTSIDE_LINE.replace(/\./g, "\\.")}\\n<<<news-data ([0-9a-f]{16})>>>\\nHeadlines for NVDA:\\n[^]*\\nFilings for NVDA in the last 24 h:\\n- 8-K [^\\n]*\\n<<<end \\1>>>\\n\\n`).exec(text);
+  assert.ok(fence !== null, text);
+  assert.ok(!text.includes("Stories gravit pushed"), "no story pushed: no block");
   assert.ok(text.endsWith(WHY_INSTRUCTIONS), "the instructions close it");
   assert.ok(sec.urls.some((u) => u.includes("CIK0001045810")), "the filings were read from SEC");
   assert.deepEqual([(post.source as { kind: string }).kind, (post.source as { symbol: string }).symbol], ["alert", "NVDA"]);

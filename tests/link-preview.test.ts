@@ -92,6 +92,28 @@ test("isNeverReadHost: the Market's hosts exactly and by subdomain, all of nasda
   for (const host of ["nasdaq.com.evil.example", "notnasdaq.com", "www.cnbc.com"]) assert.equal(isNeverReadHost(host), false, host);
 });
 
+test("isNeverReadHost: the Market's five flash hosts exactly, never 财联社's article host", () => {
+  // np-weblist.eastmoney.com is under the eastmoney.com entry
+  for (const host of ["www.cls.cn", "news.futunn.com", "np-weblist.eastmoney.com", "zhibo.sina.com.cn", "news.10jqka.com.cn"]) {
+    assert.equal(isNeverReadHost(host), true, host);
+  }
+  // the hosts themselves, not their parent domains: 财联社's article links are on api3.cls.cn
+  assert.equal(isNeverReadHost("api3.cls.cn"), false, "api3.cls.cn");
+});
+
+test("isNeverReadHost: the Market's keyed news hosts and their subdomains, never the articles they link to", () => {
+  // stream.data.alpaca.markets is under the data.alpaca.markets entry
+  for (const host of ["data.alpaca.markets", "stream.data.alpaca.markets", "STREAM.Data.Alpaca.Markets.", "api.finnhub.io",
+    "x.api.finnhub.io", "API.FINNHUB.IO."]) {
+    assert.equal(isNeverReadHost(host), true, host);
+  }
+  // Benzinga's and Finnhub's article links, Alpaca's own pages, and hosts that only look like the keyed ones
+  for (const host of ["www.benzinga.com", "benzinga.com", "finnhub.io", "www.finnhub.io", "alpaca.markets", "docs.alpaca.markets",
+    "xdata.alpaca.markets", "data.alpaca.markets.evil.example", "myapi.finnhub.io", "api.finnhub.io.evil.example"]) {
+    assert.equal(isNeverReadHost(host), false, host);
+  }
+});
+
 // the Feed drill (2026-11-26): a report cited m.nasdaqtrader.com and the face asked it, refused only by its redirect to
 // http; the Market reads www.nasdaqtrader.com, so the whole domain is never read, as all of nasdaq.com is
 test("isNeverReadHost: all of nasdaqtrader.com, the domain of the Market's Nasdaq Trader host", () => {
@@ -118,17 +140,22 @@ function tsFiles(dir: string): string[] {
   return out;
 }
 
+/** The hosts one line of Market source names: on a code line, every https or wss host, and on a `const …_HOSTS` line,
+ * every quoted host too. */
+function hostsOnLine(line: string): string[] {
+  const t = line.trimStart();
+  if (t.startsWith("*") || t.startsWith("//") || t.startsWith("/*")) return [];
+  const hosts = [...line.matchAll(/(?:https|wss):\/\/([a-z0-9.-]+)/gi)].map((m) => m[1].toLowerCase());
+  if (/const [A-Z0-9_]*_HOSTS?\b/.test(line)) {
+    for (const m of line.matchAll(/["'`]([a-z0-9-]+(?:\.[a-z0-9-]+)+)["'`]/gi)) hosts.push(m[1].toLowerCase());
+  }
+  return hosts;
+}
+
 test("every host the Market's source reads, and SEC's, is never read", () => {
   const hosts = new Set<string>();
   for (const file of tsFiles(MARKET_SRC)) {
-    for (const line of readFileSync(file, "utf8").split("\n")) {
-      const t = line.trimStart();
-      if (t.startsWith("*") || t.startsWith("//") || t.startsWith("/*")) continue;
-      for (const m of line.matchAll(/(?:https|wss):\/\/([a-z0-9.-]+)/gi)) hosts.add(m[1].toLowerCase());
-      if (/const [A-Z0-9_]*_HOSTS?\b/.test(line)) {
-        for (const m of line.matchAll(/["'`]([a-z0-9-]+(?:\.[a-z0-9-]+)+)["'`]/gi)) hosts.add(m[1].toLowerCase());
-      }
-    }
+    for (const line of readFileSync(file, "utf8").split("\n")) for (const host of hostsOnLine(line)) hosts.add(host);
   }
   assert.ok(hosts.size >= 40, `found ${hosts.size}`);
   for (const host of hosts) assert.equal(isNeverReadHost(host), true, host);
@@ -159,6 +186,9 @@ test("refused before any lookup: http, user:pass, a port, a never-read host, a n
     ["https://u:p@www.example.com/a", "a link with a user name or password"],
     ["https://www.example.com:8443/a", "a link naming a port"],
     ["https://www.nasdaq.com/articles/x", "a host the Market or the watch reads"],
+    ["https://data.alpaca.markets/v1beta1/news", "a host the Market or the watch reads"],
+    ["https://stream.data.alpaca.markets/v1beta1/news", "a host the Market or the watch reads"],
+    ["https://api.finnhub.io/api/v1/news?category=general", "a host the Market or the watch reads"],
     ["https://127.0.0.1/", "a non-public address: 127.0.0.1"],
     ["https://2130706433/", "a non-public address: 127.0.0.1"],
     ["https://[::1]/", "a non-public address: ::1"],
@@ -229,7 +259,9 @@ test("redirects: each checked again, at most three", async () => {
     assert.deepEqual(await readPreview("https://www.example.com/a", n.deps), { ok: false, reason: "a non-public address: 10.0.0.5" });
     assert.deepEqual(n.asked.map((a) => a.url), ["https://www.example.com/a"]);
   }
-  for (const [location, reason] of [["http://www.example.com/b", "not https"], ["https://www.nasdaq.com/x", "a host the Market or the watch reads"]]) {
+  for (const [location, reason] of [["http://www.example.com/b", "not https"], ["https://www.nasdaq.com/x", "a host the Market or the watch reads"],
+    ["https://data.alpaca.markets/v1beta1/news", "a host the Market or the watch reads"],
+    ["https://api.finnhub.io/api/v1/news", "a host the Market or the watch reads"]]) {
     const n = net(dnsAll, { "https://www.example.com/a": moved(location) });
     assert.deepEqual(await readPreview("https://www.example.com/a", n.deps), { ok: false, reason });
     assert.equal(n.asked.length, 1);
