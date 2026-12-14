@@ -15,10 +15,9 @@
  * tool the tree lacks fails loudly at delegation, no child created. The two roles are fixtures made from the real `roles/_template`
  * under the test's own roles root, handed to the boot as `rolesRoot`; the MCP
  * tools they name are stand-ins registered under a server name nothing real
- * uses. The second case boots the shipped cn-market-analyst (a fixture copy on
- * the stub's route) against the real Lunhui rows, the third the shipped
- * cn-stock-analyst the same way over a sealed market run, the fourth the shipped
- * cn-reviewer on a sealed cn-market run. Own file, gated. */
+ * uses. The second case refuses a role whose tools the tree lacks; the third
+ * boots the two shipped roles, `pdf-page-reader` and `source-reader` (fixture
+ * copies, the reader's route on the stub). Own file, gated. */
 import "./helpers/no-market.ts";
 import "./helpers/no-memory.ts";
 import test from "node:test";
@@ -35,8 +34,6 @@ import { setupFaceProfile } from "../src/setup.ts";
 import { bootFace } from "../src/boot.ts";
 import { PERSONA_PATH, readPersona } from "../src/persona.ts";
 import { ROLE_TEMPLATE, ROLES_ROOT, readRoles } from "../src/roles.ts";
-import { LUNHUI_RUN_PATH, readProtocol } from "../src/protocols.ts";
-import { writeArtifact } from "../plugins/lunhui/lib/runs.mjs";
 import { makeBotsRoot } from "./bots-fixture.ts";
 import { mountClient, remote, signIn } from "./remote.ts";
 import { StubAdapter, type StubReply } from "./stub-llm.ts";
@@ -47,8 +44,6 @@ const GRAVIT_MARK = "GRAVIT-ROOT-MARK-7f3a";
 /** The opening words of the research-cycle contract (`dsh/profile/cycle.md`, the `gravit:cycle` section): enough
  *  to tell whether the section reached a prompt, without copying the contract into a test. The em dash is U+2014. */
 const CYCLE_HEADING = "Step 0 — ask once";
-/** The run protocol's first line (`dsh/profile/lunhui-run.md`, the `lunhui:run` section), read from the file. */
-const RUN_HEADING = readProtocol(LUNHUI_RUN_PATH).split("\n")[0];
 const sourceKind = (m: { source?: unknown }) => ((m.source ?? {}) as { kind?: string }).kind;
 const textOf = (m: GenerateOptions["messages"][number]) => m.content.map((b) => "text" in b ? b.text : "").join("\n");
 const lastHuman = (r: GenerateOptions) => [...r.messages].reverse().find((m) => ["user", "tool"].includes(String(sourceKind(m))));
@@ -294,23 +289,17 @@ test("roles smoke: a role none of whose tools exists makes its preset broken, an
   }
 });
 
-/** The text of each tool result a request sends the model, in order. */
-const toolTexts = (request: GenerateOptions) => request.messages.filter((m) => sourceKind(m) === "tool").map(textOf);
-
-/* The shipped cn-market-analyst on a real boot (modules spec A8, A23, §5.9). Its shipped route,
- * `deepseek-official/deepseek-flash`, would send the child to dsh-base's real DeepSeek adapter, which no smoke can
- * answer, so the boot reads a FIXTURE roles root - every shipped role copied, the analyst's route turned to the stub -
- * and a temp strategies root through the `lunhui-runs` row's own config (a home-patch replacement, src/lunhui.ts), so
- * nothing is written under the repository's strategies/. The market run is opened through the booted `lunhuiRuns`
- * service and frozen with nothing, so every context expects NOT_EVALUABLE and the child submits the context's own
- * NOT_EVALUABLE example. What is pinned: the child's tools are exactly its allow list; its persona is its own; its
- * submit passes NOT_A_ROLE and lands in the run; the same submit from gravit's root is NOT_A_ROLE; a freeze is out
- * of the role child's reach (UNKNOWN_TOOL), and a delegated child that can reach one - a plain `subagent` child,
- * unrestricted - is NOT_GRAVIT. */
-test("roles smoke: cn-market-analyst reads and submits as a role, gravit's own submit is NOT_A_ROLE, a delegated freeze is NOT_GRAVIT", { skip: gated && "set FACE_SMOKE=1", timeout: 180_000 }, async () => {
+/* The shipped roles on a real boot (spec 2026-12-10 §4.8): `pdf-page-reader` and `source-reader`, the two the
+ * repository ships. The PDF page reader's shipped route, `deepseek-official/deepseek-flash`, would send its child
+ * to dsh-base's real DeepSeek adapter, which no smoke can answer, so the boot reads a FIXTURE roles root - every
+ * shipped role copied, the reader's route turned to the stub; the source reader names no route and runs on the
+ * tree's default, the stub. What is pinned: gravit's view lists both role tools; each child runs on its route,
+ * its persona is its own and shadows gravit's, it reads neither the cycle contract nor the role list, its tools
+ * are its allow list (the source reader's children also get `web_fetch` from the face, src/source-reader.ts), and
+ * its report returns through the tool. */
+test("roles smoke: the shipped pdf-page-reader and source-reader each run as a role on their route, with their own persona and tools", { skip: gated && "set FACE_SMOKE=1", timeout: 180_000 }, async () => {
   const bots = await makeBotsRoot();
   const fixtureRoles = await mkdtemp(join(tmpdir(), "face-roles-fixture-"));
-  const strategies = await realpath(await mkdtemp(join(tmpdir(), "face-roles-strategies-")));
   const root = await realpath(await mkdtemp(join(tmpdir(), "face-roles-root-")));
   const home = await mkdtemp(join(tmpdir(), "face-roles-home-"));
   let dispose: (() => Promise<void>) | undefined;
@@ -318,25 +307,22 @@ test("roles smoke: cn-market-analyst reads and submits as a role, gravit's own s
     for (const entry of readdirSync(ROLES_ROOT, { withFileTypes: true })) {
       if (entry.isDirectory()) await cp(join(ROLES_ROOT, entry.name), join(fixtureRoles, entry.name), { recursive: true });
     }
-    const metaPath = join(fixtureRoles, "cn-market-analyst", "role.yml");
+    const metaPath = join(fixtureRoles, "pdf-page-reader", "role.yml");
     writeFileSync(metaPath, readFileSync(metaPath, "utf8").replace(/^model: .*$/m, "model: stub/flash-standin"));
     const roles = readRoles(fixtureRoles);
-    const analyst = roles.find((r) => r.id === "cn-market-analyst")!;
-    assert.equal(analyst.model, "stub/flash-standin", "the fixture's analyst is routed to the stub");
-    assert.deepEqual(roles.map((r) => [r.id, r.allow]), readRoles(ROLES_ROOT).map((r) => [r.id, r.allow]), "and the fixture holds every shipped role, its tools unchanged");
-    await mkdir(join(strategies, "cn-market"));
-    await writeFile(join(strategies, "cn-market", "THESIS.md"), "# cn-market fixture\n");
+    assert.deepEqual(roles.map((r) => r.id), ["pdf-page-reader", "source-reader"], "the fixture holds the two shipped roles");
+    assert.deepEqual(roles.map((r) => [r.id, r.allow]), readRoles(ROLES_ROOT).map((r) => [r.id, r.allow]), "their tools unchanged");
+    const [pdf, source] = roles;
+    assert.equal(pdf.model, "stub/flash-standin", "the fixture's PDF page reader is routed to the stub");
+    assert.equal(source.model, undefined, "the source reader names no route");
     await mkdir(join(root, ".git"));
     setupFaceProfile(home);
     const patchPath = join(home, "profiles", "face", "cordis.patch.yml");
     const patch = readFileSync(patchPath, "utf8").replace(/^\[\][ \t]*$/m, "");
-    writeFileSync(patchPath, `${patch}\n- id: mcp-account\n  disabled: true\n- id: agent-default-model\n  config:\n    provider: stub\n    model: echo\n- id: lunhui-runs\n  config:\n    strategiesRoot: ${JSON.stringify(strategies)}\n`);
+    writeFileSync(patchPath, `${patch}\n- id: mcp-account\n  disabled: true\n- id: agent-default-model\n  config:\n    provider: stub\n    model: echo\n`);
     const booted = await bootFace({ profileName: "face", port: 0, dshHome: home, botsRoot: bots, rolesRoot: fixtureRoles });
     dispose = booted.dispose;
     const { ctx } = booted;
-    const service = ctx.get("lunhuiRuns") as { strategiesRoot: string; openRun(s: string, k: "market"): Promise<{ run: string }>; readRun(s: string, r: string): Promise<{ manifest: { artifacts: string[] } }> };
-    assert.equal(service.strategiesRoot, strategies, "the rows write under the temp strategies root");
-    const { run } = await service.openRun("cn-market", "market");
     const requested = new Map<string, GenerateOptions[]>();
     const headers = new Map<string, Session["header"]>();
     const script = (request: GenerateOptions): StubReply => {
@@ -347,27 +333,11 @@ test("roles smoke: cn-market-analyst reads and submits as a role, gravit's own s
       if (header !== undefined && !headers.has(id)) headers.set(id, { ...header });
       const trigger = lastHuman(request);
       const text = trigger ? textOf(trigger) : "";
-      const results = toolTexts(request);
       const briefed = (marker: string) => request.messages.some((m) => sourceKind(m) !== "tool" && textOf(m).includes(marker));
-      if (header?.origin === "subagent" && briefed("MARKET_FIXTURE")) {
-        /* The role child: reach for a freeze it does not carry, read the environment context, submit its example. */
-        if (results.length === 0) return { kind: "tool", name: "lunhui_freeze_index", args: { strategy: "cn-market" } };
-        if (results.length === 1) return { kind: "tool", name: "lunhui_read_environment_context", args: { strategy: "cn-market", run } };
-        if (results.length === 2) {
-          const context = JSON.parse(results[1]);
-          return { kind: "tool", name: "lunhui_submit_environment", args: { strategy: "cn-market", run, analysis: JSON.stringify(context.example) } };
-        }
-        return { kind: "text", text: "MARKET_DONE" };
-      }
-      if (header?.origin === "subagent" && briefed("SPAWN_FREEZE")) {
-        /* A plain `subagent` child: a freeze, then a module submit - neither is a delegated non-role child's. */
-        if (results.length === 0) return { kind: "tool", name: "lunhui_freeze_index", args: { strategy: "cn-market" } };
-        if (results.length === 1) return { kind: "tool", name: "lunhui_submit_environment", args: { strategy: "cn-market", run, analysis: "{}" } };
-        return { kind: "text", text: "SPAWN_DONE" };
-      }
-      if (sourceKind(trigger!) === "user" && text === "RUN_ROOT_SUBMIT") return { kind: "tool", name: "lunhui_submit_environment", args: { strategy: "cn-market", run, analysis: "{}" } };
-      if (sourceKind(trigger!) === "user" && text === "RUN_MARKET_ANALYST") return { kind: "tool", name: "role_cn_market_analyst", args: { description: "Read the market run", prompt: `MARKET_FIXTURE: cn-market run ${run}.` } };
-      if (sourceKind(trigger!) === "user" && text === "RUN_SPAWN_FREEZE") return { kind: "tool", name: "subagent", args: { description: "Freeze from a child", prompt: "SPAWN_FREEZE: freeze the index." } };
+      if (header?.origin === "subagent" && briefed("PDF_FIXTURE")) return { kind: "text", text: "PDF_DONE" };
+      if (header?.origin === "subagent" && briefed("SOURCE_FIXTURE")) return { kind: "text", text: "SOURCE_DONE" };
+      if (sourceKind(trigger!) === "user" && text === "RUN_PDF_READER") return { kind: "tool", name: pdf.tool, args: { description: "Read the fixture pages", prompt: "PDF_FIXTURE: read /tmp/page-1.png." } };
+      if (sourceKind(trigger!) === "user" && text === "RUN_SOURCE_READER") return { kind: "tool", name: source.tool, args: { description: "Date the fixture events", prompt: "SOURCE_FIXTURE: find past spin-offs." } };
       return { kind: "text", text: "PARENT_DONE" };
     };
     ctx.llm.registerAdapter(["stub"], new StubAdapter(script));
@@ -383,314 +353,37 @@ test("roles smoke: cn-market-analyst reads and submits as a role, gravit's own s
       const found = () => [...requested.entries()].find(([id, rs]) => headers.get(id)?.origin === "subagent" && rs.some((r) => r.messages.some((m) => sourceKind(m) !== "tool" && textOf(m).includes(marker))));
       await waitFor(`child ${marker}`, () => found() !== undefined);
       await gravit.whenIdle();
-      return found()![1];
+      return found()!;
     };
+    const gravitPrompt = renderPrompt(await ctx.systemPrompt.assemble(assembleContextFor(gravit)));
+    for (const role of roles) assert.ok(gravitPrompt.includes(role.tool), `gravit's role list names ${role.tool}`);
+    const gravitPersona = readPersona(PERSONA_PATH).split("{{")[0];
 
-    /* The run protocol: gravit's prompt carries it (lunhui_read_run is registered), the role child's and the
-     * spawn child's below do not. */
-    assert.ok(renderPrompt(await ctx.systemPrompt.assemble(assembleContextFor(gravit))).includes(RUN_HEADING), "gravit reads the run protocol");
+    await prompt("RUN_PDF_READER");
+    const [pdfId, pdfChild] = await childAfter("PDF_FIXTURE");
+    assert.equal(headers.get(pdfId)?.agentPreset, "role-pdf-page-reader", "the child joins the role's own preset");
+    assert.equal(pdfChild[0].model, "flash-standin", "the child runs on its role's route");
+    assert.deepEqual(pdfChild[0].tools!.map((t) => t.name), ["read_image"], "the PDF page reader's tools are exactly its allow list");
+    const pdfSystem = textOf(pdfChild[0].messages[0]);
+    assert.ok(pdfSystem.includes("You are the PDF page reader"), "the role persona is the child's");
+    assert.equal(pdfSystem.includes(gravitPersona), false, "and it shadows gravit's");
+    assert.equal(pdfSystem.includes(CYCLE_HEADING), false, "no cycle contract for a role child");
+    assert.equal(pdfSystem.includes(source.tool), false, "nor the role list");
+    assert.equal(resultText(lastResult()), "PDF_DONE", "the child's report returns through the tool");
 
-    /* gravit's root: the submit is refused before the run is touched. */
-    await prompt("RUN_ROOT_SUBMIT");
-    await gravit.whenIdle();
-    const refused = lastResult();
-    assert.equal(refused.isError, true, "gravit's own submit fails");
-    assert.match(resultText(refused), /^Error: NOT_A_ROLE: /, "as NOT_A_ROLE");
-
-    /* The role child. */
-    await prompt("RUN_MARKET_ANALYST");
-    const child = await childAfter("MARKET_FIXTURE");
-    assert.equal(child[0].model, "flash-standin", "the child runs on its role's route");
-    assert.deepEqual(child[0].tools!.map((t) => t.name).sort(), [...analyst.allow].sort(), "the analyst's tools are exactly its allow list");
-    const system = textOf(child[0].messages[0]);
-    assert.ok(system.includes("市场与题材分析员"), "the role persona is the child's");
-    assert.equal(system.includes(readPersona(PERSONA_PATH).split("{{")[0]), false, "and it shadows gravit's");
-    assert.equal(system.includes(RUN_HEADING), false, "no run protocol for a role child: its allow list carries no lunhui_read_run, and it is no fork");
-    const childResults = toolTexts(child.at(-1)!);
-    assert.equal(childResults.length, 3, "the freeze, the read and the submit came back");
-    assert.match(childResults[0], /unknown tool "lunhui_freeze_index"/, "a freeze is out of the role child's reach");
-    assert.match(childResults[1], /NOT_EVALUABLE/, "the empty run's context expects NOT_EVALUABLE");
-    assert.match(childResults[2], /"accepted":true/, "the child's submit passed NOT_A_ROLE and was accepted");
-    assert.deepEqual((await service.readRun("cn-market", run)).manifest.artifacts, ["environment"], "the artifact landed in the run");
-    const artifact = JSON.parse(readFileSync(join(strategies, "cn-market", "analysis", run, "environment.json"), "utf8"));
-    assert.deepEqual([artifact.module, artifact.status, artifact.run], ["environment", "NOT_EVALUABLE", run]);
-    assert.equal(resultText(lastResult()), "MARKET_DONE", "the child's report returns through the tool");
-
-    /* A delegated child that can reach a freeze: NOT_GRAVIT; and, joined to gravit's preset, no role: NOT_A_ROLE
-     * (Review Focus 5, R44). It runs on dsh's managed `subagent`, which reports through gravit's settlement notice. */
-    await prompt("RUN_SPAWN_FREEZE");
-    await waitFor("the spawn's settlement notice", () => gravit.session.snapshotEvents().some((e) => e.type === "user/message"
-      && sourceKind((e.data ?? {}) as { source?: unknown }) === "subagent-settled" && JSON.stringify(e.data).includes("SPAWN_DONE")));
-    const spawn = await childAfter("SPAWN_FREEZE");
-    assert.ok(spawn[0].tools!.some((t) => t.name === "lunhui_freeze_index"), "the plain subagent child carries the freeze");
-    assert.ok(spawn[0].tools!.some((t) => t.name === "lunhui_read_run"), "and the run protocol's probe");
-    assert.equal(textOf(spawn[0].messages[0]).includes(RUN_HEADING), false, "yet no run protocol: it is a delegated child that is not a fork");
-    assert.match(toolTexts(spawn.at(-1)!)[0], /NOT_GRAVIT/, "and its call is NOT_GRAVIT");
-    assert.equal(headers.get([...requested.entries()].find(([, rs]) => rs === spawn)![0])?.agentPreset, "gravit", "the plain subagent child joins gravit's preset");
-    assert.match(toolTexts(spawn.at(-1)!)[1], /^Error: NOT_A_ROLE: /, "so its module submit is NOT_A_ROLE");
-    assert.deepEqual((await service.readRun("cn-market", run)).manifest.artifacts, ["environment"], "and nothing more landed in the run");
+    await prompt("RUN_SOURCE_READER");
+    const [sourceId, sourceChild] = await childAfter("SOURCE_FIXTURE");
+    assert.equal(headers.get(sourceId)?.agentPreset, "role-source-reader", "the child joins the role's own preset");
+    assert.equal(sourceChild[0].model, "echo", "with no route of its own, the child runs on the tree's default");
+    assert.deepEqual(sourceChild[0].tools!.map((t) => t.name).sort(), ["web_fetch", "web_search"], "the source reader's tools are its allow list and the face's web_fetch");
+    const sourceSystem = textOf(sourceChild[0].messages[0]);
+    assert.ok(sourceSystem.includes("You are the source reader"), "the role persona is the child's");
+    assert.equal(sourceSystem.includes(gravitPersona), false, "and it shadows gravit's");
+    assert.equal(sourceSystem.includes(CYCLE_HEADING), false, "no cycle contract for a role child");
+    assert.equal(sourceSystem.includes(pdf.tool), false, "nor the role list");
+    assert.equal(resultText(lastResult()), "SOURCE_DONE", "the child's report returns through the tool");
   } finally {
     await dispose?.();
-    await Promise.all([bots, fixtureRoles, strategies, root, home].map((dir) => rm(dir, { recursive: true, force: true })));
-  }
-});
-
-/* The shipped cn-stock-analyst on a real boot (modules spec A8, A23, A27, §5.9), on the second case's footing: a
- * fixture roles root with the stock analyst routed to the stub, a temp strategies root holding cn-market and a
- * strategy, `alpha`. The runs it reads are made through the booted `lunhuiRuns` service and the runs library's own
- * artifact writer, no freeze and no network: a cn-market run holding one evidence source of session 2026-10-23 (an
- * empty 涨停池), sealed, then its theme and sentiment artifacts landed as accepted - what the leader requires of its
- * cited run - and an alpha strategy run holding one frozen equity quote of the same session. The child, briefed with
- * the strategy, the run, the market run and the artifact, reads the leader context citing that market run and submits
- * the context's own example. What is pinned: the child's tools are exactly its allow list; its persona is its own;
- * the context cites the market run and expects OK; its leader submit passes NOT_A_ROLE and lands in the strategy run;
- * the same submit from gravit's root is NOT_A_ROLE. */
-test("roles smoke: cn-stock-analyst reads the leader context citing a sealed market run and submits as a role, gravit's own submit is NOT_A_ROLE", { skip: gated && "set FACE_SMOKE=1", timeout: 180_000 }, async () => {
-  const bots = await makeBotsRoot();
-  const fixtureRoles = await mkdtemp(join(tmpdir(), "face-roles-fixture-"));
-  const strategies = await realpath(await mkdtemp(join(tmpdir(), "face-roles-strategies-")));
-  const root = await realpath(await mkdtemp(join(tmpdir(), "face-roles-root-")));
-  const home = await mkdtemp(join(tmpdir(), "face-roles-home-"));
-  let dispose: (() => Promise<void>) | undefined;
-  try {
-    for (const entry of readdirSync(ROLES_ROOT, { withFileTypes: true })) {
-      if (entry.isDirectory()) await cp(join(ROLES_ROOT, entry.name), join(fixtureRoles, entry.name), { recursive: true });
-    }
-    const metaPath = join(fixtureRoles, "cn-stock-analyst", "role.yml");
-    writeFileSync(metaPath, readFileSync(metaPath, "utf8").replace(/^model: .*$/m, "model: stub/flash-standin"));
-    const roles = readRoles(fixtureRoles);
-    const analyst = roles.find((r) => r.id === "cn-stock-analyst")!;
-    assert.equal(analyst.model, "stub/flash-standin", "the fixture's stock analyst is routed to the stub");
-    assert.deepEqual(roles.map((r) => [r.id, r.allow]), readRoles(ROLES_ROOT).map((r) => [r.id, r.allow]), "and the fixture holds every shipped role, its tools unchanged");
-    for (const strategy of ["cn-market", "alpha"]) {
-      await mkdir(join(strategies, strategy));
-      await writeFile(join(strategies, strategy, "THESIS.md"), `# ${strategy} fixture\n`);
-    }
-    await mkdir(join(root, ".git"));
-    setupFaceProfile(home);
-    const patchPath = join(home, "profiles", "face", "cordis.patch.yml");
-    const patch = readFileSync(patchPath, "utf8").replace(/^\[\][ \t]*$/m, "");
-    writeFileSync(patchPath, `${patch}\n- id: mcp-account\n  disabled: true\n- id: agent-default-model\n  config:\n    provider: stub\n    model: echo\n- id: lunhui-runs\n  config:\n    strategiesRoot: ${JSON.stringify(strategies)}\n`);
-    const booted = await bootFace({ profileName: "face", port: 0, dshHome: home, botsRoot: bots, rolesRoot: fixtureRoles });
-    dispose = booted.dispose;
-    const { ctx } = booted;
-    type Meta = { received_at: string; session: string; host: string; delayed: boolean; truncated: boolean };
-    const service = ctx.get("lunhuiRuns") as {
-      strategiesRoot: string;
-      openRun(s: string, k: "market" | "strategy"): Promise<{ run: string }>;
-      addEvidence(s: string, r: string, source: string, items: unknown[], meta: Meta): Promise<unknown>;
-      sealRun(s: string, r: string): Promise<unknown>;
-      readRun(s: string, r: string): Promise<{ manifest: { artifacts: string[] } }>;
-    };
-    assert.equal(service.strategiesRoot, strategies, "the rows write under the temp strategies root");
-    const meta: Meta = { received_at: "2026-10-23T07:00:00.000Z", session: "2026-10-23", host: "fixture", delayed: false, truncated: false };
-    const { run: market } = await service.openRun("cn-market", "market");
-    await service.addEvidence("cn-market", market, "limit-up", [], meta);
-    await service.sealRun("cn-market", market);
-    const marketDir = join(strategies, "cn-market", "analysis", market);
-    await writeArtifact(marketDir, "sentiment", { module: "sentiment", run: market, status: "OK", state: "REPAIR", claims: [] });
-    await writeArtifact(marketDir, "theme", { module: "theme", run: market, status: "OK", mainline_candidates: [], claims: [] });
-    const { run } = await service.openRun("alpha", "strategy");
-    await service.addEvidence("alpha", run, "quotes", [{
-      symbol: "sh600519", name: "贵州茅台", provider: "tencent", kind: "quote", instrument: "equity",
-      last: 1500, previousClose: 1490, open: 1492, high: 1505, low: 1488, change: 10, changePercent: 0.67,
-      volumeShares: 3_000_000, amountCny: 4_500_000_000, quotedAt: "2026-10-23T15:00:00+08:00", quality: "close",
-    }], meta);
-    const requested = new Map<string, GenerateOptions[]>();
-    const headers = new Map<string, Session["header"]>();
-    const script = (request: GenerateOptions): StubReply => {
-      if (request.purpose !== undefined) return { kind: "text", text: "fixture" };
-      const id = String(request.sessionId);
-      requested.set(id, [...requested.get(id) ?? [], request]);
-      const header = ctx.sessions.get(request.sessionId!)?.header;
-      if (header !== undefined && !headers.has(id)) headers.set(id, { ...header });
-      const trigger = lastHuman(request);
-      const text = trigger ? textOf(trigger) : "";
-      const results = toolTexts(request);
-      const briefed = (marker: string) => request.messages.some((m) => sourceKind(m) !== "tool" && textOf(m).includes(marker));
-      if (header?.origin === "subagent" && briefed("STOCK_FIXTURE")) {
-        /* The role child: read the leader context citing the market run, submit its example. */
-        if (results.length === 0) return { kind: "tool", name: "lunhui_read_leader_context", args: { strategy: "alpha", run, market_run: market } };
-        if (results.length === 1) {
-          const context = JSON.parse(results[0]);
-          return { kind: "tool", name: "lunhui_submit_leader", args: { strategy: "alpha", run, analysis: JSON.stringify(context.example) } };
-        }
-        return { kind: "text", text: "STOCK_DONE" };
-      }
-      if (sourceKind(trigger!) === "user" && text === "RUN_ROOT_LEADER") return { kind: "tool", name: "lunhui_submit_leader", args: { strategy: "alpha", run, analysis: "{}" } };
-      if (sourceKind(trigger!) === "user" && text === "RUN_STOCK_ANALYST") return { kind: "tool", name: "role_cn_stock_analyst", args: { description: "Write the leader artifact", prompt: `STOCK_FIXTURE: strategy alpha, run ${run}, market_run ${market}; write leader.` } };
-      return { kind: "text", text: "PARENT_DONE" };
-    };
-    ctx.llm.registerAdapter(["stub"], new StubAdapter(script));
-    const base = `http://127.0.0.1:${ctx.webServer.port}`;
-    mountClient(ctx);
-    const cookie = await signIn(ctx, base);
-    const { sessionId } = await remote<{ sessionId: string }>(base, cookie, "session/create", { request: { cwd: root } });
-    const gravit = ctx.agents.get(SessionId(sessionId))!;
-    const prompt = (value: string) => remote(base, cookie, "session/prompt", { request: { requestId: `roles-${crypto.randomUUID()}`, sessionId, mode: "queue", content: [{ type: "text", text: value }] } });
-    const lastResult = () => (gravit.session.snapshotEvents().filter((e) => e.type === "tool/result").at(-1)!.data as { message: { isError?: boolean; content: ReadonlyArray<{ text?: string }> } }).message;
-    const resultText = (message: { content: ReadonlyArray<{ text?: string }> }) => message.content.map((b) => b.text ?? "").join("\n");
-
-    /* gravit's root: the submit is refused before the run is touched. */
-    await prompt("RUN_ROOT_LEADER");
-    await gravit.whenIdle();
-    const refused = lastResult();
-    assert.equal(refused.isError, true, "gravit's own leader submit fails");
-    assert.match(resultText(refused), /^Error: NOT_A_ROLE: /, "as NOT_A_ROLE");
-
-    /* The role child. */
-    await prompt("RUN_STOCK_ANALYST");
-    const found = () => [...requested.entries()].find(([id, rs]) => headers.get(id)?.origin === "subagent" && rs.some((r) => r.messages.some((m) => sourceKind(m) !== "tool" && textOf(m).includes("STOCK_FIXTURE"))));
-    await waitFor("child STOCK_FIXTURE", () => found() !== undefined);
-    await gravit.whenIdle();
-    const child = found()![1];
-    assert.equal(child[0].model, "flash-standin", "the child runs on its role's route");
-    assert.deepEqual(child[0].tools!.map((t) => t.name).sort(), [...analyst.allow].sort(), "the stock analyst's tools are exactly its allow list");
-    const system = textOf(child[0].messages[0]);
-    assert.ok(system.includes("个股与预期分析员"), "the role persona is the child's");
-    assert.equal(system.includes(readPersona(PERSONA_PATH).split("{{")[0]), false, "and it shadows gravit's");
-    const childResults = toolTexts(child.at(-1)!);
-    assert.equal(childResults.length, 2, "the read and the submit came back");
-    const context = JSON.parse(childResults[0]);
-    assert.deepEqual([context.module, context.market_run, context.status_expected], ["leader", market, "OK"], "the context cites the market run and expects OK");
-    assert.match(childResults[1], /"accepted":true/, "the child's leader submit passed NOT_A_ROLE and was accepted");
-    assert.deepEqual((await service.readRun("alpha", run)).manifest.artifacts, ["leader"], "the artifact landed in the strategy run");
-    const artifact = JSON.parse(readFileSync(join(strategies, "alpha", "analysis", run, "leader.json"), "utf8"));
-    assert.deepEqual([artifact.module, artifact.status, artifact.run, artifact.market_run], ["leader", "OK", run, market]);
-    assert.equal(resultText(lastResult()), "STOCK_DONE", "the child's report returns through the tool");
-  } finally {
-    await dispose?.();
-    await Promise.all([bots, fixtureRoles, strategies, root, home].map((dir) => rm(dir, { recursive: true, force: true })));
-  }
-});
-
-/* The shipped cn-reviewer on a real boot (modules spec A6, A8, A22, A23, §5.9), on the third case's footing: a fixture
- * roles root with the reviewer routed to the stub, a temp strategies root holding cn-market. The market run is made
- * through the booted `lunhuiRuns` service and the runs library's own artifact writer, no freeze and no network: one
- * evidence source of session 2026-10-23 (an empty 涨停池), sealed, then its environment, sentiment and theme artifacts
- * landed as accepted - what the review reads in cn-market. The child, briefed with the run alone (cn-market takes no
- * market_run), reads the counterevidence context and submits the context's own example. What is pinned: the child's
- * tools are exactly its allow list, sharing only `skill` with each analyst; its persona is its own; the context reads
- * the market run's three artifacts and, with no evidence row to cite, expects NOT_EVALUABLE naming the run's three
- * sources; its submit passes NOT_A_ROLE and lands in the market run; the same
- * submit from gravit's root is NOT_A_ROLE. */
-test("roles smoke: cn-reviewer reads the counterevidence context of a sealed cn-market run and submits as a role, gravit's own submit is NOT_A_ROLE", { skip: gated && "set FACE_SMOKE=1", timeout: 180_000 }, async () => {
-  const bots = await makeBotsRoot();
-  const fixtureRoles = await mkdtemp(join(tmpdir(), "face-roles-fixture-"));
-  const strategies = await realpath(await mkdtemp(join(tmpdir(), "face-roles-strategies-")));
-  const root = await realpath(await mkdtemp(join(tmpdir(), "face-roles-root-")));
-  const home = await mkdtemp(join(tmpdir(), "face-roles-home-"));
-  let dispose: (() => Promise<void>) | undefined;
-  try {
-    for (const entry of readdirSync(ROLES_ROOT, { withFileTypes: true })) {
-      if (entry.isDirectory()) await cp(join(ROLES_ROOT, entry.name), join(fixtureRoles, entry.name), { recursive: true });
-    }
-    const metaPath = join(fixtureRoles, "cn-reviewer", "role.yml");
-    writeFileSync(metaPath, readFileSync(metaPath, "utf8").replace(/^model: .*$/m, "model: stub/flash-standin"));
-    const roles = readRoles(fixtureRoles);
-    const reviewer = roles.find((r) => r.id === "cn-reviewer")!;
-    assert.equal(reviewer.model, "stub/flash-standin", "the fixture's reviewer is routed to the stub");
-    assert.deepEqual(roles.map((r) => [r.id, r.allow]), readRoles(ROLES_ROOT).map((r) => [r.id, r.allow]), "and the fixture holds every shipped role, its tools unchanged");
-    for (const analyst of roles.filter((r) => r.id.endsWith("-analyst"))) {
-      assert.deepEqual(reviewer.allow.filter((name) => analyst.allow.includes(name)), ["skill"], `the reviewer shares only skill with ${analyst.id}`);
-    }
-    /* The PDF page reader (plan 4) holds read_image alone: it shares no tool with the reviewer. */
-    const pdf = roles.find((r) => r.id === "pdf-page-reader")!;
-    assert.deepEqual(reviewer.allow.filter((name) => pdf.allow.includes(name)), [], "the reviewer shares no tool with pdf-page-reader");
-    await mkdir(join(strategies, "cn-market"));
-    await writeFile(join(strategies, "cn-market", "THESIS.md"), "# cn-market fixture\n");
-    await mkdir(join(root, ".git"));
-    setupFaceProfile(home);
-    const patchPath = join(home, "profiles", "face", "cordis.patch.yml");
-    const patch = readFileSync(patchPath, "utf8").replace(/^\[\][ \t]*$/m, "");
-    writeFileSync(patchPath, `${patch}\n- id: mcp-account\n  disabled: true\n- id: agent-default-model\n  config:\n    provider: stub\n    model: echo\n- id: lunhui-runs\n  config:\n    strategiesRoot: ${JSON.stringify(strategies)}\n`);
-    const booted = await bootFace({ profileName: "face", port: 0, dshHome: home, botsRoot: bots, rolesRoot: fixtureRoles });
-    dispose = booted.dispose;
-    const { ctx } = booted;
-    type Meta = { received_at: string; session: string; host: string; delayed: boolean; truncated: boolean };
-    const service = ctx.get("lunhuiRuns") as {
-      strategiesRoot: string;
-      openRun(s: string, k: "market"): Promise<{ run: string }>;
-      addEvidence(s: string, r: string, source: string, items: unknown[], meta: Meta): Promise<unknown>;
-      sealRun(s: string, r: string): Promise<unknown>;
-      readRun(s: string, r: string): Promise<{ manifest: { artifacts: string[] } }>;
-    };
-    assert.equal(service.strategiesRoot, strategies, "the rows write under the temp strategies root");
-    const meta: Meta = { received_at: "2026-10-23T07:00:00.000Z", session: "2026-10-23", host: "fixture", delayed: false, truncated: false };
-    const { run } = await service.openRun("cn-market", "market");
-    await service.addEvidence("cn-market", run, "limit-up", [], meta);
-    await service.sealRun("cn-market", run);
-    const runDir = join(strategies, "cn-market", "analysis", run);
-    await writeArtifact(runDir, "environment", { module: "environment", run, status: "OK", index_state: "UNKNOWN", liquidity_state: "UNKNOWN", claims: [] });
-    await writeArtifact(runDir, "sentiment", { module: "sentiment", run, status: "OK", state: "REPAIR", claims: [] });
-    await writeArtifact(runDir, "theme", { module: "theme", run, status: "OK", mainline_candidates: [], claims: [] });
-    const requested = new Map<string, GenerateOptions[]>();
-    const headers = new Map<string, Session["header"]>();
-    const script = (request: GenerateOptions): StubReply => {
-      if (request.purpose !== undefined) return { kind: "text", text: "fixture" };
-      const id = String(request.sessionId);
-      requested.set(id, [...requested.get(id) ?? [], request]);
-      const header = ctx.sessions.get(request.sessionId!)?.header;
-      if (header !== undefined && !headers.has(id)) headers.set(id, { ...header });
-      const trigger = lastHuman(request);
-      const text = trigger ? textOf(trigger) : "";
-      const results = toolTexts(request);
-      const briefed = (marker: string) => request.messages.some((m) => sourceKind(m) !== "tool" && textOf(m).includes(marker));
-      if (header?.origin === "subagent" && briefed("REVIEW_FIXTURE")) {
-        /* The role child: read the counterevidence context of the cn-market run, no market_run, submit its example. */
-        if (results.length === 0) return { kind: "tool", name: "lunhui_read_counterevidence_context", args: { strategy: "cn-market", run } };
-        if (results.length === 1) {
-          const context = JSON.parse(results[0]);
-          return { kind: "tool", name: "lunhui_submit_counterevidence", args: { strategy: "cn-market", run, analysis: JSON.stringify(context.example) } };
-        }
-        return { kind: "text", text: "REVIEW_DONE" };
-      }
-      if (sourceKind(trigger!) === "user" && text === "RUN_ROOT_REVIEW") return { kind: "tool", name: "lunhui_submit_counterevidence", args: { strategy: "cn-market", run, analysis: "{}" } };
-      if (sourceKind(trigger!) === "user" && text === "RUN_REVIEWER") return { kind: "tool", name: "role_cn_reviewer", args: { description: "Write the counterevidence artifact", prompt: `REVIEW_FIXTURE: strategy cn-market, run ${run}; write counterevidence.` } };
-      return { kind: "text", text: "PARENT_DONE" };
-    };
-    ctx.llm.registerAdapter(["stub"], new StubAdapter(script));
-    const base = `http://127.0.0.1:${ctx.webServer.port}`;
-    mountClient(ctx);
-    const cookie = await signIn(ctx, base);
-    const { sessionId } = await remote<{ sessionId: string }>(base, cookie, "session/create", { request: { cwd: root } });
-    const gravit = ctx.agents.get(SessionId(sessionId))!;
-    const prompt = (value: string) => remote(base, cookie, "session/prompt", { request: { requestId: `roles-${crypto.randomUUID()}`, sessionId, mode: "queue", content: [{ type: "text", text: value }] } });
-    const lastResult = () => (gravit.session.snapshotEvents().filter((e) => e.type === "tool/result").at(-1)!.data as { message: { isError?: boolean; content: ReadonlyArray<{ text?: string }> } }).message;
-    const resultText = (message: { content: ReadonlyArray<{ text?: string }> }) => message.content.map((b) => b.text ?? "").join("\n");
-
-    /* gravit's root: the submit is refused before the run is touched. */
-    await prompt("RUN_ROOT_REVIEW");
-    await gravit.whenIdle();
-    const refused = lastResult();
-    assert.equal(refused.isError, true, "gravit's own counterevidence submit fails");
-    assert.match(resultText(refused), /^Error: NOT_A_ROLE: /, "as NOT_A_ROLE");
-
-    /* The role child. */
-    await prompt("RUN_REVIEWER");
-    const found = () => [...requested.entries()].find(([id, rs]) => headers.get(id)?.origin === "subagent" && rs.some((r) => r.messages.some((m) => sourceKind(m) !== "tool" && textOf(m).includes("REVIEW_FIXTURE"))));
-    await waitFor("child REVIEW_FIXTURE", () => found() !== undefined);
-    await gravit.whenIdle();
-    const child = found()![1];
-    assert.equal(child[0].model, "flash-standin", "the child runs on its role's route");
-    assert.deepEqual(child[0].tools!.map((t) => t.name).sort(), [...reviewer.allow].sort(), "the reviewer's tools are exactly its allow list");
-    const system = textOf(child[0].messages[0]);
-    assert.ok(system.includes("反证审查员"), "the role persona is the child's");
-    assert.equal(system.includes(readPersona(PERSONA_PATH).split("{{")[0]), false, "and it shadows gravit's");
-    const childResults = toolTexts(child.at(-1)!);
-    assert.equal(childResults.length, 2, "the read and the submit came back");
-    const context = JSON.parse(childResults[0]);
-    assert.deepEqual([context.module, context.status_expected, context.missing], ["counterevidence", "NOT_EVALUABLE", ["index", "limit-up", "boards"]],
-      "no evidence row to cite: the context expects NOT_EVALUABLE naming the run's sources");
-    assert.equal(context.market_run, undefined, "cn-market cites no market run");
-    assert.deepEqual(context.artifacts.map((row: { module: string }) => row.module), ["environment", "sentiment", "theme"], "the market run's three artifacts are the ones reviewed");
-    assert.match(childResults[1], /"accepted":true/, "the child's counterevidence submit passed NOT_A_ROLE and was accepted");
-    assert.deepEqual((await service.readRun("cn-market", run)).manifest.artifacts, ["environment", "sentiment", "theme", "counterevidence"], "the artifact landed in the market run");
-    const artifact = JSON.parse(readFileSync(join(runDir, "counterevidence.json"), "utf8"));
-    assert.deepEqual([artifact.module, artifact.status, artifact.run, artifact.items], ["counterevidence", "NOT_EVALUABLE", run, []]);
-    assert.equal(resultText(lastResult()), "REVIEW_DONE", "the child's report returns through the tool");
-  } finally {
-    await dispose?.();
-    await Promise.all([bots, fixtureRoles, strategies, root, home].map((dir) => rm(dir, { recursive: true, force: true })));
+    await Promise.all([bots, fixtureRoles, root, home].map((dir) => rm(dir, { recursive: true, force: true })));
   }
 });

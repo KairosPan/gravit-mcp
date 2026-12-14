@@ -12,7 +12,7 @@ export const boxCovered = state => Boolean(state.sheet) || Boolean(state.identit
 
 /** What the box steps aside for: a drawer open on the right, else Trade's open ticket; null when nothing. */
 export function boxAside(state) {
-  if (state.sellMany || state.runSheet || state.lunhui?.stock || state.detailsOpen || state.settingsOpen
+  if (state.sellMany || state.detailsOpen || state.settingsOpen
     || state.account?.statementOpen || state.account?.detailsVenue) return 'drawer';
   if (state.route.screen === 'trade' && state.trade?.ticket) return 'ticket';
   return null;

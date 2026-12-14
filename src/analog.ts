@@ -1,5 +1,5 @@
 /** The analog rows: past events like a stock's present news, measured, as
- * in-process dsh rows - boot.ts composes them right after the Lunhui rows, in
+ * in-process dsh rows - boot.ts composes them right after the memory row, in
  * the same project layer, below everything the operator writes, so an operator
  * row with one of these ids replaces that row's config (a replacement restates
  * `viewsDir`) and `disabled: true` removes it.

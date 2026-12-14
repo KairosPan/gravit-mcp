@@ -2,24 +2,17 @@
 /** The pre-market report: `builtin:report`, a strategy's producer (P4 rulings 3, 4, 8, 10; spec §5.10).
  *
  * WHAT IT GIVES. A strategy's standing order runs this producer before its turn, and the firing quotes its text in the
- * wake message beside the order's own (the template's `strategies/_template/STANDING.md`). The text is a
- * {@link Report} as JSON: the strategy's screen line, its `status.yaml`, the last print of each symbol its levels name
+ * wake message beside the order's own (a copy of `desk/STANDING.report.example.md`). The text is a
+ * {@link Report} as JSON: the strategy's status as the memory holds it, the last print of each symbol its levels name
  * and each level against it - the block the model writes the operator's pre-market message from.
  *
  * WHAT IT READS (P4-1). Nothing but:
- * - the strategy's Lunhui runs, `<dir>/analysis/<run>/run.json`, through channels.ts `readRunManifests` - the screen;
- * - `<dir>/status.yaml`, through desk-book.ts `readDeskFile` (no link followed, no FIFO waited on, capped) and then
- *   channels.ts `statusOfText` on the bytes that read gave - the file is opened and parsed once;
+ * - the strategy's status from the memory, through `deps.strategy` (src/strategy-memory.ts `reportStatusReader`), the
+ *   strategy being the firing's folder's name; no file under the folder is read for it - `status.yaml` is no source;
  * - the firing's verified `levels.yml` bytes, `input.levels` - never the file, which a research session can write
  *   between the firing's check and this read;
  * - the Market's quote source: ONE snapshot per market that has symbols, the two in parallel.
- * The screen is read first, before any quote is asked.
- *
- * THE SCREEN (ruling 3). No screen exists apart from the strategy's Lunhui research run, so the screen line is the
- * newest sealed run, by its `sealed_at` instant, never by string: a run sealed for the previous session or later
- * covers it, and the line names the latest-sealed covering run, else the latest-sealed run. An open run is neither
- * taken nor counted; a manifest that cannot be used and a `sealed_at` that is no time are counted in `skipped`. A
- * strategy with no `analysis/` - or one that is a link - has {@link NO_SCREEN}.
+ * The status is read first, before any quote is asked.
  *
  * EACH PRINT ON ITS OWN MARKET (ruling 4). A quote is judged on its own market's date (`dateOf`), whatever the
  * order's market: `pre-market` before that date's session opens, `session` after; `close` when it is dated the
@@ -33,19 +26,19 @@
  * FAILURES ARE DATA. The report fails - `{ ok: false }` - for a firing that is not its own (not `strategies/<name>`, no
  * verified levels, a date it cannot read), and when no symbol it asked for is priced, and it then still carries
  * itself. `quotesError` is the Global Constraints' "Quote texts", word for word. A file that is missing, malformed,
- * unreadable or refused is named in its block and never fails it. {@link reportProducer} never rejects. Informs only
- * (B2): it measures distances to the operator's own levels and proposes nothing.
+ * unreadable or refused is named in its block and never fails it; so is a status the memory does not hold, cannot
+ * be reached for or could not read (`statusFrom`, with `statusWhy` the reader's words, never a library's message).
+ * {@link reportProducer} never rejects. Informs only (B2): it measures distances to the operator's own levels and
+ * proposes nothing.
  *
- * MODULE WEIGHT. It brings desk-book.ts, channels.ts and js-yaml, so only a firing loads it - through the schedule,
+ * MODULE WEIGHT. It brings desk-book.ts and js-yaml, so only a firing loads it - through the schedule,
  * itself loaded on first use - and the pause switch never does.
  * @module
  */
-import { join } from "node:path";
+import { basename } from "node:path";
 import { priceStamp } from "./alert-text.ts";
-import { readRunManifests, statusOfText, type ChannelStatus } from "./channels.ts";
-import { levelDistancePct, parseLevels, readDeskFile, type Level, type LevelKind, type LoadRefusal } from "./desk-book.ts";
-import { deskTime } from "./desk.ts";
-import { cut, escaped } from "./echo.ts";
+import { levelDistancePct, parseLevels, type Level, type LevelKind, type LoadRefusal } from "./desk-book.ts";
+import { cut } from "./echo.ts";
 import { bjDate, bjSessionTime, dateOf, etClock, etDate, etTime } from "./et.ts";
 import { HttpError } from "./http.ts";
 import { sessionFor, xnysWindow, type MarketSession } from "./market-clock.ts";
@@ -58,21 +51,17 @@ import { xshgSession } from "./xshg-clock.ts";
 
 /* ---------- the limits and the words ---------- */
 
-/** The most Lunhui runs the screen reads, the newest by id. */
-export const SCREEN_RUNS_MAX = 200;
 /** The most characters (code points) a status text keeps; a longer one keeps one fewer and ends `…`. */
 export const STATUS_TEXT_MAX = 300;
 /** The most `numbers` keys a status keeps; the rest are one `"…": "<k> more"`. */
 export const STATUS_NUMBERS_MAX = 20;
-/** The screen line of a strategy with no `analysis/`. */
-export const NO_SCREEN = "no screen is wired for this strategy";
+/** The status's why when the report was handed no reader of the memory. */
+export const NO_STATUS_READER = "the report has no handle on the memory";
+/** The status's why when the reader itself failed: a fixed sentence, never the thrown message, which may hold a path. */
+const STATUS_READ_FAILED = "the memory could not be read";
 
 /** The most days {@link previousSessionDate} walks back. */
 const SESSION_WALK_DAYS = 10;
-/** A manifest's string the line names, or this when it holds none. */
-const UNKNOWN = "unknown";
-/** `sealed_at` as a time: an ISO date-time `Date.parse` reads. */
-const ISO_RE = /^\d{4}-\d{2}-\d{2}T/;
 /** A quote's status when its market was not priced, or the snapshot holds none for it. */
 const UNAVAILABLE = "unavailable";
 /** The error when no symbol asked for is priced and no reason was given. */
@@ -83,16 +72,6 @@ const MARKET_WORDS: Readonly<Record<Market, string>> = { us: "US", cn: "A-share"
 const MARKETS: readonly Market[] = ["us", "cn"];
 
 /* ---------- the shapes ---------- */
-
-/** The screen line and the run it names. `skipped` counts the unusable manifests and the `sealed_at`s that are no
- * time, present only when above 0. */
-export interface Screen {
-  wired: boolean;
-  ran: boolean | null;
-  line: string;
-  run?: { id: string; kind: string; session: string; sealedAt: string; artifacts: string[] };
-  skipped?: number;
-}
 
 /** How a print stands to its market's date (ruling 4). */
 export type Print = "pre-market" | "session" | "close" | "earlier" | "none";
@@ -126,26 +105,44 @@ export interface ReportLevel {
   crossedSinceClose: boolean | null;
 }
 
-/** The block, in the key order its text is written in: the screen near the front, so a cut keeps it. */
+/** A strategy's status as the memory answers it (src/strategy-memory.ts `reportStatusReader`): its fields, or where
+ * it could not come from and why, in words that name no absolute path. */
+export type StrategyStatusRead =
+  | { from: "memory"; status: string; one_line: string | null; next: string | null; numbers: Record<string, number> }
+  | { from: "missing" | "not connected" | "unreadable"; why: string };
+
+/** The status as the block carries it: each text clipped, `numbers` written as strings and past
+ * {@link STATUS_NUMBERS_MAX} keys counted. */
+export interface ReportStatus {
+  status?: string;
+  one_line?: string;
+  next?: string;
+  numbers?: Record<string, string>;
+}
+
+/** The block, in the key order its text is written in. */
 export interface Report {
   strategy: string;
   market: Market;
   date: string;
   takenAt: string;
   session: { open: string; close: string; early: boolean };
-  screen: Screen;
-  statusFile: "read" | "missing" | "unreadable" | "malformed";
-  status: ChannelStatus;
+  statusFrom: StrategyStatusRead["from"];
+  statusWhy?: string;
+  status: ReportStatus;
   quotes: ReportQuote[];
   quotesError?: string;
   levels: { file: string; rows: ReportLevel[]; refusals: LoadRefusal[]; missing?: true; error?: string };
 }
 
-/** What the report closes over: the Market's quote source, the repository root, and `now` (default `Date.now`). */
+/** What the report closes over: the Market's quote source, `now` (default `Date.now`), and `strategy`, the reader of
+ * a strategy's status from the memory - none, and the status is `not connected`. The report awaits `strategy` before
+ * any quote and sets no time limit of its own, so it must be bounded: it answers (late, at worst) within its own
+ * bound and never hangs (src/strategy-memory.ts `reportStatusReader`, 5,000 ms). */
 export interface ReportDeps {
   quotes: Pick<MarketQuoteSource, "snapshot" | "unavailable">;
-  root: string;
   now?: () => number;
+  strategy?: (name: string) => Promise<StrategyStatusRead>;
 }
 
 /* ---------- small helpers ---------- */
@@ -155,12 +152,6 @@ function messageOf(error: unknown): string {
   if (error instanceof Error) return error.message;
   const message = (error as { message?: unknown } | null | undefined)?.message;
   return typeof message === "string" ? message : String(error);
-}
-
-/** A thrown value's errno code, else its message. */
-function codeOf(error: unknown): string {
-  const code = (error as { code?: unknown } | null | undefined)?.code;
-  return typeof code === "string" ? code : messageOf(error);
 }
 
 /** Whether `value` is a price: a finite number above 0. */
@@ -179,18 +170,13 @@ function dayBefore(date: string): string {
   return new Date(Date.parse(`${date}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 }
 
-/** A manifest's text as a line names it: one plain line, at most 60 characters, else {@link UNKNOWN}. */
-function named(value: unknown): string {
-  return typeof value === "string" && value !== "" ? escaped(cut(value)) : UNKNOWN;
-}
-
 /** A market's session on its own date, or `undefined` for a closed day or one the calendar does not cover. */
 function sessionOn(market: Market, date: string): MarketSession | undefined {
   const session = market === "cn" ? xshgSession(date) : sessionFor(xnysWindow(date, 1), date);
   return typeof session === "object" ? session : undefined;
 }
 
-/* ---------- the screen ---------- */
+/* ---------- the previous session ---------- */
 
 /**
  * The market's last session before `date`: walked back day by day, at most 10 days, on the XNYS rules or the XSHG
@@ -215,76 +201,6 @@ export function previousSessionDate(market: Market, date: string): string | { er
   }
 }
 
-/** A sealed run, as the screen weighs it. */
-interface Sealed {
-  id: string;
-  at: number;
-  sealedAt: string;
-  manifest: Record<string, unknown>;
-}
-
-/**
- * The strategy's screen line (ruling 3; see the module header).
- * @param root - the repository root.
- * @param dir - the strategy's directory, repo-relative (`strategies/<name>`).
- * @param market - the order's market: whose previous session a run must cover.
- * @param date - the order's market date.
- * @param now - the time the line is written at, for {@link deskTime}.
- */
-export async function readScreen(root: string, dir: string, market: Market, date: string, now: number): Promise<Screen> {
-  let manifests: Awaited<ReturnType<typeof readRunManifests>>;
-  try {
-    manifests = await readRunManifests(join(root, dir), SCREEN_RUNS_MAX);
-  } catch (error) {
-    const code = codeOf(error);
-    if (code === "ENOENT" || code === "ENOTDIR") return { wired: false, ran: null, line: NO_SCREEN };
-    return { wired: true, ran: null, line: `cannot tell whether the screen ran: ${dir}/analysis/ cannot be read (${code})` };
-  }
-  let skipped = 0;
-  const sealed: Sealed[] = [];
-  for (const entry of manifests) {
-    if ("missing" in entry) continue;
-    if ("unusable" in entry) {
-      skipped += 1;
-      continue;
-    }
-    const at = entry.manifest.sealed_at;
-    if (at === undefined || at === null) continue; // open: neither taken nor counted
-    const ms = typeof at === "string" && ISO_RE.test(at) ? Date.parse(at) : Number.NaN;
-    if (!Number.isFinite(ms)) {
-      skipped += 1;
-      continue;
-    }
-    sealed.push({ id: entry.run, at: ms, sealedAt: at as string, manifest: entry.manifest });
-  }
-  const tail = skipped > 0 ? { skipped } : {};
-  if (sealed.length === 0) return { wired: true, ran: false, line: `not run: no Lunhui run in ${dir}/analysis/ is sealed`, ...tail };
-  const prev = previousSessionDate(market, date);
-  if (typeof prev !== "string") return { wired: true, ran: null, line: `cannot tell whether the screen ran: ${prev.error}`, ...tail };
-
-  /* the latest by instant, the newer id winning a tie (the list is newest first) */
-  const latest = (runs: readonly Sealed[]): Sealed | undefined => runs.reduce<Sealed | undefined>((best, run) => (best === undefined || run.at > best.at ? run : best), undefined);
-  const covers = (run: Sealed): boolean => {
-    const session = run.manifest.session;
-    return typeof session === "string" && isEtDate(session) && session >= prev;
-  };
-  const covering = latest(sealed.filter(covers));
-  const chosen = (covering ?? latest(sealed)) as Sealed;
-  const raw = chosen.manifest.artifacts;
-  const run = {
-    id: chosen.id,
-    kind: named(chosen.manifest.kind),
-    session: named(chosen.manifest.session),
-    sealedAt: chosen.sealedAt,
-    artifacts: Array.isArray(raw) && raw.every((item) => typeof item === "string") ? raw.map((item: string) => escaped(cut(item))) : [],
-  };
-  const sealedTime = deskTime(new Date(chosen.at), new Date(now));
-  const line = covering !== undefined
-    ? `ran: Lunhui run ${run.id} (${run.kind}) sealed ${sealedTime} covers the ${run.session} session; artifacts: ${run.artifacts.length === 0 ? "none" : run.artifacts.join(", ")}`
-    : `not run for the ${prev} session: the last sealed Lunhui run is ${run.id} (${run.kind}), for the ${run.session} session, sealed ${sealedTime}`;
-  return { wired: true, ran: covering !== undefined, line, run, ...tail };
-}
-
 /* ---------- the status ---------- */
 
 /** `text` kept to {@link STATUS_TEXT_MAX} characters (code points), the last a `…` when cut. */
@@ -292,30 +208,33 @@ function clip(text: string): string {
   return cut(text, STATUS_TEXT_MAX);
 }
 
-/** The status as the block carries it: each text clipped, `numbers` past {@link STATUS_NUMBERS_MAX} keys counted. */
-function boundedStatus(status: ChannelStatus): ChannelStatus {
-  const out: ChannelStatus = {};
-  if (status.status !== undefined) out.status = clip(status.status);
-  if (status.one_line !== undefined) out.one_line = clip(status.one_line);
-  if (status.next !== undefined) out.next = clip(status.next);
-  if (status.numbers !== undefined) {
-    const entries = Object.entries(status.numbers);
-    const numbers: Record<string, string> = {};
-    for (const [key, value] of entries.slice(0, STATUS_NUMBERS_MAX)) numbers[clip(key)] = clip(value);
-    if (entries.length > STATUS_NUMBERS_MAX) numbers["…"] = `${entries.length - STATUS_NUMBERS_MAX} more`;
-    out.numbers = numbers;
-  }
+/** The memory's status as the block carries it: each text clipped, a null one left out, `numbers` written as
+ * strings, past {@link STATUS_NUMBERS_MAX} keys counted. */
+function boundedStatus(read: Extract<StrategyStatusRead, { from: "memory" }>): ReportStatus {
+  const out: ReportStatus = { status: clip(read.status) };
+  if (read.one_line !== null) out.one_line = clip(read.one_line);
+  if (read.next !== null) out.next = clip(read.next);
+  const entries = Object.entries(read.numbers);
+  const numbers: Record<string, string> = {};
+  for (const [key, value] of entries.slice(0, STATUS_NUMBERS_MAX)) numbers[clip(key)] = clip(String(value));
+  if (entries.length > STATUS_NUMBERS_MAX) numbers["…"] = `${entries.length - STATUS_NUMBERS_MAX} more`;
+  out.numbers = numbers;
   return out;
 }
 
-/** `<dir>/status.yaml`: how its read went, and its values - {@link statusOfText} of the text the guarded read
- * gave, so the file is opened once, and only as a regular file with one name. */
-async function readStatus(root: string, dir: string): Promise<Pick<Report, "statusFile" | "status">> {
-  const file = await readDeskFile(join(root, dir, "status.yaml"));
-  if (file.state === "absent") return { statusFile: "missing", status: {} };
-  if (file.state !== "ok") return { statusFile: "unreadable", status: {} };
-  const { status, malformed } = statusOfText(file.text);
-  return { statusFile: malformed ? "malformed" : "read", status: boundedStatus(status) };
+/** The strategy's status from the memory: `deps.strategy` asked for `name`, the firing folder's last part. No reader
+ * is `not connected`; a reader that throws is `unreadable` in a fixed sentence; any answer but `memory` carries its
+ * `why` and an empty status. */
+async function readStatus(deps: ReportDeps, name: string): Promise<Pick<Report, "statusFrom" | "statusWhy" | "status">> {
+  if (deps.strategy === undefined) return { statusFrom: "not connected", statusWhy: NO_STATUS_READER, status: {} };
+  let read: StrategyStatusRead;
+  try {
+    read = await deps.strategy(name);
+  } catch {
+    return { statusFrom: "unreadable", statusWhy: STATUS_READ_FAILED, status: {} };
+  }
+  if (read.from === "memory") return { statusFrom: "memory", status: boundedStatus(read) };
+  return { statusFrom: read.from, statusWhy: read.why, status: {} };
 }
 
 /* ---------- the quotes ---------- */
@@ -450,7 +369,7 @@ function sessionTime(market: Market, instant: string): string {
 
 /**
  * Build one strategy's pre-market report for one firing (see the module header).
- * @param deps - the quote source, the repository root and the clock.
+ * @param deps - the quote source, the clock and the status reader.
  * @param input - the firing: `dir` the strategy, `market` its market (absent is `us`), `date` that market's date,
  *   `session` the times shown, `levels` the verified bytes.
  * @returns `{ ok: true, text }`, the {@link Report} as JSON; `{ ok: false, error, text }` when no symbol asked for is
@@ -465,9 +384,8 @@ export async function buildReport(deps: ReportDeps, input: ProducerInput): Promi
   }
   const clock = deps.now ?? Date.now;
   const market: Market = input.market ?? "us";
-  /* the screen first, before any quote is asked */
-  const screen = await readScreen(deps.root, input.dir, market, input.date, clock());
-  const status = await readStatus(deps.root, input.dir);
+  /* the status first, before any quote is asked */
+  const status = await readStatus(deps, basename(input.dir));
 
   const verified = input.levels;
   const parsed = verified.text === null ? undefined : parseLevels(verified.text, verified.file, input.date, verified.sha256);
@@ -492,8 +410,8 @@ export async function buildReport(deps: ReportDeps, input: ProducerInput): Promi
     date: input.date,
     takenAt: `${etClock(new Date(now))} ET`,
     session: { open: sessionTime(market, input.session.open), close: sessionTime(market, input.session.close), early: input.session.early },
-    screen,
-    statusFile: status.statusFile,
+    statusFrom: status.statusFrom,
+    ...(status.statusWhy === undefined ? {} : { statusWhy: status.statusWhy }),
     status: status.status,
     quotes,
     ...(quotesError === undefined ? {} : { quotesError }),
@@ -519,7 +437,7 @@ function stopped(signal: AbortSignal): ProducerOutput {
  * stops when `signal` aborts - the firing's deadline - settling at once with `{ ok: false, error: "stopped: <reason>"
  * }`, and starts nothing when the signal has already aborted; what it started runs on to its own end, unread. It never
  * rejects: anything the report did not expect is `{ ok: false, error: "the report failed: <message>" }`.
- * @param deps - the quote source, the repository root and the clock.
+ * @param deps - the quote source, the clock and the status reader.
  */
 export function reportProducer(deps: ReportDeps): BuiltinProducer {
   return (input, signal) => {

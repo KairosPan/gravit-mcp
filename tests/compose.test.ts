@@ -30,7 +30,7 @@ test("compose.yml runs the face, the account and the market as three boxes, the 
   assert.match(c.services.market.healthcheck.test.join(" "), /4821\/api\/health/);
   assert.equal(c.services.market.environment.MARKET_BIND, "0.0.0.0");
   assert.equal(c.services.market.environment.MARKET_HOSTS, "market:4821");
-  assert.deepEqual(c.services.market.env_file, [{ path: ".env.ifind", required: false }]);
+  assert.deepEqual(c.services.market.env_file, [{ path: ".env.ifind", required: false }, { path: ".env.news", required: false }]);
   assert.equal(c.services.account.env_file, undefined);
   assert.equal(c.services.account.environment.PORTFOLIO_MARKET_URL, "http://market:4821");
   assert.equal(c.services.account.depends_on.market.condition, "service_healthy");
@@ -54,6 +54,10 @@ test("compose.yml runs the face, the account and the market as three boxes, the 
   assert.equal(c.services.agent.environment.FACE_AKSHARE_MCP_COMMAND, undefined);
   assert.deepEqual(c.services.agent.env_file, [{ path: ".env.deepseek", required: false }]);
   assert.ok(Object.keys(c.services.agent.environment).every(k => !k.startsWith("IFIND")));
+  // The news keys are the market's, from its own env_file alone: no box's environment names one.
+  for (const name of ["agent", "account", "market"]) {
+    assert.ok(Object.keys(c.services[name]!.environment ?? {}).every(k => !k.startsWith("NEWS_")), `the ${name} box's environment names no NEWS_ key`);
+  }
   const agentMounts = c.services.agent.volumes.map(String);
   // An allowlist of the tree at its own host path, never the root: compose runs at the repo
   // root, so `./<name>` is the repo's and `${PWD}` is the same directory as the shell sees it.

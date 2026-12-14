@@ -305,13 +305,17 @@ export type AlertMessageSource = { kind: "alert"; alert: string; symbol: string;
 export type DeskStateMessageSource = { kind: "desk"; form: "state" };
 /** A routine's run (src/routine-run.ts): the routine's id, its slot (`HH:MM`, New York) and the New York date. */
 export type RoutineMessageSource = { kind: "routine"; routine: string; slot: string; date: string };
+/** A news brief's post (src/news-brief.ts): the story, the push's alert, its label and the pass its records name. */
+export type NewsBriefMessageSource = { kind: "news-brief"; story: string; alert: string; symbol: string; pass: string };
 /** The `source` of a message the face sends the desk: the log's, the ledger's and the client's record of
  * what {@link provenanceLine} tells the model. */
-export type DeskMessageSource = TelegramMessageSource | ScheduleMessageSource | AlertMessageSource | DeskStateMessageSource | RoutineMessageSource;
+export type DeskMessageSource =
+  | TelegramMessageSource | ScheduleMessageSource | AlertMessageSource | DeskStateMessageSource | RoutineMessageSource | NewsBriefMessageSource;
 
 /* Declared kinds, so `createUserMessage` takes them (dsh-llm's map is merge-extensible; src/room-rules.ts
  * adds the room's the same way). dsh 0.2's v4 log admits any non-empty kind but `plugin`; spike 4
- * measured the first three written, replayed and re-booted; `desk` is the desk state's, `routine` a routine run's. */
+ * measured the first three written, replayed and re-booted; `desk` is the desk state's, `routine` a routine run's,
+ * `news-brief` a news brief's post. */
 declare module "@deepseek-ai/dsh-llm" {
   interface MessageSourceMap {
     telegram: TelegramMessageSource;
@@ -319,6 +323,7 @@ declare module "@deepseek-ai/dsh-llm" {
     alert: AlertMessageSource;
     desk: DeskStateMessageSource;
     routine: RoutineMessageSource;
+    "news-brief": NewsBriefMessageSource;
   }
 }
 

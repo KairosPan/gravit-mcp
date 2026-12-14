@@ -243,6 +243,7 @@ test("every other end answers as a reply with its own line", async () => {
   await waitFor("four notes", () => h.noted.length === 4);
   assert.deepEqual(h.noted.map((r) => r.outcome), ["failed", "ended", "cancelled", "refused"]);
   assert.deepEqual((await events(h)).map((e) => e.kind), ["desk-turn", "desk-turn", "desk-turn", "desk-refused"]);
+  for (const r of h.noted) assert.equal("sources" in r || "cut" in r, false, "no sources and no cut at an end with no reply of gravit's");
 });
 
 test("a batch post renders the alerts form, and an alert's 0 is a message id", async () => {
@@ -439,6 +440,10 @@ test("a create that never settles makes the post refuse at the bound, an agent m
   });
   let first: PostResult | undefined;
   const posting = annotate(h, "a-000000000001", 11).then((r) => { first = r; return r; });
+  /* the post sets its 5 min bound only after its pause, budget and fence reads, real file I/O that no fake clock
+   * drives, and just before it asks for the agent: wait for that ask, or a busy machine moves the clock before the
+   * bound is set and the post never ends (CI, 2026-12-12) */
+  await waitFor("the making under way", () => calls === 1);
   await h.clock.advance(299_999);
   assert.equal(first, undefined, "still waiting inside the bound");
   await h.clock.advance(1);
@@ -515,6 +520,39 @@ function fakeLane(blocks = [BLOCK], later: string[] = [], broken = false) {
 }
 const postWith = (h: Harness, readThrough: { asks: typeof NVDA_ASK[]; later: typeof NVDA_EVENT[] }) =>
   h.annotator.post({ text: "NVDA fell", source: { kind: "alert", symbol: "NVDA", rule: "watch-nvda" }, message: alertOf("a-000000000001"), replyTo: "telegram:41", readThrough });
+
+test("the note keeps the reply's sources whole, parsed before the cut, and says it was cut", async () => {
+  const CNBC = "https://www.cnbc.com/2026/11/18/intel-first-18a-foundry-customer.html";
+  const h = await harness();
+  const long = `${"y".repeat(2_100)}\n来源：\n- CNBC 11-18 20:05 ET · Intel lands a foundry customer · ${CNBC}\n- desk_quotes NASDAQ 10:23–10:24 ET`;
+  const first = sessionOf(await annotate(h, "a-000000000001", 11));
+  startTurn(h, first, 1, alertOf("a-000000000001")); answer(h, first, 1, long); endTurn(h, first, 1);
+  await waitFor("the note", () => h.noted.length === 1);
+  assert.equal(h.noted[0].text.length, 2_000);
+  assert.equal(h.noted[0].text.includes("来源"), false);
+  assert.equal(h.noted[0].cut, true);
+  assert.deepEqual(h.noted[0].sources, [
+    { outlet: "CNBC", time: "11-18 20:05 ET", title: "Intel lands a foundry customer", url: CNBC },
+    { outlet: "desk_quotes NASDAQ", time: "10:23–10:24 ET" },
+  ]);
+  const second = sessionOf(await annotate(h, "a-000000000002", 12));
+  startTurn(h, second, 1, alertOf("a-000000000002")); answer(h, second, 1, "Stop met."); endTurn(h, second, 1);
+  await waitFor("the second note", () => h.noted.length === 2);
+  assert.equal("sources" in h.noted[1], false);
+  assert.equal("cut" in h.noted[1], false);
+  await h.annotator.dispose();
+});
+
+test("a read-through block's lines are never read as the reply's sources", async () => {
+  const { lane } = fakeLane([{ ...BLOCK, text: `${BLOCK.text}\n来源：NVIDIA newsroom 11-08 18:00 ET` }]);
+  const h = await harness({ readThrough: lane });
+  const sessionId = sessionOf(await postWith(h, { asks: [NVDA_ASK], later: [] }));
+  startTurn(h, sessionId, 1, alertOf("a-000000000001")); answer(h, sessionId, 1, "NVDA 盘前 -7.3%"); endTurn(h, sessionId, 1);
+  await waitFor("the note", () => h.noted.length === 1);
+  assert.ok(h.sent[0][0].includes("来源：NVIDIA newsroom 11-08 18:00 ET"));
+  assert.equal("sources" in h.noted[0], false);
+  await h.annotator.dispose();
+});
 
 test("an accepted block goes under the reason after a blank line, its record is marked sent, and the note names it", async () => {
   const { lane, calls } = fakeLane();
@@ -623,5 +661,164 @@ test("with no lane, or a post that asks nothing, the lane is never touched and t
   startTurn(h, sessionId, 1, alertOf("a-000000000001")); answer(h, sessionId, 1, "Stop met."); endTurn(h, sessionId, 1);
   await waitFor("the note", () => h.noted.length === 1);
   assert.deepEqual([h.sent, calls], [[["Stop met.", "telegram:41"]], []]);
+  await h.annotator.dispose();
+});
+
+/* ---------- a lane's own cap and its tail (the news brief's lane, spec §5.8; plan 4's Task 4) ---------- */
+
+const SPENT_DAY: BudgetState = {
+  dailyTokens: 2_000_000,
+  used: { uncachedInputTokens: 13_402, outputTokens: 0, cacheReadTokens: 2_000_000, cacheWriteTokens: 0, total: 2_013_402 },
+  spent: true,
+};
+const CAP_UNREAD = (reason: string): string => `gravit-face: desk: the lane's token budget could not be read (${reason}); the desk goes on`;
+/** Step 1 of turn `turn` writes `text` and is cut mid-stream: dsh writes what it had as an interrupted message. */
+function interrupted(h: Harness, sessionId: string, turn: number, text: string): void {
+  h.bus.emit(sessionId, "assistant/message", {
+    turn, step: 1, interrupted: true,
+    message: { id: `a-${sessionId}-${turn}`, role: "assistant", content: say(text), source: { kind: "model", provider: "stub", model: "echo" } },
+  });
+}
+
+test("a lane with spentLine refuses with its line before any agent, and never reads budget", async () => {
+  let asked = 0;
+  const h = await harness({ spentLine: async () => "L", budget: () => { asked += 1; throw new Error("the day's budget was read"); } });
+  assert.deepEqual(await annotate(h, "a-000000000001", 11), { refused: "budget", line: "L" });
+  assert.equal(asked, 0, "the day's budget is never read");
+  assert.equal(h.agents.created.length, 0, "no agent made");
+  assert.deepEqual([h.sent, h.noted, h.lines], [[], [], []], "nothing sent, nothing noted, no line: the watch answers a refusal");
+  await h.annotator.dispose();
+});
+
+test("a spentLine answering undefined lets the post open; one that rejects too, with one line", async () => {
+  let spent: () => Promise<string | undefined> = async () => undefined;
+  let asked = 0;
+  const h = await harness({ spentLine: () => spent(), budget: async () => { asked += 1; return SPENT_DAY; } });
+  const first = sessionOf(await annotate(h, "a-000000000001", 11));
+  startTurn(h, first, 1, alertOf("a-000000000001")); answer(h, first, 1, "Stop met."); endTurn(h, first, 1);
+  await waitFor("the first note", () => h.noted.length === 1);
+  assert.deepEqual(h.lines, [], "a cap not spent says nothing");
+  spent = async () => { throw new Error("events.jsonl is unreadable"); };
+  assert.deepEqual(await annotate(h, "a-000000000002", 12), { opened: true, sessionId: "session-fake-2" }, "the post goes on");
+  assert.deepEqual(h.lines, [CAP_UNREAD("events.jsonl is unreadable")]);
+  assert.equal(asked, 0, "the spent day's budget is never read in the lane's own cap's place");
+  await h.annotator.dispose();
+});
+
+test("a spentLine that never settles lets the post open at the bound, on the lane's clock, with one line", async () => {
+  let asked = false;
+  const h = await harness({ spentLine: () => { asked = true; return new Promise<string | undefined>(() => {}); } });
+  let result: PostResult | undefined;
+  const posting = annotate(h, "a-000000000001", 11).then((r) => { result = r; return r; });
+  await waitFor("the cap asked", () => asked);
+  await h.clock.advance(9_999);
+  assert.equal(result, undefined, "still waiting inside the bound");
+  assert.equal(h.agents.created.length, 0);
+  await h.clock.advance(1);
+  assert.deepEqual(await posting, { opened: true, sessionId: "session-fake-1" }, "the lane is not held");
+  assert.deepEqual(h.lines, [CAP_UNREAD("not read in 10 s")]);
+  await h.annotator.dispose();
+});
+
+test("the tail goes under every reply the lane sends", async () => {
+  const h = await harness({ tail: "T" });
+  const cases: [string, (s: string) => Promise<void> | void, string][] = [
+    ["an answer", (s) => { answer(h, s, 1, "Stop met."); endTurn(h, s, 1); }, "Stop met.\nT"],
+    ["a turn cut at the deadline", async (s) => {
+      await h.clock.advance(240_000);
+      endTurn(h, s, 1, ABORTED("desk deadline"));
+    }, "timed out after 4 min; a card or a long tool was pending\nT"],
+    ["a failed model call", (s) => endTurn(h, s, 1, { kind: "error", error: { message: "429 rate limit", code: "UNKNOWN" } }), "the desk could not annotate this alert: 429 rate limit\nT"],
+    ["a turn ending with no text", (s) => endTurn(h, s, 1), "the desk's check of this alert ended with no text\nT"],
+  ];
+  let n = 0;
+  for (const [what, end, line] of cases) {
+    n += 1;
+    const sessionId = sessionOf(await annotate(h, `a-00000000000${n}`, 10 + n));
+    startTurn(h, sessionId, 1, alertOf(`a-00000000000${n}`));
+    await end(sessionId);
+    await waitFor(`the reply to ${what}`, () => h.sent.length === n);
+    assert.deepEqual(h.sent[n - 1], [line, `telegram:${10 + n}`], what);
+  }
+  await waitFor("four notes", () => h.noted.length === 4);
+  assert.deepEqual(h.noted.map((r) => [r.outcome, r.text]), [
+    ["ended", "Stop met.\nT"],
+    ["timed-out", "timed out after 4 min; a card or a long tool was pending\nT"],
+    ["failed", "the desk could not annotate this alert: 429 rate limit\nT"],
+    ["ended", "the desk's check of this alert ended with no text\nT"],
+  ]);
+  await h.annotator.dispose();
+});
+
+test("the tail goes under the watchdog's lines and the fence's line too", async () => {
+  const h = await harness({ tail: "T" });
+  /* the watchdog, for a turn that never started */
+  sessionOf(await annotate(h, "a-000000000001", 11));
+  await h.clock.advance(300_000);
+  await waitFor("the no-text line", () => h.sent.length === 1);
+  /* the watchdog, for a turn that started and never ended */
+  const second = sessionOf(await annotate(h, "a-000000000002", 12));
+  startTurn(h, second, 1, alertOf("a-000000000002"));
+  await h.clock.advance(300_000);
+  await waitFor("the timed-out line", () => h.sent.length === 2);
+  /* the fence, planted after the post's own check */
+  const third = sessionOf(await annotate(h, "a-000000000003", 13));
+  await mkdir(join(h.root, "desk", "journal", "notes"), { recursive: true });
+  await writeFile(join(h.root, "desk", "journal", "notes", "GRAVIT.md"), "x\n");
+  startTurn(h, third, 1, alertOf("a-000000000003"));
+  await waitFor("the fence's cancel", () => h.agents.agents.at(-1)!.cancels.length === 1);
+  endTurn(h, third, 1, ABORTED("desk fence"));
+  await waitFor("the fence's line", () => h.sent.length === 3);
+  assert.deepEqual(h.sent, [
+    ["the desk's check of this alert ended with no text\nT", "telegram:11"],
+    ["timed out after 4 min; a card or a long tool was pending\nT", "telegram:12"],
+    ["refused: desk/journal/notes/GRAVIT.md exists; it would steer every later desk turn. Remove it, then write again.\nT", "telegram:13"],
+  ]);
+  await waitFor("three notes", () => h.noted.length === 3);
+  assert.deepEqual(h.noted.map((r) => r.outcome), ["timed-out", "timed-out", "refused"]);
+  await h.annotator.dispose();
+});
+
+test("the tail is in the note and the annotated text, and no source is read from it", async () => {
+  const TAIL = "来源：fake 10:00 ET";
+  const noteLines: DeskLine[] = [];
+  const h = await harness({ tail: TAIL, note: (line) => { noteLines.push(line); } });
+  const sessionId = sessionOf(await annotate(h, "a-000000000001", 41));
+  startTurn(h, sessionId, 1, alertOf("a-000000000001")); answer(h, sessionId, 1, "Stop met."); endTurn(h, sessionId, 1);
+  await waitFor("the note", () => h.noted.length === 1);
+  assert.deepEqual(h.sent, [[`Stop met.\n${TAIL}`, "telegram:41"]]);
+  assert.deepEqual(h.noted, [{
+    t: AT, kind: "annotated", pass: "p-000000000001", sessionId, outcome: "ended", sent: ["telegram:101"], text: `Stop met.\n${TAIL}`,
+  }], "the text ends with the tail, and no sources");
+  assert.deepEqual(noteLines, [{ kind: "alert", alert: "a-000000000001", symbol: "NVDA", pass: "p-000000000001", label: "annotation", text: `Stop met.\n${TAIL}` }]);
+  await h.annotator.dispose();
+});
+
+test("the tail goes last - after the cut line, after a block and a later line - and the annotated record keeps it only under its limit", async () => {
+  const { lane } = fakeLane([BLOCK], ["a later line"]);
+  const h = await harness({ tail: "T1234", readThrough: lane });
+  /* an answer a cut interrupted: its cut line, then the tail */
+  const first = sessionOf(await annotate(h, "a-000000000001", 11));
+  startTurn(h, first, 1, alertOf("a-000000000001")); interrupted(h, first, 1, "NVDA is trading at 18"); endTurn(h, first, 1, ABORTED("stopped from the phone"));
+  await waitFor("the first reply", () => h.sent.length === 1);
+  /* a normal end with a block and a later line: each after a blank line, then the tail after one line break */
+  const second = sessionOf(await postWith(h, { asks: [NVDA_ASK], later: [NVDA_EVENT] }));
+  startTurn(h, second, 1, alertOf("a-000000000001")); answer(h, second, 1, "NVDA fell 7.3%"); endTurn(h, second, 1);
+  await waitFor("the second reply", () => h.sent.length === 2);
+  /* a reply near the record's limit: the phone gets it whole, the record its first 2,000 characters */
+  const long = "x".repeat(1_998);
+  const third = sessionOf(await annotate(h, "a-000000000003", 13));
+  startTurn(h, third, 1, alertOf("a-000000000003")); answer(h, third, 1, long); endTurn(h, third, 1);
+  await waitFor("three notes", () => h.noted.length === 3);
+  assert.deepEqual(h.sent.map(([text]) => text), [
+    "NVDA is trading at 18\n(cut off: stopped from the phone)\nT1234",
+    `NVDA fell 7.3%\n\n${BLOCK.text}\n\na later line\nT1234`,
+    `${long}\nT1234`,
+  ]);
+  assert.deepEqual(h.noted.map((r) => [r.text, r.cut]), [
+    ["NVDA is trading at 18\n(cut off: stopped from the phone)\nT1234", undefined],
+    [`NVDA fell 7.3%\n\n${BLOCK.text}\n\na later line\nT1234`, undefined],
+    [`${long}\nT`, true],
+  ], "past the limit the record's text loses the tail's end, and says it was cut");
   await h.annotator.dispose();
 });

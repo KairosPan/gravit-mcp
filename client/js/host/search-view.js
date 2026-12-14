@@ -1,4 +1,4 @@
-// face/client/js/host/search-view.js — the side panel's search (plan 2 of the dsh UI port; render/side.js). Pure: no DOM, no store.
+// face/client/js/host/search-view.js — the right column's search (plan 2 of the dsh UI port; render/column.js). Pure: no DOM, no store.
 // A query matches in two places: the titles the list already holds (at once, no wire) and the words inside the
 // conversations (GET /data/search). This merges the two into one list of at most twenty, title matches first, and names
 // the phase the panel is in. An item whose session the list does not hold is dropped (D1); a title match with no content
@@ -19,6 +19,7 @@ export const spokenLine = m => (m.text !== '' ? m.text : attachmentsLine(attachm
 
 const labelFor = (conv, channels) => {
   if (isDeskPreset(conv.preset)) return t('list.desk');
+  if (typeof conv.strategy === 'string' && conv.strategy !== '') return conv.strategy; // the strategy its cwd names
   if (!conv.channel) return t('list.noChannel');
   const known = (channels ?? []).find(ch => ch.workspaceId === conv.channel.workspaceId);
   return known ? channelLabel(known) : conv.channel.name;

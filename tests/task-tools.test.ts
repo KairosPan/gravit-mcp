@@ -58,6 +58,33 @@ test("the five tools are on the conversation's own layer and on no other agent's
   off();
 });
 
+test("a tool the agent's layer refuses is one line naming it, and the tools after it are registered all the same", () => {
+  const defs = taskToolDefinitions(fakeOps().ops, () => true);
+  const registered: string[] = [];
+  const conv: DeskAgentLike = {
+    id: "conv",
+    ctx: {
+      tools: {
+        register: (d) => {
+          if (d.name === "task_steer") throw new Error("schema refused: minItems");
+          registered.push(d.name);
+        },
+      },
+      inject: () => undefined,
+    },
+  };
+  const ctx: DeskToolsCtxLike = { on: () => () => undefined, agents: { list: () => [conv] }, agentPresets: { composedPreset: () => undefined } };
+  const lines: string[] = [];
+  const off = equipConversation(ctx, () => true, defs, { log: (line) => { lines.push(line); } });
+  assert.deepEqual(registered, ["task_start", "task_stop", "task_read", "task_list"], "every tool but the refused one");
+  assert.deepEqual(lines, ["gravit-face: the conversation's tool task_steer was not registered for agent conv: schema refused: minItems"]);
+  /* an isConversation that throws: one line for the agent, nothing registered */
+  const none: string[] = [];
+  equipConversation(ctx, () => { throw new Error("torn"); }, defs, { log: (line) => { none.push(line); } });
+  assert.deepEqual(none, ["gravit-face: the conversation's tools were not registered for agent conv: torn"]);
+  off();
+});
+
 test("task_start in an operator turn calls ops.start and returns the task's id, title and strategy", async () => {
   const { ops, calls } = fakeOps();
   const start = byName(taskToolDefinitions(ops, () => true), "task_start");
@@ -157,6 +184,7 @@ test("task_start passes bot through", async () => {
   assert.deepEqual(out, { task: "w3", title: "Debate", bot: "drill-bull" });
   const schema = start.parameters as { properties: Record<string, unknown> };
   assert.deepEqual(schema.properties.bot, { type: "string", minLength: 1, maxLength: 64 });
+  assert.ok(start.description.includes("`strategy` names a strategy in the memory (memory_strategy opens one); the worker works in its folder strategies/<name>/. Leave it out for the workspace root."), start.description);
   assert.ok(start.description.includes("`bot` names a bot available to gravit: the worker is that bot, in its home folder. Not with `strategy`."), start.description);
   for (const bad of ["", "x".repeat(65), 7]) {
     await assert.rejects(Promise.resolve().then(() => start.execute({ title: "t", brief: "b", bot: bad }, exec)), /the bot is a string of 1 to 64 characters/);

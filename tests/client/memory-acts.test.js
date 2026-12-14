@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { createStore } from '../../client/js/store.js';
 import { reducers } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
-import { startMemoryActs, ACT_QUIET_MS, WORDED_ACTS, MEMORY_ACTS, actFits, lessonActs, proposalActs, decisionActs } from '../../client/js/host/memory-acts.js';
+import { startMemoryActs, rereadAfterAct, ACT_QUIET_MS, WORDED_ACTS, MEMORY_ACTS, actFits, lessonActs, proposalActs, decisionActs } from '../../client/js/host/memory-acts.js';
 import { said, sayOf } from '../../client/js/i18n/words.js';
 import { armedLesson, changedLesson, unarmedLesson, retiredLesson, refusedLesson, brokenLesson, memoryWaitingProposals, memoryDecisionRows } from './helpers/memory-page.js';
 
@@ -415,4 +415,23 @@ test("the acts a row's state allows, as the face's prepare allows them", () => {
   const [owned, , voided] = memoryDecisionRows();
   assert.deepEqual(decisionActs(owned), ['void']);
   assert.deepEqual(decisionActs(voided), []);
+});
+
+test('rereadAfterAct: a done act reads the lessons, the waiting and the decisions again, and the strategy record while one shows', () => {
+  const store = createStore({ initial: emptyState(), reducers });
+  const reads = [];
+  const memoryPage = { reread: read => { reads.push(read); return Promise.resolve(); } };
+  const strategies = { reread: () => { reads.push('record'); return Promise.resolve(); } };
+  const done = rereadAfterAct({ store, memoryPage, strategies });
+  store.dispatch('nav', { screen: 'desk', id: 'memory', tab: 'decisions' });
+  done('void');
+  assert.deepEqual(reads, ['lessons', 'waiting', 'decisions'], 'a tab shown: no record read');
+  reads.length = 0;
+  store.dispatch('nav', { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'lunhui-s01-repair' });
+  done('void');
+  assert.deepEqual(reads, ['lessons', 'waiting', 'decisions', 'record'], 'a record shown: it is read again');
+  reads.length = 0;
+  store.dispatch('nav', { screen: 'markets' });
+  done('void');
+  assert.deepEqual(reads, ['lessons', 'waiting', 'decisions'], 'off the Memory: no record read');
 });

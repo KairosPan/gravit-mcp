@@ -4,16 +4,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { itemsOf, searchItems, itemById, SHELF_IDS, SOURCE, shelves, abilityStateWord } from '../../client/js/host/discover-view.js';
-import { listings, modulesListing, abilitiesListing } from './helpers/inventory.js';
+import { listings, abilitiesListing } from './helpers/inventory.js';
 
 const shelf = data => ({ status: 'ready', data, at: 1 });
 
 const discover = (over = {}) => ({ query: '', shelves: { ...listings(), ...over } });
 
-test('the six shelves, in order, Abilities first', () => {
-  assert.deepEqual(SHELF_IDS, ['abilities', 'data', 'research', 'bots', 'agents', 'skills']);
+test('the five shelves, in order, Abilities first', () => {
+  assert.deepEqual(SHELF_IDS, ['abilities', 'data', 'bots', 'agents', 'skills']);
   assert.deepEqual(shelves().map(s => s.id), SHELF_IDS);
-  assert.deepEqual(shelves().map(s => s.title), ['Abilities', 'Data', 'Research', 'Bots', 'Agents', 'Skills']);
+  assert.deepEqual(shelves().map(s => s.title), ['Abilities', 'Data', 'Bots', 'Agents', 'Skills']);
   assert.equal(shelves()[0].empty, 'No abilities');
   assert.equal(SOURCE.abilities, 'abilities');
 });
@@ -42,18 +42,18 @@ test('Abilities: one item per ability, in the order served, its text the top lev
 });
 
 test('Abilities in Chinese: each text field from the overlay when it has it, from the top level when not', () => {
-  const zh = itemsOf(discover(), {}, 'zh').abilities[0];
+  const zh = itemsOf(discover(), 'zh').abilities[0];
   assert.equal(zh.name, '事件对标'); assert.equal(zh.text.name, '事件对标');
   assert.equal(zh.line, zh.text.blurb); assert.match(zh.line, /^一件事或一次上市之后/);
   assert.ok(zh.text.asks[0].startsWith('NVDA 董事会'));
-  assert.equal(itemsOf(discover(), {}, 'en').abilities[0].name, 'Event analogs', 'English reads the top level');
+  assert.equal(itemsOf(discover(), 'en').abilities[0].name, 'Event analogs', 'English reads the top level');
   const top = abilitiesListing().abilities[0];
-  const noAbout = itemsOf(withFirst({ zh: { name: '事件对标', asks: [] } }), {}, 'zh').abilities[0];
+  const noAbout = itemsOf(withFirst({ zh: { name: '事件对标', asks: [] } }), 'zh').abilities[0];
   assert.equal(noAbout.text.about, top.about, 'an overlay lacking about reads the top-level about');
   assert.deepEqual(noAbout.text.asks, [], 'an empty list in the overlay is its list');
   assert.deepEqual(noAbout.text.limits, top.limits);
   assert.equal(noAbout.text.blurb, top.blurb);
-  assert.equal(itemsOf(withFirst({ zh: null }), {}, 'zh').abilities[0].name, 'Event analogs', 'no overlay: the top level');
+  assert.equal(itemsOf(withFirst({ zh: null }), 'zh').abilities[0].name, 'Event analogs', 'no overlay: the top level');
   assert.equal(itemById(discover(), 'ability:read-through', 'zh').name, '对手推演');
   assert.equal(itemById(discover(), 'ability:read-through').name, 'Read-through');
 });
@@ -91,22 +91,7 @@ test('an abilities listing holding garbage skips it; the other shelves are uncha
 test('search finds an ability by its blurb', () => {
   const all = Object.values(itemsOf(discover())).flat();
   assert.deepEqual(searchItems(all, 'rivals').map(i => i.id), ['ability:read-through']);
-  assert.ok(searchItems(Object.values(itemsOf(discover(), {}, 'zh')).flat(), '对手').some(i => i.id === 'ability:read-through'));
-});
-
-test('Research: six module items from the modules listing, with chips; six still when the listing never came', () => {
-  const items = itemsOf(discover({ modules: shelf(modulesListing()) })).research;
-  assert.deepEqual(items.map(i => [i.id, i.chip.text]), [['module:environment', 'WEAK · STABLE'], ['module:sentiment', 'IGNITION · POSITIVE · NONE'], ['module:theme', 'not evaluable · boards'], ['module:leader', 'lunhui-s01-repair · no candidate'], ['module:mode', 'lunhui-s01-repair · WAIT'], ['module:counterevidence', 'lunhui-s01-repair · 5 items']]);
-  assert.equal(itemsOf(discover()).research.length, 6);
-  assert.equal(itemById(discover({ modules: shelf(modulesListing()) }), 'module:theme').name, 'Theme');
-  assert.ok(searchItems(Object.values(itemsOf(discover({ modules: shelf(modulesListing()) }))).flat(), '题材').some(i => i.id === 'module:theme'));
-});
-
-test('Research with the rows not mounted: the chips keep their words, grey, and every item is dim', () => {
-  const items = itemsOf(discover({ modules: shelf({ ...modulesListing(), mounted: false }) })).research;
-  assert.equal(items[0].chip.text, 'WEAK · STABLE');
-  assert.ok(items.every(i => i.chip.tone === 'grey' && i.dim === true));
-  assert.ok(itemsOf(discover({ modules: shelf(modulesListing()) })).research.every(i => i.dim === false));
+  assert.ok(searchItems(Object.values(itemsOf(discover(), 'zh')).flat(), '对手').some(i => i.id === 'ability:read-through'));
 });
 
 test('MCP servers become Data items with their tool counts; the default bot is not a Bot item', () => {

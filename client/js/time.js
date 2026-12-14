@@ -7,6 +7,9 @@ export const DAY = 24 * HOUR;
 // the months' short names, read from the table at each call (never at import: the table can change)
 const MONTHS = () => [t('time.month.jan'), t('time.month.feb'), t('time.month.mar'), t('time.month.apr'), t('time.month.may'), t('time.month.jun'),
   t('time.month.jul'), t('time.month.aug'), t('time.month.sep'), t('time.month.oct'), t('time.month.nov'), t('time.month.dec')];
+// the weekdays' short names, Sunday first (getUTCDay's order), read from the table at each call as MONTHS is
+const WEEKDAYS = () => [t('time.weekday.sun'), t('time.weekday.mon'), t('time.weekday.tue'), t('time.weekday.wed'), t('time.weekday.thu'),
+  t('time.weekday.fri'), t('time.weekday.sat')];
 const pad = n => String(n).padStart(2, '0');
 
 export function fmtClock(ts) {
@@ -59,6 +62,16 @@ export function etDate(at) {
   if (Number.isNaN(ms)) return '';
   const parts = etParts(ms, { month: 'numeric', day: 'numeric' });
   return t('time.date', { month: MONTHS()[Number(parts.month) - 1], day: Number(parts.day) });
+}
+
+/** A day as New York's calendar reads it, with its weekday (`Mon Nov 2`; Chinese puts the date first), whatever the browser's zone; the
+ *  weekday is New York's date's. Not a time: ''. */
+export function etDay(at) {
+  const ms = Date.parse(at);
+  if (Number.isNaN(ms)) return '';
+  const parts = etParts(ms, { year: 'numeric', month: 'numeric', day: 'numeric' });
+  const weekday = WEEKDAYS()[new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day))).getUTCDay()];
+  return t('time.weekdayDate', { weekday, date: etDate(at) });
 }
 
 // a call's length as m:ss

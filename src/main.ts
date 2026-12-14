@@ -24,7 +24,6 @@ import { installBotRuntime, registerBotRuntimeRoutes } from "./bot-runtime.ts";
 import { readBotJournal } from "./bot-journal.ts";
 import { BOTS_ROOT, faceBind } from "./overlay.ts";
 import { isTrustedDataRequest } from "./http.ts";
-import { registerLunhuiViewRoute, type LunhuiViewService } from "./lunhui-view.ts";
 import { registerAnalogViewRoute, type AnalogViewService } from "./analog-view.ts";
 import { registerAccountProxy } from "./account-proxy.ts";
 import { registerMarketProxy } from "./market-proxy.ts";
@@ -38,11 +37,10 @@ import { createMemoryGate, followAnswers, gateAccount, type GateNote, type Memor
 import { registerMemoryGateRoutes } from "./memory-gate-routes.ts";
 import { createMemoryScreen } from "./memory-screen.ts";
 import { registerMemoryScreenRoutes } from "./memory-screen-routes.ts";
+import { createStrategyReads, registerStrategyRoutes } from "./strategy-routes.ts";
 import { createMemoryActs } from "./memory-acts.ts";
 import { registerMemoryActsRoutes } from "./memory-acts-routes.ts";
 import { priceFacts } from "./memory-facts.ts";
-import { createLunhuiLessons } from "./memory-lunhui.ts";
-import { registerMemoryLunhuiRoute } from "./memory-lunhui-routes.ts";
 import { composedSeatRow, seatUrl, type SeatEntryLike } from "./account-seat.ts";
 import { registerSeatRoute } from "./seat.ts";
 import { claimsOf, deskDir, installDesk, type DeskHandle } from "./desk.ts";
@@ -51,6 +49,7 @@ import { resolveDeskRoute } from "./desk-session.ts";
 import { conversationDir, conversationFence, installConversation, type ConversationCtxLike, type ConversationHandle } from "./conversation.ts";
 import { installRouter, installTasks, phoneConversation, routerEnabled, type TasksCtxLike, type TasksHandle } from "./tasks.ts";
 import { rosterBots } from "./task-worker.ts";
+import { callStrategy, reportStatusReader, workerStrategy } from "./strategy-memory.ts";
 import { createPhoneClient, type PhoneClient } from "./phone.ts";
 import { announceCard } from "./card-notice.ts";
 import { marketQuotes } from "./market-quotes.ts";
@@ -62,7 +61,7 @@ import { registerFileRoutes } from "./files.ts";
 import { makeSearch, readEventsFrom, registerSearchRoutes, unavailableSearch, type StoredSession } from "./search.ts";
 import type { StoredEvent } from "./search-text.ts";
 import { listSessionHeads, registerChannelRoutes, type RegistryLike } from "./channels.ts";
-import { hasExec, lunhuiMounted, panelDeps, readAgentsMeta, registerPanelRoutes } from "./panels.ts";
+import { hasExec, panelDeps, readAgentsMeta, registerPanelRoutes } from "./panels.ts";
 import { PLUGINS_ROOT, readAbilities, registerAbilityRoutes } from "./abilities.ts";
 import { installRoom, placeOf, registerRoomRoutes, type RoomContextLike } from "./room.ts";
 import { ensureRoster } from "./roster.ts";
@@ -261,21 +260,15 @@ if (connection === undefined) {
 registerStatic(booted.ctx.webServer, clientDir, connection);
 /* The face reaches no market host of its own: quotes, search, the China
  * ranking and candles are the Account's, read through the proxy below
- * (tests/no-market-hosts.test.ts pins it). A sealed Lunhui run's view model
- * (src/lunhui-view.ts), read through the plugin's `lunhuiRuns` service as
+ * (tests/no-market-hosts.test.ts pins it). A stored analog view
+ * (src/analog-view.ts), read through the plugin's `analogViews` service as
  * provided at the moment of each request — the face imports nothing from
  * plugins/. Behind http.ts's `/data` fence. */
-const disposeView = registerLunhuiViewRoute(booted.ctx.webServer, {
-  isTrusted: isTrustedDataRequest,
-  runs: () => booted.ctx.get("lunhuiRuns") as LunhuiViewService | undefined,
-});
-/* A stored analog view (src/analog-view.ts), read through the plugin's
- * `analogViews` service as provided at the moment of each request. */
 const disposeAnalogView = registerAnalogViewRoute(booted.ctx.webServer, {
   isTrusted: isTrustedDataRequest,
   views: () => booted.ctx.get("analogViews") as AnalogViewService | undefined,
 });
-disposeData = () => { disposeView(); disposeAnalogView(); };
+disposeData = disposeAnalogView;
 /* The Account's reads for the screens (src/account-proxy.ts) and the seat's
  * standing for its box (src/seat.ts): loopback reads of the Account at the URL
  * of the `mcp-account` row AS COMPOSED — an operator patch may have pointed it
@@ -321,6 +314,10 @@ const gate = createMemoryGate({
   facts: (symbol, market, opts) => priceFacts(gateFactReads, symbol, market, opts),
   account: gateAccount({ reader: proxy.reader, positions: proxy.positions, market: proxy.market, overview: proxy.overview }),
   log: (line) => { console.error(`${BIN}: ${line}`); },
+  /* the owner's answer carries the strategy the session works under: its cwd's, when the memory has opened it. The
+   * live session's header first, else the persisted one; both listings are declared below and read only when an
+   * answer is written, after the boot. */
+  strategyOf: callStrategy({ open: openMemory, root: process.cwd(), cwdOf: sessionCwd }),
 });
 memoryGate = gate;
 booted.bindOrderRecall(gate);
@@ -330,6 +327,10 @@ registerMemoryGateRoutes(booted.ctx.webServer, { gate: () => gate });
  * none of them writing; a fault or a late read is the route's fixed refusal and one line here. */
 const memoryScreen = createMemoryScreen({ open: openMemory });
 registerMemoryScreenRoutes(booted.ctx.webServer, { screen: () => memoryScreen, log: (line) => { console.error(`${BIN}: ${line}`); } });
+/* The Desk Memory panel's strategies (src/strategy-routes.ts): the cards and one strategy's record from the memory, each
+ * bounded as the screen's reads are, with the working folder's runs and files (never made here) and the tasks under it. */
+const strategyReads = createStrategyReads({ open: openMemory, root: process.cwd(), tasks: () => (tasks === undefined ? Promise.resolve([]) : tasks.ops.list()) });
+registerStrategyRoutes(booted.ctx.webServer, { reads: () => strategyReads, log: (line) => { console.error(`${BIN}: ${line}`); } });
 /* The owner's acts on the memory (src/memory-acts.ts): what an act acts on and the attest to sign, then the signed
  * envelope forwarded to the Account through the proxy's in-process exchange, and on its yes the memory's own act over
  * the same opener; the face holds no key and checks no signature. */
@@ -390,6 +391,13 @@ const sessionPersistence = booted.ctx.get("sessionPersistence") as {
     [Symbol.asyncDispose](): Promise<void>;
   }>;
 };
+/** The working folder of session `id`: the live session's header, else the persisted header's; undefined when
+ *  neither lists it. Read by the memory gate's `strategyOf` above. */
+async function sessionCwd(id: string): Promise<string | undefined> {
+  const live = sessions.list().find((s) => String(s.id) === id);
+  if (live !== undefined) return live.header.cwd;
+  return (await sessionPersistence.list()).find((s) => String(s.header.id) === id)?.header.cwd;
+}
 /* Bots: the preset roster's view comes from the live service the overlay
  * mounted (boot.ts asserts it is there); the directories are read from disk. */
 const agentPresets = booted.ctx.get("agentPresets") as { list(): Promise<{ id: string; broken?: string }[]> };
@@ -427,12 +435,6 @@ registerChannelRoutes(booted.ctx.webServer, {
     () => sessions.list().map((s) => ({ sessionId: String(s.id), cwd: s.header.cwd, agentPreset: s.header.agentPreset })),
     (err) => console.error(`${BIN}: the durable session listing failed; this listing groups only live sessions:`, err),
   ),
-  /* the same live row tree panelDeps wraps, read on each request: whether include:lunhui-runs
-   * is active now, not at boot */
-  lunhuiMounted: () => {
-    const loader = booted.ctx.get("loader") as { entries(): Parameters<typeof lunhuiMounted>[0] } | undefined;
-    return loader === undefined ? false : lunhuiMounted(loader.entries());
-  },
 });
 /* Delete + archive, which the host's own Remote surface still lacks a delete
  * for (no delete Remote in session-controller or workspace-controller at
@@ -560,27 +562,13 @@ wireReadThrough(booted.ctx, { quotes, root: process.cwd() });
 /* The owner's lessons on a price alert (src/memory-alert.ts), asked by the watch as `gravit-face` once the alert is
  * sent, over the memory and the Market's bars; handed to the desk whether it is on or off. */
 const lessons = createAlertLessons({ open: openMemory, candles: marketProxy.candles, log: (line) => { console.error(`${BIN}: ${line}`); } });
-/* A fresh Lunhui run's leaders as the owner's memory is asked about them (src/memory-lunhui.ts), once per run as
- * `gravit-face`, over the runs service as provided at each read and the gate's price facts; the answers are kept
- * under the harness home, whose directory is made at the first write. Behind http.ts's `/data` fence. */
-const lunhuiLessons = createLunhuiLessons({
-  dir: join(dshHome, "face", "memory", "lunhui"),
-  view: async (strategy, run) => {
-    const runs = booted.ctx.get("lunhuiRuns") as LunhuiViewService | undefined;
-    if (runs === undefined) throw Object.assign(new Error("lunhui not mounted"), { code: "NOT_MOUNTED" });
-    return runs.view(strategy, run, { modules: [] });
-  },
-  open: openMemory,
-  facts: (code) => priceFacts(gateFactReads, code, "CN"),
-  log: (line) => { console.error(`${BIN}: ${line}`); },
-});
-registerMemoryLunhuiRoute(booted.ctx.webServer, { store: () => lunhuiLessons, isTrusted: isTrustedDataRequest });
 desk = installDesk(booted.ctx.webServer, {
   home: dshHome,
   enabled: deskEnabled,
   ctx: booted.ctx,
   quotes,
   memory: () => readBriefMemory(openMemory),
+  strategyStatus: reportStatusReader(openMemory),
   root: process.cwd(),
   route: deskRoute,
   sessionCtx: booted.ctx as unknown as DeskConversationCtxLike,
@@ -589,9 +577,17 @@ desk = installDesk(booted.ctx.webServer, {
   /* the one conversation is coming: the phone waits for it (desk.bindRouter below), and the desk session is never
    * opened unless its install fails */
   router: routerEnabled(process.env),
-  /* the watch (src/watch.ts) on the production defaults: the wall clock, the face's calendars, and SEC's filings
-   * only once ALPHA_EDGAR_USER_AGENT names a contact */
+  /* the watch (src/watch.ts) on the production defaults: the wall clock, the face's calendars, SEC's filings only once
+   * ALPHA_EDGAR_USER_AGENT names a contact, and the news step over the Market's news reads and the desk's route */
   watchRow: {},
+  /* the news step's quiet window: the Account's identity, read in process through its route's cache */
+  identity: () => proxy.identity(""),
+  /* the news rule's holdings: the Account's holdings and seat reads, in process through their routes' caches, and the
+   * seat's name as the tree composed its row - reads only (src/news-holdings.ts); none for a disabled row, as the phone,
+   * and the rule's holdings are then the file's alone */
+  ...(seatRow?.disabled === true ? {} : { account: { holdings: proxy.holdings, account: proxy.reader, ...(seatRow === undefined ? {} : { seatName: seatRow.seatName }) } }),
+  /* a follow listed abroad, its price: the Market's quotes read, in process (src/follow-listing.ts) */
+  listing: { explore: marketProxy.explore, quotes: marketProxy.quotes },
   lessons,
 });
 console.log(`${BIN}: desk: ${desk.enabled ? `ledger at ${deskDir(dshHome)}` : "rows disabled (FACE_DESK=0)"}`);
@@ -604,7 +600,8 @@ if (memoryClockEnabled()) {
  * `FACE_ROUTER=0`: gravit's one router session on `gravit-router` in `$DSH_HOME/face/conversation/`, found again
  * through the desk's ledger and supervised (src/conversation.ts), ensured here before any route can use it - a
  * conversation the face cannot open or trust is one line and the face starts without it (installRouter) - then the tasks over its
- * workers (src/tasks.ts): the five task tools and the two routine tools, `task_report`, `GET /data/tasks`, the relays, the boot's recovery notes,
+ * workers (src/tasks.ts): the five task tools, the two routine tools, the two follow tools (`follow_propose`,
+ * `follow_list`) and `news_stories` (src/news-tools.ts), `task_report`, `GET /data/tasks`, the relays, the boot's recovery notes,
  * the stalls. Its route is `FACE_ROUTER_MODEL`, read as `FACE_DESK_MODEL` is; the workers run on the same route. The
  * root is this process's cwd, as the desk's is. */
 if (routerEnabled(process.env)) {
@@ -631,9 +628,13 @@ if (routerEnabled(process.env)) {
       conversation: held,
       /* a bot task's bot: on the one roster, listed and unbroken (src/task-worker.ts `rosterBots`) */
       bots: rosterBots(dshHome, allBots),
+      /* a strategy task's strategy: one the memory knows, its folder strategies/<name> made on demand */
+      strategy: workerStrategy(openMemory, process.cwd()),
       ...(desk?.enabled ? { deskLines: () => desk!.lines() } : {}),
-      /* the routine tools' store, the desk's home, the desk on or off */
+      /* the routine and follow tools' stores, the desk's home, the desk on or off */
       home: dshHome,
+      /* a listed follow is checked against the Market's own reads, in process */
+      listing: { explore: marketProxy.explore, quotes: marketProxy.quotes },
       isTrusted: isTrustedDataRequest,
     }),
     fence: () => conversationFence(conversationDir(dshHome)),

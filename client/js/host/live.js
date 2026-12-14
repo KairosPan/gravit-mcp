@@ -385,12 +385,15 @@ export function startLive({ store, openMux, call, mapFrame, getJson, timers, now
       sessionIds: Array.isArray(ch.sessionIds) ? ch.sessionIds : [],
     }));
     const channelOf = id => { const ch = channels.find(c => c.sessionIds.includes(id)); return ch ? { workspaceId: ch.workspaceId, name: ch.name } : null; };
+    // the strategy a session's cwd names (channels.json `strategies`), an own key only: a session id is never read off the prototype
+    const strategies = index?.strategies && typeof index.strategies === 'object' ? index.strategies : {};
+    const strategyOf = id => (Object.hasOwn(strategies, id) && typeof strategies[id] === 'string' && strategies[id] !== '' ? strategies[id] : null);
     const bots = new Map((Array.isArray(botsBody?.bots) ? botsBody.bots : []).map(b => [b.id, { name: b.name, description: typeof b.description === 'string' ? b.description : '' }]));
     const rows = list.items.map(r => summaryOf(r, index?.presets));
     memberBot = new Map();
     for (const members of foldMembers(rows).rooms.values()) for (const m of members) memberBot.set(String(m.sessionId), String(m.agentPreset));
     const conversations = listConversations(list.items, {
-      presets: index?.presets ?? {}, bots, channelOf, rooms, lastSeen: state().lastSeen,
+      presets: index?.presets ?? {}, bots, channelOf, strategyOf, rooms, lastSeen: state().lastSeen,
       archived: new Set(meta?.archived ?? []), hostArchived: new Set(index?.archived ?? []), deleted: new Set(Array.isArray(meta?.deleted) ? meta.deleted : []),
     });
     store.dispatch('hostList', {
@@ -408,8 +411,7 @@ export function startLive({ store, openMux, call, mapFrame, getJson, timers, now
     void previews();
   }
   // the last SPOKEN line of a row, read without activating it (projections cut + a one-message page): the kind table
-  // decides what counts, so an injected context row (a system message in the thread) never becomes a preview; a composed
-  // answer (an ok lunhui_present) previews its summary
+  // decides what counts, so an injected context row (a system message in the thread) never becomes a preview
   function lastText(records) {
     let out = '';
     const seen = new Map();
@@ -417,7 +419,7 @@ export function startLive({ store, openMux, call, mapFrame, getJson, timers, now
       const frame = { type: 'session/event', event: r?.event };
       rememberCall(seen, frame);
       for (const m of toMessages(mapFrame(frame), seen, 0)) {
-        if ((m.kind !== 'text' && m.kind !== 'composed') || m.from === 'system' || typeof m.text !== 'string') continue;
+        if (m.kind !== 'text' || m.from === 'system' || typeof m.text !== 'string') continue;
         // words, or with none the attachments' names (an image sent alone still previews)
         const line = m.text.trim() !== '' ? m.text : attachmentsLine(Array.isArray(m.data?.attachments) ? m.data.attachments : []);
         if (line !== '') out = line;

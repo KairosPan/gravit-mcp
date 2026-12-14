@@ -22,6 +22,14 @@ test('a title matches at once, case-insensitive, by title or channel label, newe
   assert.equal(titleMatches([conv('k', { title: 'zz', preset: 'gravit-desk' })], channels, 'zz')[0].channelLabel, 'Desk');
 });
 
+test('search labels a session in a strategy folder by its strategy', () => {
+  assert.equal(titleMatches([conv('s', { title: 'zz', strategy: 'alpha-one' })], channels, 'zz')[0].channelLabel, 'alpha-one', 'the strategy, not "No channel"');
+  assert.equal(titleMatches([inCh('s', 'w1', 'alpha', { title: 'zz', strategy: 'alpha-one' })], channels, 'zz')[0].channelLabel, 'alpha-one', 'before the channel');
+  assert.equal(titleMatches([conv('k', { title: 'zz', preset: 'gravit-desk', strategy: 'alpha-one' })], channels, 'zz')[0].channelLabel, 'Desk', "after the desk's word");
+  assert.equal(titleMatches([conv('n', { title: 'zz', strategy: null })], channels, 'zz')[0].channelLabel, 'No channel', 'null is none');
+  assert.deepEqual(titleMatches([conv('s', { title: 'zz', strategy: 'alpha-one' })], channels, 'ALPHA-ONE').map(x => x.id), ['s'], 'a query matches the label');
+});
+
 test('content items join after the title matches, without repeating one', () => {
   const conversations = [conv('a', { title: 'hit' }), conv('b', { title: 'plain', updatedAt: 5 }), conv('c', { title: 'x', archived: 'face' })];
   const titles = titleMatches(conversations, channels, 'hit');

@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { WebRoute } from "@deepseek-ai/dsh-host-webserver";
-import { FORBIDDEN, HttpError, fencedGet, fencedPost, isJsonBody, isLoopbackHost, isTrustedDataRequest, isTrustedNavigation, readBody, send } from "../src/http.ts";
-import { registerLunhuiViewRoute } from "../src/lunhui-view.ts";
+import { FORBIDDEN, HttpError, fencedBytes, fencedGet, fencedPost, isJsonBody, isLoopbackHost, isTrustedDataRequest, isTrustedNavigation, readBody, send } from "../src/http.ts";
+import { registerAnalogViewRoute } from "../src/analog-view.ts";
 import { recorder } from "./route-recorder.ts";
 
 const FACE = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -66,6 +66,12 @@ test("fencedGet: the fence first, then the read under ok:true; an HttpError answ
   assert.deepEqual(await call("/ok"), { status: 200, body: { ok: true, a: 1 } });
   assert.deepEqual(await call("/missing"), { status: 404, body: { ok: false, error: "x" } });
   assert.deepEqual(await call("/broken"), { status: 500, body: { ok: false, error: "request failed" } }, "no error text reaches the body");
+});
+
+test("fencedGet hands the request to its read", async () => {
+  const rec = recorder();
+  rec.register({ kind: "exact", path: "/x", handler: fencedGet(() => true, (req) => ({ url: req.url })) });
+  assert.deepEqual(JSON.parse(await rec.call("/x?a=1")), { status: 200, body: { ok: true, url: "/x?a=1" } });
 });
 
 test("fencedPost: the fence, the method and the media type, in that order, each refused before the body is read", async () => {
@@ -190,16 +196,16 @@ test("the producer routes, bars and the face's own quote wire are gone", async (
   const main = readFileSync(join(FACE, "src", "main.ts"), "utf8");
   assert.doesNotMatch(main, /registerDataRoutes|FACE_PYTHON|\.\/data\.ts/);
   assert.doesNotMatch(main, /registerQuoteRoutes|registerSymbolSearchRoute|registerCnRankRoute|registerCnCandlesRoute/);
-  assert.match(main, /registerLunhuiViewRoute\(/);
+  assert.match(main, /registerAnalogViewRoute\(/);
 
-  // `/data`'s example route, the one that stays: the Lunhui view, behind the same fence.
+  // `/data`'s example route, one that stays: the analog view, behind the same fence.
   const routes: WebRoute[] = [];
-  const dispose = registerLunhuiViewRoute({ register: (route) => routes.push(route) }, {
+  const dispose = registerAnalogViewRoute({ register: (route) => routes.push(route) }, {
     isTrusted: isTrustedDataRequest,
-    runs: () => ({ async view() { return { ok: true }; } }),
+    views: () => ({ async readView() { return { kind: "events" }; } }),
   });
   assert.equal(typeof dispose, "function");
-  assert.deepEqual(routes.map((route) => [route.kind, route.path]), [["exact", "/data/lunhui/view"]]);
+  assert.deepEqual(routes.map((route) => [route.kind, route.path]), [["exact", "/data/analog/view"]]);
   for (const gone of ["/data/account.json", "/data/market.json", "/data/watchlist.json", "/data/bars",
     "/data/quotes", "/data/symbols/search", "/data/cn/rank", "/data/cn/candles"]) {
     assert.ok(!routes.some((route) => route.path === gone), gone);
@@ -208,11 +214,58 @@ test("the producer routes, bars and the face's own quote wire are gone", async (
   const send = async (host: string) => {
     const out = { status: 0, body: "" };
     const res = { writeHead(status: number) { out.status = status; }, end(body: string) { out.body = body; } } as unknown as ServerResponse;
-    const req = { method: "GET", url: "/data/lunhui/view?strategy=cn-market&run=20990101T000000Z-00000000", headers: { host } } as unknown as IncomingMessage;
+    const req = { method: "GET", url: "/data/analog/view?id=an-20990101-00000000", headers: { host } } as unknown as IncomingMessage;
     await routes[0]!.handler(req, res);
     return out;
   };
   const trusted = await send("127.0.0.1:3090");
   assert.equal(trusted.status, 200, trusted.body);
   assert.equal((await send("evil.example.com")).status, 403);
+});
+
+test("fencedBytes: the fence, GET only, the bytes with their type, length and headers; an HttpError its status, else a 500", async () => {
+  const rec = recorder();
+  const bytes = new Uint8Array([1, 2, 3, 250]);
+  const reads: Record<string, () => Promise<{ body: Uint8Array; type: string }>> = {
+    "/refused": async () => { throw new Error("read before the fence"); },
+    "/ok": async () => ({ body: bytes, type: "image/png" }),
+    "/missing": async () => { throw new HttpError(404, "gone"); },
+    "/broken": async () => { throw new Error("EIO: /a/private/path"); },
+  };
+  for (const [path, read] of Object.entries(reads)) {
+    rec.register({ kind: "exact", path, handler: fencedBytes(() => path !== "/refused", read, { "x-extra": "1" }) });
+  }
+  const json = (r: { bytes: Buffer }): unknown => JSON.parse(r.bytes.toString("utf8"));
+  const refused = await rec.raw("/refused");
+  assert.equal(refused.status, 403);
+  assert.deepEqual(json(refused), { ok: false, error: "forbidden" });
+  const post = await rec.raw("/ok", { method: "POST" });
+  assert.equal(post.status, 405);
+  assert.deepEqual(json(post), { ok: false, error: "GET only" });
+  const ok = await rec.raw("/ok");
+  assert.equal(ok.status, 200);
+  assert.deepEqual([...ok.bytes], [1, 2, 3, 250]);
+  assert.equal(ok.headers["content-type"], "image/png");
+  assert.equal(ok.headers["content-length"], "4");
+  assert.equal(ok.headers["x-extra"], "1");
+  const missing = await rec.raw("/missing");
+  assert.equal(missing.status, 404);
+  assert.deepEqual(json(missing), { ok: false, error: "gone" });
+  const broken = await rec.raw("/broken");
+  assert.equal(broken.status, 500);
+  assert.deepEqual(json(broken), { ok: false, error: "request failed" }, "no error text reaches the body");
+});
+
+/* Lunhui's data routes left with it (the removal spec §4.4): no source under src/
+ * registers `/data/modules.json`, the run view or the run's lessons, so the booted
+ * face answers them as it answers any unknown `/data` path - drilled live, status
+ * and body, against `/data/no-such-thing` in smoke.test.ts (FACE_SMOKE=1). */
+test("no source under src/ names a retired route", () => {
+  const src = join(FACE, "src");
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((file) => /\.(ts|mjs|js)$/.test(file));
+  assert.ok(files.length > 0);
+  for (const gone of ["/data/modules.json", "/data/lunhui/view", "/data/lunhui-view", "/data/memory/lunhui"]) {
+    const holders = files.filter((file) => readFileSync(join(src, file), "utf8").includes(gone));
+    assert.deepEqual(holders, [], `${gone} is still named in src/`);
+  }
 });

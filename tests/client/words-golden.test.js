@@ -48,23 +48,22 @@ test('the corpus covers the screens', async () => {
   holds('Markets', 'class="main mkts');
   holds('Account', 'class="main acct');
   holds('Trade', 'class="main trade');
-  holds('a strategy page', 'class="main chan strat');
+  holds('a strategy record', 'class="main dk sr"');
+  holds('the Memory panel', 'class="mp-tabs"');
   holds('Discover', 'class="main disc');
-  holds('a module', 'class="mod-boxes');
-  holds('a Run sheet', 'class="drawer sheet run-sheet');
   holds('an owner sheet', 'data-action="sheetSubmit"');
   holds('Sell many', 'aria-label="Sell many"');
-  holds('the stock drawer', 'class="drawer stock');
+  holds("an A share's day chart", 'class="lh-chart"');
   holds("Connect Telegram's drawer", 'data-action="identityClose"');
-  holds('the side panel off a Mac', 'Ctrl+Alt+K');
-  holds('the side panel', 'class="row-note"');
+  holds('the right column off a Mac', 'Ctrl+Alt+K');
+  holds('the right column', 'class="side-history"');
   holds("Account's Money", 'Send only the asset on the network the row names');
   holds("Account's Rules", 'Only a browser that signs switches to Beast.');
   holds('a prepared move', 'Can&#39;t be undone.');
   holds("a market's order book", '>Order book<');
   holds("a perpetual's funding", '>Funding<');
   holds("the watchlist's refusal", 'Couldn&#39;t save the watchlist');
-  holds("a Run the host could not send", 'Couldn&#39;t send');
+  holds("a write Discover's host could not make", 'connect: the face did not answer');
   holds("app.js's line for an unanswered question", 'Answer every question first');
   for (const kind of ['close', 'amend', 'leverage', 'beast', 'cap', 'session', 'leverageCap', 'move', 'earn', 'subWallet',
     'revoke', 'endLimit', 'paper', 'topUp', 'resetPaper', 'disconnect', 'declineAsk', 'letDevice', 'signOut', 'removeDevice', 'reopen', 'letIn', 'limit', 'approveCard', 'connect', 'order']) {

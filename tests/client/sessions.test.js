@@ -67,6 +67,14 @@ test('a conversation carries its channel and its last-seen seq', () => {
   assert.deepEqual(c.channel, { workspaceId: 'w1', name: 'alpha' }); assert.equal(c.lastSeen, 12);
 });
 
+test('conversationOf carries the strategy the face named', () => {
+  const named = conversationOf(row('s1', { cwd: '/x/strategies/alpha' }), ctx({ strategyOf: id => (id === 's1' ? 'alpha' : null) }));
+  assert.equal(named.strategy, 'alpha');
+  assert.equal(conversationOf(row('s2'), ctx({ strategyOf: () => null })).strategy, null, 'none named');
+  assert.equal(conversationOf(row('s3'), ctx()).strategy, null, 'no strategyOf in the context: none');
+  assert.equal(listConversations([row('s1')], ctx({ strategyOf: id => (id === 's1' ? 'alpha' : null) }))[0].strategy, 'alpha', 'the list passes it through');
+});
+
 test('unread means the host moved it after the operator last looked', () => {
   assert.equal(unreadOf({ updatedAt: 10, lastSeen: 5 }), true);
   assert.equal(unreadOf({ updatedAt: 10, lastSeen: 10 }), false);

@@ -4,7 +4,7 @@
 import { roundEndLine } from '../wire/room.js';
 import { t, tn } from '../i18n/words.js';
 import { tableLineViews } from './analog.js';
-import { parseTag } from './page-tag.js';
+import { parseTag, parseQuote } from './page-tag.js';
 
 // the Account seat's twelve write tools (spec 2026-10-20 §6.1): what the host's Gate 2 cards under any server name
 export const SEAT_TOOLS = Object.freeze(['portfolio_live_order', 'portfolio_live_batch', 'portfolio_live_amend', 'portfolio_live_cancel',
@@ -137,33 +137,7 @@ export function seatLift(name, args, text, isError, callId) {
   return null;
 }
 
-// gravit's composed answer (plan 2 of the Lunhui run view, task 4): an ok `lunhui_present` result is the face's own catalog
-// drawn from the run's view — the summary as gravit wrote it, the blocks in the order the check confirmed them (each with
-// the call's title and focus), the choices, the view modules the answer reads. A refusal (a tool error: the turn goes on,
-// and a later ok call answers it) or any other tool lifts nothing, so only the ok call is drawn.
-export const PRESENT_TOOL = 'lunhui_present';
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
-export function presentLift(name, args, text, isError, callId) {
-  if (name !== PRESENT_TOOL || isError) return null;
-  const v = parseArgs(text);
-  if (v.ok !== true) return null;
-  const a = isObj(args) ? args : {};
-  const asked = Array.isArray(a.blocks) ? a.blocks.filter(isObj) : [];
-  const kinds = Array.isArray(v.blocks) ? v.blocks.filter(k => typeof k === 'string') : asked.map(b => b.kind);
-  const blocks = kinds.map(kind => {
-    const b = asked.find(x => x.kind === kind) ?? {};
-    return { kind, ...(typeof b.title === 'string' ? { title: b.title } : {}), ...(b.focus !== undefined ? { focus: b.focus } : {}) };
-  });
-  const summary = typeof a.summary === 'string' ? a.summary : '';
-  return {
-    kind: 'composed', text: summary,
-    data: {
-      callId, strategy: a.strategy, run: a.run, module: a.module, summary, blocks,
-      choices: Array.isArray(a.choices) ? a.choices.filter(isObj) : [],
-      modules: Array.isArray(v.modules) ? v.modules.filter(m => typeof m === 'string') : [],
-    },
-  };
-}
 // gravit's proposed routine (desk-page plan 3 Task 3, spec 2026-11-14 §6.5): an ok `routine_propose` result is the routine
 // card - its name, instruction, note and the routine it replaces as the call gave them, the proposal's id and the face's when
 // line from the result - so a card always shows what that call proposed, a later change notwithstanding; its state is the
@@ -185,32 +159,70 @@ export function routineLift(name, args, text, isError, callId) {
     },
   };
 }
-// the tool results that lift a message of their own: a seat write's receipt or refusal, gravit's composed answer, the routine card
+// gravit's proposed follow (followed-news plan 3 Task 9, spec 2026-12-04 §5.3b): an ok `follow_propose` result is the follow
+// card - the proposal as the store holds it, from the result and never from the call's arguments (the tool takes the Market's
+// symbol and may add the Market's name): its id and sha256, name, kind, listing (null for a person), names, symbol, note, the
+// follow it replaces and whether it stops it - so a card always shows what that call stored; its state is the follows read's
+// (host/follow-view.js followCardOf). A refusal (a tool error the model can fix), a result not ok or with no proposal id, and
+// another tool lift nothing.
+export const FOLLOW_TOOL = 'follow_propose';
+// the face registers it under its bare name on the conversation's own layer: a foreign server's tool of that name is not it
+const isFollowTool = name => name === FOLLOW_TOOL;
+export function followLift(name, _args, text, isError, callId) {
+  if (!isFollowTool(name) || isError) return null;
+  const v = parseArgs(text);
+  if (v.ok !== true || typeof v.proposal !== 'string' || v.proposal === '') return null;
+  const str = x => (typeof x === 'string' ? x : '');
+  return {
+    kind: 'follow', text: str(v.name),
+    data: {
+      callId, proposal: v.proposal, sha256: str(v.sha256), name: str(v.name), kind: str(v.kind),
+      listing: typeof v.listing === 'string' ? v.listing : null,
+      names: Array.isArray(v.names) ? v.names.filter(n => typeof n === 'string') : [],
+      ...(typeof v.symbol === 'string' ? { symbol: v.symbol } : {}), ...(typeof v.note === 'string' ? { note: v.note } : {}),
+      ...(typeof v.replaces === 'string' ? { replaces: v.replaces } : {}), ...(v.remove === true ? { remove: true } : {}),
+    },
+  };
+}
+// the tool results that lift a message of their own: a seat write's receipt or refusal, the routine card, the follow card
 function liftOf(name, args, text, isError, callId) {
   const [prefix, lift] = isSeatWriteTool(name) ? ['r', seatLift(name, args, text, isError, callId)]
-    : isProposeTool(name) ? ['u', routineLift(name, args, text, isError, callId)] : ['p', presentLift(name, args, text, isError, callId)];
+    : isProposeTool(name) ? ['u', routineLift(name, args, text, isError, callId)]
+      : isFollowTool(name) ? ['f', followLift(name, args, text, isError, callId)] : ['', null];
   return lift && { id: `${prefix}${callId}`, ...lift };
 }
 
 // who a line is from when it is not gravit's: the operator, and the face's own lines
 const NOT_GRAVIT = new Set(['you', 'system']);
+// the tools whose ok result is a card: a proposal, not a read
+const PROPOSALS = new Set([PROPOSE_TOOL, FOLLOW_TOOL]);
 /** The ids of the gravit words the thread does not draw (spec 2026-11-14 §6.5, "the reply is the card alone"): a turn whose
- *  last tool call is an ok `routine_propose` ends on its card, so gravit's words after the card - up to the next message that
- *  is not gravit's (the next turn's opening line), or the list's end - are its closing text. Another tool call after the card
- *  makes them that call's, kept; words before the call are kept; a refused proposal lifts no card and hides nothing. The
- *  messages stay in the store (the preview, the turn rail's excerpt and the phone keep them); only the thread leaves them out.
+ *  last tool call is an ok `routine_propose` or `follow_propose` (followed-news plan 3, decision 12) ends on its card, so
+ *  gravit's words after the card - up to the next message that is not gravit's (the next turn's opening line), or the list's
+ *  end - are its closing text. Another tool call after the card makes them that call's, kept; words before the call are kept;
+ *  a refused proposal lifts no card and hides nothing. A follow card hides them only when the turn's tool calls before it
+ *  were proposals alone (followed-news plan 3's final fix wave, the review's I2): a turn that read, searched or looked
+ *  something up first - a tool row that is no proposal, its name unknown included - ends on gravit's answer, drawn under the
+ *  card; the routine card hides them either way, as it always has. A turn starts at a message that is not gravit's. The
+ *  messages stay in the store (the preview, the turn rail's excerpt and the phone keep them); only the thread leaves them
+ *  out.
  *  gravit's words are told by who did NOT say them: the one conversation runs on the `gravit-router` preset, so its words
  *  carry that preset as `from` (host/live.js speakerOf), never `gravit`; the operator's are `you`, the face's own `system`. */
 export function routineClosings(messages) {
   const out = new Set();
   let held = null;   // the words after a card, while no other call has followed it
+  let looked = false;   // the turn made a tool call that is no proposal
   const flush = () => { if (held) for (const id of held) out.add(id); held = null; };
   for (const m of Array.isArray(messages) ? messages : []) {
     if (m.kind === 'routine') { held = []; continue; }
-    if (held === null) continue;
-    if (m.kind === 'tool') held = null;
-    else if (NOT_GRAVIT.has(m.from)) flush();
-    else if (m.kind === 'text') held.push(m.id);
+    if (m.kind === 'follow') { held = looked ? null : []; continue; }
+    if (m.kind === 'tool') {
+      held = null;
+      if (!PROPOSALS.has(m.data?.name)) looked = true;
+    } else if (NOT_GRAVIT.has(m.from)) {
+      flush();
+      looked = false;
+    } else if (held !== null && m.kind === 'text') held.push(m.id);
   }
   flush();
   return out;
@@ -263,7 +275,10 @@ function bubble(view, speaker) {
   if (view.source === 'user' || view.source === undefined) {
     const data = { mention: view.mention, ...(Array.isArray(view.attachments) ? { attachments: view.attachments } : {}) };
     const tagged = parseTag(view.text);
-    if (tagged) return { ...b, from: 'you', kind: 'text', text: tagged.rest, data: { ...data, onScreen: tagged.tag } };
+    if (tagged) {
+      const quoted = parseQuote(tagged.rest);
+      return { ...b, from: 'you', kind: 'text', text: quoted ? quoted.rest : tagged.rest, data: { ...data, onScreen: tagged.tag, ...(quoted ? { quote: quoted.quote } : {}) } };
+    }
     return { ...b, from: 'you', kind: 'text', text: view.text ?? '', data };
   }
   if (view.source === 'telegram') return phoneMessage(b, view);

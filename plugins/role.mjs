@@ -42,7 +42,7 @@
  *
  * A child that ends other than `completed` is an error naming the stop reason and the provider's
  * diagnostic; dsh's tool pipeline hands the model `Error: <message>` with `isError`, as it does for
- * the Lunhui rows' refusals.
+ * any tool's refusal.
  */
 import { defineTool } from "@deepseek-ai/dsh-tools";
 
@@ -51,8 +51,7 @@ export const inject = ["tools", "subagents", "llm"];
 
 /** A role's tool name, as plugins/gravit.js `ROLE_TOOL` and src/roles.ts `toolNameFor` spell it. */
 const ROLE_TOOL = /^role_[a-z0-9_]+$/;
-/** A role's preset id: src/bots.ts `ROLE_PRESET_PREFIX` and a role id. The prefix is what the Lunhui
- *  role gate reads (plugins/lunhui/lib/errors.mjs `callerIsRole`). */
+/** A role's preset id: src/bots.ts `ROLE_PRESET_PREFIX` and a role id. */
 const ROLE_PRESET = /^role-[a-z0-9][a-z0-9-]*$/;
 /** One `<provider>/<model>` route: src/bots.ts `MODEL_ROUTE_RE`, restated because this file imports
  *  no face module; tests/role-plugin.test.ts pins the two to the same grammar. */

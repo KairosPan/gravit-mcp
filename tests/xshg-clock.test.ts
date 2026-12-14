@@ -1,7 +1,6 @@
 // face/tests/xshg-clock.test.ts
-/** The XSHG clock (src/xshg-clock.ts): the Shanghai exchange's 2026 closures in Node, pinned against the Lunhui
- * plugin's 2026 calendar (face/plugins/lunhui/lib/calendar/2026.json, read here as a fixture - the face imports
- * nothing from face/plugins/ at runtime); a weekday's session, 09:30-15:00 Beijing; a holiday and a weekend closed;
+/** The XSHG clock (src/xshg-clock.ts): the Shanghai exchange's 2026 closures in Node, pinned against the 2026
+ * calendar fixture (face/tests/fixtures/xshg-2026.json, the SSE's notices as JSON); a weekday's session, 09:30-15:00 Beijing; a holiday and a weekend closed;
  * a date past the table uncovered; a window cut at the table's end and refused past it. Offline and pure. */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -16,8 +15,8 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const addDays = (date: string, n: number): string => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 const isWeekday = (date: string): boolean => ![0, 6].includes(new Date(`${date}T00:00:00Z`).getUTCDay());
 
-test("the closure table is the Lunhui 2026 table's ranges, weekdays only", () => {
-  const table = JSON.parse(readFileSync(join(REPO, "face/plugins/lunhui/lib/calendar/2026.json"), "utf8")) as {
+test("the closure table is the 2026 fixture's ranges, weekdays only", () => {
+  const table = JSON.parse(readFileSync(join(REPO, "face/tests/fixtures/xshg-2026.json"), "utf8")) as {
     holidays: { start: string; end: string; name: string }[];
   };
   assert.equal(table.holidays.length, 7);

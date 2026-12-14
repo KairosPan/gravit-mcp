@@ -2,7 +2,7 @@
 // its group — waiting on you, running, done today — with its worker's open gate and its short status in words. A gate the mux
 // delivered moves its line under you before the next read says so; a waiting task whose gate the operator answered here
 // waits on no one until that read. The desk's lines and its standing orders are no rail line (desk-page plan 1 Task 6:
-// they are the Desk screen's); the orders are scheduledOf's, read-only, for a strategy's page and the Desk screen's Routines,
+// they are the Desk screen's); the orders are scheduledOf's, read-only, for the Desk screen's Routines,
 // their times New York's. Pure: no clock but the `now` it is handed.
 import { t, tn } from '../i18n/words.js';
 import { needsAnswer } from '../messages.js';
@@ -59,8 +59,8 @@ export function railOf(state, now = Date.now()) {
   return rail;
 }
 
-/** The standing orders, in the order the face gave them, as the lines scheduledLineHtml draws: `{scheduled, status}`, the
- * status its next firing in New York's time, else why it has none. */
+/** The standing orders, in the order the face gave them, as the Desk's Routines read them (render/desk-page.js):
+ * `{scheduled, status}`, the status its next firing in New York's time, else why it has none. */
 export const scheduledOf = (state, now = Date.now()) => (state.tasks?.desk?.scheduled ?? []).map(order => ({ scheduled: order, status: scheduledStatusOf(order, now) }));
 
 /** One task's line and its group, as the rail draws it (a task's page heads with it); null for a task the face did not give. */
@@ -74,14 +74,6 @@ export const waitingCount = state => railOf(state).you.length;
 
 // a strategy goes by one name everywhere: its channel's display title (the registry's, the operator's to change), else its name
 export const channelLabel = ch => (typeof ch.title === 'string' && ch.title !== '' ? ch.title : ch.name);
-
-/** The strategies: every channel but the root and those whose directory is gone (the listing keeps a vanished workspace
- * as a record, e.g. the old folder's after the repository's rename), by name. */
-export function strategiesOf(state) {
-  return (Array.isArray(state.channels) ? state.channels : [])
-    .filter(ch => !ch.isRoot && !ch.missingDir && typeof ch.name === 'string' && ch.name !== '')
-    .sort((a, b) => a.name.localeCompare(b.name));
-}
 
 /** History: every session the list holds that is neither the conversation nor one of its tasks, newest first. */
 export function historyOf(state) {

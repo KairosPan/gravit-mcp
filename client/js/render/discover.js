@@ -1,5 +1,5 @@
 // face/client/js/render/discover.js — Discover as the inventory of what gravit runs (spec 2026-10-19 §7 Stage 3
-// "Discover = My plugins"): six shelves of cards from the face's listings, a grid per shelf, a page per item. No shop:
+// "Discover = My plugins"): five shelves of cards from the face's listings, a grid per shelf, a page per item. No shop:
 // nothing here installs, buys, publishes or counts installs. Every listed string is the host's or the operator's, through
 // esc.
 import { esc, attrs, cls } from '../html.js';
@@ -9,8 +9,6 @@ import { shelves, SOURCE, itemsOf, searchItems, itemById, abilityStateWord } fro
 import { GRAVIT_KEYS } from '../host/discover.js';
 import { avatar, mark } from './avatars.js';
 import { kv } from './controls.js';
-import { moduleChip, runKey } from './modules.js';
-import { activeRuns } from '../host/modules-view.js';
 import { renderStatus } from './messages.js';
 import { t, th, tn } from '../i18n/words.js';
 
@@ -41,7 +39,6 @@ function kindUpper(item) {
     case 'bot': return t('discover.kind.botUpper');
     case 'agent': return t('discover.kind.agentUpper');
     case 'skill': return t('discover.kind.skillUpper');
-    case 'module': return t('discover.kind.moduleUpper');
     case 'ability': return t('discover.kind.abilityUpper');
     default: return item.kind;
   }
@@ -55,20 +52,7 @@ function card(item, grid = false) {
     `<span class="pcard-side"><span class="pcard-kind">${esc(kindUpper(item))}</span>${chip}</span></a>`;
 }
 
-// a Research card (module cards spec §5.1): the link to the module's page around its mark, name and 副题, its role and
-// channel, and the foot with the chip read from the latest run (a link to the conversation while its Run is running) and
-// Run, off while the rows are not mounted or a Run of it is running
-function researchCard(item) {
-  const name = item.source.name;
-  return `<div${attrs({ class: cls('pcard', 'research', 'in-grid', item.dim && 'dim') })}><a${attrs({ class: 'pcard-link', href: `#/module/${encodeURIComponent(name)}` })}>${markOf(item.mark, 44)}` +
-    `<span class="pcard-body"><span class="pcard-name">${esc(item.name)}</span><span class="pcard-blurb">${esc(item.line)}</span></span>` +
-    `<span class="pcard-kind">${esc(kindUpper(item))}</span></a><span class="pcard-meta">${esc(item.meta)}</span>` +
-    `<span class="pcard-foot">${moduleChip(item.chip)}${runKey(name, item.dim === true, item.running === true)}</span></div>`;
-}
-const gridCard = i => (i.shelf === 'research' ? researchCard(i) : card(i, true));
-
-// the Research shelf's one line when the listing says the Lunhui rows are not mounted: the cards stay, dimmed
-const unmounted = state => (state.discover.shelves?.modules?.data?.mounted === false ? `<div class="disc-none dim">${th('discover.unmounted')}</div>` : '');
+const gridCard = i => card(i, true);
 
 // what a shelf says beside its cards: a failed read with Retry, the first read, or nothing there
 function shelfState(s, items, state) {
@@ -84,11 +68,8 @@ function shelfState(s, items, state) {
 const rescanKey = () => `<button type="button" class="btn-sm" data-action="rescanAgents">${th('discover.rescan')}</button>`;
 
 function shelf(s, items, state) {
-  // Research is a grid of its six, never a scrolling row
-  const research = s.id === 'research';
-  const cards = !items.length ? '' : research ? `${unmounted(state)}<div class="grid">${items.map(researchCard).join('')}</div>` : `<div class="shelf-row">${items.map(i => card(i)).join('')}</div>`;
-  const sub = research ? ` <span class="dim">${th('discover.lunhuiModules', { n: items.length })}</span>` : '';
-  return `<section class="shelf"><div class="shelf-head"><div class="shelf-title">${esc(s.title)}${sub}</div>${s.id === 'agents' ? rescanKey() : ''}` +
+  const cards = items.length ? `<div class="shelf-row">${items.map(i => card(i)).join('')}</div>` : '';
+  return `<section class="shelf"><div class="shelf-head"><div class="shelf-title">${esc(s.title)}</div>${s.id === 'agents' ? rescanKey() : ''}` +
     `<a class="link" href="#/discover/${s.id}">${th('discover.seeAll')}</a></div>${shelfState(s, items, state)}${cards}</section>`;
 }
 
@@ -117,17 +98,17 @@ function createPage(state) {
     `<div class="btn-row"><button type="submit" class="btn-primary">${th('discover.create')}</button></div></form></div>${renderStatus(state.discover.status)}</main>`;
 }
 
-export function renderDiscover(state, now = Date.now()) {
+export function renderDiscover(state) {
   if (state.route.id === 'create') return createPage(state);
   const d = state.discover;
-  const items = itemsOf(d, activeRuns(state.moduleRuns, state.tasks?.items, now), state.lang);
+  const items = itemsOf(d, state.lang);
   let body;
   if (d.query.trim()) {
     const found = searchItems(Object.values(items).flat(), d.query);
     body = grid(tn('discover.results', found.length), found);
   } else if (shelfOf(state.route.id)) {
     const s = shelfOf(state.route.id);
-    body = grid(s.title, items[s.id], (s.id === 'agents' ? rescanKey() : '') + shelfState(s, items[s.id], state) + (s.id === 'research' ? unmounted(state) : ''), true);
+    body = grid(s.title, items[s.id], (s.id === 'agents' ? rescanKey() : '') + shelfState(s, items[s.id], state), true);
   } else {
     body = shelves().map(s => shelf(s, items[s.id], state)).join('');
   }
@@ -235,7 +216,7 @@ function abilityPage(item, state) {
     madeOf(item.source);
 }
 
-// the line under an item's name: what it is, by its shelf; a module's is its kind
+// the line under an item's name: what it is, by its shelf
 function kindLine(i) {
   if (i.shelf === 'abilities') return t('discover.kind.ability');
   if (i.shelf === 'data') return t('discover.kindLine.mcp');
@@ -275,12 +256,11 @@ function bodyOf(item, state) {
   if (item.shelf === 'data') return mcpPage(item.source);
   if (item.shelf === 'bots') return state.edit?.kind === 'bot' && state.edit.id === item.source.id ? botEditor(item.source, state) : botPage(item.source);
   if (item.shelf === 'agents') return agentPage(item.source);
-  if (item.shelf === 'research') return line(item.meta);
   return skillPage(item, state);
 }
 
 // the listing an id is drawn from, so an unknown id waits while that listing is read
-const ID_SOURCE = { ability: 'abilities', mcp: 'plugins', bot: 'bots', agent: 'agents', skill: 'memory', module: 'modules' };
+const ID_SOURCE = { ability: 'abilities', mcp: 'plugins', bot: 'bots', agent: 'agents', skill: 'memory' };
 
 export function renderPlugin(state) {
   const id = state.route.id ?? '';

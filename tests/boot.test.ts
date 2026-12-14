@@ -1,18 +1,16 @@
 import "./helpers/no-memory.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { composeEntries } from "@deepseek-ai/dsh-app-boot";
 import { setupFaceProfile } from "../src/setup.ts";
 import { composeFace, globalInstructionAudit, globalInstructionFiles } from "../src/boot.ts";
 import { ACCOUNT_SEAT_ROW_ID } from "../src/account-seat.ts";
 import { MARKET_ROW_ID } from "../src/market-row.ts";
 import { MEMORY_ROW_ID } from "../src/memory-row.ts";
-import { LUNHUI_ROW_IDS } from "../src/lunhui.ts";
 import { ANALOG_ROW_IDS } from "../src/analog.ts";
 import { READ_THROUGH_ROW_IDS } from "../src/readthrough.ts";
 import { PERSONA_PATH, readPersona } from "../src/persona.ts";
@@ -76,7 +74,7 @@ test("composeFace: patch order ends with the face overlay; root is rewritten emp
 /* The exact layer count, so a lost or duplicated layer is a failure rather
  * than a silent change of shape. With the telemetry switch unset the stack is:
  * dsh-base insert + the policy layer (src/policy.ts) + the
- * Account seat insert + the market row's insert + the memory row's insert + the Lunhui rows' insert +
+ * Account seat insert + the market row's insert + the memory row's insert +
  * the analog rows' insert + the read-through rows' insert + hmr disable + system-prompt persona +
  * agent-instructions + face overlay. The
  * policy layer is pinned both by size (8 id patches + 1 insert against
@@ -94,18 +92,13 @@ test("composeFace stacks exactly the layers it means to", () => {
     );
     const policy = facePolicyPatches(baseRows);
     assert.equal(policy.length, 8, "7 id patches + 1 insert at dsh-base 0.2.1-rc.5 (D6 keeps the web-fetch-http provider on since 2026-11-07)");
-    assert.equal(patches.length, 11 + policy.length, patches.map((p) => p.id ?? "insert").join(","));
+    assert.equal(patches.length, 10 + policy.length, patches.map((p) => p.id ?? "insert").join(","));
     assert.deepEqual(patches.slice(1, 1 + policy.length), policy, "the policy layer sits right above the bundle layer");
     assert.equal((patches[1 + policy.length] as InsertPatch).insert?.[0]?.id, ACCOUNT_SEAT_ROW_ID, "the Account seat row sits right above the policy layer");
     assert.equal((patches[2 + policy.length] as InsertPatch).insert?.[0]?.id, MARKET_ROW_ID, "the market row sits right after the Account seat row");
     assert.equal((patches[3 + policy.length] as InsertPatch).insert?.[0]?.id, MEMORY_ROW_ID, "the memory row sits right after the market row");
-    assert.deepEqual((patches[4 + policy.length] as InsertPatch).insert?.map((row) => row.id), [
-      "lunhui-runs", "lunhui-freeze-quotes", "lunhui-freeze-limit-up", "lunhui-freeze-boards", "lunhui-freeze-index",
-      "lunhui-environment", "lunhui-sentiment", "lunhui-theme", "lunhui-leader", "lunhui-mode", "lunhui-review",
-      "lunhui-present",
-    ], "the twelve Lunhui rows sit right after the memory row, in one insert: the backbone, the freezes, the modules, then the composed answer");
-    assert.deepEqual((patches[5 + policy.length] as InsertPatch).insert?.map((row) => row.id), ["analog-views", "analog-events"], "the two analog rows sit right after the Lunhui rows, in one insert");
-    assert.deepEqual((patches[6 + policy.length] as InsertPatch).insert?.map((row) => row.id), ["read-through-service", "read-through-tool"], "the two read-through rows sit right after the analog rows, in one insert");
+    assert.deepEqual((patches[4 + policy.length] as InsertPatch).insert?.map((row) => row.id), ["analog-views", "analog-events"], "the two analog rows sit right after the memory row, in one insert");
+    assert.deepEqual((patches[5 + policy.length] as InsertPatch).insert?.map((row) => row.id), ["read-through-service", "read-through-tool"], "the two read-through rows sit right after the analog rows, in one insert");
   } finally {
     if (previous === undefined) delete process.env.DSH_TELEMETRY_DISABLED;
     else process.env.DSH_TELEMETRY_DISABLED = previous;
@@ -135,7 +128,6 @@ test("every face row lands in the composed tree exactly once", () => {
   assert.equal(counts.get(ACCOUNT_SEAT_ROW_ID), 1, "the Account seat must be registered exactly once");
   assert.equal(counts.get(MARKET_ROW_ID), 1, "the market row must be registered exactly once");
   assert.equal(counts.get(MEMORY_ROW_ID), 1, "the memory row must be registered exactly once");
-  for (const id of LUNHUI_ROW_IDS) assert.equal(counts.get(id), 1, `${id} must be registered exactly once`);
   for (const id of ANALOG_ROW_IDS) assert.equal(counts.get(id), 1, `${id} must be registered exactly once`);
   for (const id of READ_THROUGH_ROW_IDS) assert.equal(counts.get(id), 1, `${id} must be registered exactly once`);
   // dsh-base's own gateway: the face must not have added a second one.
@@ -228,16 +220,16 @@ test("the market row sits right after the seat row, once", () => {
 });
 
 /* The memory row (src/memory-row.ts): gravit-memory's door, composed in the
- * same project layer right after the market row and before the first Lunhui
+ * same project layer right after the market row and before the first analog
  * row - so an operator's patch disables it alone. */
-test("the memory row sits right after the market row and before the first Lunhui row; a patch disables it alone", () => {
+test("the memory row sits right after the market row and before the first analog row; a patch disables it alone", () => {
   const home = freshHome();
   const { patches } = composeFace({ profileName: "face", port: 3090, dshHome: home });
   const ids = composeEntries([patches]).flatMap((row) => (typeof row.id === "string" ? [row.id] : []));
   const market = ids.indexOf(MARKET_ROW_ID);
   assert.ok(market >= 0, "the market row is composed");
   assert.equal(ids[market + 1], MEMORY_ROW_ID, "the memory row follows the market row");
-  assert.equal(ids[market + 2], LUNHUI_ROW_IDS[0], "the first Lunhui row follows the memory row");
+  assert.equal(ids[market + 2], ANALOG_ROW_IDS[0], "the first analog row follows the memory row");
   assert.equal(ids.filter((id) => id === MEMORY_ROW_ID).length, 1, "one memory row");
   writeFileSync(join(home, "profiles", "face", "cordis.patch.yml"), `- id: ${MEMORY_ROW_ID}\n  disabled: true\n`);
   const disabled = composeEntries([composeFace({ profileName: "face", port: 3090, dshHome: home }).patches]);
@@ -289,44 +281,6 @@ test("the profile can disable the repo's Account seat row", () => {
   const rows = composeEntries([disabled.patches]).filter((r) => r.id === ACCOUNT_SEAT_ROW_ID);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].disabled, true, "the default must not re-enable an operator-disabled seat row");
-});
-
-/* The Lunhui rows (src/lunhui.ts, spec §5.12): each names its plugin file by
- * an absolute file URL; the backbone anchors runs under THIS checkout's
- * strategies/, and a freeze or module row carries no config in production
- * (a freeze row's `fetch` and `now` are test-only keys). */
-test("composeFace mounts the twelve Lunhui rows by file URL, the backbone under this checkout's strategies/", () => {
-  const home = freshHome();
-  const { patches } = composeFace({ profileName: "face", port: 3090, dshHome: home });
-  const composed = composeEntries([patches]);
-  const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
-  for (const id of LUNHUI_ROW_IDS) {
-    const row = composed.find((r) => r.id === id);
-    assert.ok(row, id);
-    const file = `${id.replace(/^lunhui-/, "")}-row.mjs`;
-    assert.equal(row.name, pathToFileURL(join(repoRoot, "face", "plugins", "lunhui", file)).href, id);
-    assert.ok(existsSync(fileURLToPath(row.name as string)), `${id}'s plugin file exists`);
-    assert.deepEqual(row.config, id === "lunhui-runs" ? { strategiesRoot: join(repoRoot, "strategies") } : {}, id);
-  }
-});
-
-/* An operator row with a Lunhui id replaces that row's config (so a
- * replacement restates `strategiesRoot`), and `disabled: true` keeps it off -
- * the same reach the AKShare and seat rows give the operator's patch file. */
-test("the profile can override or disable a Lunhui row", () => {
-  const home = freshHome();
-  const profilePatch = join(home, "profiles", "face", "cordis.patch.yml");
-  writeFileSync(profilePatch, "- id: lunhui-runs\n  config:\n    strategiesRoot: /tmp/operator-strategies\n");
-  const overridden = composeFace({ profileName: "face", port: 3090, dshHome: home });
-  const rows = composeEntries([overridden.patches]).filter((r) => r.id === "lunhui-runs");
-  assert.equal(rows.length, 1);
-  assert.deepEqual(rows[0].config, { strategiesRoot: "/tmp/operator-strategies" });
-
-  writeFileSync(profilePatch, "- id: lunhui-freeze-boards\n  disabled: true\n");
-  const disabled = composeFace({ profileName: "face", port: 3090, dshHome: home });
-  const disabledRows = composeEntries([disabled.patches]).filter((r) => r.id === "lunhui-freeze-boards");
-  assert.equal(disabledRows.length, 1);
-  assert.equal(disabledRows[0].disabled, true, "the default must not re-enable an operator-disabled Lunhui row");
 });
 
 /* The guard is "ALWAYS rewrite", not "create if missing": the vendored Loader
@@ -717,31 +671,22 @@ test("a composition without an agent-instructions row gets no instructions patch
   assert.deepEqual(printed.filter((line) => line.includes(AGENT_INSTRUCTIONS_ROW_ID) || line.includes("GRAVIT")), []);
 });
 
-/* The run protocols are read where the cycle is and refused the same way: a protocols directory
- * without lunhui-run.md, or with it but without lunhui-module.md, or without memory.md, refuses the
- * compose, its message opening with the missing file, so gravit never boots the Lunhui rows without
- * the order they are driven in. `protocolsDir` points the read at a fixture directory. */
-test("composeFace refuses a protocols directory with no lunhui-run.md, no lunhui-module.md or no memory.md, its message opening with the path", async () => {
+/* The memory's protocol is read where the cycle is and refused the same way: a protocols directory
+ * without memory.md refuses the compose, its message opening with the missing file. `protocolsDir`
+ * points the read at a fixture directory. */
+test("composeFace refuses a protocols directory with no memory.md, its message opening with the path", async () => {
   const home = freshHome();
   const rolesRoot = await makeRolesRoot();
   const protocolsDir = mkdtempSync(join(tmpdir(), "face-protocols-"));
   try {
-    assert.throws(() => composeFace({ profileName: "face", port: 3090, dshHome: home, rolesRoot, protocolsDir }),
-      (e: Error) => e.message === `${join(protocolsDir, "lunhui-run.md")}: the protocol file is missing`);
-    await writeFile(join(protocolsDir, "lunhui-run.md"), "# 运行\n\n先冻结。\n");
-    assert.throws(() => composeFace({ profileName: "face", port: 3090, dshHome: home, rolesRoot, protocolsDir }),
-      (e: Error) => e.message === `${join(protocolsDir, "lunhui-module.md")}: the protocol file is missing`);
-    await writeFile(join(protocolsDir, "lunhui-module.md"), "# 单模块\n\n只做这一个。\n");
     assert.throws(() => composeFace({ profileName: "face", port: 3090, dshHome: home, rolesRoot, protocolsDir }),
       (e: Error) => e.message === `${join(protocolsDir, "memory.md")}: the protocol file is missing`);
     await writeFile(join(protocolsDir, "memory.md"), "Memory. Record first.\n");
     const { patches } = composeFace({ profileName: "face", port: 3090, dshHome: home, rolesRoot, protocolsDir });
     const plugins = (composeEntries([patches]).find((entry) => entry.id === "preset-gravit")?.config as unknown as { plugins: Array<{ config: { protocols: unknown } }> }).plugins;
     assert.deepEqual(plugins[0].config.protocols, [
-      { name: "lunhui:run", probe: "lunhui_read_run", text: "# 运行\n\n先冻结。" },
-      { name: "lunhui:module", probe: "lunhui_read_run", text: "# 单模块\n\n只做这一个。" },
       { name: "gravit:memory", probe: "mcp__memory__memory_recall", text: "Memory. Record first." },
-    ], "the fixtures' texts are the ones composed, in order");
+    ], "the fixture's text is the one composed, alone");
   } finally {
     await rm(rolesRoot, { recursive: true, force: true });
     await rm(protocolsDir, { recursive: true, force: true });
@@ -797,4 +742,14 @@ test("the dsh UI port's four host rows: configless, from their own packages", ()
     assert.equal("config" in (row ?? {}), false, `${id} is configless`);
   }
   assert.equal(rows.some((r) => r.id === "file-reference-local"), false, "spec D14");
+});
+
+/* Lunhui is gone (the removal spec §4.4): no composed row is one of its rows,
+ * whatever id or include path it would carry. */
+test("the face composes no Lunhui row", () => {
+  const home = freshHome();
+  const { patches } = composeFace({ profileName: "face", port: 3090, dshHome: home });
+  const ids = composeEntries([patches]).flatMap((row) => (typeof row.id === "string" ? [row.id] : []));
+  const lunhui = ids.filter((id) => /^(include:)?lunhui/i.test(id));
+  assert.deepEqual(lunhui, [], `composed: ${ids.join(", ")}`);
 });

@@ -395,7 +395,7 @@ export function abilityState(rows: AbilityRow["rows"], tools: AbilityRow["tools"
 }
 
 /** A declared row as its loader entry has it: the entry whose id ends with `:<id>` (the face's
- *  rows read `include:<id>`, as `lunhuiMounted` reads `include:lunhui-runs`), the first one. */
+ *  rows read `include:<id>`), the first one. */
 function rowOf(entries: readonly { id: string; disabled?: boolean; fiber?: { state: number } }[], id: string): AbilityRow["rows"][number] {
   const entry = entries.find((candidate) => candidate.id.endsWith(`:${id}`));
   if (entry === undefined) return { id, enabled: false, phase: null };

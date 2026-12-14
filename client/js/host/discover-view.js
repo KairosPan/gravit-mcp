@@ -1,24 +1,22 @@
 // face/client/js/host/discover-view.js — Discover's items from the face's listings (spec 2026-10-19 §7 Stage 3
 // "Discover = My plugins"): what gravit runs, as cards. Pure. The abilities sit on Abilities, first (what gravit can do,
-// spec 2026-11-13 §4.4), MCP servers on Data, the six Lunhui modules on Research (module cards spec §5.1), the bots on
-// Bots (never the default composition, which is gravit), gravit and the local CLI agents on Agents, the skills on Skills.
-import { researchItems } from './modules-view.js';
+// spec 2026-11-13 §4.4), MCP servers on Data, the bots on Bots (never the default composition, which is gravit), gravit and
+// the local CLI agents on Agents, the skills on Skills.
 import { ICONS } from '../icons.js';
 import { t, tn } from '../i18n/words.js';
 import { HOST_NAME } from '../wire/speaker.js';
 
-export const SHELF_IDS = Object.freeze(['abilities', 'data', 'research', 'bots', 'agents', 'skills']);
+export const SHELF_IDS = Object.freeze(['abilities', 'data', 'bots', 'agents', 'skills']);
 // the shelves in order, each with its title and its empty words, read when drawn
 export const shelves = () => [
   { id: 'abilities', title: t('discover.shelf.abilities'), empty: t('discover.empty.abilities') },
   { id: 'data', title: t('discover.shelf.data'), empty: t('discover.empty.data') },
-  { id: 'research', title: t('discover.shelf.research'), empty: t('discover.empty.research') },
   { id: 'bots', title: t('discover.shelf.bots'), empty: t('discover.empty.bots') },
   { id: 'agents', title: t('discover.shelf.agents'), empty: t('discover.empty.agents') },
   { id: 'skills', title: t('discover.shelf.skills'), empty: t('discover.empty.skills') },
 ];
 // the listing each shelf is drawn from (host/discover.js reads them)
-export const SOURCE = Object.freeze({ abilities: 'abilities', data: 'plugins', research: 'modules', bots: 'bots', agents: 'agents', skills: 'memory' });
+export const SOURCE = Object.freeze({ abilities: 'abilities', data: 'plugins', bots: 'bots', agents: 'agents', skills: 'memory' });
 
 const word = v => typeof v === 'string' && v.trim() !== '';
 const list = v => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []);
@@ -106,15 +104,13 @@ function skillItems(memory) {
   })));
 }
 
-// actives: the modules whose Run is running (modules-view's activeRuns), their cards live; lang: the page's language
-// (state.lang), which the abilities' text is read in
-export function itemsOf(discover, actives = {}, lang = 'en') {
+// lang: the page's language (state.lang), which the abilities' text is read in
+export function itemsOf(discover, lang = 'en') {
   const sh = discover?.shelves ?? {};
   const roster = rosterOf(discover?.roster);
   return {
     abilities: abilityItems(sh.abilities?.data, lang),
     data: dataItems(sh.plugins?.data),
-    research: researchItems(sh.modules?.data ?? null, sh.modules?.data?.mounted !== false, actives),
     bots: botItems(sh.bots?.data, roster),
     agents: agentItems(sh.agents?.data, roster),
     skills: skillItems(sh.memory?.data),
@@ -128,5 +124,5 @@ export function searchItems(items, q) {
 }
 
 export function itemById(discover, id, lang = 'en') {
-  return Object.values(itemsOf(discover, {}, lang)).flat().find(i => i.id === id) ?? null;
+  return Object.values(itemsOf(discover, lang)).flat().find(i => i.id === id) ?? null;
 }

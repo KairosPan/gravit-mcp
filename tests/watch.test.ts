@@ -488,6 +488,29 @@ test("the Market's read busy or unreachable sends one line per session date per 
   await c.watch.dispose();
 });
 
+test("a poll that prices a quote stamps lastGoodPollAt; a failed poll keeps it beside its lastError", async () => {
+  const h = await harness({ start: "2026-11-30T15:20:45Z", files: { "desk/levels.yml": level("NVDA", "stop", 170, "cross_down") } });
+  h.source.tables.us.set("NVDA", us(171, "2026-11-30T15:20:44Z", 174.05));
+  assert.equal(h.watch.status().markets.us.lastGoodPollAt, undefined);
+  await h.wall.advance(0);
+  const first = h.watch.status().markets.us;
+  assert.ok(first.lastPollAt !== undefined);
+  assert.equal(first.lastGoodPollAt, first.lastPollAt);
+  h.source.reject.us = new HttpError(429, "busy: the Market read refused for now; try again shortly");
+  await h.wall.advance(20_000);
+  const failed = h.watch.status().markets.us;
+  assert.equal(failed.lastError, "busy");
+  assert.equal(failed.lastGoodPollAt, first.lastGoodPollAt);
+  assert.ok(failed.lastPollAt !== undefined && failed.lastPollAt > first.lastPollAt);
+  delete h.source.reject.us;
+  await h.wall.advance(20_000);
+  const healed = h.watch.status().markets.us;
+  assert.equal(healed.lastError, undefined);
+  assert.equal(healed.lastGoodPollAt, healed.lastPollAt);
+  assert.ok(healed.lastGoodPollAt !== undefined && healed.lastGoodPollAt > first.lastGoodPollAt!);
+  await h.watch.dispose();
+});
+
 test("a poll whose every A-share quote is refused sends noPrices once", async () => {
   const h = await harness({ start: "2026-12-01T02:00:00Z", files: { "desk/levels.yml": level("600519", "watch", 1400, "cross_down") } });
   h.source.tables.cn.set("600519", { unavailable: "the Market read refused: the account layer is not mounted" });
@@ -726,6 +749,34 @@ test("an orphan younger than ten minutes is delivered once at the first read, re
   await h.watch.dispose();
 });
 
+test("a news alert is not counted in a market's today", async () => {
+  const delivered = (id: string, t: string): Record<string, unknown> => ({
+    t, kind: "delivered", id, delivery: { sent: ["telegram:90"] }, latency: { tradeMs: 1000, receivedMs: 1000 },
+  });
+  /* news alerts as the news step records them: key news:<story>, label news, symbol the message's label - one sent,
+   * one held by the cap, one held in quiet hours */
+  const news = (id: string, t: string, story: string, gate: Record<string, unknown>): Record<string, unknown> => ({
+    t, kind: "alert", id, pass: "p-000000000002", date: "2026-11-30", key: `news:${story}`, market: "us",
+    symbol: "NVDA", label: "news", gap: false, quote: null, holding: null, plan: null, source: { file: "desk/rules.yml", index: 0 },
+    ...gate, annotate: false,
+    trigger: {
+      type: "news", story, items: ["benzinga:1"], category: "监管与诉讼", certainty: "媒体报道", about: "NVDA",
+      decision: "push", judged: true, label: "NVDA", line: "l", text: "NVDA · 监管与诉讼 · 媒体报道\nl",
+    },
+  });
+  const h = await overLedger([
+    orphan("a-sent", "2026-11-30T15:10:00.000Z"), delivered("a-sent", "2026-11-30T15:10:01.000Z"),
+    news("a-news-sent", "2026-11-30T15:12:00.000Z", "s-000000000001", { decision: "send" }), delivered("a-news-sent", "2026-11-30T15:12:01.000Z"),
+    news("a-news-cap", "2026-11-30T15:14:00.000Z", "s-000000000002", { decision: "suppressed", suppressed: "cap" }),
+    news("a-news-quiet", "2026-11-30T15:15:00.000Z", "s-000000000003", { decision: "suppressed", suppressed: "quiet" }),
+  ]);
+  await h.wall.advance(0);
+  await until("the first poll", () => h.source.calls.length === 1);
+  assert.deepEqual(h.watch.status().markets.us.today, { sent: 1, suppressed: { cooldown: 0, cap: 0, muted: 0, off: 0, window: 0 }, repeats: 0 },
+    "the one price alert; the news alerts, sent or held, are no market's count");
+  await h.watch.dispose();
+});
+
 test("noteAnnotated appends the lane's annotated record to alerts.jsonl, and a later read takes it back with the rest", async () => {
   const note = {
     t: "2026-11-30T15:20:50.000Z", kind: "annotated" as const, pass: "p-000000000001", sessionId: "session-annotation-1",
@@ -742,6 +793,7 @@ test("noteAnnotated appends the lane's annotated record to alerts.jsonl, and a l
   assert.equal(isAnnotatedRecord(note), true);
   assert.equal(isAnnotatedRecord({ ...note, sent: [101] }), true, "an older record's number");
   assert.equal(isAnnotatedRecord({ ...note, sent: ["101"] }), false, "a message id names its network");
+  assert.equal(isAnnotatedRecord({ ...note, sources: [{ outlet: "CNBC", url: "https://www.cnbc.com/x" }], cut: true }), true, "with sources and cut");
 
   /* the next face reads the ledger with the annotated line in it: no ledger error, and nothing replayed again */
   const again = await harness({ start: "2026-11-30T15:21:00Z", files: { "desk/levels.yml": level("NVDA", "stop", 170, "cross_down") }, home: h.home });
@@ -1688,6 +1740,10 @@ test("a US move alert's post is a why post: its alert, its headlines since its r
   assert.ok(text.includes("Headlines for NVDA:\n- 08:05 ET · Reuters · Nvidia cuts its outlook · https://example.com/a"), text);
   assert.ok(text.includes("Filings for NVDA in the last 24 h:\n- 8-K · items 2.02 · accepted 07:00 ET"), text);
   assert.ok(!text.includes("0001045810-26-000009"), "a filing accepted 30 hours ago is left out");
+  /* the headlines and filings inside one news-data fence right under the outside line, the instructions after it */
+  const fence = new RegExp(`\\n${WHY_OUTSIDE_LINE.replace(/\./g, "\\.")}\\n<<<news-data ([0-9a-f]{16})>>>\\nHeadlines for NVDA:\\n[^]*\\nFilings for NVDA in the last 24 h:\\n- 8-K [^\\n]*\\n<<<end \\1>>>\\n\\n`).exec(text);
+  assert.ok(fence !== null, text);
+  assert.ok(!text.includes("Stories gravit pushed"), "no story pushed: no block");
   assert.ok(text.endsWith(WHY_INSTRUCTIONS), "the instructions close it");
   assert.ok(sec.urls.some((u) => u.includes("CIK0001045810")), "the filings were read from SEC");
   assert.deepEqual([(post.source as { kind: string }).kind, (post.source as { symbol: string }).symbol], ["alert", "NVDA"]);

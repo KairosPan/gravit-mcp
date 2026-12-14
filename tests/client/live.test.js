@@ -316,14 +316,14 @@ test('previews: the last SPOKEN line, never an injected context row (a plugin no
   assert.equal(r.store.get().conversations[0].preview, 'Both pivots are technically valid.');
 });
 
-test('previews: a conversation that ends in a composed answer previews its summary', async () => {
+test("previews: an old Lunhui answer is no line: the words before it are the preview, never its summary", async () => {
   const args = { strategy: 'cn-market', run: 'r1', summary: '上证涨 0.5%，15 家上涨。', blocks: [{ kind: 'sources' }] };
   const call = { type: 'tool/call', seq: 40, time: 1756512200000, data: { turn: 4, step: 1, callId: 'k1', name: 'lunhui_present', arguments: JSON.stringify(args) } };
   const result = { type: 'tool/result', seq: 41, time: 1756512201000, surfaceOp: 'append', data: { turn: 4, step: 1, message: { id: 'm-41', role: 'tool', source: { kind: 'tool', callId: 'k1' }, toolCallId: 'k1', content: [{ type: 'text', text: JSON.stringify({ ok: true, blocks: ['sources'], modules: [] }) }], isError: false } } };
   const r = rig({ rows: [row('p1')], pages: { p1: [fixture(1), { type: 'event', event: call }, { type: 'event', event: result }] } });
   await r.ready();
   await settle(); await settle();
-  assert.equal(r.store.get().conversations[0].preview, '上证涨 0.5%，15 家上涨。');
+  assert.equal(r.store.get().conversations[0].preview, 'Both pivots are technically valid.');
 });
 
 test('opening marks the conversation seen; the list keeps the open one seen when its activity moves', async () => {
@@ -406,6 +406,26 @@ test('refresh reads sessions-meta; a failed channels, sessions-meta or bots read
   assert.deepEqual(r.store.get().channels, [alpha], 'a failed channels read keeps the groups');
   assert.deepEqual(get('s1').channel, { workspaceId: 'w1', name: 'alpha' });
   assert.deepEqual(r.store.get().bots, [{ id: 'buffett', name: 'Buffett', description: '' }], 'a failed bots read keeps the names');
+});
+
+test('refresh names each conversation by the strategy channels.json gives, an own key only; a failed read keeps it', async () => {
+  const strategies = JSON.parse('{"s1":"alpha","__proto__":"beta"}');
+  const r = rig({
+    rows: [row('s1'), row('s2'), row('__proto__'), row('toString')],
+    channels: { ok: true, root: '/r', channels: [], ungrouped: [], archived: [], presets: {}, strategies },
+  });
+  await r.ready();
+  const get = id => r.store.get().conversations.find(c => c.id === id);
+  assert.equal(get('s1').strategy, 'alpha');
+  assert.equal(get('s2').strategy, null, 'a session in no strategy folder');
+  assert.equal(get('__proto__').strategy, 'beta', 'a session id is a plain key');
+  assert.equal(get('toString').strategy, null, 'an inherited name is none');
+  r.answers['/data/channels.json'] = new Error('HTTP 500');
+  await r.live.refresh();
+  assert.equal(get('s1').strategy, 'alpha', 'a failed channels read keeps the last good answer');
+  r.answers['/data/channels.json'] = { ok: true, root: '/r', channels: [], ungrouped: [], archived: [], presets: {} };
+  await r.live.refresh();
+  assert.equal(get('s1').strategy, null, 'an answer without strategies names none');
 });
 
 test('the subagentCatalog projection reaches the conversation, and the list carries the child rows', async () => {

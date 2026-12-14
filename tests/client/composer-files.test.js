@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_LIMITS, kindOf, admit, hasImage, blocking, sizeText, progressText, extOf, metaText, limitsLine,
-  modelRefusalLine, encodeBase64, contentParts, attachmentsLine, isImageSrc,
+  modelRefusalLine, encodeBase64, contentParts, attachmentsLine, isImageSrc, isFeedPictureSrc,
 } from '../../client/js/composer/files.js';
 import { spoken } from './helpers/spoken.js';
 import { withTable } from '../../client/js/i18n/words.js';
@@ -124,4 +124,12 @@ test('an img src is drawn only for an object URL or an inline image of the four 
 test("a file's meta line is in the table's order, and the attachments' separator is the table's", () => {
   withTable({ 'composer.fileMeta': '{size} ({ext})' }, () => assert.equal(metaText({ name: 'q3.csv', bytes: 2936013 }), '2.8 MB (CSV)'));
   withTable({ 'common.list.sep': '、' }, () => assert.equal(attachmentsLine([{ type: 'image', name: 'chart.png' }, { type: 'file', name: 'q3.csv' }]), 'chart.png、q3.csv'));
+});
+
+test("isFeedPictureSrc admits exactly the Desk's media route; isImageSrc still refuses it", () => {
+  const id = 'cf369bd1da44a94709474bdbaa37cc15';
+  assert.equal(isFeedPictureSrc('/data/desk/media/' + id), true);
+  for (const bad of [`/data/desk/media/${id}?x`, '/data/desk/media/' + id.toUpperCase(), '/data/desk/media/' + id.slice(1), `https://example.com/data/desk/media/${id}`, 'blob:fake', undefined, 7])
+    assert.equal(isFeedPictureSrc(bad), false, String(bad));
+  assert.equal(isImageSrc('/data/desk/media/' + id), false);
 });

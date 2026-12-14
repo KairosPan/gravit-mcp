@@ -11,7 +11,7 @@
  * 3. the stub answers a headline and a report: `routines.jsonl` holds the run's `started`, `finished` (`ended`, the
  *    headline, reported) and `report`; `events.jsonl` holds its `desk-turn` with `source: "routine"` - what the daily
  *    cap counts, and what no unit test could show of the real supervisor; `GET /data/desk/routines` shows the run
- *    Succeeded with the headline as its note; `GET /data/desk/news` shows the report under the routine;
+ *    Succeeded with the headline as its note; `GET /data/desk/feed` shows the report as a card;
  * 4. the report's line reaches gravit's one conversation: the desk is installed with `router: true` and bound to a
  *    recording stand-in of that conversation (src/phone-bridge.ts `PhoneConversation`), whose `note` receives one
  *    `{ kind: "routine", … }` line - and src/conversation.ts `noteMessage` gives it the id `note-routine:<key>`. The
@@ -22,8 +22,8 @@
  * reports all four token buckets, as in tests/schedule-smoke.test.ts, and it answers the routine's wake - the last
  * message whose `source.kind` is `routine` - with the report. The clock rows run on a WallClock (tests/desk-fakes.ts)
  * that moves only when told, over fake calendars; the standing orders' tick is a day and no standing order is armed;
- * the routines' clock ticks only when the test calls its `tick()`. The desk's `now` is the same clock, so News reads
- * its seven days from the fixture's Monday. AKShare is off, the market a dead port (helpers/no-market.ts); the quote
+ * the routines' clock ticks only when the test calls its `tick()`. The desk's `now` is the same clock, so the Feed reads
+ * its days from the fixture's Monday. AKShare is off, the market a dead port (helpers/no-market.ts); the quote
  * source is a fake that nothing asks. No phone is connected, and a routine never sends to one. Nothing leaves the
  * machine.
  *
@@ -49,9 +49,9 @@ import type { GenerateOptions, StreamChunk } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { bootFace, type BootedFace } from "../src/boot.ts";
 import { noteMessage, type DeskLine } from "../src/conversation.ts";
-import { installDesk, readEvents, readRecords, type DeskEvent, type DeskHandle } from "../src/desk.ts";
+import { deskDir, installDesk, readEvents, readRecords, type DeskEvent, type DeskHandle } from "../src/desk.ts";
 import type { DeskConversationCtxLike } from "../src/desk-conversation.ts";
-import type { DeskNews } from "../src/desk-news.ts";
+import type { FeedAnswer } from "../src/desk-feed.ts";
 import { DESK_ALLOW } from "../src/desk-preset.ts";
 import type { DeskSessionDeps } from "../src/desk-session.ts";
 import type { MarketSession } from "../src/market-clock.ts";
@@ -95,7 +95,7 @@ const NAME = "Morning movers";
 const INSTRUCTION = "Read the pre-market movers among the book's names and report any idea worth a look.";
 /** The stub's answer: a headline, a blank line, the report. */
 const HEADLINE = "1 idea: long AMD";
-const BODY = "AMD +3.1% pre-market on the MI400 order (Reuters, 09:12 ET).\nNVDA flat (market row, 09:29 ET).";
+const BODY = "AMD +3.1% pre-market on the MI400 order (Reuters, 09:12 ET).\nNVDA flat (market row, 09:29 ET).\n来源：\n- Reuters 11-16 09:12 ET · AMD wins an MI400 order · https://www.example.com/amd-mi400";
 const ANSWER = `${HEADLINE}\n\n${BODY}`;
 
 /** The market row's two reads in the desk's mask: present in the tree only when this boot mounts that row. */
@@ -133,7 +133,7 @@ async function waitFor(what: string, check: () => boolean | Promise<boolean>, ms
 
 type DeskTurnEvent = Extract<DeskEvent, { kind: "desk-turn" }>;
 
-test("routines smoke: a routine confirmed in the store runs at its slot on a real boot, its report reaching the ledger, the page, News and the conversation", {
+test("routines smoke: a routine confirmed in the store runs at its slot on a real boot, its report reaching the ledger, the page, the Feed and the conversation", {
   skip: gated && "set FACE_SMOKE=1", timeout: 240_000,
 }, async () => {
   let booted: BootedFace | undefined;
@@ -269,6 +269,16 @@ test("routines smoke: a routine confirmed in the store runs at its slot on a rea
     assert.deepEqual([finished.outcome, finished.headline, finished.reported, finished.error], ["ended", HEADLINE, true, undefined],
       `finished: ended, the headline, reported; saw ${JSON.stringify(finished)}`);
     assert.deepEqual([report.routine, report.name, report.headline, report.body], [routine.id, NAME, HEADLINE, BODY], "report: the headline and the body");
+    assert.deepEqual(report.sources, [{ outlet: "Reuters", time: "11-16 09:12 ET", title: "AMD wins an MI400 order", url: "https://www.example.com/amd-mi400" }],
+      "report: the sources, parsed from the body's 来源 block");
+    /* the wiring end to end, and the guard: the link was queued, and a test process reads no page */
+    const picturesFile = join(deskDir(HOME), "pictures.jsonl");
+    await waitFor("the link's line in pictures.jsonl", () => {
+      try { return readFileSync(picturesFile, "utf8").includes("amd-mi400"); } catch { return false; }
+    });
+    const picture = JSON.parse(readFileSync(picturesFile, "utf8").split("\n").filter((l) => l !== "")[0]) as Record<string, unknown>;
+    assert.deepEqual([picture.url, picture.ok, picture.reason], ["https://www.example.com/amd-mi400", false, "no page is read in a test process"],
+      `pictures.jsonl: the link, refused by the guard; saw ${JSON.stringify(picture)}`);
 
     /* the session: one fresh desk agent in the journal, its first request the routine's wake */
     const runId = finished.sessionId;
@@ -307,17 +317,16 @@ test("routines smoke: a routine confirmed in the store runs at its slot on a rea
     assert.deepEqual(finished.usage && [finished.usage.uncachedInputTokens, finished.usage.outputTokens, finished.usage.cacheReadTokens, finished.usage.cacheWriteTokens],
       [USAGE.inputTokens, USAGE.outputTokens, USAGE.cacheReadTokens, USAGE.cacheWriteTokens], "the finished record keeps the turn's one model call's tokens");
 
-    /* ---------- 4. THE PAGE AND NEWS ---------- */
+    /* ---------- 4. THE PAGE AND THE FEED ---------- */
     const after = await get<RoutinesStatus>("/data/desk/routines");
     const listed = after.routines.find((r) => r.id === routine.id);
     assert.ok(listed !== undefined);
     assert.deepEqual(listed.runs.map((r) => [r.key, r.status, r.note, r.sessionId]), [[KEY, "succeeded", HEADLINE, runId]],
       "GET /data/desk/routines: the run Succeeded, its note the headline");
     assert.deepEqual(after.cap, { dailyTokens: 10_000_000, used: spent, spent: false }, "the day's cap, the run's tokens counted against it");
-    const news = await get<{ ok: true } & DeskNews>("/data/desk/news");
-    assert.equal(news.reports.total, 1, "GET /data/desk/news: one report");
-    assert.deepEqual(news.reports.groups.map((g) => [g.routine, g.latest.key, g.latest.headline, g.latest.body, g.earlier.length]),
-      [[{ id: routine.id, name: NAME }, KEY, HEADLINE, BODY, 0]], "under the routine, the report");
+    const feed = await get<{ ok: true } & FeedAnswer>(`/data/desk/feed?before=${encodeURIComponent(new Date(Math.max(Date.parse(report.t), clock.now()) + 1000).toISOString())}`);
+    assert.deepEqual(feed.items.map((i) => i.kind === "report" ? [i.routine, i.headline, i.earlier.length] : i.kind),
+      [[{ id: routine.id, name: NAME }, HEADLINE, 0]], "GET /data/desk/feed: the same report, one card");
 
     /* ---------- 5. THE CONVERSATION: the report's one line ---------- */
     assert.equal(notes.length, 1, `one line noted into the conversation; saw ${JSON.stringify(notes)}`);

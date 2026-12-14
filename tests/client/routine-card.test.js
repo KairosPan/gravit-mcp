@@ -15,7 +15,7 @@ import { emptyState } from '../../client/js/data/empty.js';
 import { startDeskRoutines } from '../../client/js/host/desk-routines.js';
 import { withTable } from '../../client/js/i18n/words.js';
 import { ZH } from '../../client/js/i18n/zh.js';
-import { deskRoutines } from './helpers/desk-news.js';
+import { deskRoutines } from './helpers/desk-page.js';
 
 const P = 'p-0a1b2c3d';
 const NOW_ISO = '2026-11-14T13:00:00.000Z'; // Fri Nov 14, 08:00 New York
@@ -133,7 +133,7 @@ test('the card drawn: the name and chip, the when line with the clock, the instr
 test('the settled lines: First run with View on Desk, Next run for a change, Not added, Replaces while a change waits', () => {
   const added = renderMessage(card(), conv(), stateWith(read(proposal({ state: 'confirmed', current: true, routine: 'r-idea', next: NEXT_TODAY }))));
   assert.match(added, /<span class="chip up">Added to Routines<\/span>/);
-  assert.match(added, /<div class="rt-done"><span class="dim">First run Today at 08:30 ET<\/span><a href="#\/desk">View on Desk<\/a><\/div>/);
+  assert.match(added, /<div class="rt-done"><span class="dim">First run Today at 08:30 ET<\/span><a href="#\/desk\/routines">View on Desk<\/a><\/div>/);
   assert.doesNotMatch(added, /rt-ask|routineYes/);
   const change = card({ data: { ...card().data, replaces: 'r-idea' } });
   assert.match(renderMessage(change, conv(), stateWith(read(proposal({ state: 'confirmed', current: true, routine: 'r-idea', next: NEXT_LATER })))), /Next run Nov 17 at 08:30 ET/);
@@ -169,6 +169,10 @@ test("Review Focus 5: the turn's closing words after an ok proposal are not draw
   const next = [...ok, you('e6', 6, 'And a recap?'), words('e7', 7, 'Which time?')];
   assert.deepEqual([...routineClosings(next)], ['e4', 'e5'], "the next turn's words are drawn");
   assert.match(renderThread(conv(next), emptyState(), 1000), /Which time\?/);
+  // followed-news plan 3's final fix wave: the follow card shows a turn's answer when the turn looked something up first; the
+  // routine card is unchanged - another call before it, a named read among them, still leaves its closing words out
+  const looked = [you('e1', 1), { ...row('c0', 2), data: { callId: 'c0', name: 'desk_quotes', result: '', isError: false } }, words('e2', 2, 'NVDA is at 132.61.'), row('c1', 3), card({ seq: 3 }), words('e4', 4, "I've drafted the routine.")];
+  assert.deepEqual([...routineClosings(looked)], ['e4']);
 });
 
 // the routines drill, 2026-11-15: the one conversation runs on the `gravit-router` preset, so the live layer names that

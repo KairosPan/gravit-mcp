@@ -50,22 +50,9 @@ test("reasoning, a runtime snapshot, a plugin notice, a schedule or alert prompt
   assert.deepEqual(lines, []);
 });
 
-test("an ok lunhui_present call's summary is a line; one whose result in the same batch is an error or not ok is not", () => {
+test("an ok lunhui_present call contributes no text", () => {
   const ok = linesOf([call(1, "a", "lunhui_present", { summary: "市场综述" }), result(2, "a", JSON.stringify({ ok: true }))]);
-  assert.deepEqual(ok, [{ seq: 1, at: 0, text: "市场综述" }]);
-  const noResult = linesOf([call(1, "a", "lunhui_present", { summary: "pending" })]);
-  assert.equal(noResult.length, 1);
-  const viaSource = linesOf([call(1, "a", "lunhui_present", { summary: "s" }), { type: "tool/result", seq: 2, data: { message: { content: [text('{"ok":true}')], source: { callId: "a" } } } }]);
-  assert.equal(viaSource.length, 1);
-  const isError = linesOf([call(1, "a", "lunhui_present", { summary: "s" }), result(2, "a", '{"ok":true}', { isError: true })]);
-  const dataError = linesOf([call(1, "a", "lunhui_present", { summary: "s" }), result(2, "a", '{"ok":true}', {}, { error: { name: "x" } })]);
-  const notOk = linesOf([call(1, "a", "lunhui_present", { summary: "s" }), result(2, "a", '{"ok":false}')]);
-  const garbage = linesOf([call(1, "a", "lunhui_present", { summary: "s" }), result(2, "a", "nope")]);
-  const otherId = linesOf([call(1, "a", "lunhui_present", { summary: "s" }), result(2, "b", '{"ok":false}')]);
-  assert.deepEqual([isError, dataError, notOk, garbage].map((l) => l.length), [0, 0, 0, 0]);
-  assert.equal(otherId.length, 1);
-  assert.deepEqual(linesOf([call(1, "a", "lunhui_present", { summary: "" })]), []);
-  assert.deepEqual(linesOf([call(1, "a", "lunhui_present", {})]), []);
+  assert.deepEqual(ok, []);
 });
 
 test("seq and at come from the event, at 0 when time is absent; an empty text is no line", () => {

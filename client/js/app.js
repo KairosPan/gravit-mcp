@@ -6,10 +6,11 @@ import { chordOf } from './keys.js';
 import { reducers } from './reducers/index.js';
 import { landingOf } from './reducers/messages.js';
 import { emptyState } from './data/empty.js';
-import { sizeOf, cleanFont, applyPrefs } from './prefs.js';
+import { sizeOf, cleanFont, seenMarkOf, applyPrefs } from './prefs.js';
 import { langOf, tableOf, htmlLangOf } from './i18n/langs.js';
-import { parseHash, toHash } from './router.js';
-import { renderRail } from './render/rail.js';
+import { parseHash, toHash, isMemoryRoute, DESK_TABS } from './router.js';
+import { renderNav } from './render/rail.js';
+import { renderColumn, COLUMN_SCREENS } from './render/column.js';
 import { renderMessagesScreen, currentConversation } from './render/messages.js';
 import { renderTaskScreen } from './render/task.js';
 import { renderHistoryScreen } from './render/history.js';
@@ -26,32 +27,26 @@ import { startLive } from './host/live.js';
 import { makeActions } from './host/actions.js';
 import { startMarkets } from './host/markets.js';
 import { startDesk } from './host/desk.js';
-import { startDeskNews } from './host/desk-news.js';
+import { startDeskFeed } from './host/desk-feed.js';
+import { picturesOf } from './host/desk-feed-items.js';
 import { startDeskRoutines } from './host/desk-routines.js';
+import { startDeskFollows } from './host/desk-follows.js';
 import { startMemoryPage } from './host/memory-page.js';
-import { startMemoryActs } from './host/memory-acts.js';
+import { startMemoryActs, rereadAfterAct } from './host/memory-acts.js';
 import { startAccount } from './host/account.js';
 import { startSeat } from './host/seat.js';
-import { startChannels } from './host/channels.js';
-import { startTasks, followUpText } from './host/tasks.js';
-import { renderStrategyScreen } from './render/strategy.js';
+import { startStrategies } from './host/desk-strategies.js';
+import { memorySource } from './host/strategy-sources.js';
+import { startTasks } from './host/tasks.js';
 import { startDiscover } from './host/discover.js';
 import { renderDiscover, renderPlugin } from './render/discover.js';
 import { renderDeskScreen } from './render/desk-page.js';
-import { renderMemoryScreen } from './render/memory-page.js';
 import { renderMemoryAct } from './render/memory-act.js';
-import { startModules } from './host/modules.js';
-import { renderModule } from './render/modules.js';
-import { startRunSheet } from './host/run-sheet.js';
-import { renderRunSheet } from './render/run-sheet.js';
 import { itemById } from './host/discover-view.js';
 import { startTraces } from './host/traces.js';
-import { wantedViews, ensureViews, minuteAt, applyCursor, cursorFor, reapplyCursors, marketKey, stockCode } from './host/lunhui.js';
 import { ensureAnalog } from './host/analog.js';
 import { startMemoryGate } from './host/memory-gate.js';
-import { lessonsDue, ensureLunhuiLessons } from './host/memory-lunhui.js';
 import { needsAnswer } from './messages.js';
-import { stockDrawerHtml, askText } from './render/lunhui/stock.js';
 import { loadMemberTrace } from './wire/member-traces.js';
 import { statementLinesOf, statementCsvOf, connectOptionsOf, asksOf, pageOk, writesOn, venuesOf } from './host/account-view.js';
 import { rulesOf } from './host/rules-view.js';
@@ -63,12 +58,12 @@ import { isComputeKey } from './wire/compute.js';
 import { makeEditor } from './composer/dom.js';
 import { textDraft, isBlank, lengthOf, normalize, replaceRange, serialize, serialContext, triggerAt } from './composer/draft.js';
 import { flatItems, slashItems, atItems, conversationChoices, moveActive, chipOf } from './composer/menus.js';
-import { renderMenu, menuAria, filesRail, dropOverlay, lightboxHtml } from './composer/view.js';
+import { renderMenu, menuAria, filesRail, dropOverlay, lightboxHtml, feedLightboxHtml } from './composer/view.js';
 import { thumbsNeeded, railHtml } from './render/thread.js';
 import { railView, activeTurn, clockText } from './host/turns-view.js';
 import { startJobs, shownOutput } from './host/jobs.js';
 import { jobsView, isLive } from './host/jobs-view.js';
-import { admit, blocking, hasImage, contentParts, encodeBase64, modelRefusalLine, isImageSrc } from './composer/files.js';
+import { admit, blocking, hasImage, contentParts, encodeBase64, modelRefusalLine, isImageSrc, isFeedPictureSrc } from './composer/files.js';
 import { senderName } from './render/rail.js';
 import { t, said, sayOf, isLine, wordsEpoch, setTable } from './i18n/words.js';
 import { HOST_NAME } from './wire/speaker.js';
@@ -89,6 +84,7 @@ import { indexedDbKeys, memoryKeys, signedOutFlag } from './wire/key-store.js';
 import { onScreenId, boxOpenHere, boxShown } from './host/sessions.js';
 import { boxCovered, boxAside, boxAttached } from './host/box-view.js';
 import { pageTagOf } from './host/page-tag.js';
+import { quoteLineOf } from './host/desk-feed-view.js';
 import { renderBox, BOX_GROW_MS } from './render/box.js';
 import { createAccountStream } from './wire/account-stream.js';
 import { createMarketStream } from './wire/market-stream.js';
@@ -103,6 +99,9 @@ export const SEARCH_QUIET_MS = 300;
 // how long after the last dragover the drop overlay goes: dragover fires all the while files are over the page, so its
 // silence is the leave (a dragleave flickers between the page's own elements, and may never come)
 export const DROP_QUIET_MS = 300;
+/** The Desk Feed counts as read at its top while `main` is scrolled at most this far (R3): a poll's arrivals enter there, and
+ *  wait behind the pill below it. */
+export const FEED_TOP_PX = 40;
 
 // gravit's words as the thread draws them: DOM-built markdown (wire/markdown.js returns {node, doc}), serialized for
 // the string renderers
@@ -168,7 +167,7 @@ export function readPrefs(storage) {
     return {};
   }
 }
-export const prefsOf = s => ({ theme: s.theme, lang: s.lang, textSize: s.textSize, codeSize: s.codeSize, textFont: s.textFont, codeFont: s.codeFont, railCollapsed: s.railCollapsed, boxOpen: s.boxOpen, lastSeen: s.lastSeen });
+export const prefsOf = s => ({ theme: s.theme, lang: s.lang, textSize: s.textSize, codeSize: s.codeSize, textFont: s.textFont, codeFont: s.codeFont, railCollapsed: s.railCollapsed, boxOpen: s.boxOpen, lastSeen: s.lastSeen, feedSeen: s.feedSeen });
 export function initialState(storage, now = Date.now()) {
   const p = readPrefs(storage);
   const s = emptyState(now);
@@ -183,6 +182,7 @@ export function initialState(storage, now = Date.now()) {
     railCollapsed: p.railCollapsed === true,
     boxOpen: p.boxOpen === true,
     lastSeen: p.lastSeen && typeof p.lastSeen === 'object' && !Array.isArray(p.lastSeen) ? p.lastSeen : {},
+    feedSeen: seenMarkOf(p.feedSeen),
   };
 }
 // the store never loads a saved state (the host is the state); it writes the prefs on every change
@@ -190,12 +190,13 @@ export function makeStore(storage, now = Date.now()) {
   return createStore({ initial: initialState(storage, now), reducers, storage, key: PREFS_KEY, accept: () => false, persist: prefsOf });
 }
 
-// Messages (with a task's page, history and a strategy's page), the Desk, Markets, Trade, Discover (with an item's page), Memory and
-// Account are served; every other screen the router knows folds to Messages
-const SCREENS = new Set(['messages', 'task', 'history', 'strategy', 'desk', 'markets', 'trade', 'discover', 'plugin', 'module', 'memory', 'account']);
+// Messages (with a task's page and history), the Desk (with its Memory and a strategy's record), Markets, Trade, Discover (with
+// an item's page) and Account are served; every other screen the router knows folds to Messages
+const SCREENS = new Set(['messages', 'task', 'history', 'desk', 'markets', 'trade', 'discover', 'plugin', 'account']);
 export const routeOf = hash => { const r = parseHash(hash); return SCREENS.has(r.screen) ? r : { screen: 'messages', id: null }; };
 // route by the address bar; a normalised route says which hash the bar should show instead. An old link lands where nav's
-// landing puts it (reducers/messages.js landingOf): a session on the conversation, its task or history, a channel on its strategy
+// landing puts it (reducers/messages.js landingOf): a session on the conversation, its task or history, a channel on its
+// strategy's record (the Desk's Memory list when its name is no strategy's); an old #/memory or #/strategy link is parsed as its Desk route, and the bar shows that
 export function settle(store, hash) {
   const next = store.dispatch('nav', routeOf(hash)).route;
   const h = toHash(next);
@@ -245,21 +246,28 @@ const thumbOf = (s, id) => (typeof id === 'string' && s.thumbs && Object.hasOwn(
 // the lightbox over the page: open on Messages, or over the open gravit box, on a thumb that is an image's URL (isImageSrc; the
 // host's thumbs are blob: URLs)
 const lightboxOf = s => {
+  // a Desk card's picture stands on the Desk alone, on its own media route
+  if (s.lightbox?.feed) {
+    if (s.route.screen !== 'desk') return null;
+    const pics = picturesOf(s.lightbox.feed.item);
+    const p = pics[s.lightbox.feed.index];
+    return p && isFeedPictureSrc(p.src) ? { src: p.src, name: p.caption, feed: { index: s.lightbox.feed.index, count: pics.length } } : null;
+  }
   if (!s.lightbox || (s.route.screen !== 'messages' && !boxOpenHere(s))) return null;
   const src = thumbOf(s, s.lightbox.attachmentId);
   return isImageSrc(src) ? { src, name: s.lightbox.name } : null;
 };
-// the owner's act on the Memory screen is a drawer of that screen alone
-const memoryActUp = s => s.route.screen === 'memory' && Boolean(s.memoryPage?.act);
-// a module card's Run sheet is a drawer of any screen too, drawn after the owner sheet
-const overlayOf = s => (sheetUp(s) ? 'sheet' : s.identity?.connect || s.sellMany || s.runSheet || s.lunhui?.stock || s.detailsOpen || s.settingsOpen || s.account.statementOpen || s.account.detailsVenue || memoryActUp(s) ? 'drawer' : null);
-const drawerOf = s => (sheetUp(s) ? `sheet:${s.sheet.kind}` : s.identity?.connect ? `identity:${s.identity.connect.step}` : s.sellMany ? 'sellMany' : s.runSheet ? `run:${s.runSheet.module}` : s.lunhui?.stock ? `stock:${s.lunhui.stock.code}` : s.detailsOpen ? 'details' : s.settingsOpen ? 'settings' : s.account.statementOpen ? 'statement'
+// the owner's act on the Desk's Memory is a drawer of that position alone
+const memoryActUp = s => isMemoryRoute(s.route) && Boolean(s.memoryPage?.act);
+const overlayOf = s => (sheetUp(s) ? 'sheet' : s.identity?.connect || s.sellMany || s.detailsOpen || s.settingsOpen || s.account.statementOpen || s.account.detailsVenue || memoryActUp(s) ? 'drawer' : null);
+const drawerOf = s => (sheetUp(s) ? `sheet:${s.sheet.kind}` : s.identity?.connect ? `identity:${s.identity.connect.step}` : s.sellMany ? 'sellMany' : s.detailsOpen ? 'details' : s.settingsOpen ? 'settings' : s.account.statementOpen ? 'statement'
   : s.account.detailsVenue ? `venue:${s.account.detailsVenue}` : memoryActUp(s) ? `memoryAct:${s.memoryPage.act.act}:${s.memoryPage.act.subject}` : null);
 // the editor an event landed in: #say itself, or a node inside it (a paste's target can be a line's block)
 const sayBoxOf = el => (el?.id === 'say' ? el : el?.closest?.('#say') ?? null);
 const closeKeyOf = overlay => (overlay === 'shortcuts' ? '.shortcuts .close-key' : overlay === 'sheet' ? '.drawer.sheet .close-key' : '.drawer .close-key');
 const editorOf = e => (e ? [e.kind, e.convId, e.id].join('|') : null);
-const screenOf = s => `${s.route.screen}/${s.route.id ?? ''}`;
+// the screen as a place: a Memory tab or a record its own, so each opens at its top
+const screenOf = s => `${s.route.screen}/${s.route.id ?? ''}` + (isMemoryRoute(s.route) ? `/${s.route.tab}/${s.route.strategy ?? ''}` : '');
 
 export function boot(win, host = {}) {
   const doc = win.document;
@@ -497,50 +505,57 @@ export function boot(win, host = {}) {
   // followed on the stream its line is on; the stars in this browser's storage
   const markets = startMarkets({ store, storage, getJson, win, now, stream, marketStream, schedule, cancelTimer, owner, afterAction });
   // the desk's status beside the markets (plan 2026-11-01-desk-p3-watch Task 11): the level marks on the rows;
-  // and on the Desk page (desk-page plan 1), beside its news
-  const desk = startDesk({ store, getJson, postJson, schedule, cancelTimer, now });
-  // the Desk page's news: the day's alerts with their reasons, read while the Desk shows
-  const deskNews = startDeskNews({ store, getJson, schedule, cancelTimer, now });
+  // and on the Desk page (desk-page plan 1), for its notice line
+  const desk = startDesk({ store, getJson, schedule, cancelTimer, now });
+  // the Desk's Feed (desk-feed plan 3): read while the Desk shows, on any position; a poll's arrivals enter at once while the Feed
+  // shows at its top (R3), else wait behind the pill
+  const atTop = () => {
+    const r = store.get().route;
+    return r.screen === 'desk' && !r.id && (root.querySelector('main')?.scrollTop ?? 0) <= FEED_TOP_PX;
+  };
+  const deskFeed = startDeskFeed({ store, getJson, schedule, cancelTimer, now, atTop });
   // the Desk page's routines: read while the Desk shows; a switch, a Test and a Delete, each read again after it answers
   const deskRoutines = startDeskRoutines({ store, getJson, postJson, schedule, cancelTimer, now });
-  // the Memory screen's reads: its open tab's and what waits, read while it shows
+  // the follows (followed-news plan 3 Task 9): read while the Desk or Messages, where the follow cards are, shows; a card's
+  // Follow and Dismiss, the follows read again after each answers; the Following list's Stop (Task 10), the follows and the
+  // desk's status read again after it
+  const deskFollows = startDeskFollows({ store, getJson, postJson, schedule, cancelTimer, now, readStatus: () => desk.read() });
+  // the Desk's Memory reads: its open tab's and what waits, read while it shows
   const memoryPage = startMemoryPage({ store, getJson, schedule, cancelTimer, now });
-  // the owner's acts on the Memory screen: prepared at the face and the Account, signed by the owner device, posted through
-  // the owner door; done, the lessons, the waiting and the decisions are read again
+  // and its strategies: the cards' list and the record a route names, read on entering, from the memory
+  const strategies = startStrategies({ store, source: memorySource({ getJson }), now });
+  // the owner's acts on the Desk's Memory: prepared at the face and the Account, signed by the owner device, posted through
+  // the owner door; done, the lessons, the waiting and the decisions are read again, and the strategy record shown
   const memoryActs = startMemoryActs({
     store, owner, post: ownerPost, schedule, cancelTimer,
-    afterDone: () => { for (const read of ['lessons', 'waiting', 'decisions']) void memoryPage.reread(read); },
+    afterDone: rereadAfterAct({ store, memoryPage, strategies }),
   });
   // Trade: the kinds' picks on screen, a ticket's order sheet, its line on the stream, Under way's Cancel
   const trade = startTrade({ store, getJson, owner, sheet, stream, schedule, cancelTimer, now, afterAction });
-  // a channel's page: its overview read on entering it
-  const channels = startChannels({ store, postJson, getJson, now });
   // the conversation's tasks: read at once, after each list refresh and on the poll
   const tasks = host.tasks ?? startTasks({ store, getJson, postJson, timers, now });
   // Discover: the face's inventory, read on entering it; a page's own reads (the gravit item, a skill) on opening it
   const discover = startDiscover({ store, getJson, postJson, call, now });
-  // a Lunhui module's page: its latest artifact, through the overview of the run's channel the modules listing names
-  const readListing = () => discover.read('modules').then(() => store.get().discover.shelves.modules.data);
-  // and the Runs it sent: the listing read afresh when one ends, on the live layer's timers; mirrored in this browser
-  const modules = startModules({ store, postJson, readListing, refreshListing: () => discover.read('modules', { fresh: true }), timers, storage, now });
-  // a module card's Run sheet: Run is one message to gravit's conversation (one-entry plan 2), and the page goes to Messages,
-  // where it is; nothing is created, so nothing is promoted
-  const runSheet = startRunSheet({ store, actions, readListing, now, go: route => { go(route); } });
   // the list's search: the box's words in the store at once, the face's index read once the box is quiet
   const convSearch = startSearch({ store, getJson, timers });
   const mac = isMac(win);
   // a room member's trace, read without activating the member's session
   const traces = startTraces({ store, call, loadMemberTrace, now });
   // the quotes run only while Markets is on screen in a visible tab, the desk's status while Markets or the Desk is, the Desk's
-  // news while the Desk is, the routines while the Desk, Messages or the open gravit box (their routine cards) is, the memory's
-  // reads while Memory is, on its open tab; Trade's picks only while Trade is
+  // Feed while the Desk is (any position), the routines and the follows while the Desk, Messages or the open gravit box (their
+  // routine and follow cards) is, the memory's reads and the strategies while the Desk's Memory is, on its open tab (a record's
+  // is Strategies'); Trade's picks only while Trade is
   const showMarkets = () => {
-    const { screen, tab } = store.get().route;
+    const route = store.get().route;
+    const { screen } = route;
     markets.show(screen === 'markets' && !doc.hidden);
     desk.show((screen === 'markets' || screen === 'desk') && !doc.hidden);
-    deskNews.show(screen === 'desk' && !doc.hidden);
+    deskFeed.show(screen === 'desk' && !doc.hidden);
     deskRoutines.show((screen === 'desk' || screen === 'messages' || boxOpenHere(store.get())) && !doc.hidden);
-    memoryPage.show(screen === 'memory' && !doc.hidden, tab);
+    deskFollows.show((screen === 'desk' || screen === 'messages' || boxOpenHere(store.get())) && !doc.hidden);
+    const mem = isMemoryRoute(route) && !doc.hidden;
+    memoryPage.show(mem, route.strategy ? 'strategies' : route.tab);
+    strategies.show(mem, route.strategy ?? null);
   };
   // Embedded browsers may report hidden before their first visibility event. Opening Markets or choosing a source still
   // needs one answer; only the recurring polls depend on visibility.
@@ -625,23 +640,25 @@ export function boot(win, host = {}) {
   let openedId = null;   // the conversation the live layer was told to open
   let openedCold = false; // and whether it was opened cold (a history page: paged, never followed)
   let detailsAt = null;  // the Details section the next render scrolls into view (a pill names Usage), then cleared
+  let feedToTop = false; // the pill asked for the Feed's top: the next render sets it after the scroll keep
+  let feedVisiting = false; // the Feed is shown to a visible page: a visit is under way (R2)
   let was = null;        // the route follow() last settled: entering a screen, a tab or a market's page reads what it draws
-  let overviewWs = null; // the workspace of the strategy page on screen whose overview follow() asked for
   let searchTimer = null;   // the Markets search waiting for the box to be quiet
   let tradeTimer = null;    // Trade's search, the same
   let ticketAsked = null;   // a market page's Buy or Sell on its way to Trade: the side follow() opens the ticket with
   let sheetOpens = 0;       // the sheets opened so far: a read a sheet waits on opens none over one opened since
   let sheetKind = null;     // the kind of the sheet open as the store last changed: which one a close closed
   let orderFields = null;   // the ticket's order sheet's fields as they last stood, for when another sheet took its place
+  let lightStep = null;     // the step key pressed in the lightbox: its redraw keeps focus on it (a click need not have focused it)
   let lightFrom = null;     // the image key the lightbox opened from: focus goes back to it on closing
   let scFrom = null;        // what opened the shortcut sheet (Show all, or what had focus at ⌘/): focus goes back to it on closing
   // the operator's keys shown through their eye, as `<convId>|<msgId>|<n>` (render/thread.js): the page's, not the store's,
   // and forgotten once their conversation leaves the screen (D26)
   const revealed = new Set();
-  // the rail's lines the operator opened, by task id (render/tasks.js): the page's, so a render (the tasks' poll, a stream
-  // frame) never folds one, nor does a visit to another screen
+  // the task lines the operator opened in the right column, by task id (render/tasks.js): the page's, so a render (the tasks'
+  // poll, a stream frame) never folds one, nor does a visit to another screen
   const tasksOpen = new Set();
-  let last = { lightbox: false, shortcuts: false, overlay: null, opener: null, under: null, screen: null, drawer: null, thread: null, start: null, anchor: null, editor: null, confirm: null, query: '', key: null };
+  let last = { lightbox: false, shortcuts: false, overlay: null, opener: null, under: null, screen: null, drawer: null, thread: null, start: null, anchor: null, editor: null, confirm: null, query: '', key: null, deskOn: null };
   let confirmFrom = null;
   // the turn rail's page state (D22): the turn the view is on, the hovered or focused tick (its card drawn), the tick that
   // has focus (the rail's one Tab stop), the tick pulsing while its pages load and the jump waiting for its mark; forgotten
@@ -654,9 +671,9 @@ export function boot(win, host = {}) {
   let refocusing = false;   // render() putting focus back where it was: not a person's focus, no card for it
   let clockTimer = null;    // the jobs' ticking clocks in Details, written each second without a render while one is drawn
   let railHeld = false;     // a rail redraw asked for while a press is down: drawn when it lets go
-  let searchFocus = false;  // ⌥⌘K from a screen with no list: the box takes focus once Messages draws it
+  let searchFocus = false;  // ⌥⌘K from a screen with no column, or under a drawer: the box takes focus once it is drawn
   let sayFocus = false;     // ⌥⌘N from another screen: the composer takes focus once Messages draws it
-  let rowsAt = null;        // where the groups last stood: a query hides them, and they come back there when it clears (spec §5.1)
+  let rowsAt = null;        // where the task groups a query hides last stood: they come back there when it clears (spec §5.1)
   let boxGrowAt = null;     // when the gravit box last opened, while its panel's grow runs: a render then draws the grow on from there
 
   function applyTheme(theme) {
@@ -691,8 +708,20 @@ export function boot(win, host = {}) {
     // the scroll keep's anchor: the message drawn first at the anchor seq last time, where it stood, and the document's
     // scroll (a narrow window scrolls the page, not the thread)
     const docAt = doc.scrollingElement?.scrollTop ?? null;
-    const scrolls = { main: root.querySelector('main')?.scrollTop, rows: root.querySelector('.rail-rows')?.scrollTop, results: root.querySelector('.conv-results')?.scrollTop, drawer: root.querySelector('.drawer-body')?.scrollTop, waiting: root.querySelector('.gbox-waiting')?.scrollTop };
+    const scrolls = { main: root.querySelector('main')?.scrollTop, rows: root.querySelector('.tasks-body')?.scrollTop, results: root.querySelector('.conv-results')?.scrollTop, drawer: root.querySelector('.drawer-body')?.scrollTop, waiting: root.querySelector('.gbox-waiting')?.scrollTop };
     if (scrolls.rows != null) rowsAt = scrolls.rows;
+    // the Desk's switch where it scrolls sideways (a phone's width): where it stood, the position it showed, and whether that
+    // position stood whole in its visible part. tabCut: how far the position is cut on each side (above 0: cut)
+    const tabs0 = root.querySelector('.dk-tabs');
+    const tabsAt = tabs0 && tabs0.scrollWidth > tabs0.clientWidth ? tabs0.scrollLeft : null;
+    const deskOn = s.route.screen !== 'desk' ? null : DESK_TABS.includes(s.route.id) ? s.route.id : 'feed';
+    const tabCut = box => {
+      const at = doc.getElementById(`dk-tab-${deskOn}`)?.getBoundingClientRect();
+      const left = box.getBoundingClientRect().left + box.clientLeft;
+      return at ? { left: left - at.left, right: at.right - (left + box.clientWidth) } : null;
+    };
+    const cut0 = tabsAt !== null && deskOn === last.deskOn ? tabCut(tabs0) : null;
+    const tabsWhole = cut0 !== null && cut0.left <= 0 && cut0.right <= 0;
     // a disclosure the person opened (its Raw, a trace; tool calls are stored but not drawn) is the page's, not the store's: open again by its id
     // (a job's disclosure is the store's: open while it is the job open, never kept open by the page)
     const opened = [...root.querySelectorAll('details[id][open]')].map(el => el.id).filter(id => !id.startsWith('jobd-'));
@@ -711,18 +740,26 @@ export function boot(win, host = {}) {
     // conversation, or a start that rose (a window taken whole), anchors on the window's first message again
     const anchorSeq = threadStart === null ? null : threadSig === last.thread && last.anchor !== null && last.start !== null && threadStart <= last.start ? last.anchor : threadStart;
     // the anchor's place is read (a layout) only when earlier pages can have landed: the same conversation, its start fallen
+    // the Feed's keep (desk-feed R3): on the Feed, scrolled below its top, the first card still in view is noted with where it
+    // stood, so a card above it that grows (a reply, a picture, a fold line) never moves what is read; the pill asks for the top
+    const feedKeepOn = s.route.screen === 'desk' && !s.route.id && last.screen === screenOf(s) && !feedToTop && (scrolls.main ?? 0) > FEED_TOP_PX;
+    const feedAnchor = feedKeepOn ? (() => {
+      for (const c of root.querySelectorAll('.fd-card')) {
+        if (c.offsetTop + c.offsetHeight > scrolls.main) return { id: c.dataset?.id, off: c.offsetTop - scrolls.main };
+      }
+      return null;
+    })() : null;
     const prepended = threadAt !== null && threadSig !== null && threadSig === last.thread && threadStart !== null && last.start !== null && threadStart < last.start;
     const anchorAt = prepended ? root.querySelector('[data-anchor]')?.offsetTop ?? null : null;
     if (threadSig !== last.thread) { revealed.clear(); rail = freshRail(); }
 
     const screen = s.route.screen === 'markets' ? renderMarketsScreen(s, now()) : s.route.screen === 'desk' ? renderDeskScreen(s, now()) : s.route.screen === 'account' ? renderAccountScreen(s, now())
-      : s.route.screen === 'memory' ? renderMemoryScreen(s, now()) : s.route.screen === 'trade' ? renderTradeScreen(s, now())
-      : s.route.screen === 'strategy' ? renderStrategyScreen(s, now(), { open: tasksOpen }) : s.route.screen === 'discover' ? renderDiscover(s, now())
+      : s.route.screen === 'trade' ? renderTradeScreen(s, now()) : s.route.screen === 'discover' ? renderDiscover(s)
       : s.route.screen === 'history' ? renderHistoryScreen(s, now(), { revealed, anchor: anchorSeq, rail })
       : s.route.screen === 'task' ? renderTaskScreen(s, now(), { revealed, anchor: anchorSeq, rail })
-      : s.route.screen === 'plugin' ? renderPlugin(s) : s.route.screen === 'module' ? renderModule(s, now()) : renderMessagesScreen(s, now(), { menu, files: filesOf(key), note: noteText }, { revealed, anchor: anchorSeq, rail, tasksOpen });
-    // the drawers of any screen, inside its <main>: Settings, the stock drawer, the owner sheet over whatever is open, a module card's Run sheet
-    const drawers = (s.settingsOpen ? renderSettings(s, { mac }) : '') + stockDrawerHtml(s) + (s.sellMany ? renderSellMany(s) : '') + (sheetUp(s) ? renderSheet(s, now()) : '') + (!sheetUp(s) && s.identity?.connect ? renderConnectDrawer(s) : '') + (s.runSheet ? renderRunSheet(s, now()) : '')
+      : s.route.screen === 'plugin' ? renderPlugin(s) : renderMessagesScreen(s, now(), { menu, files: filesOf(key), note: noteText }, { revealed, anchor: anchorSeq, rail });
+    // the drawers of any screen, inside its <main>: Settings, the owner sheet over whatever is open
+    const drawers = (s.settingsOpen ? renderSettings(s, { mac }) : '') + (s.sellMany ? renderSellMany(s) : '') + (sheetUp(s) ? renderSheet(s, now()) : '') + (!sheetUp(s) && s.identity?.connect ? renderConnectDrawer(s) : '')
       + (memoryActUp(s) ? renderMemoryAct(s, now()) : '');
     // the shortcut sheet over the drawers, under the drop overlay and the lightbox
     const scHtml = renderShortcuts(s, { mac });
@@ -730,13 +767,14 @@ export function boot(win, host = {}) {
     const overlayHtml = s.dropping && composerOn(s) ? dropOverlay(attachments.limits()) : '';
     // an operator image at full size, over everything (D34: Esc closes it after a menu)
     const lit = lightboxOf(s);
-    const lightHtml = lit ? lightboxHtml(lit) : '';
+    const lightHtml = lit ? (lit.feed ? feedLightboxHtml({ ...lit, ...lit.feed }) : lightboxHtml(lit)) : '';
     // the gravit box over the screen (it draws nothing where it does not stand), under the shortcut sheet; its panel grows only
     // inside BOX_GROW_MS of its opening (this write replaces the panel, and a grow on every redraw would move its keys away from
     // the operator's click on a page that redraws on each quote)
     if (boxGrowAt !== null && now() - boxGrowAt >= BOX_GROW_MS) boxGrowAt = null;
     const boxHtml = renderBox(s, now(), { menu, files: filesOf(key), note: noteText }, { revealed, anchor: anchorSeq, rail, mac, grow: boxGrowAt === null ? null : now() - boxGrowAt });
-    root.innerHTML = renderRail(s, now(), { mac }) + (drawers ? screen.replace(/<\/main>$/, drawers + '</main>') : screen) + boxHtml + scHtml + overlayHtml + lightHtml;
+    // the nav, the screen with its drawers inside its <main>, the right column beside Messages, a task and History (render/column.js)
+    root.innerHTML = renderNav(s) + (drawers ? screen.replace(/<\/main>$/, drawers + '</main>') : screen) + renderColumn(s, now(), { mac, open: tasksOpen }) + boxHtml + scHtml + overlayHtml + lightHtml;
     const note1 = doc.getElementById('composer-note');
     if (note0 && note1 && note0 !== note1 && typeof note1.replaceWith === 'function') note1.replaceWith(note0);
     // the open job's output in place before any scroll keep: drawn empty it is hidden, and the drawer's keep would be
@@ -762,8 +800,6 @@ export function boot(win, host = {}) {
       // an editor's box (edit-*) keeps what was typed only while the same editor stays open
       if (el && id !== 'say' && (sameEditor || !id.startsWith('edit-'))) el.value = value;
     }
-    // a minute slider the person moved: the redraw drew its cursor at the last minute, put it back at the slider's
-    reapplyCursors(root, doc, s);
     // a pick on a question card is the person's own until they press Answer: it lives in the DOM, not the store
     for (const id of ticked) {
       const el = doc.getElementById(id);
@@ -778,9 +814,9 @@ export function boot(win, host = {}) {
     const keep = saySel === null ? null : sameKey ? saySel : [endOf, endOf];
     if (say) editor.write(say, currentRuns(), keep?.[0] ?? null, keep?.[1]);
 
-    // scroll: the rows keep their place; the page keeps its place on the same screen; a drawer while it stays the same drawer
+    // scroll: the column's task groups keep their place; the page keeps its place on the same screen; a drawer while it stays the same drawer
     const sameScreen = last.screen === screenOf(s);
-    const rows = root.querySelector('.rail-rows');
+    const rows = root.querySelector('.tasks-body');
     const rowsTop = scrolls.rows ?? rowsAt;
     if (rows && rowsTop != null) rows.scrollTop = rowsTop;
     // the results while the same query stands (a stream frame, a pin, a list refresh, the content answer); a new query starts at the top
@@ -789,12 +825,30 @@ export function boot(win, host = {}) {
     if (hits && scrolls.results != null && query === last.query) hits.scrollTop = scrolls.results;
     const main = root.querySelector('main');
     if (main && sameScreen && scrolls.main != null) main.scrollTop = scrolls.main;
+    if (main && feedAnchor?.id) {
+      const card = [...root.querySelectorAll('.fd-card')].find(c => c.dataset?.id === feedAnchor.id);
+      if (card) main.scrollTop = card.offsetTop - feedAnchor.off;
+    }
+    if (main && feedToTop) main.scrollTop = 0;
+    feedToTop = false;
     const drawerBody = root.querySelector('.drawer-body');
     if (drawerBody && last.drawer && last.drawer === drawerOf(s) && scrolls.drawer != null) drawerBody.scrollTop = scrolls.drawer;
     // what waits on you in the open gravit box: a strip that scrolls (a question's options and its Answer key under them), kept
     // where the operator scrolled it, or every quote's redraw would put it back at the top
     const strip = root.querySelector('.gbox-waiting');
     if (strip && scrolls.waiting != null) strip.scrollTop = scrolls.waiting;
+    // the Desk's switch, only where it scrolls sideways: on the same position it stays where the operator scrolled it, or every
+    // redraw would put it back at its left end, and brought back whole if it stood whole before (a badge or a count that landed
+    // or went before it moved it), else left where the operator scrolled it; a position pressed or arrived at (or a switch
+    // that did not scroll before) is brought whole into its visible part, by whole pixels so no fraction is left cut
+    const tabs = root.querySelector('.dk-tabs');
+    if (tabs && tabs.scrollWidth > tabs.clientWidth) {
+      const same = tabsAt !== null && deskOn === last.deskOn;
+      if (same) tabs.scrollLeft = tabsAt;
+      const cut = !same || tabsWhole ? tabCut(tabs) : null;
+      if (cut && cut.left > 0) tabs.scrollLeft -= Math.ceil(cut.left);
+      else if (cut && cut.right > 0) tabs.scrollLeft += Math.ceil(cut.right);
+    }
     // a section asked for (a pill's Usage): scrolled to after the drawer's own keep, once
     if (detailsAt !== null) {
       doc.getElementById(detailsAt)?.scrollIntoView?.({ block: 'start' });
@@ -832,7 +886,10 @@ export function boot(win, host = {}) {
     const inSheet = el => el === doc.getElementById('sc-q') || el === root.querySelector(closeKeyOf('shortcuts'));
     if (lightUp) {
       if (!last.lightbox && !lightFrom) lightFrom = activeKey;
-      target = root.querySelector('.lightbox-close') ?? target;
+      // standing already, a step key keeps focus through its redraw; else the close key takes it
+      const kept = last.lightbox ? find(lightStep ?? activeKey) : null;
+      lightStep = null;
+      target = (kept && /^lightbox(Prev|Next)$/.test(kept.dataset?.action ?? '') ? kept : null) ?? root.querySelector('.lightbox-close') ?? target;
     } else if (last.lightbox) {
       target = find(lightFrom) ?? (overlay ? root.querySelector(closeKeyOf(overlay)) : say) ?? target;
       // over the shortcut sheet, focus stays inside it
@@ -908,15 +965,10 @@ export function boot(win, host = {}) {
     }
     if (railStale) drawRail();
     if (!scUp) scFrom = null;
-    last = { lightbox: lightUp, shortcuts: scUp, overlay, opener, under, screen: screenOf(s), drawer: drawerOf(s), thread: threadSig, start: threadStart, anchor: anchorSeq, editor: editorOf(s.edit), confirm: s.confirm, query, key };
+    last = { lightbox: lightUp, shortcuts: scUp, overlay, opener, under, screen: screenOf(s), drawer: drawerOf(s), thread: threadSig, start: threadStart, anchor: anchorSeq, editor: editorOf(s.edit), confirm: s.confirm, query, key, deskOn };
     // the clocks ticking while a live job is drawn
     tickClocks(false);
-    // a composed answer drawn without its run's view asks for it now that the page is whole (its dispatches render again)
-    if (wantedViews(store.get()).length) void ensureViews(store, getJson);
-    // a loaded view's run whose lessons were not asked yet, likewise: each run once, a failed read once more 5 s on, the view
-    // drawn without waiting on them
-    if (lessonsDue(store)) void ensureLunhuiLessons(store, getJson);
-    // an event table's task or view not read yet, likewise; called on every render so it sees each screen entered (a task
+    // an event table's task or view not read yet, now that the page is whole (its dispatches render again); called on every render so it sees each screen entered (a task
     // read that failed is read once more there), reading nothing when nothing is wanted
     void ensureAnalog(store, getJson);
     // a seat card's lessons not asked yet, likewise: each call id once (a scan skipped while nothing it reads moved)
@@ -1052,23 +1104,31 @@ export function boot(win, host = {}) {
   const coldOn = s => s.route.screen === 'history';
   // the session on screen the live layer has yet to open, or opened the other way (cold or not)
   const opens = s => { const conv = shownConv(s); return !!conv && (conv.id !== openedId || coldOn(s) !== openedCold); };
-  // a strategy page's channel, by its name, once the channels are read (the root is no strategy)
-  const strategyWs = s => (s.route.screen === 'strategy' ? s.channels.find(c => c.name === s.route.id && !c.isRoot)?.workspaceId ?? null : null);
   // what an answer of the list or the tasks leaves follow() to do
-  const followOwed = s => toHash(landingOf(s, s.route)) !== toHash(s.route) || opens(s) || (strategyWs(s) !== null && strategyWs(s) !== overviewWs)
+  const followOwed = s => toHash(landingOf(s, s.route)) !== toHash(s.route) || opens(s)
     || (openedId !== null && !shownConv(s) && !s.conversations.some(c => c.id === openedId));
+
+  // the Feed's visit (R2): entering it, or the page visible again on it, reads the saved mark and takes what waited; leaving it,
+  // or the page hidden, moves the mark
+  function syncFeedVisit() {
+    const r = store.get().route;
+    const want = r.screen === 'desk' && !r.id && !doc.hidden;
+    if (want && !feedVisiting) { feedVisiting = true; store.dispatch('deskFeedVisit'); }
+    else if (!want && feedVisiting) { feedVisiting = false; store.dispatch('deskFeedLeave'); }
+  }
 
   // route by the address bar, then tell the live layer which conversation is on screen
   function follow() {
     const fixed = settle(store, win.location.hash);
     if (fixed) win.history.replaceState(null, '', fixed);
     const r = store.get().route;
-    // ⌥⌘K's focus waits only for the list it was asked on: a route without one forgets it
-    if (!['messages', 'task', 'history', 'strategy'].includes(r.screen)) searchFocus = false;
+    // ⌥⌘K's focus waits only for the column it was asked on: a route without one forgets it
+    if (!COLUMN_SCREENS.has(r.screen)) searchFocus = false;
     if (r.screen !== 'messages') sayFocus = false;
-    // the owner's act belongs to the Memory screen: leaving it closes the act, and nothing in its air lands after
-    if (r.screen !== 'memory' && store.get().memoryPage.act) memoryActs.close();
+    // the owner's act belongs to the Desk's Memory: leaving it closes the act, and nothing in its air lands after
+    if (!isMemoryRoute(r) && store.get().memoryPage.act) memoryActs.close();
     showMarkets();
+    syncFeedVisit();
     if (r.screen === 'markets' && was?.screen !== 'markets') readHiddenMarkets();
     showAccount();
     // Account: its page on entering it — past the face's cache when it opens on Cards, whose cards are the page's — and each tab
@@ -1105,17 +1165,12 @@ export function boot(win, host = {}) {
       pickTicket(r.id, ticketAsked?.id === r.id ? { side: ticketAsked.side } : {});
     }
     showTrade();
-    // a strategy's page reads its channel's overview, by the workspace its name has (once the channels are read)
-    const ws = strategyWs(store.get());
-    if (ws && ws !== overviewWs) void channels.overview(ws);
-    overviewWs = ws;
-    const inDiscover = route => route?.screen === 'discover' || route?.screen === 'plugin' || route?.screen === 'module';
+    const inDiscover = route => route?.screen === 'discover' || route?.screen === 'plugin';
     if (inDiscover(r) && !inDiscover(was)) void discover.load();
     if (r.screen === 'plugin' && !(was?.screen === 'plugin' && was.id === r.id)) {
       if (r.id === 'agent:gravit') void discover.gravit();
       else if (typeof r.id === 'string' && r.id.startsWith('skill:')) void discover.skill(r.id.slice('skill:'.length));
     }
-    if (r.screen === 'module' && !(was?.screen === 'module' && was.id === r.id)) void modules.latestArtifact(r.id);
     if (r.screen === 'discover' && r.id === 'create' && !(was?.screen === 'discover' && was.id === 'create')) void discover.modelChoices();
     was = r;
     readShown();
@@ -1396,9 +1451,14 @@ export function boot(win, host = {}) {
       if (row && row.input?.attachments !== true) { refuse(said('status.takesNoFiles', { name })); return; }
     }
     // from the box with its chip on, the first line names the page (spec §6.7); a / line and a send of files alone go as they are
-    if (boxOpenHere(s) && boxAttached(s) && text !== '' && !text.startsWith('/')) {
-      const tag = pageTagOf(s);
-      if (tag !== null) text = `${tag}\n${text}`;
+    // and, while the Desk's quote stands, its line follows the tag (R10); a / line goes as it is, the quote kept
+    let quoted = null;
+    if (boxOpenHere(s) && text !== '' && !text.startsWith('/')) {
+      if (typeof s.boxQuote === 'string' && s.route.screen === 'desk') { text = `${s.boxQuote}\n${text}`; quoted = s.boxQuote; }
+      if (boxAttached(s)) {
+        const tag = pageTagOf(s);
+        if (tag !== null) text = `${tag}\n${text}`;
+      }
     }
     // words and files added under the key while the send was on its way are kept, after the sent ones (A7)
     const back = () => {
@@ -1423,7 +1483,8 @@ export function boot(win, host = {}) {
     if (data.size && draftKey(store.get()) !== key) { back(); return; }
     const parts = contentParts('', files, k => data.get(k));
     const sent = await sendText(text, { attachments: parts, attachmentRefused });
-    if (sent) { sentOff(key); render(); return; }
+    // the quote sent leaves; one a second Ask set while the send was on its way stays for the next words
+    if (sent) { sentOff(key); if (quoted !== null && store.get().boxQuote === quoted) store.dispatch('boxUnquote'); render(); return; }
     back();
     if (RESTAGED.has(reason) && !restaged) { void restage(key, reason); return; }
     refused(key, reason);
@@ -1460,28 +1521,13 @@ export function boot(win, host = {}) {
     const say = doc.getElementById('say');
     if (say) { say.focus(); editor.place(say, lengthOf(runs)); }
   }
-  // one message to gravit's conversation by the composer's own path (the composer, the stock drawer's Ask, a follow-up): what
-  // actions.send answers, the conversation promoted to a follow when it prompted; the composer's words are never touched.
-  // Nothing goes while there is none to write to (off Messages, the tasks loading, the conversation off)
+  // one message to gravit's conversation by the composer's own path: what actions.send answers, the conversation promoted
+  // to a follow when it prompted; the composer's words are never touched. Nothing goes while there is none to write to
+  // (off Messages, the tasks loading, the conversation off)
   async function sendText(text, opts = {}) {
     const sent = await actions.send(text, { ...opts, sessionId: writeTo(store.get()) });
     if (sent && sent.sent === 'prompt') live.promote(sent.sessionId);
     return sent;
-  }
-
-  // a Lunhui follow-up (a composed answer's choice, the stock drawer's Ask): on Messages its words as they are; on a task's page
-  // the same words tagged with the task (followUpText), to gravit's conversation — which passes them to the same worker — and
-  // the page goes to Messages to watch it; from anywhere else (a history page draws none) nothing
-  function followUp(text) {
-    const s = store.get();
-    if (s.route.screen === 'task') {
-      if (!s.tasks.conversation) return;
-      const task = s.tasks.items.find(x => x.id === s.route.id) ?? { id: s.route.id, title: s.conversations.find(c => c.id === s.route.id)?.title ?? '' };
-      go({ screen: 'messages', id: null });
-      void sendText(followUpText(task, text));
-      return;
-    }
-    void sendText(text);
   }
 
   // ---- the draft's files: added (picked, pasted, dropped), uploaded on a conversation, removed, retried ----
@@ -1710,8 +1756,23 @@ export function boot(win, host = {}) {
     boxClose: () => closeBox(),
     boxDetach: () => { store.dispatch('boxDetach'); render(); },
     boxAttach: () => { store.dispatch('boxAttach'); render(); },
-    // a channel's page: Retry reads it again
-    channelRetry: el => { void channels.overview(el.dataset.id); },
+    boxUnquote: () => { store.dispatch('boxUnquote'); render(); },
+    // Ask gravit on a Feed card: its line quoted into the box with the page chip back, the box opened (or its composer focused)
+    feedAsk: el => {
+      const s = store.get();
+      const item = s.deskPage.feed.items.find(it => it.id === el.dataset.id);
+      if (!boxShown(s) || !item) return;
+      store.dispatch('deskFeedSeen', { id: item.id });
+      store.dispatch('boxQuote', { line: quoteLineOf(item) });
+      store.dispatch('boxAttach');
+      if (store.get().boxOpen !== true) { openBox(); return; }
+      render();
+      const say = doc.getElementById('say');
+      if (say) { say.focus(); editor.place(say, lengthOf(currentRuns())); }
+    },
+    // the Desk's Memory strategies: Retry reads the list (and the record shown) again; a record's note opened or closed
+    strategiesRetry: () => { void strategies.reread(); },
+    strategyNote: el => store.dispatch('strategyNoteToggle', { id: el.dataset.id }),
     // Discover: a shelf read again, the CLI agents' three writes
     shelfRetry: el => { void discover.read(el.dataset.shelf, { fresh: true }); },
     connectAgent: el => { void discover.connect(el.dataset.bin); },
@@ -1719,15 +1780,9 @@ export function boot(win, host = {}) {
     rescanAgents: () => { void discover.rescan(); },
     // Available to gravit: a bot's or a connected CLI agent's switch on the one roster (one-entry plan 4)
     toggleAvailable: el => { void discover.toggleAvailable(el.dataset.kind, el.dataset.id); },
-    // a module's Run: its sheet, its fields (a box's words as typed, a pick as changed), Cancel, and Run itself
-    runModule: el => { void runSheet.open(el.dataset.module); },
-    runSheetField: el => { void runSheet.field(el.name, el.value); },
-    runSheetCancel: () => runSheet.close(),
-    runSheetRun: () => { void runSheet.run(); },
     // a bot: Edit opens its editor (the model routes read for it)
     editBot: el => { store.dispatch('startEdit', { kind: 'bot', id: el.dataset.id }); void discover.modelChoices(); },
     toggleRail: () => store.dispatch('toggleRail'),
-    toggleList: () => store.dispatch('toggleList'),
     // inline editors (they replaced prompt): a button starts one, ✓ or Enter commits it, × or Escape cancels it
     cancelEdit: () => store.dispatch('cancelEdit'),
     // two-step confirms (they replaced confirm): the first press asks in place, the second acts
@@ -1737,42 +1792,20 @@ export function boot(win, host = {}) {
     openTrace: el => { void traces.open(el.dataset.conv, el.dataset.msg); },
     // what the face folded from the host, folded again under the table that stands (plan 7; Language calls it after setTable):
     // the list re-read (an untitled row's word), the conversation on screen re-opened (its seat lines, receipts, reports,
-    // round lines, refusals and cards; its earlier pages dropped), every failed run view forgotten so the render reads it
-    // again. One read of each a call; a stored line is a said and needs none. A Run's title is the table's at its creation
+    // round lines, refusals and cards; its earlier pages dropped), every failed event view forgotten so the render reads it
+    // again. One read of each a call; a stored line is a said and needs none
     reword: () => {
       void live.refresh();
       const id = onScreenId(store.get());
       if (id !== null && id === openedId) live.open(id, { cold: openedCold });
-      store.dispatch('lunhuiForgetFailed');
       store.dispatch('analogForgetFailed');
     },
-    // a composed answer's view that could not be read: forget it, and the render asks again
-    lunhuiRetry: el => { store.dispatch('lunhuiRetry', el.dataset.key); },
-    // a stock name in a composed answer opens the stock drawer on that answer's view
-    lunhuiStock: el => { store.dispatch('lunhuiStockOpen', { key: el.dataset.key, code: el.dataset.code }); },
-    // the stock drawer's keys: Close; Ask gravit about it (one message, the open stock's words); its page on Markets
-    // a follow-up: a stock opens its drawer, anything else is one message through the composer's path
-    lunhuiChoice: el => {
-      if (el.dataset.code) store.dispatch('lunhuiStockOpen', { key: el.dataset.key, code: el.dataset.code });
-      else if (el.dataset.label) followUp(el.dataset.label);
-    },
-    lunhuiOpenRun: el => go({ screen: 'strategy', id: el.dataset.strategy }),
-    lunhuiStockClose: () => store.dispatch('lunhuiStockClose'),
     // a pointer on a menu row chooses it (the press kept the editor's focus): the row under the press, though an answer
     // that landed before the click redrew the rows
     menuPick: el => {
       const item = pressedItem ?? (menu ? flatItems(menu)[Number(el.dataset.index)] : null);
       pressedItem = null;
       if (menu) chooseItem(item);
-    },
-    lunhuiAsk: () => { const text = askText(store.get()); if (text) followUp(text); },
-    lunhuiMarkets: () => { const code = stockCode(store.get().lunhui?.stock?.code); if (code) go({ screen: 'markets', id: marketKey(code) }); },
-    // a composed answer's picks, by the answer's id: a verdict tile (pressed again, it closes), Counts or By change, a bucket
-    lunhuiUi: el => {
-      const { id, field, value } = el.dataset;
-      let v = field === 'bucket' || field === 'rung' ? Number(value) : value;
-      if (field === 'tile' && store.get().lunhui?.ui?.[id]?.tile === v) v = null;
-      store.dispatch('lunhuiUi', { id, patch: { [field]: v } });
     },
     confirmYes: () => confirmYes(),
     cancelConfirm: () => store.dispatch('cancelConfirm'),
@@ -1805,7 +1838,7 @@ export function boot(win, host = {}) {
         return undefined;
       }).finally(() => overriding.delete(msg));
     },
-    // a line of the rail of tasks: opened or folded by the page (its summary toggled first), held by its task id; Stop and
+    // a task line in the right column: opened or folded by the page (its summary toggled first), held by its task id; Stop and
     // Continue post once while one is in flight (host/tasks.js). A gate on a line is answered by answer and answerQuestion
     toggleTask: el => { if (el.parentElement?.open) tasksOpen.add(el.dataset.task); else tasksOpen.delete(el.dataset.task); },
     taskStop: el => { void tasks.stop(el.dataset.task); },
@@ -2001,12 +2034,15 @@ export function boot(win, host = {}) {
     mkMain: () => marketsChoice('marketsBackToMain'),
     mkBack: () => endSearch(),
     mkSort: el => marketsChoice('setMarketsSort', el.dataset.value),
-    // the Desk page's one control on the desk: Pause (no Resume: a terminal resumes)
-    deskPause: () => { void desk.pause(); },
-    // the Desk page's own choices: a symbol's filter (All is `all`), a row opened or folded, the watch rules unfolded
-    dkFilter: el => store.dispatch('deskFilter', { value: el.dataset.value }),
-    dkToggle: el => store.dispatch('deskToggle', { id: el.dataset.id }),
-    dkRules: () => store.dispatch('deskRules'),
+    // the Desk's switch (R1): its position is the route's id, so the address bar and a reload keep it; Memory opens on Strategies
+    deskTab: el => { const v = el.dataset.value; go({ screen: 'desk', id: DESK_TABS.includes(v) ? v : null, ...(v === 'memory' ? { tab: 'strategies' } : {}) }); },
+    // the Feed's keys: a filter chip, More on a card, its sources unfolded, the pill (every arrival, under All), Earlier
+    feedFilter: el => store.dispatch('deskFeedFilter', { value: el.dataset.value }),
+    feedMore: el => store.dispatch('deskFeedMore', { id: el.dataset.id }),
+    feedSources: el => store.dispatch('deskFeedSources', { id: el.dataset.id }),
+    // the to-top is the render's to consume (and clear): a render held meanwhile (an IME composing, a press) still takes it
+    feedTake: () => { feedToTop = true; store.dispatch('deskFeedTake', { all: true }); },
+    feedEarlier: () => { void deskFeed.earlier(); },
     // the Routines column: a row opened or folded, its switch, its Test, Delete asked once more and answered; Edit with gravit
     // puts its words in gravit's composer as an ability's ask key does, and sends nothing
     dkRoutine: el => store.dispatch('deskRoutineOpen', { id: el.dataset.id }),
@@ -2023,6 +2059,15 @@ export function boot(win, host = {}) {
     // a routine card's two answers in the thread (plan 3 Task 3): ✓ adds the routine, ✗ dismisses it; the card settles on the read after
     routineYes: el => { void deskRoutines.confirm(el.dataset.proposal); },
     routineNo: el => { void deskRoutines.dismiss(el.dataset.proposal); },
+    // a follow card's two answers (followed-news plan 3 Task 9): Follow (a removal's Stop) confirms, Dismiss (its Keep) dismisses;
+    // the card settles on the read after
+    followYes: el => { void deskFollows.confirm(el.dataset.proposal); },
+    followNo: el => { void deskFollows.dismiss(el.dataset.proposal); },
+    // the Following list (Task 10): its sources head opened or closed; a follow's Stop asked once more, answered Stop or Keep
+    dkSources: () => store.dispatch('deskFollowSources'),
+    dkFollowStop: el => store.dispatch('deskFollowAsk', { id: el.dataset.id }),
+    dkFollowStopYes: el => { void deskFollows.remove(el.dataset.id); },
+    dkFollowStopNo: () => store.dispatch('deskFollowAskOff'),
     // the star, on or off as it is drawn: an Account key in the Account's own list (signed, on a page that signs) or store, a cn
     // id on the face's list
     toggleWatch: el => {
@@ -2167,6 +2212,15 @@ export function boot(win, host = {}) {
       if (revealed.has(k)) revealed.delete(k); else revealed.add(k);
       requestRender();
     },
+    // a Desk card's picture opens in the same lightbox: the card as the page holds it now
+    feedPicture: el => {
+      const item = store.get().deskPage.feed.items.find(it => it.id === el.dataset.id);
+      if (!item) return;
+      lightFrom = focusKey(el);
+      store.dispatch('openFeedPicture', { item, index: Number(el.dataset.index) });
+    },
+    lightboxPrev: el => { lightStep = focusKey(el); store.dispatch('stepFeedPicture', { by: -1 }); },
+    lightboxNext: el => { lightStep = focusKey(el); store.dispatch('stepFeedPicture', { by: 1 }); },
     lightboxClose: () => store.dispatch('closeLightbox'),
     lightboxKeep: () => {},
     // Settings' Show all opens the shortcut sheet over the drawer; focus returns to the key pressed, which a click need not
@@ -2177,7 +2231,7 @@ export function boot(win, host = {}) {
       store.dispatch('openShortcuts');
     },
     closeShortcuts: () => store.dispatch('closeShortcuts'),
-    // the Memory screen: a lesson's cases opened or closed, a changed lesson's two texts shown or hidden; the decisions older
+    // the Desk's Memory: a lesson's cases opened or closed, a changed lesson's two texts shown or hidden; the decisions older
     // than the key's decision read, or the newest read again
     memoryPageToggle: el => store.dispatch('memoryPageToggle', { id: el.dataset.id }),
     memoryPageDiff: el => store.dispatch('memoryPageDiff', { id: el.dataset.id }),
@@ -2191,8 +2245,19 @@ export function boot(win, host = {}) {
   };
 
   root.addEventListener('click', ev => {
-    // a row or a hit followed from the side panel folds it on a narrow window, the page it names already on screen too
-    if (ev.target.closest('.list-body a[href]')?.tagName === 'A') store.dispatch('setListOpen', false);
+    // a link followed in the right column (History, a hit, a task's full process) folds its disclosure on a narrow window, the
+    // page it names already on screen too: closed before the hash moves, so the next render does not open it again. A hit
+    // stands where no fold is (a query's results take the task part's place), so on a narrow window following one clears
+    // the query, box and all: the column draws its closed fold again and leaves the page the hit opened in view
+    if (ev.target.closest('.conv-side a[href]')?.tagName === 'A') {
+      const fold = doc.getElementById('tasks-fold');
+      if (fold) fold.open = false;
+      if (ev.target.closest('.conv-side a.conv-hit') && win.matchMedia?.('(max-width: 860px)')?.matches === true) {
+        const box = doc.getElementById('cq');
+        if (box) box.value = '';
+        convSearch.clear();
+      }
+    }
     const el = ev.target.closest('[data-action]');
     if (!el || el.tagName === 'FORM' || el.tagName === 'INPUT' || el.tagName === 'SELECT') return;
     const fn = act[el.dataset.action];
@@ -2231,7 +2296,7 @@ export function boot(win, host = {}) {
     else if (el.dataset?.action === 'mkQuery') { store.dispatch('setMarketsQuery', el.value); searchSoon(el.value); }
     else if (el.dataset?.action === 'tradeQuery') tradeSoon(el.value);   // trade.query moves the query (the box keeps the words)
     else if (el.dataset?.action === 'dq') store.dispatch('setDiscoverQuery', el.value);
-    // the Memory screen's symbol box: the symbol trimmed, as typed, and the decisions read again for it (one read in flight)
+    // the Desk's Memory symbol box: the symbol trimmed, as typed, and the decisions read again for it (one read in flight)
     else if (el.dataset?.action === 'memoryPageSymbol') { store.dispatch('memoryPageSymbol', { symbol: String(el.value ?? '').trim() }); void memoryPage.reread('decisions'); }
     // the owner's words for a Memory act, as typed (the host trims them when it prepares them)
     else if (el.dataset?.action === 'memoryActWords') memoryActs.words(el.value);
@@ -2239,22 +2304,11 @@ export function boot(win, host = {}) {
     else if (el.dataset?.action === 'scQuery') store.dispatch('setShortcutsQuery', el.value);
     else if (el.dataset?.action === 'setFont') act.typeFont(el);
     else if (isField(el) && typesWords(el)) changeField(el.name, el.value);
-    else if (el.dataset?.action === 'runSheetField' && typesWords(el)) act.runSheetField(el);
     else if (el.dataset?.action === 'sellManyQty') sellMany.setQty(el.dataset.index, el.value);
-    else if (el.dataset?.action === 'lunhuiMinute') moveCursor(el, Number(el.value));
     else if (el.dataset?.action === 'identityQuietField') quietField(el);
   }
   // quiet hours' editor: each clock and Off into the store as changed, so a redraw draws them as they were set
   const quietField = el => store.dispatch('identityQuietField', { name: el.name, value: el.type === 'checkbox' ? el.checked === true : el.value });
-  // an indices chart's cursor, from its slider or the pointer over the chart: patched in place, never through the store
-  function moveCursor(el, minute) {
-    applyCursor(doc, el.dataset.id, cursorFor(store.get(), el, minute));
-  }
-  root.addEventListener('pointermove', ev => {
-    const el = ev.target?.closest?.('[data-action="lunhuiHover"]');
-    if (!el || typeof el.getBoundingClientRect !== 'function') return;
-    moveCursor(el, minuteAt(ev.clientX, el.getBoundingClientRect(), Number(el.dataset.last)));
-  }, { passive: true });
   root.addEventListener('input', ev => { if (!ev.isComposing && !composing) typed(ev.target); });
   // the turn rail: the thread's scroll (it does not bubble: caught on the way down) measures the turn the view is on, one
   // measure per 80 ms; a pointer or focus on a tick shows its card, leaving the rail hides it
@@ -2272,7 +2326,6 @@ export function boot(win, host = {}) {
   root.addEventListener('change', ev => {
     const el = ev.target;
     if (isField(el) && !typesWords(el)) changeField(el.name, fieldValueOf(el));
-    if (el.dataset?.action === 'runSheetField' && !typesWords(el)) act.runSheetField(el);
     if (el.dataset?.action === 'setFont') act.setFont(el);
     if (el.type === 'checkbox' && el.dataset?.action === 'sellManyPick') sellMany.toggle(el.value);
     // the files picked, then the input emptied, so the same file can be picked again
@@ -2367,27 +2420,36 @@ export function boot(win, host = {}) {
     pending = false;
   });
 
-  // ⌥⌘K (Ctrl+Alt+K off a Mac) focuses the list's search box from anywhere: matched on the key's place, since ⌥ changes the
-  // character a Mac reports; off a screen with the list it goes to Messages first
+  // the drawers ⌥⌘K closes over the right column: Details and Settings. Never a phone's connect sheet or Sell many: closing
+  // those drops a pending connection or stops a running sale, so they stand
+  const searchCovers = s => !!(s.detailsOpen || s.settingsOpen);
+  function closeDrawers() {
+    if (store.get().detailsOpen) store.dispatch('toggleDetails');
+    if (store.get().settingsOpen) store.dispatch('closeSettings');
+  }
+  // ⌥⌘K (Ctrl+Alt+K off a Mac) focuses the right column's search box from anywhere: matched on the key's place, since ⌥
+  // changes the character a Mac reports. The column stands right of the screen, where the drawers open: from 861 px Details
+  // takes its side (app.css), on a narrow window it lies over it, and Settings lies over it at every width — so an open one
+  // closes first and the box takes focus once drawn. Off the column's screens it goes to Messages, closing those on the way,
+  // in the same press (a connect sheet or Sell many stays up, as it was)
   function focusSearch() {
     const s = store.get();
-    // on a medium window Details or the stock drawer folds the list away (app.css): close each that is open first, and the
-    // box takes focus once the list is drawn
-    if ((s.detailsOpen || s.lunhui?.stock) && win.matchMedia?.('(min-width: 861px) and (max-width: 1399px)')?.matches) {
+    const onColumn = COLUMN_SCREENS.has(s.route.screen);
+    if (onColumn && searchCovers(s)) {
       searchFocus = true;
-      if (s.lunhui?.stock) store.dispatch('lunhuiStockClose');
-      if (store.get().detailsOpen) store.dispatch('toggleDetails');
+      closeDrawers();
+      // a render took the focus there; none ran: the box now
+      if (searchFocus) { searchFocus = false; doc.getElementById('cq')?.focus(); }
       return;
     }
-    const box = doc.getElementById('cq');
+    const box = onColumn ? doc.getElementById('cq') : null;
     if (box) {
-      store.dispatch('setListOpen', true);
-      doc.getElementById('cq')?.focus();
+      box.focus();
       return;
     }
     searchFocus = true;
+    closeDrawers();
     go({ screen: 'messages', id: null });
-    store.dispatch('setListOpen', true);
     doc.getElementById('cq')?.focus();
   }
   // the gravit box opened: its panel grows (once: render() draws the grow while it runs), the conversation read in it (the
@@ -2463,10 +2525,13 @@ export function boot(win, host = {}) {
       else if (chord === 'settings') store.dispatch('openSettings');
       return;
     }
-    // while the lightbox stands, Tab and Shift+Tab stay on its one key
+    // while the lightbox stands, Tab and Shift+Tab stay on its keys (Previous, Next, Close), wrapping
     if (ev.key === 'Tab' && lightboxOf(store.get())) {
       ev.preventDefault();
-      root.querySelector('.lightbox-close')?.focus();
+      const ring = [root.querySelector('[data-action="lightboxPrev"]'), root.querySelector('[data-action="lightboxNext"]'), root.querySelector('.lightbox-close')].filter(Boolean);
+      const at = ring.indexOf(doc.activeElement);
+      const next = at < 0 ? (ev.shiftKey ? ring.length - 1 : 0) : (at + (ev.shiftKey ? -1 : 1) + ring.length) % ring.length;
+      (ring.length === 0 ? root.querySelector('.lightbox-close') : ring[next])?.focus();
       return;
     }
     // while the shortcut sheet stands, Tab and Shift+Tab move between its box and its close key only
@@ -2526,13 +2591,11 @@ export function boot(win, host = {}) {
       if (s.confirm) { store.dispatch('cancelConfirm'); return; }
       // a Markets filter's popover, before any drawer
       if (s.route.screen === 'markets' && s.markets.open) { store.dispatch('openMarketsFilter', null); return; }
-      // a module card's Run sheet first, then the owner sheet over any drawer, then the stock drawer; Trade's ticket after every drawer
-      if (s.runSheet) runSheet.close();
-      else if (sheetUp(s)) sheet.close();
+      // the owner sheet over any drawer first; Trade's ticket after every drawer
+      if (sheetUp(s)) sheet.close();
       else if (memoryActUp(s)) memoryActs.close();
       else if (s.identity?.connect) identity.close();
       else if (s.sellMany) sellMany.close();
-      else if (s.lunhui?.stock) store.dispatch('lunhuiStockClose');
       else if (s.detailsOpen) store.dispatch('toggleDetails');
       else if (s.settingsOpen) store.dispatch('closeSettings');
       else if (s.account.statementOpen) store.dispatch('closeStatement');
@@ -2560,6 +2623,7 @@ export function boot(win, host = {}) {
   win.addEventListener('hashchange', follow);
   doc.addEventListener('visibilitychange', () => {
     showMarkets();
+    syncFeedVisit();
     showTrade();
     showAccount();
     if (doc.hidden) { stream.close(); marketStream.close(); } else { stream.open(); marketStream.open(); }
@@ -2596,11 +2660,9 @@ export function boot(win, host = {}) {
     if (type !== 'hostList' && type !== 'hostListFailed' && type !== 'tasksLoaded' && type !== 'tasksOff' && type !== 'tasksFailed') return;
     if (type === 'hostList') void tasks.refresh();
     // the list or the tasks answered: an old link waiting on them lands, the session on screen the list now carries opens (or,
-    // gone from it, is let go), a strategy page whose channel is now known reads it — each once, by follow()
+    // gone from it, is let go) — each once, by follow()
     if (followOwed(s)) follow();
   });
-  // a module's Run reads Running while its conversation runs, and settles on the listing when it stops
-  modules.trackRuns();
   applyTheme(store.get().theme);
   applyPrefs(doc.documentElement, store.get());
   if (!win.location.hash) win.history.replaceState(null, '', toHash(store.get().route));
@@ -2608,7 +2670,7 @@ export function boot(win, host = {}) {
   follow();
   render();
   // reword is the Language switch's (plan 7 Task 9 calls act.reword after setTable); on the store for the tests that drive it
-  return Object.assign(store, { timers, live, reword: act.reword, actions, markets, channels, tasks, discover, owner, sheet, trade, walletSend, sellMany, identity });
+  return Object.assign(store, { timers, live, reword: act.reword, actions, markets, strategies, tasks, discover, owner, sheet, trade, walletSend, sellMany, identity });
 }
 
 if (typeof window !== 'undefined' && window.document) boot(window);

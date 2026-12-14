@@ -37,6 +37,7 @@ import { resolveSymbols, type Holding, type Level, type LevelKind, type Rule } f
 import { nyInstant, type MarketSession } from "./market-clock.ts";
 import type { MarketQuote } from "./market-quotes.ts";
 import { bjClock, bjDate, etDate } from "./et.ts";
+import type { NewsCategory, NewsCertainty } from "./news-ledger.ts";
 import { marketOf, type Market } from "./symbols.ts";
 
 /** The most alerts sent in a rolling hour; the rest wait for the batch. */
@@ -183,6 +184,16 @@ export type FilingTrigger = {
   type: "filing"; rule: string; form: string; accession: string; accepted: string | null; filingDate: string; items: string | null; url: string;
 };
 
+/** What a news alert carries (spec §5.12): its story and the items that made it, the story's category and certainty,
+ * what it is about (a symbol, a follow's id, or the market), a push or an update, whether a judgment made it (`false`
+ * for a headline pushed without one), its first line's label, its line (the judge's, or the title verbatim) and the
+ * message as sent (src/news-text.ts), so a reply's context and a late replay need no builder. Its alert's key is
+ * `news:<story>`. */
+export type NewsTrigger = {
+  type: "news"; story: string; items: string[]; category: NewsCategory; certainty: NewsCertainty;
+  about: string; decision: "push" | "update"; judged: boolean; label: string; line: string; text: string;
+};
+
 /** One thing the watch judges: a level, or a rule on one symbol. */
 export interface PriceKey {
   key: string;
@@ -204,7 +215,7 @@ export interface PriceKey {
 /**
  * The book's price keys: one per level, `level:<file>:<symbol>:<kind>:<price or low-high>:<when>`, labelled by its
  * kind; and one per `move_pct` or `gap` rule and resolved symbol, `rule:<id>:<symbol>`, labelled by the rule id. A
- * `gap` key's cooldown is 0; a filing rule makes no price key; a repeated key keeps its first.
+ * `gap` key's cooldown is 0; a filing or news rule makes no price key; a repeated key keeps its first.
  * @param book - the loaded levels, rules and holdings.
  */
 export function priceKeys(book: { levels: readonly Level[]; rules: readonly Rule[]; holdings: readonly Holding[] }): PriceKey[] {
@@ -225,7 +236,7 @@ export function priceKeys(book: { levels: readonly Level[]; rules: readonly Rule
   }
   const scope = { holdings: book.holdings.map((h) => h.symbol), levels: book.levels.map((l) => l.symbol) };
   for (const r of book.rules) {
-    if (r.kind === "filing") continue;
+    if (r.kind === "filing" || r.kind === "news") continue;
     const trigger: KeyTrigger = r.kind === "gap" ? { type: "gap", rule: r.id, pct: r.gapPct } : { type: "move", rule: r.id, pct: r.movePct };
     for (const symbol of resolveSymbols(r.symbols, scope)) {
       const market = marketOf(symbol);
@@ -424,8 +435,9 @@ export function gate(day: WatchDay, now: number, flags: { off: boolean; muted: b
 }
 
 /** Whether the held alerts fall due: some are held, and `now` is in a later ET hour than the first. New York's offset
- * is a whole number of hours, so its hours begin on the UTC hours. */
-export function batchDue(day: WatchDay, now: number): boolean {
+ * is a whole number of hours, so its hours begin on the UTC hours. The news cap's line falls due by it too
+ * (src/news-gate.ts `newsBatchDue`). */
+export function batchDue(day: Pick<WatchDay, "pending">, now: number): boolean {
   const first = day.pending[0];
   return first !== undefined && Math.floor(now / HOUR_MS) > Math.floor(first.t / HOUR_MS);
 }
@@ -457,7 +469,9 @@ export function snapOf(q: WatchQuote): QuoteSnap | null {
   return { market: q.market, price: q.price, asOf: q.asOf, feed: q.feed, status: q.status, prevClose: q.prevClose, chgPct: q.changePct, receivedAt: q.receivedAt };
 }
 
-/** One alert: what fired, what it read, and what the gate decided. A filing's `label` is its form. */
+/** One alert: what fired, what it read, and what the gate decided. A filing's `label` is its form; a news alert's is
+ * `news`, and its `symbol` the message's label (a ticker, or `大盘`). `quiet` is a news alert's alone: held in quiet
+ * hours for the catch-up. */
 export type AlertHit = {
   t: string;
   kind: "alert";
@@ -468,14 +482,14 @@ export type AlertHit = {
   market: Market;
   symbol: string;
   label: string;
-  trigger: KeyTrigger | FilingTrigger;
+  trigger: KeyTrigger | FilingTrigger | NewsTrigger;
   gap: boolean;
   quote: QuoteSnap | null;
   holding: { qty: number; avgCost: number } | null;
   plan: string | null;
   source: { file: string; index: number };
   decision: "send" | "suppressed";
-  suppressed?: "cooldown" | "cap" | "muted" | "off" | "window";
+  suppressed?: "cooldown" | "cap" | "muted" | "off" | "window" | "quiet";
   annotate: boolean;
   /** Its rule said `urgent: true`: sent `urgent`, through quiet hours (src/phone.ts). Absent otherwise. */
   urgent?: true;
@@ -504,7 +518,9 @@ export type AlertDelivered = {
 /** One batch of capped alerts: sent, or dropped when it fell due under OFF or MUTE. */
 export type AlertBatch = { t: string; kind: "batch"; id: string; date: string; alerts: string[]; delivery?: DeliverResult; dropped?: "off" | "muted" };
 
-/** One pass's annotation turn: opened on a session, or refused. */
+/** One pass's annotation turn: opened on a session, or refused. `post` marks a news brief's (src/news-brief.ts, kept
+ * through src/watch.ts `noteAnnotation`), its `alerts` the push it is written under; absent on a why post's or a plan
+ * check's. */
 export type AlertAnnotation = {
   t: string;
   kind: "annotation";
@@ -513,6 +529,7 @@ export type AlertAnnotation = {
   result: "opened" | "refused";
   reason?: string;
   sessionId?: string;
+  post?: "news-brief";
 };
 
 /** A line of `alerts.jsonl`. */
@@ -580,7 +597,8 @@ export function findOrphans(records: readonly unknown[], now: number): { replay:
  * reference's latest record not suppressed `cooldown`, its side unknown and nothing pending; `sends` the `send`
  * decisions within the hour, but for the `lost` ones - never sent, they spend none of the hour's cap, though each
  * still starts its key's cooldown; `pending` the `cap` alerts no batch lists held within the hour (an older one would
- * have batched by now, and is not restored).
+ * have batched by now, and is not restored). A news alert (key `news:<story>`) is the news step's, under its own cap
+ * (src/news-gate.ts `rebuildNewsDay`): it is left out of the keys, the sends and the batch.
  * @param records - the file's lines, parsed; anything not a record is skipped.
  * @param now - the time of the rebuild.
  * @param lost - the ids of the orphans {@link findOrphans} found lost.
@@ -592,7 +610,7 @@ export function rebuildDay(records: readonly unknown[], now: number, lost: Reado
     if (!isAlertRecord(r)) continue;
     const at = Date.parse(r.t);
     if (!Number.isFinite(at) || now - at > REBUILD_WINDOW_MS) continue;
-    if (r.kind === "alert") alerts.push({ at, r });
+    if (r.kind === "alert" && !r.key.startsWith("news:")) alerts.push({ at, r });
     else if (r.kind === "batch") for (const id of r.alerts) batched.add(id);
   }
   alerts.sort((a, b) => a.at - b.at);

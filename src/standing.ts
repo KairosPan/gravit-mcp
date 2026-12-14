@@ -1,8 +1,11 @@
 /** The standing orders: `$DSH_HOME/face/desk/standing.yml`, what the operator armed the desk to do on the
  * exchange calendar, unattended (rulings P2-8, P2-9, P2-13, P2-16, P2-22, P2-24).
  *
- * THE FILE. A mapping of `budget:` - `dailyTokens`, the day's cap on the desk's tokens (no key, no cap) -
- * and `orders:`, a list. Only the face parses it, with js-yaml's CORE_SCHEMA ({@link readDeskYaml}): an
+ * THE FILE. A mapping of `budget:` - `dailyTokens`, the day's cap on the desk's tokens (no key, no cap);
+ * `newsTokens`, the news judge's own cap for the day, apart from it (no key, src/desk.ts `NEWS_TOKENS_DEFAULT`); and
+ * `newsBriefTokens`, the news briefs' own cap for the day, apart from both (no key, src/news-brief.ts
+ * `NEWS_BRIEF_TOKENS_DEFAULT`); any of them may be set alone, and a `budget:` with none is refused - and `orders:`, a
+ * list. Only the face parses it, with js-yaml's CORE_SCHEMA ({@link readDeskYaml}): an
  * unquoted date stays a string, a boolean is CORE's (`true`/`false`, `True`/`TRUE`), and there are no
  * timestamps or sexagesimals, so `at: 9:30` is the text `9:30`, refused, and `expires: 2026-11-30` the text
  * `2026-11-30`. An empty file, comments only, or a bare `orders:` is no orders. The file lives outside the
@@ -94,9 +97,8 @@ export const TURN_DEADLINE_MAX_MS = 1_800_000;
 export const PRODUCER_DEADLINE_MIN_MS = 10_000;
 export const PRODUCER_DEADLINE_MAX_MS = 10_800_000;
 
-/** The copy source under `strategies/` (channels.ts's own), which is never an order's directory. NAME_RE's
- * leading letter or digit already refuses it; the check stays, as createChannel keeps its own, so a change to
- * the name rule cannot make the template an order's directory. */
+/** The old copy source under `strategies/`, which is never an order's directory. NAME_RE's leading letter or digit
+ * already refuses it; the check stays, so a change to the name rule cannot make the template an order's directory. */
 const TEMPLATE = "_template";
 
 /* ---------- the reader ---------- */
@@ -340,8 +342,11 @@ export interface StandingOrder {
   armedAt: string;
 }
 
-/** `standing.yml` read: the budget, when it sets one, and the orders - or every reason it is refused. */
-export type StandingLoad = { ok: true; budget?: { dailyTokens: number }; orders: StandingOrder[] } | { ok: false; errors: string[] };
+/** `standing.yml` read: the budget, when it sets one (each of its `dailyTokens`, `newsTokens` and `newsBriefTokens`
+ * only when set, at least one of them), and the orders - or every reason it is refused. */
+export type StandingLoad =
+  | { ok: true; budget?: { dailyTokens?: number; newsTokens?: number; newsBriefTokens?: number }; orders: StandingOrder[] }
+  | { ok: false; errors: string[] };
 
 /** `standing.yml`'s keys, in the order a refusal lists them. A later section is one more key, parser and field. */
 const SECTIONS: readonly string[] = ["budget", "orders"];
@@ -373,25 +378,50 @@ function keyName(key: string): string {
   return /^[A-Za-z0-9_-]{1,40}$/.test(key) ? key : shown(key);
 }
 
-/** `budget:`, read; its faults land in `errors`. */
-function parseBudget(raw: unknown, errors: string[]): { dailyTokens: number } | undefined {
+/** `budget:`'s keys, in the order a refusal lists them. */
+const BUDGET_KEYS: readonly string[] = ["dailyTokens", "newsTokens", "newsBriefTokens"];
+
+/** Whether a value is a cap `budget:` takes: a whole number of tokens, at least 1. */
+function isTokenCap(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+
+/** One cap of `budget:`, read: absent, the cap, or `false` for a value it refuses (its line pushed to `errors`). */
+function capOf(key: string, value: unknown, errors: string[]): number | undefined | false {
+  if (value === undefined) return undefined;
+  if (isTokenCap(value)) return value;
+  errors.push(`budget.${key} must be a whole number of tokens, at least 1 (got ${shown(value)})`);
+  return false;
+}
+
+/** `budget:`, read; its faults land in `errors`. It needs at least one of `dailyTokens`, `newsTokens` and
+ * `newsBriefTokens` - a bare or empty `budget:` is refused - and each is present only when set. */
+function parseBudget(raw: unknown, errors: string[]): { dailyTokens?: number; newsTokens?: number; newsBriefTokens?: number } | undefined {
+  const needs = "budget needs dailyTokens, newsTokens or newsBriefTokens";
+  if (raw === null) {
+    errors.push(needs);
+    return undefined;
+  }
   if (!isRecord(raw)) {
-    errors.push("budget must be a mapping with dailyTokens");
+    errors.push("budget must be a mapping with dailyTokens, newsTokens or newsBriefTokens");
     return undefined;
   }
   for (const key of Object.keys(raw)) {
-    if (key !== "dailyTokens") errors.push(`budget.${keyName(key)} is not a key budget takes (dailyTokens)`);
+    if (!BUDGET_KEYS.includes(key)) errors.push(`budget.${keyName(key)} is not a key budget takes (${BUDGET_KEYS.join(", ")})`);
   }
-  const tokens = raw.dailyTokens;
-  if (tokens === undefined) {
-    errors.push("budget.dailyTokens is missing");
+  if (raw.dailyTokens === undefined && raw.newsTokens === undefined && raw.newsBriefTokens === undefined) {
+    errors.push(needs);
     return undefined;
   }
-  if (typeof tokens !== "number" || !Number.isSafeInteger(tokens) || tokens < 1) {
-    errors.push(`budget.dailyTokens must be a whole number of tokens, at least 1 (got ${shown(tokens)})`);
-    return undefined;
-  }
-  return { dailyTokens: tokens };
+  const dailyTokens = capOf("dailyTokens", raw.dailyTokens, errors);
+  const newsTokens = capOf("newsTokens", raw.newsTokens, errors);
+  const newsBriefTokens = capOf("newsBriefTokens", raw.newsBriefTokens, errors);
+  if (dailyTokens === false || newsTokens === false || newsBriefTokens === false) return undefined;
+  return {
+    ...(dailyTokens === undefined ? {} : { dailyTokens }),
+    ...(newsTokens === undefined ? {} : { newsTokens }),
+    ...(newsBriefTokens === undefined ? {} : { newsBriefTokens }),
+  };
 }
 
 /** parseProducer's refusal of a well-formed builtin name it does not know: `unknown builtin "<name>"`. */

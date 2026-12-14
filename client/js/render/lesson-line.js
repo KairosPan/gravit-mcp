@@ -1,7 +1,6 @@
-// face/client/js/render/lesson-line.js — one of the owner's lessons as a line, shared by the order card (render/thread.js) and a
-// Lunhui run's lessons (render/lunhui/lessons.js): the head (your lesson, or your red line when it is a red line that says
-// dont), the lesson's words in quotes, made visible (visible.js) and then escaped, and how often it fired, was followed and
-// was overridden.
+// face/client/js/render/lesson-line.js — one of the owner's lessons as a line, as the order card (render/thread.js) draws it:
+// the head (your lesson, or your red line when it is a red line that says dont), the lesson's words in quotes, made
+// visible (visible.js) and then escaped, and how often it fired, was followed and was overridden.
 import { esc, cls } from '../html.js';
 import { t, th } from '../i18n/words.js';
 import { visible } from '../visible.js';

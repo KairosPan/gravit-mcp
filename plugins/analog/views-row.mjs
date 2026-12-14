@@ -17,7 +17,7 @@
  * test-only. The service is provided inside `ctx.effect`, so a reload of the row disposes it.
  */
 import { isAbsolute } from "node:path";
-import { DEFAULT_MARKET_URL, marketOrigin } from "../lunhui/lib/market-fetch.mjs";
+import { DEFAULT_MARKET_URL, marketOrigin } from "../lib/market-origin.mjs";
 import { createBarsKeep, marketAsk } from "./lib/bars.mjs";
 import { scanEvents } from "./lib/event-scan.mjs";
 import { createPageRecord } from "./lib/pages.mjs";

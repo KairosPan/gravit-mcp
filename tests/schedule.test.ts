@@ -14,7 +14,8 @@ import { execFileSync } from "node:child_process";
 import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { appendEvent, appendRecord, clearOff, deskDir, FIRINGS_FILE, readBudget, readEvents, readRecords, writeOff, type DeskEvent } from "../src/desk.ts";
+import type { Brief } from "../src/brief.ts";
+import { ALERTS_FILE, appendEvent, appendRecord, clearOff, deskDir, FIRINGS_FILE, readBudget, readEvents, readRecords, writeOff, type DeskEvent } from "../src/desk.ts";
 import type { DeliverResult } from "../src/desk-conversation.ts";
 import type { DeskSessionCtxLike } from "../src/desk-session.ts";
 import { bjDate } from "../src/et.ts";
@@ -537,6 +538,71 @@ test("a spent budget refuses every order with one line a day", async () => {
     ["second:2026-11-27", "budget", false],
   ], "each order refused once; the second silently");
   assert.equal(r.runs.length, 0);
+  await r.schedule.dispose();
+});
+
+/* The news judge reads its cap from the clock row's last good load, as the budget reads the day's (spec 2026-12-04 §5.6). */
+test("newsTokens is standing.yml's budget.newsTokens", async () => {
+  const fx = await fixture();
+  const orders = `orders:\n${renderOrder(ENTRY, 2)}`;
+  const withNews = `budget:\n  dailyTokens: 2000000\n  newsTokens: 3000000\n${orders}`;
+  await writeStanding(fx.home, withNews);
+  const r = rig(fx, "2026-11-27T17:00:00Z");
+  await at(r, "2026-11-27T17:00:00Z");
+  assert.deepEqual([r.schedule.newsTokens(), r.schedule.dailyTokens()], [3_000_000, 2_000_000]);
+  r.clock.set("2026-11-27T17:05:00Z");
+  await writeStanding(fx.home, withNews.replace("\n  - id:", "\n\t- id:"));
+  await at(r, "2026-11-27T17:05:00Z");
+  assert.equal(r.schedule.status().file.state, "refused");
+  assert.equal(r.schedule.newsTokens(), 3_000_000, "a refused file keeps the last good load's");
+  r.clock.set("2026-11-27T17:10:00Z");
+  await writeStanding(fx.home, `budget:\n  dailyTokens: 2000000\n${orders}`);
+  await at(r, "2026-11-27T17:10:00Z");
+  assert.deepEqual([r.schedule.newsTokens(), r.schedule.dailyTokens()], [undefined, 2_000_000], "without it, none");
+  await r.schedule.dispose();
+});
+
+/* The news briefs' lane reads its cap from the clock row's last good load, as the judge reads its own (spec 2026-12-04 §5.8). */
+test("newsBriefTokens is standing.yml's budget.newsBriefTokens", async () => {
+  const fx = await fixture();
+  const orders = `orders:\n${renderOrder(ENTRY, 2)}`;
+  const withBriefs = `budget:\n  dailyTokens: 2000000\n  newsTokens: 5000000\n  newsBriefTokens: 3000000\n${orders}`;
+  await writeStanding(fx.home, withBriefs);
+  const r = rig(fx, "2026-11-27T17:00:00Z");
+  await at(r, "2026-11-27T17:00:00Z");
+  assert.deepEqual([r.schedule.newsBriefTokens(), r.schedule.newsTokens(), r.schedule.dailyTokens()], [3_000_000, 5_000_000, 2_000_000]);
+  r.clock.set("2026-11-27T17:05:00Z");
+  await writeStanding(fx.home, withBriefs.replace("\n  - id:", "\n\t- id:"));
+  await at(r, "2026-11-27T17:05:00Z");
+  assert.equal(r.schedule.status().file.state, "refused");
+  assert.equal(r.schedule.newsBriefTokens(), 3_000_000, "a refused file keeps the last good load's");
+  r.clock.set("2026-11-27T17:10:00Z");
+  await writeStanding(fx.home, `budget:\n  dailyTokens: 2000000\n${orders}`);
+  await at(r, "2026-11-27T17:10:00Z");
+  assert.deepEqual([r.schedule.newsBriefTokens(), r.schedule.newsTokens(), r.schedule.dailyTokens()], [undefined, undefined, 2_000_000], "without it, none");
+  r.clock.set("2026-11-27T17:15:00Z");
+  await writeStanding(fx.home, `budget:\n  newsBriefTokens: 4000000\n${orders}`);
+  await at(r, "2026-11-27T17:15:00Z");
+  assert.equal(r.schedule.status().file.state, "loaded");
+  assert.deepEqual([r.schedule.newsBriefTokens(), r.schedule.newsTokens(), r.schedule.dailyTokens()], [4_000_000, undefined, undefined], "alone: the briefs' cap set, no other");
+  await r.schedule.dispose();
+});
+
+test("a budget with newsTokens alone sets no day's cap: an order is never refused for budget", async () => {
+  const fx = await fixture();
+  await writeStanding(fx.home, `budget:\n  newsTokens: 1000000\norders:\n${renderOrder(ENTRY, 2)}`);
+  /* a day's desk tokens past any cap the operator might have set */
+  await appendEvent(fx.home, {
+    t: "2026-11-27T15:00:00.000Z", kind: "desk-turn", sessionId: "s", source: "telegram", turn: 1, outcome: "ended", wallMs: 1,
+    usage: { uncachedInputTokens: 6_000_000, outputTokens: 400, cacheReadTokens: 0, cacheWriteTokens: 0, routes: [] },
+  });
+  const r = rig(fx, "2026-11-27T17:00:00Z");
+  await at(r, "2026-11-27T17:30:10Z");
+  assert.equal(r.schedule.status().file.state, "loaded");
+  assert.deepEqual([r.schedule.newsTokens(), r.schedule.dailyTokens()], [1_000_000, undefined], "the news cap set, the day's absent");
+  assert.deepEqual(r.runs.map((call) => call.key), ["preclose:2026-11-27"], "fired: no day's cap to spend");
+  assert.deepEqual(await ofKind(fx.home, "refused"), []);
+  assert.deepEqual(await eventsOf(fx.home, "budget-spent"), []);
   await r.schedule.dispose();
 });
 
@@ -1301,7 +1367,7 @@ const CN_DAYS: Record<string, MarketSession | "closed"> = { "2026-12-01": xshg("
 const cnCalendar = (days: Record<string, MarketSession | "closed"> = CN_DAYS): MarketCalendar => fakeCalendar(days, "fake XSHG", (n) => bjDate(new Date(n)));
 
 /** The A-share report: its open-90m is 00:00Z, 19:00 ET the evening before. */
-const CN_ENTRY: ArmEntry = { ...REPORT_ENTRY, id: "lunhui-report", market: "cn" };
+const CN_ENTRY: ArmEntry = { ...REPORT_ENTRY, id: "cn-report", market: "cn" };
 
 const standingText = async (home: string): Promise<string> => readFile(join(deskDir(home), STANDING_FILE), "utf8");
 
@@ -1418,14 +1484,14 @@ test("an A-share order fires on its Beijing session date at 08:00 Beijing, is cu
   await at(r, "2026-11-30T23:59:50Z");
   assert.equal(r.runs.length, 0, "18:59 ET: not yet");
   await at(r, "2026-12-01T00:00:10Z");
-  assert.deepEqual(r.runs.map((call) => [call.key, call.item.date]), [["lunhui-report:2026-12-01", "2026-12-01"]]);
+  assert.deepEqual(r.runs.map((call) => [call.key, call.item.date]), [["cn-report:2026-12-01", "2026-12-01"]]);
   assert.equal(cutoffOf(r.runs[0].item), Date.parse("2026-12-01T01:30:00Z"), "cut off at the Beijing open");
   assert.equal(r.runs[0].item.anchorMs, Date.parse("2026-12-01T00:00:00Z"));
   /* 2026-12-02 in Beijing, still 2026-12-01 in New York */
   await at(r, "2026-12-01T16:00:10Z");
   await at(r, "2026-12-01T16:00:40Z");
-  assert.deepEqual((await ofKind(fx.home, "expired")).map((x) => [x.key, x.date]), [["lunhui-report:2026-12-01", "2026-12-01"]]);
-  assert.deepEqual(r.out.texts, [LINES.expired("lunhui-report", "2026-12-01")], "its line once");
+  assert.deepEqual((await ofKind(fx.home, "expired")).map((x) => [x.key, x.date]), [["cn-report:2026-12-01", "2026-12-01"]]);
+  assert.deepEqual(r.out.texts, [LINES.expired("cn-report", "2026-12-01")], "its line once");
   assert.equal(r.schedule.status().orders[0].expired, true);
   await r.schedule.dispose();
 });
@@ -1440,9 +1506,9 @@ test("a budget spent on ET 2026-11-30 refuses the next Beijing morning's report"
   const r = rig(fx, "2026-11-30T23:00:00Z", { calendars: { cn: cnCalendar() } });
   await at(r, "2026-12-01T00:00:10Z");
   assert.deepEqual(r.out.texts, ["standing orders are refused for the rest of the day: the desk's token budget is spent (1,000 of 1,000 tokens since 00:00 ET)"]);
-  assert.deepEqual((await ofKind(fx.home, "refused")).map((x) => [x.key, x.reason]), [["lunhui-report:2026-12-01", "budget"]]);
+  assert.deepEqual((await ofKind(fx.home, "refused")).map((x) => [x.key, x.reason]), [["cn-report:2026-12-01", "budget"]]);
   await at(r, "2026-12-02T00:00:10Z");
-  assert.deepEqual(r.runs.map((call) => call.key), ["lunhui-report:2026-12-02"], "a new ET day, a new budget");
+  assert.deepEqual(r.runs.map((call) => call.key), ["cn-report:2026-12-02"], "a new ET day, a new budget");
   await r.schedule.dispose();
 });
 
@@ -1476,19 +1542,19 @@ test("a calendar failure is per market: a cn order stops, a us order fires", asy
   await b.schedule.dispose();
 });
 
-test("a rotation at 2026-12-01T00:30Z carries lunhui-report:2026-12-01's started; a restart then seeds the cn calendar-error for its Beijing date and phones it once", async () => { // R5
+test("a rotation at 2026-12-01T00:30Z carries cn-report:2026-12-01's started; a restart then seeds the cn calendar-error for its Beijing date and phones it once", async () => { // R5
   const fx = await strategyFixture();
-  await arm(fx.home, [CN_ENTRY, { ...CN_ENTRY, id: "lunhui-late", at: "open-60m" }]);
+  await arm(fx.home, [CN_ENTRY, { ...CN_ENTRY, id: "cn-late", at: "open-60m" }]);
   const started = JSON.stringify({
-    t: "2026-12-01T00:00:10.000Z", kind: "started", key: "lunhui-report:2026-12-01", order: "lunhui-report", date: "2026-12-01", dir: "strategies/demo",
+    t: "2026-12-01T00:00:10.000Z", kind: "started", key: "cn-report:2026-12-01", order: "cn-report", date: "2026-12-01", dir: "strategies/demo",
     cwd: "strategies/demo", at: "open-90m", anchor: "2026-12-01T00:00:00.000Z", standingSha: sha256Hex(STANDING), levelsSha: sha256Hex(LEVELS), wake: true, deadlineMs: 600_000,
   });
-  const finished = JSON.stringify({ t: "2026-12-01T00:04:00.000Z", kind: "finished", key: "lunhui-report:2026-12-01", order: "lunhui-report", date: "2026-12-01", wallMs: 1 });
+  const finished = JSON.stringify({ t: "2026-12-01T00:04:00.000Z", kind: "finished", key: "cn-report:2026-12-01", order: "cn-report", date: "2026-12-01", wallMs: 1 });
   const pad = JSON.stringify({ pad: "x".repeat(50 * 1024 * 1024) });
   await writeFile(ledgerPath(fx.home), [pad, started, finished, ""].join("\n"));
   const r = rig(fx, "2026-12-01T00:30:00Z", { calendars: { cn: cnCalendar() } });
   await at(r, "2026-12-01T00:30:10Z");
-  assert.deepEqual(r.runs.map((call) => call.key), ["lunhui-late:2026-12-01"], "the carried key is not run again");
+  assert.deepEqual(r.runs.map((call) => call.key), ["cn-late:2026-12-01"], "the carried key is not run again");
   const lines = (await readFile(ledgerPath(fx.home), "utf8")).split("\n").filter(Boolean);
   assert.deepEqual(lines.slice(0, 2), [started, finished], "the new file opens with the Beijing date's started and finished");
   await r.schedule.dispose();
@@ -1514,7 +1580,7 @@ test("status carries each order's market and levelsHash, and each market's calen
   const r = rig(fx, "2026-11-30T23:00:00Z", { calendars: { cn: cnCalendar() } });
   await at(r, "2026-11-30T23:00:00Z");
   const before = r.schedule.status();
-  assert.deepEqual(before.orders.map((o) => [o.id, o.market, o.levelsHash]), [["preclose", "us", undefined], ["demo-report", "us", "unknown"], ["lunhui-report", "cn", "unknown"]]);
+  assert.deepEqual(before.orders.map((o) => [o.id, o.market, o.levelsHash]), [["preclose", "us", undefined], ["demo-report", "us", "unknown"], ["cn-report", "cn", "unknown"]]);
   assert.equal(before.orders[2].nextAnchor, "2026-12-01T00:00:00.000Z", "the A-share order's next anchor, on its own calendar");
   await at(r, "2026-12-01T00:00:10Z");
   const s = r.schedule.status();
@@ -1543,7 +1609,7 @@ test("status carries each order's market and levelsHash, and each market's calen
   await r.schedule.dispose();
 });
 
-test("deskBuiltins: both builtins over the one source, a seam replaces only its names", async () => {
+test("deskBuiltins: both builtins over the one source and the schedule's clock, a seam replaces only its names", async () => {
   const fx = await strategyFixture();
   const quotes: MarketQuoteSource = { snapshot: () => Promise.reject(new Error("asked")) };
   const now = () => Date.parse("2026-11-30T13:00:05Z");
@@ -1563,6 +1629,43 @@ test("deskBuiltins: both builtins over the one source, a seam replaces only its 
   assert.equal(unwired.ok, false);
   assert.equal(!unwired.ok && unwired.error, `quotes unavailable: ${unwiredMarketQuotes().unavailable}`);
   assert.equal(JSON.parse(unwired.text ?? "{}").takenAt, "08:00:05 ET", "the report reads the schedule's clock");
+
+  const briefInput: ProducerInput = {
+    order: "preclose", firing: "preclose:2026-11-30", date: "2026-11-30", dir: "desk",
+    session: { open: "2026-11-30T14:30:00Z", close: "2026-11-30T21:00:00Z", early: false },
+  };
+  const brief = await deskBuiltins({ root: fx.root, home: fx.home, now }).brief(briefInput, new AbortController().signal);
+  assert.equal(!brief.ok && brief.error, `quotes unavailable: ${unwiredMarketQuotes().unavailable}`);
+  const taken = JSON.parse(brief.text ?? "{}") as { takenAt?: string; alerts?: { since?: string } };
+  assert.deepEqual([taken.takenAt, taken.alerts?.since], ["08:00:05 ET", "2026-11-27 00:00 ET"],
+    "the brief reads the schedule's clock too: its time, and its watch blocks' three dates back from it");
+});
+
+test("deskBuiltins: the brief is taken at the schedule's clock, as the report is, never the real date", async () => {
+  const fx = await fixture();
+  const quotes: MarketQuoteSource = { snapshot: () => Promise.reject(new Error("asked")) };
+  /* 15:30:05 ET on Monday 2026-11-30, a date long past: the order has no earlier brief, so the brief's watch blocks
+   * reach back to 00:00 ET three ET dates before the clock's date - and the alert sent at 10:21 ET that day is in them */
+  const now = () => Date.parse("2026-11-30T20:30:05Z");
+  const alert = {
+    t: "2026-11-30T15:21:04.000Z", kind: "alert", id: "a-sent", pass: "p-a-sent", date: "2026-11-30", key: "level:desk/levels.yml:0", market: "us", symbol: "NVDA",
+    label: "stop 170", trigger: { type: "level", kind: "stop", price: 170, when: "cross_down" }, gap: false,
+    quote: { market: "us", price: 169.8, asOf: "2026-11-30T15:21:03Z", feed: "robinhood", status: "live", prevClose: 175, chgPct: -2.97, receivedAt: null },
+    holding: { qty: 100, avgCost: 120.5 }, plan: "sell half", source: { file: "desk/levels.yml", index: 0 }, decision: "send", annotate: false,
+  };
+  await writeFile(join(deskDir(fx.home), ALERTS_FILE), `${JSON.stringify(alert)}\n`);
+  const input: ProducerInput = {
+    order: "preclose", firing: "preclose:2026-11-30", date: "2026-11-30", dir: "desk",
+    session: { open: "2026-11-30T14:30:00Z", close: "2026-11-30T21:00:00Z", early: false },
+  };
+  const out = await deskBuiltins({ quotes, root: fx.root, home: fx.home, now }).brief(input, new AbortController().signal);
+  assert.ok(out.text !== undefined, "the output carries the brief");
+  const brief = JSON.parse(out.text) as Brief;
+  assert.equal(brief.date, "2026-11-30", "the firing's date");
+  assert.equal(brief.takenAt, "15:30:05 ET", "the brief reads the schedule's clock");
+  assert.equal(brief.alerts.since, "2026-11-27 00:00 ET", "its since is three ET dates before the clock's date, not the real date's");
+  assert.deepEqual([brief.alerts.sent, brief.alerts.suppressed, brief.alerts.items.map((i) => [i.at, i.symbol, i.label])], [1, 0, [["10:21 ET", "NVDA", "stop 170"]]],
+    "the alert dated before the clock is counted");
 });
 
 /* ---------- P4 Task 4: the cut-off at start, held lines across a restart ---------- */

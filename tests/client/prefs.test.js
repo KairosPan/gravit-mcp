@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SIZES, sizeOf, cleanFont, cssOf, applyPrefs } from '../../client/js/prefs.js';
+import { SIZES, seenMarkOf, sizeOf, cleanFont, cssOf, applyPrefs } from '../../client/js/prefs.js';
 
 const HOSTILE = 'Inter"; } body { display:none';
 
@@ -19,6 +19,11 @@ test('sizes clamp to their ranges and take the base for a non-number', () => {
     assert.equal(sizeOf('textSize', v), 15, String(v));
     assert.equal(sizeOf('codeSize', v), 12, String(v));
   }
+});
+
+test('seenMarkOf keeps a time and drops anything else', () => {
+  assert.equal(seenMarkOf('2026-11-02T15:00:00.000Z'), '2026-11-02T15:00:00.000Z');
+  for (const v of [7, 'soon', null, undefined, {}, []]) assert.equal(seenMarkOf(v), null, String(v));
 });
 
 test('a font is cleaned: quotes, semicolons, braces and newlines go, 64 characters at most', () => {

@@ -25,7 +25,7 @@
  * - holds at most `max` histories, dropping the least recently used (never `SPY`);
  * - never holds a history read short: the next call that asks for it reads it again.
  */
-import { marketOrigin } from "../../lunhui/lib/market-fetch.mjs";
+import { marketOrigin } from "../../lib/market-origin.mjs";
 import { dateOf } from "./windows.mjs";
 
 /**

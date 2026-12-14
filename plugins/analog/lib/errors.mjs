@@ -5,7 +5,7 @@
  * `Error: <CODE> …`; none names a path. What an unexpected error says goes to the face's stderr, the operator's log,
  * and never into a result.
  */
-export { callerIsChild } from "../../lunhui/lib/errors.mjs";
+export { callerIsChild } from "../../lib/caller.mjs";
 
 export class AnalogError extends Error {
   /**

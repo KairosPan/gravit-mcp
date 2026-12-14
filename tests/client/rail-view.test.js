@@ -86,7 +86,7 @@ test('waitingCount counts the you group', () => {
 });
 
 // the desk keeps its own screen (desk-page plan 1 Task 6): today's firings and annotations, and the standing orders, are no
-// rail line; the orders are scheduledOf's, for a strategy's page and the Desk screen's Routines
+// rail line; the orders are scheduledOf's, for the Desk screen's Routines
 const deskLine = (id, over = {}) => ({ id, kind: 'firing', title: id, state: 'done', startedAt: new Date(NOW - 5 * MIN).toISOString(), endedAt: new Date(NOW - MIN).toISOString(), ...over });
 const order = (id, over = {}) => ({ order: id, enabled: true, expired: false, ...over });
 const withDesk = (s, desk) => R.tasksLoaded(s, { conversation: 'conv', tasks: s.tasks.items, desk, at: NOW });

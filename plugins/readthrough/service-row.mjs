@@ -4,7 +4,8 @@
  * one record under the harness home (`createRecord`) held for the row's life, the annotation runs open now, and the
  * face's half once the face wires it.
  *
- * The service: `wire({ prices, deskSymbols, usSessionOn })`, the face's half, which may be wired again; `ready()`,
+ * The service: `wire({ prices, deskSymbols, usSessionOn, now })`, the face's half - `now` the clock the service
+ * stamps its lines and measures its prints on - which may be wired again; `ready()`,
  * whether it is wired; `open(sessionId, { pass, asks })`, an annotation run that may give a direction for each
  * `{ symbol, ref, since }` it asks - a print at or after `since`, the instant its event's session began, is the
  * market's reaction, one before it reads `未成交`; `close(sessionId)`, the blocks that run accepted, in call order, the
@@ -18,7 +19,8 @@
  * `propose` runs on one promise chain for the service; a run keeps the symbols it has accepted, so the second of two
  * calls for one company in a run - arriving together or not - is `ALREADY_GIVEN` before any line says it was sent.
  *
- * Config: `recordDir`, the absolute record directory. `universe` and `now` are test-only. The service is provided
+ * Config: `recordDir`, the absolute record directory. `universe` and `now` are test-only; a `now` given here is used
+ * in place of the face's clock. The service is provided
  * inside `ctx.effect`, so a reload of the row disposes it.
  */
 import { isAbsolute } from "node:path";
@@ -35,7 +37,7 @@ export const inject = [];
 /**
  * @typedef {{ symbol: string, price: number | null, changePct: number | null, feed: string, asOf: string | null }} Quote
  * @typedef {{ prices: (symbols: string[]) => Promise<Quote[]>, deskSymbols: () => Promise<string[]>,
- *   usSessionOn: () => boolean }} Wiring
+ *   usSessionOn: () => boolean, now?: () => number }} Wiring
  * @typedef {{ symbol: string, ref: string, since: string }} Ask
  * @typedef {{ pass: string, asks: Ask[], blocks: { id: string, text: string }[], accepted: Set<string> }} Run
  */
@@ -48,10 +50,12 @@ export function apply(ctx, config) {
   const recordDir = config?.recordDir;
   if (typeof recordDir !== "string" || !isAbsolute(recordDir)) throw new Error(`${name}: recordDir must be an absolute path`);
   const universe = config.universe ?? UNIVERSE;
-  const now = config.now ?? (() => new Date());
   const record = createRecord(recordDir);
   /** @type {Wiring | undefined} */
   let wiring;
+  /* the clock: a test's `now` when given, else the face's once wired - a row's config cannot carry a function - else
+   * the wall clock */
+  const now = config.now ?? (() => new Date(wiring?.now?.() ?? Date.now()));
   /** @type {Map<string, Run>} */
   const runs = new Map();
   /** @type {Promise<unknown>} */

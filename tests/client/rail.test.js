@@ -1,14 +1,14 @@
-// The first level of the rail on the host's facts (spec 2026-10-19 §7 "Rail"): Messages with its badge, Markets, Trade (spec
-// 2026-10-22 §6.4) and Discover, Account at the foot; no phone or mail. The second level is the side panel (side.test.js).
+// The first level of the rail on the host's facts (spec 2026-10-19 §7 "Rail"): Messages with its badge, the Desk (with the
+// Memory as its last position, strategies-in-memory plan 1; no Memory item of its own), Markets, Trade (spec 2026-10-22
+// §6.4) and Discover, Account at the foot; no phone or mail. The right column beside Messages is render/column.js's
+// (column.test.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { renderNav, senderName } from '../../client/js/render/rail.js';
-import { renderSide } from '../../client/js/render/side.js';
 import { reducers as R } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
 import { MIN } from '../../client/js/time.js';
-import { icon } from '../../client/js/icons.js';
 
 const NOW = new Date(2026, 9, 19, 14, 7).getTime();
 const count = (h, re) => (h.match(re) ?? []).length;
@@ -40,18 +40,17 @@ test('Trade is in the first level between Markets and Discover, current on the T
   const base = listed([conv('a')]);
   const h = renderNav(base);
   const keys = [...h.matchAll(/class="nav-item[^"]*"(?: aria-current="page")? href="([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(keys.slice(1), ['#/desk', '#/markets', '#/trade', '#/discover', '#/memory'], 'Messages, then Desk, Markets, Trade, Discover, Memory');
+  assert.deepEqual(keys.slice(1), ['#/desk', '#/markets', '#/trade', '#/discover'], 'Messages, then Desk, Markets, Trade, Discover');
   assert.match(h, /<a class="nav-item" href="#\/trade"><svg[^>]*>.*?<\/svg><span class="nav-label">Trade<\/span><\/a>/);
   for (const id of [null, 'coin:BTC']) {
     const on = renderNav(R.nav(base, { screen: 'trade', id }));
     assert.match(on, /<a class="nav-item current" aria-current="page" href="#\/trade">/, String(id));
     assert.doesNotMatch(on, /class="nav-item current" aria-current="page" href="#\/markets"/);
   }
-  assert.equal(renderSide(R.nav(base, { screen: 'trade', id: null }), NOW), '', 'no side panel beside Trade');
   assert.match(renderNav({ ...base, railCollapsed: true }), /title="Trade"/);
 });
 
-test('Desk follows Messages, links #/desk and is current on the Desk screen alone; no side panel beside it', () => {
+test('Desk follows Messages, links #/desk and is current on the Desk screen alone', () => {
   const base = listed([conv('a')]);
   assert.match(renderNav(base), /<a class="nav-item" href="#\/desk"><svg[^>]*>.*?<\/svg><span class="nav-label">Desk<\/span><\/a>/);
   const on = R.nav(base, { screen: 'desk', id: null });
@@ -59,23 +58,22 @@ test('Desk follows Messages, links #/desk and is current on the Desk screen alon
   assert.match(h, /<a class="nav-item current" aria-current="page" href="#\/desk">/);
   assert.doesNotMatch(h, /class="nav-item current" aria-current="page" href="#\/messages"/, 'Messages is not current on the Desk');
   assert.equal(count(h, /aria-current="page"/g), 1);
-  assert.equal(renderSide(on, NOW), '', 'no side panel beside the Desk');
   assert.match(renderNav({ ...base, railCollapsed: true }), /title="Desk"/);
 });
 
-test('Memory closes the group, links #/memory with the book icon and no badge, and is current on the Memory screen alone; no side panel beside it', () => {
+test('no Memory item: the nav holds no #/memory link, and the Desk is current on its Memory position and on a record', () => {
   const base = listed([conv('a')]);
-  assert.match(renderNav(base), new RegExp(`<a class="nav-item" href="#/memory">${icon('book', 22, 2).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}<span class="nav-label">Memory</span></a>\\s*</div>`));
-  for (const tab of ['lessons', 'waiting']) {
-    const on = R.nav(base, { screen: 'memory', tab });
-    const h = renderNav(on);
-    assert.match(h, /<a class="nav-item current" aria-current="page" href="#\/memory">/, tab);
-    assert.equal(count(h, /aria-current="page"/g), 1);
-    assert.doesNotMatch(h, /nav-badge/);
-    assert.equal(renderSide(on, NOW), '', 'no side panel beside Memory');
+  for (const st of [base, { ...base, railCollapsed: true }]) {
+    const h = renderNav(st);
+    assert.doesNotMatch(h, /#\/memory/);
+    assert.doesNotMatch(h, /class="nav-label">Memory</);
   }
-  for (const screen of ['desk', 'markets', 'discover']) assert.doesNotMatch(renderNav(R.nav(base, { screen, id: null })), /current" aria-current="page" href="#\/memory"/, screen);
-  assert.match(renderNav({ ...base, railCollapsed: true }), /href="#\/memory" title="Memory"/);
+  for (const tab of ['strategies', 'lessons', 'waiting']) {
+    const on = R.nav(base, { screen: 'desk', id: 'memory', tab });
+    const h = renderNav(on);
+    assert.match(h, /<a class="nav-item current" aria-current="page" href="#\/desk">/, tab);
+    assert.equal(count(h, /aria-current="page"/g), 1);
+  }
 });
 
 test('the Messages badge counts the tasks waiting on you: a worker whose gate came, a failed one; never a session that is no task', () => {
@@ -104,7 +102,6 @@ test('Markets links #/markets and is current on the Markets screen and on a mark
   assert.doesNotMatch(list, /class="nav-item current"[^>]*href="#\/messages/);
   const page = renderNav(R.nav(listed([conv('a')]), { screen: 'markets', id: 'us:AAPL' }));
   assert.match(page, /class="nav-item current" aria-current="page" href="#\/markets"/);
-  assert.equal(renderSide(R.nav(listed([conv('a')]), { screen: 'markets', id: null }), NOW), '', 'the side panel belongs to Messages');
 });
 
 test('Account links #/account/portfolio, is current on Account, and carries the net worth once the account has answered', () => {
@@ -156,21 +153,26 @@ test('the Messages key goes to Messages, the conversation, never to a session by
   assert.doesNotMatch(h, /href="#\/messages\/[az]"/);
 });
 
-test('Discover is in the first level, current on Discover, on a plugin page and on a module page', () => {
+test('Discover is in the first level, current on Discover and on a plugin page', () => {
   const base = listed([conv('a')]);
   assert.match(renderNav(base), /class="nav-item" href="#\/discover"[^>]*>[\s\S]*?Discover/);
-  for (const route of [{ screen: 'discover', id: null }, { screen: 'plugin', id: 'bot:buffett' }, { screen: 'module', id: 'theme' }]) {
+  for (const route of [{ screen: 'discover', id: null }, { screen: 'plugin', id: 'bot:buffett' }]) {
     assert.match(renderNav(R.nav(base, route)), /class="nav-item current" aria-current="page" href="#\/discover"/, route.screen);
   }
-  assert.equal(renderSide(R.nav(base, { screen: 'discover', id: null }), NOW), '', 'no side panel beside Discover');
 });
 
-test('Messages is current on a task, history or strategy page', () => {
+test('Messages is current on the column\'s screens (Messages, a task, History) and nowhere else; a record lights the Desk alone', () => {
   const base = R.hostList(listed([conv('a'), conv('t')], 'a'), { conversations: [conv('a'), conv('t')], channels: [{ workspaceId: 'w0', name: 'workbench', isRoot: true }, { workspaceId: 'w1', name: 'alpha', isRoot: false }] });
-  for (const route of [{ screen: 'task', id: 't' }, { screen: 'history', id: null }, { screen: 'history', id: 't' }, { screen: 'strategy', id: 'alpha' }]) {
+  for (const route of [{ screen: 'messages', id: null }, { screen: 'task', id: 't' }, { screen: 'history', id: null }, { screen: 'history', id: 't' }]) {
     const h = renderNav({ ...base, route });
     assert.match(h, /<a class="nav-item current" aria-current="page" href="#\/messages">/, `${route.screen} ${route.id}`);
     assert.equal(count(h, /aria-current="page"/g), 1, 'nothing else is current');
+  }
+  const rec = renderNav({ ...base, route: { screen: 'desk', id: 'memory', tab: 'strategies', strategy: 'alpha' } });
+  assert.match(rec, /<a class="nav-item current" aria-current="page" href="#\/desk">/, 'a record is the Desk\'s');
+  assert.equal(count(rec, /aria-current="page"/g), 1, 'neither Messages nor Memory is current');
+  for (const route of [{ screen: 'desk', id: 'memory', tab: 'strategies' }, { screen: 'desk', id: null }, { screen: 'markets', id: null }, { screen: 'trade', id: null }, { screen: 'discover', id: null }, { screen: 'account', tab: 'portfolio' }]) {
+    assert.doesNotMatch(renderNav({ ...base, route }), /class="nav-item current" aria-current="page" href="#\/messages"/, JSON.stringify(route));
   }
 });
 

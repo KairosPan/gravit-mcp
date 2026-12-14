@@ -15,7 +15,7 @@
  */
 import type { PhoneNetwork } from "./phone.ts";
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Context } from "@deepseek-ai/cordis";
 import { installModelSelection as installDshModelSelection } from "@deepseek-ai/dsh-agent";
@@ -66,32 +66,6 @@ export class TaskInputError extends Error {
   }
 }
 
-/** Whether `name` is a plain strategy name: 1-64 characters, no `/`, `\`, whitespace or control character, not `.` or
- * `..`, not starting with `.` or `_`. */
-export function isStrategyName(name: string): boolean {
-  if (name.length < 1 || name.length > 64) return false;
-  if (name === "." || name === "..") return false;
-  if (name.startsWith(".") || name.startsWith("_")) return false;
-  // eslint-disable-next-line no-control-regex
-  return !/[/\\\s\u0000-\u001f\u007f-\u009f]/u.test(name);
-}
-
-/** The directory of strategy `name` under repository `root`: `<root>/strategies/<name>`, when the name passes
- * {@link isStrategyName} and the path is a directory that is not a symlink. */
-export async function strategyDir(root: string, name: string): Promise<string> {
-  const refuse = (): TaskInputError => new TaskInputError(`no strategy named ${name}`);
-  if (!isStrategyName(name)) throw refuse();
-  const dir = join(root, "strategies", name);
-  let stat;
-  try {
-    stat = await lstat(dir);
-  } catch {
-    throw refuse();
-  }
-  if (!stat.isDirectory() || stat.isSymbolicLink()) throw refuse();
-  return dir;
-}
-
 /** What a worker is told at the end of every brief. */
 export const TASK_FOOTER = `---
 This is a task from gravit's conversation with the operator, who does not read this session. When you are done, call task_report once with status "ready" and at most 600 characters: what you found or did, and where the full result is. If you cannot go on, call it with "blocked" and what you need, or "failed" and why. At each milestone call it with "progress" and one short line. Ask the operator with ask_user_question only when you cannot go on without an answer; order cards wait for the operator in the browser.`;
@@ -115,14 +89,28 @@ export interface WorkerBots {
 
 /** What {@link startWorker} needs: `root`, the repository root; `route`, the workers' model route;
  * `installModelSelection`, dsh-agent's, injected as src/room.ts's is; `bots`, the bots a bot task may name (read on
- * every bot task; absent, none may be named); `log`, where a line goes (stderr). */
+ * every bot task; absent, none may be named); `strategy`, a strategy task's folder or why not (src/strategy-memory.ts
+ * `workerStrategy`: the memory knows the name, the folder made on demand; absent, every strategy task is refused);
+ * `log`, where a line goes (stderr). */
 export interface WorkerDeps {
   ctx: WorkerCtxLike;
   root: string;
   route: { provider: string; model: string };
   installModelSelection: RoomDeps["installModelSelection"];
   bots?: () => Promise<WorkerBots>;
+  strategy?: (name: string) => Promise<{ dir: string } | { refused: string }>;
   log?: (line: string) => void;
+}
+
+/** The words for a strategy task on a face with no {@link WorkerDeps.strategy}. */
+const NO_STRATEGY_HANDLE = "strategies live in the memory, and this face has no handle on it";
+
+/** A strategy task's folder through {@link WorkerDeps.strategy}; a refusal is a {@link TaskInputError} in its words. */
+async function strategyHome(deps: WorkerDeps, name: string): Promise<string> {
+  if (deps.strategy === undefined) throw new TaskInputError(NO_STRATEGY_HANDLE);
+  const answer = await deps.strategy(name);
+  if ("refused" in answer) throw new TaskInputError(answer.refused);
+  return answer.dir;
 }
 
 /**
@@ -169,7 +157,7 @@ export function workerSetup(deps: WorkerDeps, preset: string = DEFAULT_PRESET): 
 /**
  * Start a worker: check the title (1-{@link TASK_TITLE_MAX} characters after trimming, one line), the brief
  * (1-{@link TASK_BRIEF_MAX}) and the folder - a bot task's bot's home (its preset the worker's; not with `strategy`), else
- * the strategy's, else `root` itself - before any session exists; create the root session on that preset under
+ * the strategy's (a strategy the memory knows, {@link WorkerDeps.strategy}), else `root` itself - before any session exists; create the root session on that preset under
  * `conversationId`; set its title; hand it the brief as one followup
  * with the fixed id `task-brief:<sessionId>`, its source naming the task's `origin` (and, for a phone's, its `network`);
  * flush the log.
@@ -191,7 +179,7 @@ export async function startWorker(
   if (input.bot !== undefined && input.strategy !== undefined) throw new TaskInputError("a task is a bot or a strategy, not both");
   const preset = input.bot ?? DEFAULT_PRESET;
   const cwd = input.bot !== undefined ? await botHome(deps, input.bot)
-    : input.strategy === undefined ? deps.root : await strategyDir(deps.root, input.strategy);
+    : input.strategy === undefined ? deps.root : await strategyHome(deps, input.strategy);
   const sessionId = `session-${randomUUID()}`;
   const handle = await deps.ctx.agents.create({
     sessionId,

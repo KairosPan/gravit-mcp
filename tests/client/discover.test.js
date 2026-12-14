@@ -1,12 +1,11 @@
-// Discover as the inventory of what gravit runs (spec 2026-10-19 §7 Stage 3 "Discover = My plugins"): six shelves
+// Discover as the inventory of what gravit runs (spec 2026-10-19 §7 Stage 3 "Discover = My plugins"): five shelves
 // from the face's listings, a grid per shelf, a page per item — and no shop.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderDiscover, renderPlugin } from '../../client/js/render/discover.js';
-import { renderModule } from '../../client/js/render/modules.js';
 import { reducers as R } from '../../client/js/reducers/index.js';
 import { emptyState } from '../../client/js/data/empty.js';
-import { listings, buffett, modulesListing, MARKET_RUN } from './helpers/inventory.js';
+import { listings, buffett } from './helpers/inventory.js';
 import { withTable } from '../../client/js/i18n/words.js';
 import { ZH } from '../../client/js/i18n/zh.js';
 
@@ -18,6 +17,13 @@ const loadedFrom = (lists, route = { screen: 'discover', id: null }) => {
 const loaded = route => loadedFrom(listings(), route);
 const page = id => renderPlugin(loaded({ screen: 'plugin', id }));
 const apos = "(?:'|&#39;)";
+
+test("Discover's listings are exactly abilities, plugins, bots, agents and memory, one shelf each", async () => {
+  const { SHELF_PATHS } = await import('../../client/js/host/discover.js');
+  const { SOURCE, SHELF_IDS } = await import('../../client/js/host/discover-view.js');
+  assert.deepEqual(Object.keys(SHELF_PATHS), ['abilities', 'plugins', 'bots', 'agents', 'memory']);
+  assert.deepEqual(SHELF_IDS.map(id => SOURCE[id]), ['abilities', 'plugins', 'bots', 'agents', 'memory']);
+});
 
 test("the shelves draw from the host's listings, with See all and Create a bot", () => {
   const h = renderDiscover(loaded());
@@ -118,7 +124,7 @@ test('an unknown id: Loading… while its shelf loads, Not found after', () => {
   assert.match(page('nonsense'), /Not found/);
 });
 
-// a review is a shop's; the Research shelf's CN reviewer role is no review
+// a review is a shop's
 test('no Install, Uninstall, Publish, review, installs, price or shop', () => {
   const html = [renderDiscover(loaded()), ...['mcp:alpaca-kit', 'bot:buffett', 'agent:codex', 'agent:gravit', 'skill:rules', 'ability:event-analogs', 'ability:read-through'].map(page)].join('');
   for (const w of [/Install/, /Uninstall/, /Publish/, /\breviews?\b/i, /installs/, /price/i, /shop/i, /What you sign/]) assert.doesNotMatch(html, w, String(w));
@@ -189,55 +195,19 @@ test("a server's tool description is drawn clamped, its whole text kept for the 
   assert.ok(h.includes(long.slice(-40)), 'the whole description stays on the page');
 });
 
-// a Lunhui module's page before its listing is read, and its latest artifact only for the latest run
-const modulePage = (id, listing) => R.nav(listing ? R.shelfLoaded(emptyState(), { shelf: 'modules', data: listing, at: 1 }) : emptyState(), { screen: 'module', id });
-const headChip = h => h.match(/<span class="pcard-kind">MODULE<\/span><span class="chip ?([a-z]*)">([^<]*)<\/span>/)?.slice(1);
-
-test('a module page while the listing loads: Loading…, for an unknown name too; the head chip waits for the listing', () => {
-  assert.match(renderModule(modulePage('foo')), /<div class="disc-none dim">Loading…<\/div>/);
-  assert.match(renderModule(R.shelfLoading(modulePage('foo'), { shelf: 'modules' })), /Loading…/);
-  const loading = renderModule(modulePage('sentiment'));
-  assert.deepEqual(headChip(loading), ['grey', '…']);
-  assert.doesNotMatch(loading, /no run yet/, 'the head never contradicts Runs saying Loading…');
-  const failed = renderModule(R.shelfFailed(modulePage('sentiment'), { shelf: 'modules', at: 1 }));
-  assert.deepEqual(headChip(failed), ['grey', '—']);
-  assert.match(failed, new RegExp(`Couldn${apos}t read`));
-  assert.deepEqual(headChip(renderModule(modulePage('sentiment', modulesListing()))), ['ok', 'IGNITION · POSITIVE · NONE']);
-});
-
-test("a module page's latest artifact: shown for the latest run alone, never another run labelled with its channel", () => {
-  const at = modulePage('sentiment', modulesListing());
-  const same = renderModule(R.moduleArtifactLoaded(at, { module: 'sentiment', run: MARKET_RUN, json: { state: 'IGNITION' } }));
-  assert.ok(same.includes(`<summary>${MARKET_RUN} · cn-market</summary>`));
-  const other = renderModule(R.moduleArtifactLoaded(at, { module: 'sentiment', run: '20261027T020000Z-00000000', json: { state: 'OLDER_RUN' } }));
-  assert.doesNotMatch(other, /<summary>/);
-  assert.doesNotMatch(other, /OLDER_RUN|20261027T020000Z/);
-  assert.match(other, /open the channel page to read older runs/);
-});
-
-test("an item's line is known by its shelf and a module's unread head by its code, never by a table word", () => {
-  const table = { 'discover.kind.mcp': 'Serveur', 'discover.kindLine.mcp': 'Serveur MCP', 'discover.unread': 'Illisible', 'common.loading': 'Chargement…' };
-  withTable(table, () => {
-    const h = page('mcp:alpaca-kit');
-    assert.match(h, /<div class="dim">Serveur MCP<\/div>/);
-    const s = R.nav(emptyState(), { screen: 'module', id: 'sentiment' });
-    const failed = renderModule(R.shelfFailed(s, { shelf: 'modules', at: 1 }));
-    assert.match(failed, /class="chip grey">—</, 'a listing that failed draws — in the head');
-    assert.match(failed, /Illisible/);
-    assert.match(renderModule(s), /class="chip grey">…</, 'one first read draws …');
-    assert.match(renderModule(s), /Chargement…/);
-  });
+test("an item's line is known by its shelf, never by a table word", () => {
+  const table = { 'discover.kind.mcp': 'Serveur', 'discover.kindLine.mcp': 'Serveur MCP' };
+  withTable(table, () => assert.match(page('mcp:alpaca-kit'), /<div class="dim">Serveur MCP<\/div>/));
 });
 
 test("a card's kind is drawn in the table's capitals, never a table word upper-cased", () => {
-  const table = { 'discover.kind.mcpUpper': 'Srv', 'discover.kind.botUpper': 'Bt', 'discover.kind.agentUpper': 'Agt', 'discover.kind.skillUpper': 'Sk', 'discover.kind.moduleUpper': 'Mod', 'discover.kind.abilityUpper': 'Abl',
-    'discover.kind.mcp': 'xmcp', 'discover.kind.bot': 'xbot', 'discover.kind.agent': 'xagent', 'discover.kind.skill': 'xskill', 'discover.kind.module': 'xmodule', 'discover.kind.ability': 'xability' };
+  const table = { 'discover.kind.mcpUpper': 'Srv', 'discover.kind.botUpper': 'Bt', 'discover.kind.agentUpper': 'Agt', 'discover.kind.skillUpper': 'Sk', 'discover.kind.abilityUpper': 'Abl',
+    'discover.kind.mcp': 'xmcp', 'discover.kind.bot': 'xbot', 'discover.kind.agent': 'xagent', 'discover.kind.skill': 'xskill', 'discover.kind.ability': 'xability' };
   withTable(table, () => {
     const kinds = [...renderDiscover(loaded()).matchAll(/<span class="pcard-kind">([^<]*)<\/span>/g)].map(m => m[1]);
     assert.ok(kinds.length > 0);
-    for (const k of ['Srv', 'Bt', 'Agt', 'Sk', 'Mod', 'Abl']) assert.ok(kinds.includes(k), `${k} drawn: ${kinds}`);
-    assert.deepEqual(kinds.filter(k => !['Srv', 'Bt', 'Agt', 'Sk', 'Mod', 'Abl'].includes(k)), []);
-    assert.match(renderModule(R.nav(emptyState(), { screen: 'module', id: 'sentiment' })), /<span class="pcard-kind">Mod<\/span>/);
+    for (const k of ['Srv', 'Bt', 'Agt', 'Sk', 'Abl']) assert.ok(kinds.includes(k), `${k} drawn: ${kinds}`);
+    assert.deepEqual(kinds.filter(k => !['Srv', 'Bt', 'Agt', 'Sk', 'Abl'].includes(k)), []);
   });
 });
 

@@ -1,5 +1,6 @@
 // The Messages screen on the host's facts (spec 2026-10-19 §7; one-entry plan 2 Task 5): gravit's one conversation — its head,
-// thread, composer and the rail of tasks beside it, or one line while it is off or unknown — and the Details drawer with This
+// thread and composer (the right column beside it is the page's: column.test.js), or one line while it is off or unknown — and
+// the Details drawer with This
 // task, Usage, Background jobs, the children and Stop.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -372,21 +373,19 @@ test("Details' turns and steps, a child's mode and state and a live job's meta a
 // ---- Messages is the one conversation (one-entry plan 2 Task 5)
 const taskRow = (id, over = {}) => ({ id, title: `Task ${id}`, origin: 'web', state: 'running', group: 'running', steps: [], startedAt: NOW - 3 * MIN, lastEventAt: NOW - MIN, lastSeq: 1, ...over });
 
-test('Messages draws the conversation, its composer and the rail', () => {
+test('Messages draws the conversation and its composer; the right column is the page\'s, not the screen\'s', () => {
   const said = { id: 'e1', seq: 1, at: NOW, from: 'gravit', kind: 'text', text: 'On it', data: {} };
   const s = R.tasksLoaded(listed([conv('c', { loaded: true, messages: [said] })], 'c'), { conversation: 'c', tasks: [taskRow('t1', { title: 'Read the tape' })], at: NOW });
   const h = renderMessagesScreen(s, NOW);
-  // the head, then the two columns: the conversation (thread, composer, foot) and the rail on its right
+  // the head, then the conversation's one column (thread, composer, foot), kept in conv-cols for the Details drawer's margin
   assert.match(h, /^<main class="main"><header class="head"><h1 class="head-title">gravit<\/h1>[\s\S]*?<\/header><div class="conv-cols"><div class="conv-col"><div class="thread-box">/);
   assert.match(h, /On it/);
   assert.ok(h.indexOf('class="composer"') > h.indexOf('class="thread-box"'), 'the composer under the thread');
-  const col = h.indexOf('class="conv-col"'); const rail = h.indexOf('<aside class="tasks"');
-  assert.ok(rail > h.indexOf('class="composer"') && rail > col, 'the rail after the conversation column, laid out on its right');
-  assert.match(h, /Read the tape/);
+  assert.doesNotMatch(h, /class="tasks"|class="conv-side"/, 'no rail of tasks and no column inside the screen');
+  assert.doesNotMatch(h, /Read the tape/, 'the task line is the column\'s');
+  assert.match(h, /<\/div><\/div><\/main>$/, 'Details closed: the column and the cols close the screen');
   assert.equal(count(h, /class="composer"/g), 1, 'one composer');
   for (const gone of ['nm-where', 'nm-title', 'draftWhere', 'draftTitle', 'cancelDraft', 'startDraft']) assert.doesNotMatch(h, new RegExp(gone), gone);
-  // no task under way: no rail, the conversation column alone
-  assert.doesNotMatch(renderMessagesScreen(listed([conv('c')], 'c'), NOW), /class="tasks"/);
 });
 
 test('with tasks off it says the conversation is off and draws no composer', () => {

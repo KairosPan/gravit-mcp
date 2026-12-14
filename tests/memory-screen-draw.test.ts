@@ -1,8 +1,8 @@
-/** The Memory screen drawn from a real home: a gravit-memory home made by the package's own `initHome` under the system's
+/** The Desk's Memory panel drawn from a real home: a gravit-memory home made by the package's own `initHome` under the system's
  * temporary directory and filled through its API - cards armed, changed, unarmed, retired, broken and refused; decisions
  * of the owner's and an agent's, one void and one with no symbol; proposals of the three kinds; a price run that asked the
  * source and was refused - read through src/memory-screen.ts `createMemoryScreen`, passed through JSON as the routes send
- * it, and drawn by the client's `renderMemoryScreen` on each of the four tabs. No tab's HTML holds `undefined`, `NaN`,
+ * it, and drawn by the client's `renderMemoryPanel` on each of the four tabs. No tab's HTML holds `undefined`, `NaN`,
  * `[object Object]` or an empty pair of quotes, and each holds one true sentence taken from the home's content.
  *
  * A pure read of the package and the screen: nothing of the face is booted or composed, nothing reaches the network (the
@@ -18,7 +18,7 @@ import { initHome, openMemory } from "gravit-memory";
 import { createMemoryScreen } from "../src/memory-screen.ts";
 import { reducers as R } from "../client/js/reducers/index.js";
 import { emptyState } from "../client/js/data/empty.js";
-import { renderMemoryScreen } from "../client/js/render/memory-page.js";
+import { renderMemoryPanel } from "../client/js/render/memory-page.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 const TABS = ["lessons", "decisions", "waiting", "health"] as const;
@@ -84,10 +84,10 @@ test("the four tabs drawn from a real home: no undefined, NaN, object or empty q
 
     const drawn: Record<string, string> = {};
     for (const tab of TABS) {
-      let state = R.nav(emptyState(), { screen: "memory", tab });
+      let state = R.nav(emptyState(), { screen: "desk", id: "memory", tab });
       for (const read of TABS) state = R.memoryPageLoaded(state, { read, data: bodies[read], at: Date.now() });
       for (const row of bodies.lessons.lessons as { id: string }[]) state = R.memoryPageDiff(R.memoryPageToggle(state, { id: row.id }), { id: row.id });
-      drawn[tab] = renderMemoryScreen(state, Date.now()) as string;
+      drawn[tab] = renderMemoryPanel(state, Date.now()) as string;
       for (const bad of ["undefined", "NaN", "[object Object]", "“”"]) assert.ok(!drawn[tab].includes(bad), `${tab} holds ${bad}`);
     }
 

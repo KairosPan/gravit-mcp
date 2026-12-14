@@ -6,7 +6,7 @@ import { icon } from '../icons.js';
 import { maskExcerpt } from '../mask.js';
 import { avatarGlyph } from '../wire/room.js';
 import { flatItems } from './menus.js';
-import { metaText, progressText, limitsLine, isImageSrc } from './files.js';
+import { metaText, progressText, limitsLine, isImageSrc, isFeedPictureSrc } from './files.js';
 
 const chipIcon = c => icon(c.kind === 'bot' ? 'agent' : c.kind === 'conversation' ? 'chat' : c.dir ? 'layers' : 'file', 13);
 
@@ -94,6 +94,20 @@ export function filesRail(files) {
 export function dropOverlay(limits) {
   return `<div class="drop-overlay"><div class="drop-card">${icon('upload', 28)}<div class="drop-title">${th('composer.drop')}</div>` +
     `<div class="drop-sub">${esc(limitsLine(limits))}</div></div></div>`;
+}
+
+/** A Desk picture at full size: the same dialog, the caption under the image and, over more than one picture, Previous and Next
+ *  around `1 of 3`. '' for a src that is not the Desk's media route. */
+export function feedLightboxHtml({ src, name, index = 0, count = 1 }) {
+  if (!isFeedPictureSrc(src)) return '';
+  const steps = count > 1;
+  const key = (action, label, glyph) => `<button${attrs({ type: 'button', class: 'lightbox-step', 'data-action': action, 'aria-label': label })}>${icon(glyph, 18)}</button>`;
+  const bar = `<div class="lightbox-bar"><span class="lightbox-caption">${esc(name || '')}</span>` + (steps
+    ? `<span class="lightbox-steps">${key('lightboxPrev', t('desk.feed.previous'), 'chevLeft')}<span class="lightbox-count">${esc(t('desk.feed.pictureCount', { i: index + 1, n: count }))}</span>${key('lightboxNext', t('desk.feed.next'), 'chevRight')}</span>` : '') + '</div>';
+  return `<div${attrs({ class: 'lightbox', role: 'dialog', 'aria-modal': 'true', 'aria-label': name || t('composer.image'), 'data-action': 'lightboxClose' })}>` +
+    `<img${attrs({ class: 'lightbox-img', src, alt: name || t('composer.image'), 'data-action': 'lightboxKeep' })}>` +
+    `<div class="lightbox-under" data-action="lightboxKeep">${bar}</div>` +
+    `<button${attrs({ type: 'button', class: 'close-key lightbox-close', 'data-action': 'lightboxClose', 'aria-label': t('common.close') })}>${icon('x', 18)}</button></div>`;
 }
 
 /** An image at full size: a click on the backdrop or the close key closes it, a click on the image is kept. '' for a src

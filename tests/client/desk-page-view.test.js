@@ -1,13 +1,11 @@
 // The Desk page's views (desk-page plan 1 Task 4): the head bar's six states from hand-built statuses - a Saturday's closed
-// market reads Off hours, never Monitoring; a desk off reads off - News filtered by a symbol with its chip on, an alert's
-// move, its row word and its count of the day, a rule's row and a standing order's state.
+// market reads Off hours, never Monitoring; a desk off reads off - and the Routines tab's rows.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deskHeadOf, newsViewOf, moveOf, rowWordsOf, nthWord, ruleRowOf, routinesViewOf, runNoteOf, reportId } from '../../client/js/host/desk-page-view.js';
-import { deskNews, deskPageStatus, deskRoutines, deskNewsWithReports } from './helpers/desk-news.js';
+import { deskHeadOf, routinesViewOf, runNoteOf, deskNoticeOf, routineCountOf, NO_PRICES_MS } from '../../client/js/host/desk-page-view.js';
+import { followCountOf } from '../../client/js/host/follow-view.js';
+import { deskPageStatus, deskRoutines, deskFollows, deskFollow, FOLLOWING } from './helpers/desk-page.js';
 import { deskStatus, DESK_NOW } from './helpers/desk-status.js';
-import { withTable } from '../../client/js/i18n/words.js';
-import { ZH } from '../../client/js/i18n/zh.js';
 
 const NOW = new Date(DESK_NOW).toISOString();
 const withWatch = patch => { const s = deskPageStatus(); return { ...s, watch: { ...s.watch, ...patch } }; };
@@ -28,65 +26,6 @@ test('the head reads null without a status, and off, paused, muted, stopped, mon
   const saturday = withWatch({ markets: { us: { state: 'closed' }, cn: { state: 'closed' } } });
   assert.deepEqual(deskHeadOf(saturday, '2026-11-14T15:00:00.000Z'), { state: 'offHours', rules: 2 }, 'a Saturday: Off hours, never Monitoring');
   assert.equal(deskHeadOf(withWatch({ markets: { us: { state: 'after-close' } } }), NOW).state, 'offHours');
-});
-
-test('News: chips for All and each symbol with counts, the filter narrowing the groups and marking its chip, Details by id', () => {
-  const all = newsViewOf(deskNews(), { filter: 'all', open: {}, rules: false });
-  assert.deepEqual(all.chips.map(c => [c.id, c.count, c.on]), [['all', 5, true], ['CRWV', 4, false], ['NVDA', 1, false]], 'no Reports chip while there is none');
-  assert.deepEqual(all.groups.map(g => [g.symbol, g.open]), [['CRWV', false], ['NVDA', false]]);
-  assert.equal(all.date, '2026-11-13');
-  assert.equal(all.today, true);
-  assert.equal(all.levels, 3);
-  assert.equal(all.rulesOpen, false);
-  const nvda = newsViewOf(deskNews(), { filter: 'NVDA', open: { 'a-5': true }, rules: true });
-  assert.deepEqual(nvda.chips.map(c => [c.id, c.on]), [['all', false], ['CRWV', false], ['NVDA', true]]);
-  assert.deepEqual(nvda.groups.map(g => [g.symbol, g.open]), [['NVDA', true]]);
-  assert.equal(nvda.rulesOpen, true);
-  assert.deepEqual(newsViewOf(deskNews(), { filter: 'AMD' }).chips.find(c => c.on).id, 'all', 'a filter naming no chip reads as All');
-  assert.deepEqual(newsViewOf(deskNews(), { filter: 'reports' }).groups.length, 2, 'Reports with none is All');
-  const withReports = newsViewOf(deskNews({ reports: { total: 2, groups: [] } }), { filter: 'reports' });
-  assert.deepEqual(withReports.chips.map(c => [c.id, c.count, c.on]), [['all', 7, false], ['CRWV', 4, false], ['NVDA', 1, false], ['reports', 2, true]]);
-  assert.deepEqual(withReports.groups, [], 'Reports shows no alert');
-  assert.equal(newsViewOf(null, {}), null);
-});
-
-test("an alert's move, its row word and its count of the day", () => {
-  assert.deepEqual(moveOf({ movePct: -8.1 }), { text: '−8.1%', dir: 'down' });
-  assert.deepEqual(moveOf({ movePct: 3.25 }), { text: '+3.3%', dir: 'up' });
-  assert.equal(moveOf({ movePct: null }), null, 'a level or a filing draws its label');
-  assert.deepEqual(moveOf({ movePct: -0.04 }), { text: '0.0%', dir: 'up' }, 'the sign and colour of the rounded value: no minus on 0.0%');
-  assert.deepEqual(moveOf({ movePct: -0.05 }), { text: '\u22120.1%', dir: 'down' });
-  const [crwv] = deskNews().alerts.groups;
-  assert.deepEqual(rowWordsOf(crwv.latest), [], 'sent with its reason: no word');
-  assert.deepEqual(rowWordsOf(crwv.earlier[1]), [{ text: 'cooldown', tone: 'held' }]);
-  assert.deepEqual(rowWordsOf(crwv.earlier[2]), [{ text: 'Undelivered', tone: 'warn' }, { text: 'no reason', tone: 'warn' }], 'undelivered and unexplained: both words');
-  assert.deepEqual(rowWordsOf({ ...crwv.earlier[2], reason: crwv.earlier[0].reason }), [{ text: 'Undelivered', tone: 'warn' }], 'undelivered with its reason: one word');
-  assert.deepEqual(rowWordsOf({ delivery: 'queued' }), [{ text: 'no reason', tone: 'warn' }]);
-  assert.deepEqual(rowWordsOf({ delivery: 'held' }), [], 'held with no code: no word');
-  for (const [held, word] of [['cap', 'cap'], ['muted', 'muted'], ['off', 'paused'], ['window', 'outside its window']]) assert.deepEqual(rowWordsOf({ delivery: 'held', held }), [{ text: word, tone: 'held' }]);
-  assert.deepEqual([1, 2, 3, 4, 11, 12, 13, 21, 22].map(nthWord), ['1st alert today', '2nd alert today', '3rd alert today', '4th alert today', '11th alert today',
-    '12th alert today', '13th alert today', '21st alert today', '22nd alert today']);
-});
-
-test('on a day that stands in for today the counts say that day, in both languages', () => {
-  assert.deepEqual([1, 2, 3, 4, 11].map(n => nthWord(n, false)), ['1st alert that day', '2nd alert that day', '3rd alert that day', '4th alert that day', '11th alert that day']);
-  assert.equal(nthWord(2, true), '2nd alert today');
-  const [move] = deskNews().rules;
-  assert.equal(ruleRowOf(move, false).today, '4 alerts that day');
-  assert.equal(ruleRowOf({ kind: 'gap', pct: 3, symbols: [], alertsToday: 1 }, false).today, '1 alert that day');
-  assert.equal(ruleRowOf(move, true).today, '4 alerts today');
-  withTable(ZH, () => {
-    assert.equal(nthWord(2, false), '当天第 2 条提醒');
-    assert.equal(ruleRowOf(move, false).today, '当天 4 条提醒');
-    assert.equal(nthWord(2), '今天第 2 条提醒');
-  });
-});
-
-test("a rule's row", () => {
-  const [move, filing] = deskNews().rules;
-  assert.deepEqual(ruleRowOf(move), { names: 'CRWV', what: '±8% move', today: '4 alerts today' });
-  assert.deepEqual(ruleRowOf(filing), { names: 'Holdings', what: 'Filings 8-K, 4', today: '0 alerts today' });
-  assert.deepEqual(ruleRowOf({ kind: 'gap', pct: 3, symbols: [], alertsToday: 1 }), { names: 'No symbols', what: '±3% gap', today: '1 alert today' });
 });
 
 // the Routines column (plan 2 Task 7)
@@ -140,12 +79,39 @@ test('a store that cannot be read is its error and no rows', () => {
   assert.equal(view.error, 'routines.json: Unexpected end of JSON input');
 });
 
-test("News' reports: under All and Reports, each group's latest open by its id; none under a symbol", () => {
-  const all = newsViewOf(deskNewsWithReports(), { filter: 'all', open: { [reportId({ key: 'idea-screening:2026-11-13:12:30' })]: true } });
-  assert.deepEqual(all.chips.map(c => [c.id, c.count]), [['all', 7], ['CRWV', 4], ['NVDA', 1], ['reports', 2]]);
-  assert.deepEqual(all.reports.map(g => [g.name, g.latest.headline, g.earlier.length, g.open]), [['Idea screening', '1 idea: long AMD <b>now</b>', 1, true]]);
-  assert.equal(reportId({ key: 'k' }), 'report:k');
-  const reports = newsViewOf(deskNewsWithReports(), { filter: 'reports' });
-  assert.deepEqual([reports.groups.length, reports.reports.length, reports.reports[0].open], [0, 1, false]);
-  assert.deepEqual(newsViewOf(deskNewsWithReports(), { filter: 'CRWV' }).reports, []);
+// R11 (desk-feed plan 3): the no-prices notice counts ten minutes from the later of the last good poll (the boot before one)
+// and 04:00 ET of the session - the fixture's open 14:30Z puts it at 09:00Z - and only while the US market is polling
+test('R11: no US prices for over ten minutes inside the watch\'s hours, and none otherwise', () => {
+  assert.equal(NO_PRICES_MS, 600_000);
+  const us = (patch, over = {}) => { const s = deskPageStatus(over); return { ...s, watch: { ...s.watch, markets: { ...s.watch.markets, us: { ...s.watch.markets.us, ...patch } } } }; };
+  const { lastGoodPollAt: _g, ...neverGood } = deskPageStatus().watch.markets.us;
+  const none = (bootedAt, patch = {}) => { const s = deskPageStatus({ bootedAt }); return { ...s, watch: { ...s.watch, markets: { ...s.watch.markets, us: { ...neverGood, ...patch } } } }; };
+  const NO_PRICES = { lead: null, text: 'The watch has had no US prices for over ten minutes', hint: null };
+  assert.deepEqual(deskNoticeOf(us({ lastGoodPollAt: '2026-11-02T14:45:00.000Z' }), null, NOW), NO_PRICES, 'fifteen minutes since the last good poll');
+  assert.equal(deskNoticeOf(us({ lastGoodPollAt: '2026-11-02T14:55:00.000Z' }), null, NOW), null, 'five minutes: none');
+  assert.equal(deskNoticeOf(none('2026-11-02T14:52:00.000Z'), null, NOW), null, 'no good poll yet, booted eight minutes ago: none');
+  assert.equal(deskNoticeOf(none('2026-11-02T03:00:00.000Z'), null, '2026-11-02T09:05:00.000Z'), null, 'five minutes into the hours: none');
+  assert.deepEqual(deskNoticeOf(none('2026-11-02T03:00:00.000Z'), null, '2026-11-02T09:11:00.000Z'), NO_PRICES, 'eleven minutes into the hours');
+  assert.equal(deskNoticeOf(us({ lastGoodPollAt: '2026-11-02T14:45:00.000Z', state: 'after-close' }), null, NOW), null, 'after the close: none');
+  assert.deepEqual(deskNoticeOf(us({ lastGoodPollAt: '2026-11-02T14:45:00.000Z', lastError: 'busy' }), null, NOW),
+    { lead: null, text: 'The watch has had no US prices for over ten minutes: busy', hint: null }, 'its last error said after the words');
+  assert.equal(deskNoticeOf(us({ lastError: 'busy' }), null, NOW), null, 'an error with a good poll just now: none');
+  assert.equal(deskNoticeOf(null, null, NOW), null, 'no status: none');
+  assert.deepEqual(deskNoticeOf(null, 'HTTP 502', NOW), { lead: 'Desk status unavailable', text: 'HTTP 502', hint: null }, 'a failed read');
+});
+
+test("routineCountOf: a RoutinesStatus read's routines, 0 with none", () => {
+  assert.equal(routineCountOf(deskRoutines()), 2);
+  assert.equal(routineCountOf(deskRoutines({ routines: [] })), 0);
+  assert.equal(routineCountOf(deskRoutines({ load: { ok: false, error: 'x' }, routines: [] })), 0);
+  assert.equal(routineCountOf(null), 0);
+  assert.equal(routineCountOf({ ok: true }), 0);
+});
+
+test("followCountOf: a FollowsStatus read's follows for the Following tab, 0 with none, no read or a store that cannot be read", () => {
+  assert.equal(followCountOf(deskFollows({ follows: [FOLLOWING.OPENAI, FOLLOWING.TENCENT, FOLLOWING.ALTMAN].map(deskFollow) })), 3);
+  assert.equal(followCountOf(deskFollows()), 0);
+  assert.equal(followCountOf(deskFollows({ load: { ok: false, error: 'x' } })), 0);
+  assert.equal(followCountOf(null), 0);
+  assert.equal(followCountOf({ ok: true }), 0);
 });

@@ -8,7 +8,7 @@ import { ROLES_ROOT, readRoles } from "../src/roles.ts";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { PERSONA_PATH } from "../src/persona.ts";
-import { LUNHUI_MODULE_PATH, LUNHUI_RUN_PATH } from "../src/protocols.ts";
+import { MEMORY_PATH } from "../src/protocols.ts";
 
 test("the shipped cycle.md reads, fits its budget, and carries the six steps and the cap", () => {
   const text = readCycle(CYCLE_PATH);
@@ -219,7 +219,7 @@ test("router.md names bot tasks and debates", () => {
 /** Since one entry's plan 4 there are no channels and no rooms: no prompt any agent reads names them. */
 test("no prompt names channels", () => {
   const repo = (path: string) => fileURLToPath(new URL(`../../${path}`, import.meta.url));
-  const files = [repo("GRAVIT.md"), PERSONA_PATH, CYCLE_PATH, DESK_PATH, LUNHUI_RUN_PATH, LUNHUI_MODULE_PATH,
+  const files = [repo("GRAVIT.md"), PERSONA_PATH, CYCLE_PATH, DESK_PATH, MEMORY_PATH,
     ...readRoles(ROLES_ROOT).map((role) => join(ROLES_ROOT, role.id, "ROLE.md")), repo("bots/news-scout/SOUL.md")];
   for (const file of files) assert.doesNotMatch(readFileSync(file, "utf8"), /channel|频道/i, file);
   assert.doesNotMatch(readRouter(), /channel|频道/i, "router.md");

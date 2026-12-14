@@ -1,20 +1,21 @@
-// face/client/js/render/tasks.js — the rail of tasks (one-entry plan 2): a head per group that has a line — waiting on you,
+// face/client/js/render/tasks.js — the tasks under way (one-entry plan 2), drawn in the right column (render/column.js) beside
+// Messages, a task's page and History (strategies-in-memory plan 2): a head per group that has a line — waiting on you,
 // running, done today — and one line per task, a disclosure whose summary is only its state's dot, its title, its short
 // status and a caret. Expanded: its strategy, its steps (newest last), its open gate (answered on the line) or its result,
 // its tokens, and the keys its state allows — Stop, Continue — beside the link to its full process. A line is open while
 // the page holds its id open (app.js), so a whole-page render never folds one the operator opened. On a narrow window
-// the rail folds above the thread under one summary counting the lines waiting on you (app.css).
+// the column folds above the screen under one summary counting the lines waiting on you (app.css). On a task's page that
+// task's own line draws no gate: the page holds it, so a field's id is never drawn twice.
 // A task from the phone names its origin (one-entry plan 3). The desk's lines and its standing orders are the Desk
-// screen's (desk-page plan 1 Task 6), never the rail's; a standing order's line, drawn on a strategy's page, is its order and
-// its next firing; expanded, its strategy, its last outcome and that session in History, no key. Its open id is
-// `order:<order>`, never a task's.
+// screen's (desk-page plan 1 Task 6), never the rail's; no screen draws a standing order as a line since the strategy page
+// left (strategies-in-memory plan 1 Task 8).
 import { esc, attrs, cls } from '../html.js';
 import { th } from '../i18n/words.js';
 import { icon } from '../icons.js';
 import { maskExcerpt } from '../mask.js';
 import { railOf } from '../host/rail-view.js';
-import { deskTime, firingWord } from '../host/desk-view.js';
 import { gateHtml, NETWORKS } from './thread.js';
+import { recordHref } from '../host/strategies-view.js';
 
 const GROUPS = [['you', () => th('tasks.group.you')], ['running', () => th('tasks.group.running')], ['done', () => th('tasks.group.done')]];
 const STOPS = new Set(['running', 'waiting', 'stalled']);
@@ -46,9 +47,7 @@ function originOf(task) {
 }
 
 const strategyRow = name => (typeof name === 'string' && name !== ''
-  ? `<div class="task-strategy"><span class="task-strategy-label">${th('tasks.strategy')}</span><a class="task-strategy-link" href="#/strategy/${esc(encodeURIComponent(name))}">${esc(name)}</a></div>` : '');
-const historyLink = id => (typeof id === 'string' && id !== ''
-  ? `<div class="task-keys"><a class="btn-sm" href="#/history/${esc(encodeURIComponent(id))}">${th('tasks.desk.session')}</a></div>` : '');
+  ? `<div class="task-strategy"><span class="task-strategy-label">${th('tasks.strategy')}</span><a class="task-strategy-link" href="${esc(recordHref(name))}">${esc(name)}</a></div>` : '');
 
 // a line's disclosure: its summary only the dot, a bot task's bot (one-entry plan 4), the title, the status and the caret;
 // the body as given
@@ -60,27 +59,20 @@ function lineHtml(id, dot, title, status, body, open, bot = '') {
     `<div class="task-body">${body}</div></details>`;
 }
 
-/** A standing order's line, read-only: its order and next firing; expanded, its strategy, its last outcome and when, and
- * that firing's session in History. A strategy's page draws its orders' lines with it. */
-export function scheduledLineHtml({ scheduled: o, status }, now, open) {
-  const armed = o.enabled === true && o.expired !== true;
-  const last = o.last && typeof o.last === 'object'
-    ? `<div class="task-meta">${th('tasks.scheduled.last', { outcome: firingWord(String(o.last.outcome ?? '')), at: deskTime(o.last.t, now) })}</div>` : '';
-  return lineHtml(`order:${o.order}`, armed ? 'scheduled' : 'stopped', o.order, status, strategyRow(o.strategy) + last + historyLink(o.last?.sessionId), open);
-}
-
 /** A line's dot: waiting while a gate waits on the operator; a waiting task answered here reads running until the next read. */
 export const dotOf = ({ task, gate }, group) => (gate ? 'waiting' : task.state === 'waiting' && group === 'running' ? 'running' : task.state);
 
-/** One task's line, as the rail draws it; a strategy's page draws its tasks' lines with it (render/strategy.js). */
+/** One task's line, as the column draws it. */
 export function taskLineHtml({ task, gate, status }, group, state, open) {
-  const record = gate ? state.conversations.find(c => c.id === task.id) : null;
+  // on its own page the line leaves the gate to the page's thread (the same card, the same field ids)
+  const here = state.route?.screen === 'task' && state.route.id === task.id;
+  const record = gate && !here ? state.conversations.find(c => c.id === task.id) : null;
   const dot = dotOf({ task, gate }, group);
   const strategy = strategyRow(task.strategy);
   const steps = Array.isArray(task.steps) && task.steps.length ? `<ol class="task-steps">${task.steps.map(s => `<li>${esc(maskExcerpt(String(s)))}</li>`).join('')}</ol>` : '';
   const end = record ? `<div class="task-gate">${gateHtml(record, gate, state, { rail: true })}</div>`
     // a gate the read says waits but this page has not seen (after a reload, until the worker is opened): its full process
-    : task.waitingFor && group !== 'running' ? `<div class="task-gate-there">${th('tasks.gateThere')}</div>`
+    : task.waitingFor && group !== 'running' && !here ? `<div class="task-gate-there">${th('tasks.gateThere')}</div>`
     : task.result?.text ? `<div class="task-result">${esc(maskExcerpt(task.result.text))}</div>` : '';
   return lineHtml(task.id, dot, task.title, status, `${originOf(task)}${strategy}${steps}${end}${usageOf(task.usage)}${keys(task, state.tasks.busy.includes(task.id))}`, open, task.bot);
 }
@@ -98,12 +90,15 @@ export function waitingLineHtml({ task, gate, status }, state) {
   return `<div${attrs({ class: 'gbox-line', 'data-task': task.id })}>${head}${end}</div>`;
 }
 
-/** The rail: '' while it has no line. `open` is the ids the page holds open. */
-export function renderTaskRail(state, now, { open = null } = {}) {
+/** The task part (spec §5.7): the narrow window's fold counting the lines waiting on you, the title, then the groups that
+ * have a line, or "Nothing under way". The right column (render/column.js) draws it whatever the tasks' read says. `open` is
+ * the ids the page holds open. */
+export function tasksPartHtml(state, now, { open = null } = {}) {
   const rail = railOf(state, now);
   const groups = GROUPS.filter(([g]) => rail[g].length);
-  if (!groups.length) return '';
-  const body = groups.map(([g, head]) => `<section class="task-group"><h3 class="task-group-head">${head()}</h3>${rail[g].map(l => taskLineHtml(l, g, state, open)).join('')}</section>`).join('');
-  return `<aside class="tasks" aria-label="${th('tasks.rail')}"><details class="tasks-fold" id="tasks-fold"><summary class="tasks-fold-key">${th('tasks.fold', { n: rail.you.length })}</summary></details>` +
-    `<h2 class="tasks-title">${th('tasks.rail')}</h2><div class="tasks-body">${body}</div></aside>`;
+  const body = groups.length
+    ? groups.map(([g, head]) => `<section class="task-group"><h3 class="task-group-head">${head()}</h3>${rail[g].map(l => taskLineHtml(l, g, state, open)).join('')}</section>`).join('')
+    : `<div class="tasks-none">${th('tasks.none')}</div>`;
+  return `<details class="tasks-fold" id="tasks-fold"><summary class="tasks-fold-key">${th('tasks.fold', { n: rail.you.length })}</summary></details>` +
+    `<h2 class="tasks-title">${th('tasks.rail')}</h2><div class="tasks-body">${body}</div>`;
 }

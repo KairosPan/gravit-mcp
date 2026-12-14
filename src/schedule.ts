@@ -8,7 +8,7 @@
  * slept wakes to one tick, never a burst - compares the clock with absolute UTC anchors, in this order:
  * - `standing.yml` is read again when its size, mtime or inode moved. A load it refuses - `not armed` among the
  *   reasons, and a file the face cannot read - stops every order until it is fixed: one `standing-error` event and
- *   one phone line per distinct refusal; the last good load's orders stay in the status, its budget cap the day's.
+ *   one phone line per distinct refusal; the last good load's orders stay in the status, its budget's caps in force.
  * - The firing ledger is read once, for the keys it holds and the firings a restart cut off; one it cannot read
  *   stops every firing, one `standing-error` event and one line per distinct reason, and is read again each tick.
  * - Per market with an enabled order unexpired on that market's date - `us` on New York's, `cn` on Beijing's
@@ -66,7 +66,7 @@ import { deskCalendars, sessionFor, type DayAnswer, type DeskCalendars, type Mar
 export { deskCalendars, type DeskCalendars } from "./market-clock.ts";
 import { defaultProducerRunner, formatProducer, type BuiltinName, type BuiltinProducer } from "./producer.ts";
 import { unwiredMarketQuotes, type MarketQuoteSource } from "./market-quotes.ts";
-import { reportProducer } from "./report.ts";
+import { reportProducer, type ReportDeps } from "./report.ts";
 import {
   anchorInstant, GRACE_MS, needsLevelsPin, orderMarket, parseStanding, STANDING_FILE, type FiringSummary, type StandingOrder, type StandingStatus,
 } from "./standing.ts";
@@ -145,11 +145,16 @@ export interface ScheduleDeps extends FiringDeps {
 }
 
 /** The clock row as its owner holds it: `tick` runs a tick now, after any under way, and never rejects; `status`
- * says what it knows, from memory; `dailyTokens` is the last good load's cap; `dispose` stops it. */
+ * says what it knows, from memory; `dailyTokens` is the last good load's cap (`budget.dailyTokens`), `newsTokens`
+ * its news judge's cap (`budget.newsTokens`) and `newsBriefTokens` its news briefs' cap (`budget.newsBriefTokens`),
+ * each `undefined` when it sets none - a budget may set any of them alone, and no day's cap refuses nothing; `dispose`
+ * stops it. */
 export interface ScheduleHandle {
   tick(): Promise<void>;
   status(): StandingStatus;
   dailyTokens(): number | undefined;
+  newsTokens(): number | undefined;
+  newsBriefTokens(): number | undefined;
   dispose(): Promise<void>;
 }
 
@@ -433,6 +438,8 @@ export function installSchedule(deps: ScheduleDeps): ScheduleHandle {
   /** The last good load. */
   let orders: StandingOrder[] = [];
   let cap: number | undefined;
+  let newsCap: number | undefined;
+  let newsBriefCap: number | undefined;
 
   /** The refusal in force, phoned unless it was already - by its joined errors, or for an unreadable file by its
    * code - and unless the pause holds it back, in which case the next tick tries again while it stands. */
@@ -502,6 +509,8 @@ export function installSchedule(deps: ScheduleDeps): ScheduleHandle {
     }
     orders = load.orders;
     cap = load.budget?.dailyTokens;
+    newsCap = load.budget?.newsTokens;
+    newsBriefCap = load.budget?.newsBriefTokens;
     fileState = next === "missing" ? "missing" : "loaded";
     loadedAt = next === "missing" ? undefined : iso(now);
     refused = undefined;
@@ -1169,6 +1178,8 @@ export function installSchedule(deps: ScheduleDeps): ScheduleHandle {
     tick: () => tickAs("tick"),
     status,
     dailyTokens: () => cap,
+    newsTokens: () => newsCap,
+    newsBriefTokens: () => newsBriefCap,
     dispose() {
       disposing ??= (async () => {
         disposed = true;
@@ -1200,22 +1211,24 @@ export type FiringRouteCtx = Parameters<typeof resolveFiringRoute>[0];
 const hasRoutes = (ctx: Partial<FiringRouteCtx>): ctx is FiringRouteCtx => ctx.agentDefaultModel !== undefined && ctx.llm !== undefined;
 
 /**
- * The face's builtin producers over the Market's one quote source: `report`, src/report.ts `reportProducer` on the
- * schedule's clock, and `brief`, src/brief.ts `briefProducer`.
+ * The face's builtin producers over the Market's one quote source, both on the schedule's clock: `report`,
+ * src/report.ts `reportProducer`, and `brief`, src/brief.ts `briefProducer`.
  * @param opts - `quotes` the source, src/market-quotes.ts `unwiredMarketQuotes()` when there is none - then each
  *   builtin answers `quotes unavailable: <its reason>`, asking nothing; `root` the repository root; `home` the harness
  *   home the brief's watch blocks read; `memory` the brief's reader of the memory (src/memory-brief.ts), none when
- *   absent - then the brief has no `memory` key; `now` the schedule's clock.
+ *   absent - then the brief has no `memory` key; `strategyStatus` the report's reader of a strategy's status from the
+ *   memory (src/strategy-memory.ts `reportStatusReader`), handed to it as `strategy` - none, and each report's status
+ *   is `not connected`; `now` the schedule's clock.
  * @param seams - builtins that replace those of the same name, and only those.
  */
 export function deskBuiltins(
-  opts: { quotes?: MarketQuoteSource; root: string; home: string; memory?: BriefDeps["memory"]; now: () => number },
+  opts: { quotes?: MarketQuoteSource; root: string; home: string; memory?: BriefDeps["memory"]; strategyStatus?: ReportDeps["strategy"]; now: () => number },
   seams: Partial<Record<BuiltinName, BuiltinProducer>> = {},
 ): Record<BuiltinName, BuiltinProducer> {
   const quotes = opts.quotes ?? unwiredMarketQuotes();
   const builtins: Record<BuiltinName, BuiltinProducer> = {
-    brief: briefProducer({ quotes, root: opts.root, home: opts.home, ...(opts.memory === undefined ? {} : { memory: opts.memory }) }),
-    report: reportProducer({ quotes, root: opts.root, now: opts.now }),
+    brief: briefProducer({ quotes, root: opts.root, home: opts.home, now: opts.now, ...(opts.memory === undefined ? {} : { memory: opts.memory }) }),
+    report: reportProducer({ quotes, now: opts.now, ...(opts.strategyStatus === undefined ? {} : { strategy: opts.strategyStatus }) }),
   };
   for (const name of Object.keys(builtins) as BuiltinName[]) {
     const seam = seams[name];
@@ -1243,7 +1256,8 @@ const FACE_CLOCK: DeskClock = {
  * tick and the grace.
  * @param opts - `home` the harness home; `root` the repository root; `python` the interpreter a `.py` script producer runs
  *   under; `quotes` the desk's quote source, the Market's reads (src/market-quotes.ts); `memory` the brief's reader of
- *   the memory ({@link deskBuiltins}); `session` the desk session's deps; `sessionCtx` the booted ROOT context, whose
+ *   the memory ({@link deskBuiltins}); `strategyStatus` the report's reader of a strategy's status from the memory
+ *   ({@link deskBuiltins}); `session` the desk session's deps; `sessionCtx` the booted ROOT context, whose
  *   `agentDefaultModel` and `llm` a firing's route needs - a firing on a context without them could not run; `on` the
  *   root bus; `deliver` the desk conversation's; `note`, what a firing sent noted in gravit's one conversation; `log`, stderr by default; `now`, the owner's clock - the wall clock
  *   by default - under the face's timers; `seams`, for tests.
@@ -1254,6 +1268,7 @@ export function createDeskSchedule(opts: {
   python: string;
   quotes?: MarketQuoteSource;
   memory?: BriefDeps["memory"];
+  strategyStatus?: ReportDeps["strategy"];
   session: DeskSessionDeps;
   sessionCtx: Partial<FiringRouteCtx>;
   on: SessionEventsOn;
@@ -1282,6 +1297,7 @@ export function createDeskSchedule(opts: {
     builtins: deskBuiltins({
       ...(opts.quotes === undefined ? {} : { quotes: opts.quotes }),
       ...(opts.memory === undefined ? {} : { memory: opts.memory }),
+      ...(opts.strategyStatus === undefined ? {} : { strategyStatus: opts.strategyStatus }),
       root: opts.root, home: opts.home, now: () => clock.now(),
     }, seams.builtins),
     createAgent: (o) => createDeskAgent(opts.session, o),

@@ -13,7 +13,7 @@
  * Tab-separated, one table per session, gravit's first: a `#` line (tool count, preset, the desk's
  * cwd, home); a `tool` header; one `<tool> <bytes of JSON.stringify(schema)> <bytes/4> <chars/4>`
  * line per tool, largest first; then a `group` header, one line per prefix group
- * (`mcp__account__`, `lunhui_`, `agent_`, `role_`, `desk_`, then the host's own tools) and the
+ * (`mcp__account__`, `agent_`, `role_`, `desk_`, then the host's own tools) and the
  * total, each with its tool count; the `awk` above keeps each table's `#` line and its groups.
  * `chars/4` is dsh's own heuristic (the UTF-16 length of the JSON over four: the unit of the
  * 2026-10-10 figure and of `contextBreakdown`); `bytes/4` is larger wherever the text is not
@@ -33,7 +33,7 @@ import { resolveDshHome } from "@deepseek-ai/dsh-home-paths";
 import { EXIT_INCOMPLETE, EXIT_REFUSED, liveHomeCandidates } from "./check-home.ts";
 
 /** Prefix groups in print order; a tool joins the first prefix it starts with, else the host's. */
-const GROUPS = ["mcp__account__", "lunhui_", "agent_", "role_", "desk_"];
+const GROUPS = ["mcp__account__", "agent_", "role_", "desk_"];
 const HOST = "(host)";
 
 const idOf = (path: string): string | undefined => {

@@ -37,8 +37,9 @@ const HEAVY = [
   "/src/channel-name.ts",
   "/src/xshg-clock.ts",
   "/src/watch.ts", "/src/watch-eval.ts", "/src/alert-text.ts", "/src/edgar.ts", "/src/filings.ts",
-  "/src/report.ts",
-  "/src/memory-alert.ts", "/src/memory-ask.ts", "/src/memory-lunhui.ts",
+  "/src/report.ts", "/src/link-preview.ts",
+  "/src/memory-alert.ts", "/src/memory-ask.ts",
+  "/src/news-text.ts", "/src/news-judge.ts", "/src/news-gate.ts", "/src/news-step.ts", "/src/news-holdings.ts", "/src/news-brief-lane.ts",
 ] as const;
 const heavyOf = (urls: readonly string[]): string[] => urls.filter((url) => HEAVY.some((part) => url.includes(part)));
 
@@ -46,6 +47,7 @@ test("the pause switch stays light: importing src/desk.ts and scripts/desk.ts lo
   const urls = await resolvedBy(["src/desk.ts", "scripts/desk.ts"]);
   assert.ok(urls.some((url) => url.endsWith("/src/desk.ts")) && urls.some((url) => url.endsWith("/scripts/desk.ts")), "the probe saw both files load");
   assert.ok(urls.some((url) => url.endsWith("/src/desk-conversation.ts")), "and what they do load");
+  assert.ok(urls.some((url) => url.endsWith("/src/desk-pictures.ts")), "the picture store loads, its reader does not");
   assert.deepEqual(heavyOf(urls), []);
 
   /* the probe sees what a module loads: the clock row brings the whole of it */
@@ -53,4 +55,17 @@ test("the pause switch stays light: importing src/desk.ts and scripts/desk.ts lo
   for (const part of ["/node_modules/js-yaml/", "/src/firing.ts", "/src/standing.ts", "/src/market-clock.ts", "/src/desk-session.ts", "/src/desk-preset.ts", "/src/brief.ts", "/src/xshg-clock.ts"]) {
     assert.ok(clockRow.some((url) => url.includes(part)), `src/schedule.ts loads ${part}`);
   }
+});
+
+test("the bus read stays light", async () => {
+  const urls = await resolvedBy(["src/news-headlines.ts", "src/news-ledger.ts", "src/quiet-hours.ts"]);
+  assert.ok(urls.some((url) => url.endsWith("/src/news-headlines.ts")), "the probe saw the bus read load");
+  assert.deepEqual(heavyOf(urls), []);
+});
+
+test("the news brief's words stay light", async () => {
+  const urls = await resolvedBy(["src/news-brief.ts"]);
+  assert.ok(urls.some((url) => url.endsWith("/src/news-brief.ts")), "the probe saw the news brief load");
+  assert.ok(!urls.some((url) => url.endsWith("/src/desk.ts")), "nor src/desk.ts, which imports it");
+  assert.deepEqual(heavyOf(urls), []);
 });

@@ -5,6 +5,7 @@ export const ICONS = {
   chevDown: '<path d="M6 9l6 6 6-6"></path>',
   chevRight: '<path d="M9 6l6 6-6 6"></path>',
   openIn: '<path d="M14 4h6v6M20 4l-9 9"></path><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"></path>',
+  outward: '<path d="M7 17L17 7"></path><path d="M8 7h9v9"></path>',
   chevLeft: '<path d="M15 6l-6 6 6 6"></path>',
   compass: '<circle cx="12" cy="12" r="9"></circle><path d="M15.5 8.5l-2 5-5 2 2-5z"></path>',
   markets: '<path d="M4 18l5-6 4 3 7-9"></path>',
@@ -17,6 +18,7 @@ export const ICONS = {
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path>',
   send: '<path d="M12 19V5M5 12l7-7 7 7"></path>',
   check: '<path d="M5 12l5 5 9-10"></path>',
+  quote: '<path d="M7 7h4v4c0 3-2 5-4 6M14 7h4v4c0 3-2 5-4 6"></path>',
   x: '<path d="M6 6l12 12M18 6L6 18"></path>',
   screen: '<rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 21h8M12 17v4"></path>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"></path>',
@@ -43,6 +45,7 @@ export const ICONS = {
   sigma: '<path d="M18 5H6l6 7-6 7h12"></path>',
   clock: '<circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path>',
   bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"></path>',
+  warn: '<path d="M12 4l9 16H3z"></path><path d="M12 10v4M12 17h.01"></path>',
   // Linqi's sprite (the buyer-agent-demo's retired page, at 9614314c) for Markets and Trade; coin is his i-trade
   star: '<path d="m12 4 2.4 5 5.6.8-4 3.9.9 5.5L12 16.6 7.1 19.2l.9-5.5-4-3.9 5.6-.8z"></path>',
   layers: '<path d="M12 3l9 5-9 5-9-5z"></path><path d="M3 13l9 5 9-5"></path>',

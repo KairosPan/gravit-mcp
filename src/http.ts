@@ -79,17 +79,46 @@ export function send(res: ServerResponse, status: number, body: unknown): void {
  * panels.ts's `get` with the fence as a parameter: the face's fence is
  * {@link isTrustedDataRequest} in this module, a parameter so a test can pass its own.
  * @param isTrusted - the fence: true when the request may be served.
- * @param read - the answer's fields, sync or async.
+ * @param read - the answer's fields, sync or async; it is handed the request (most reads ignore it).
  * @returns the `(req, res)` handler a route registers.
  */
 export function fencedGet(
   isTrusted: (req: IncomingMessage) => boolean,
-  read: () => Promise<object> | object,
+  read: (req: IncomingMessage) => Promise<object> | object,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   return async (req, res) => {
     if (!isTrusted(req)) return send(res, 403, FORBIDDEN);
     try {
-      return send(res, 200, { ok: true, ...(await read()) });
+      return send(res, 200, { ok: true, ...(await read(req)) });
+    } catch (err) {
+      if (err instanceof HttpError) return send(res, err.status, { ok: false, error: err.message });
+      return send(res, 500, { ok: false, error: "request failed" });
+    }
+  };
+}
+
+/**
+ * The fenced GET shell for bytes: {@link fencedGet}'s sibling for an answer that is no JSON, a picture.
+ *
+ * In order: the fence (`403`, {@link FORBIDDEN}); GET only (`405`); the read, where an {@link HttpError}
+ * answers its status and message as JSON and anything else a `500`, `request failed`; else a `200` with
+ * `content-type`, `content-length`, then `headers`, then the bytes.
+ * @param isTrusted - the fence: true when the request may be served.
+ * @param read - the bytes and their media type.
+ * @param headers - fixed headers added to a good answer.
+ */
+export function fencedBytes(
+  isTrusted: (req: IncomingMessage) => boolean,
+  read: (req: IncomingMessage) => Promise<{ body: Uint8Array; type: string }>,
+  headers: Readonly<Record<string, string>> = {},
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  return async (req, res) => {
+    if (!isTrusted(req)) return send(res, 403, FORBIDDEN);
+    if (req.method !== "GET") return send(res, 405, { ok: false, error: "GET only" });
+    try {
+      const { body, type } = await read(req);
+      res.writeHead(200, { "content-type": type, "content-length": String(body.byteLength), ...headers });
+      res.end(body);
     } catch (err) {
       if (err instanceof HttpError) return send(res, err.status, { ok: false, error: err.message });
       return send(res, 500, { ok: false, error: "request failed" });

@@ -51,6 +51,7 @@ import { join } from "node:path";
 import {
   appendRecord, appendRecordOnce, ASLEEP_THRESHOLD_MS, deskDir, EVENTS_FILE, readOffState, readRecords,
 } from "./desk.ts";
+import { unbold } from "./desk-reply.ts";
 import { etDate, etDayStart, etTime } from "./et.ts";
 import type { MarketCalendar } from "./market-clock.ts";
 import { proposalViews } from "./routine-routes.ts";
@@ -157,13 +158,14 @@ export interface RoutineClock {
  * A run record's note, as the status table's client words it: codes, never English. A `finished` that `ended` is
  * its headline; any other end its outcome - `timed-out`, `no-answer`, `cancelled`, or `error` for a run that could not
  * run or whose model call failed; a `missed` its why (`asleep`, `down`, `late`, `busy`); a `skipped` its why
- * (`paused`, `cap`); an `interrupted` `interrupted`; a `started` nothing, and a `report` its headline.
+ * (`paused`, `cap`); an `interrupted` `interrupted`; a `started` nothing, and a `report` its headline. A headline is
+ * {@link unbold}ed: a record written before the run's split took bold out of it still has its markers.
  * @param record - a run record.
  */
 export function runNote(record: RoutineRunRecord): string {
   switch (record.kind) {
     case "finished":
-      if (record.outcome === "ended") return record.headline;
+      if (record.outcome === "ended") return unbold(record.headline);
       return record.outcome === "failed" ? "error" : record.outcome;
     case "missed":
     case "skipped":
@@ -171,7 +173,7 @@ export function runNote(record: RoutineRunRecord): string {
     case "interrupted":
       return "interrupted";
     case "report":
-      return record.headline;
+      return unbold(record.headline);
     default:
       return "";
   }
