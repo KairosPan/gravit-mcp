@@ -52,7 +52,7 @@ describe("account/src runs no market code", () => {
   });
 
   // ACCOUNT SPLIT PLAN A2 TASK 7: the account answers no Market read — its public explore, quotes, candles, book and trades, and the four
-  // relays (Lunhui's and AKShare's), are the market's own routes; the face asks the market itself
+  // relays it once held (to /api/cn/ and /api/akshare/), are the market's own routes; the face asks the market itself
   it("account/src serves no market route and no relay", () => {
     const server = readFileSync(join(SRC, "portfolio", "server.ts"), "utf8");
     for (const route of ["/api/cn/", "/api/akshare/", '"/api/account/explore"', '"/api/account/quotes"', '"/api/account/candles"', '"/api/account/book"', '"/api/account/trades"']) expect(server, route).not.toContain(route);
