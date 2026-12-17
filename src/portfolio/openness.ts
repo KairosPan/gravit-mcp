@@ -23,11 +23,6 @@ import { eventState, parseEventSymbol } from "./events.ts";
 
 export type Mode = "open" | "guard";
 
-export const MODE_LABEL: Record<Mode, string> = {
-  open: "Open: the agent reaches the edge of every credential; no wallet-side caps, no cards. It still asks before the dangerous ones: a transfer to a never-used address, an order in a market that is past its close and not yet resolved",
-  guard: "Guard: each account has a no-ask allowance; above it the write waits on a card. The daily cap is a hard line",
-};
-
 export interface GuardKnobs {
   /** USD per write the agent may do without a card, unless the account has its own line */
   defaultCardAboveUsd: number;

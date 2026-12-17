@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { companyOf, impliedUsd, isPreIpoMarket, NEVER_PRE_IPO, OKX_REBASED_PER_POINT, PRE_IPO_CATEGORY, PRE_IPO_COMPANIES, PRE_IPO_ISSUERS, PRE_IPO_NAMES, PRE_IPO_PER_POINT, preIpoFlag, preIpoOf, unitOf } from "../../src/portfolio/live/preipo.ts";
+import { companyOf, impliedUsd, NEVER_PRE_IPO, OKX_REBASED_PER_POINT, PRE_IPO_CATEGORY, PRE_IPO_COMPANIES, PRE_IPO_ISSUERS, PRE_IPO_PER_POINT, preIpoFlag, preIpoOf, unitOf } from "../../src/portfolio/live/preipo.ts";
+// the names Gate is asked by are the market's, which asks it: the account keeps no copy, and its companies are held to them here
+import { PRE_IPO_NAMES } from "../../../market/src/live/preipo.ts";
 
 /** The one table of pre-IPO perpetuals: the venues' own flags on their records (as answered live on 2026-10-06), the unit per venue and
  * instrument, the companies under the venues' names, and the issuers' words. No network, no key. */
@@ -123,12 +125,9 @@ describe("a perpetual read as a pre-IPO contract", () => {
     for (const [venue, inst] of [["binance", "ANTHROPICUSDT"], ["bybit", "OPENAIUSDT"], ["hyperliquid", "io:ANTH"], ["hyperliquid", "xyz:OURA"]]) expect(unitOf(venue!, inst!)).toEqual({ perPoint: 1_000_000_000, unit: "a price of $1 stands for $1,000,000,000 of implied company valuation (one contract ≈ one-billionth of the company)" });
   });
 
-  it("the issuers' words are the issuers' own, dated, and a pre-IPO market is told by its category", () => {
+  it("the issuers' words are the issuers' own, dated", () => {
     expect(PRE_IPO_ISSUERS.anthropic).toEqual({ issuer: "Anthropic", eligibility: 'Anthropic, 29 June 2026: "Any sale or transfer of Anthropic stock, or any interest in Anthropic stock, that has not been approved by our Board of Directors is void and will not be recognized on our books and records."' });
     expect(PRE_IPO_ISSUERS.openai!.eligibility).toContain('"cannot be directly or indirectly transferred unless the seller first obtains OpenAI\'s written consent"');
-    expect(isPreIpoMarket({ kind: "perp", category: PRE_IPO_CATEGORY })).toBe(true);
-    expect(isPreIpoMarket({ kind: "perp", category: "Crypto" })).toBe(false);
-    expect(isPreIpoMarket({ kind: "spot", category: PRE_IPO_CATEGORY })).toBe(false);
   });
 });
 

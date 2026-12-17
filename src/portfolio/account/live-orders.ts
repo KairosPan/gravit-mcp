@@ -39,9 +39,7 @@ import { micro, type AgentAction, type Envelope, type OwnerAction } from "./sign
 import { covers, renewSpend, spendFor, type AgentKey, type SpendApproval } from "./state.ts";
 
 export type LiveOrderAction = Extract<OwnerAction, { type: "liveOrder" }>;
-export type LiveCancelAction = Extract<OwnerAction, { type: "liveCancel" }>;
 export type AgentLiveOrderAction = Extract<AgentAction, { type: "agentLiveOrder" }>;
-export type AgentLiveCancelAction = Extract<AgentAction, { type: "agentLiveCancel" }>;
 export type LiveAmendAction = Extract<OwnerAction, { type: "liveAmend" }>;
 export type AgentLiveAmendAction = Extract<AgentAction, { type: "agentLiveAmend" }>;
 export type AgentLiveCloseAction = Extract<AgentAction, { type: "agentLiveClose" }>;

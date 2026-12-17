@@ -1,8 +1,7 @@
 /** The clocks of the rails.
  *
  * Money has business hours. An ACH moves on bank days and is cut off in the
- * evening; an RWA redemption is cut off at 4pm; a stock settles the next
- * settlement day; a chain, an exchange and a card authorisation never close.
+ * evening; a chain, an exchange and a card authorisation never close.
  * These rails keep New York time, so everything here is computed in ET from a
  * UTC instant — never from the machine's own time zone.
  *
@@ -10,9 +9,8 @@
  * on a Sunday is observed on Monday; one on a Saturday is NOT observed on
  * Friday) and the stock market's (which closes the Friday before a Saturday
  * holiday, closes on Good Friday, and stays open on Columbus Day and Veterans
- * Day). The cut-off and settlement times are the ones the rails publish
- * (same-day ACH 3:00pm, standard ACH 8:30pm, NAV 4:00pm); they are quotes of
- * the rule, not measurements.
+ * Day). The cut-off time is the one the rail publishes (standard ACH
+ * 8:30pm); it is a quote of the rule, not a measurement.
  *
  * A HOLIDAY IS KEPT FROM THE YEAR IT WAS FIRST KEPT: Juneteenth from 2022 and,
  * for the market, Martin Luther King Jr. Day from 1998 (JUNETEENTH_FROM and
@@ -167,8 +165,6 @@ function firstBankDay(ms: number, hour: number, minute = 0): number {
 }
 
 const ACH_CUTOFF = 20 * 60 + 30;
-const SAME_DAY_CUTOFF = 15 * 60;
-const NAV_CUTOFF = 16 * 60;
 
 /** A standard ACH: handed to the network on the first bank day whose 8:30pm cut-off has not passed, settled at 9:00am the bank day after. */
 export function achArrival(nowMs: number): number {
@@ -176,32 +172,6 @@ export function achArrival(nowMs: number): number {
   const today = isBankDay(nowMs) && t.minutes < ACH_CUTOFF;
   const processed = today ? nowMs : firstBankDay(nowMs + (isBankDay(nowMs) ? DAY : 0), 0);
   return bankDayAt(processed, 1, 9);
-}
-
-/** A same-day ACH: before 3:00pm on a bank day it settles that evening; after that it goes out as a standard one. */
-export function sameDayAchArrival(nowMs: number): number {
-  const t = et(nowMs);
-  return isBankDay(nowMs) && t.minutes < SAME_DAY_CUTOFF ? fromEt(t.y, t.m, t.d, 17) : achArrival(nowMs);
-}
-
-/** An instruction that needs the fund's daily price (a non-instant redemption): in before 4:00pm on a business day, paid the next business day; otherwise the one after. */
-export function navArrival(nowMs: number): number {
-  const t = et(nowMs);
-  const today = isBankDay(nowMs) && t.minutes < NAV_CUTOFF;
-  const accepted = today ? nowMs : firstBankDay(nowMs + (isBankDay(nowMs) ? DAY : 0), 0);
-  return bankDayAt(accepted, 1, 17);
-}
-
-/** Cash from a sale is withdrawable when the trade settles: the settlement day after its TRADE DATE. A fill in the overnight session (from
- * 8pm) carries the next trading day's date, so Monday 9pm is a Tuesday trade and settles Wednesday. */
-export function settlementArrival(nowMs: number): number {
-  const t = et(nowMs);
-  let trade = fromEt(t.y, t.m, t.d, 12);
-  if (t.minutes >= 20 * 60 || !isMarketDay(trade)) {
-    do trade += DAY;
-    while (!isMarketDay(trade));
-  }
-  return bankDayAt(trade, 1, 9);
 }
 
 export type Session = "overnight" | "pre-market" | "regular" | "after-hours" | "closed";

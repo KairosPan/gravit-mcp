@@ -153,15 +153,6 @@ export function isRefusal(value: unknown): value is Refusal {
   );
 }
 
-/** A refusal travelling as an exception inside the host; `execute()` turns it
- * back into a value before the driver sees it. */
-export class RefusalError extends Error {
-  constructor(public readonly refusal: Refusal) {
-    super(`${refusal.code}: ${refusal.message}`);
-    this.name = "RefusalError";
-  }
-}
-
 /** `✗ E_VENUE_INVALID_TIF · 加密订单不支持 day，仅 gtc/ioc (alpaca: 422 code 42210000)` */
 export function formatRefusal(r: Refusal): string {
   const where = r.venue ? ` [${r.venue}]` : "";

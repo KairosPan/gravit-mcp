@@ -5,7 +5,9 @@
 import { describe, expect, it } from "vitest";
 import { no } from "../../src/portfolio/refuse.ts";
 import { fromEt } from "../../src/portfolio/account/calendar.ts";
-import { badWindow, barStart, coarserThan, foldBars, historyKeep, HOST_LIMITS, INTERVAL_RANGE, keepMsOf, lane, limitOf, overnightGaps, PAGE_MOST, pageOf, pageWeight, RANGE_BAR, rangeSince, sessionsSince, windowKey } from "../../src/portfolio/live/history.ts";
+import { badWindow, barStart, coarserThan, foldBars, historyKeep, HOST_LIMITS, INTERVAL_RANGE, keepMsOf, lane, limitOf, PAGE_MOST, pageOf, pageWeight, RANGE_BAR, rangeSince, sessionsSince, windowKey } from "../../src/portfolio/live/history.ts";
+// a stock's overnight gaps are said by the market, which reads its bars: the account keeps no copy
+import { overnightGaps } from "../../../market/src/live/history.ts";
 import { CANDLE_INTERVALS, CANDLE_RANGES, HISTORY_MOST, INTERVAL_MS, type Candle, type CandlePage } from "../../src/portfolio/live/trade.ts";
 
 const MIN = 60_000;

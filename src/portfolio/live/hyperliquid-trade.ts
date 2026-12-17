@@ -87,7 +87,7 @@ import { impliedUsd, PRE_IPO_CATEGORY, preIpoOf } from "./preipo.ts";
 import { hyperliquidHistory } from "./history-crypto.ts";
 import { hostLane } from "./history.ts";
 import { hlDecimals, hlPriceInside, hlPriceOk, hlPriceStep } from "./hl-rules.ts";
-import { badOrder, CANDLE_INTERVALS, ceilTo, DONE, floorTo, inDollars, onStep, pick, plain, type CandleInterval, type FundingLine, type LiveTrader, type Market, type MarketStats, type OrderRequest, type OrderState, type OrderStatus, type Position, type TimeInForce } from "./trade.ts";
+import { badOrder, CANDLE_INTERVALS, DONE, inDollars, onStep, pick, plain, type CandleInterval, type FundingLine, type LiveTrader, type Market, type MarketStats, type OrderRequest, type OrderState, type OrderStatus, type Position, type TimeInForce } from "./trade.ts";
 import { bannedNo, bannedUntil, edgeRefused, edgeTitle, edgeWords, freePart, isStable, notTheApiWords, redact, REGION, type LiveBalance, type LiveSource, type MarginMode } from "./types.ts";
 
 type Dict = Record<string, unknown>;
