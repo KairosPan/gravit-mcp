@@ -42,26 +42,6 @@ function watchStateWord(code) {
     default: return code;
   }
 }
-// a firing's kind and its turn's outcome share one set of words (src/firing.ts's ledger records and DeskTurnRecord)
-export function firingWord(code) {
-  switch (code) {
-    case 'started': return t('desk.firing.started');
-    case 'finished': return t('desk.firing.finished');
-    case 'missed': return t('desk.firing.missed');
-    case 'interrupted': return t('desk.firing.interrupted');
-    case 'expired': return t('desk.firing.expired');
-    case 'phoned': return t('desk.firing.phoned');
-    case 'woke': return t('desk.firing.woke');
-    case 'refused': return t('desk.firing.refused');
-    case 'ended': return t('desk.firing.ended');
-    case 'timed-out': return t('desk.firing.timedOut');
-    case 'failed': return t('desk.firing.failed');
-    case 'cancelled': return t('desk.firing.cancelled');
-    case 'no-turn': return t('desk.firing.noTurn');
-    case 'error': return t('desk.firing.error');
-    default: return code;
-  }
-}
 /** The watch's own line (src/desk.ts watchLines' head): nothing to watch, held elsewhere, its lease refused, or its state. */
 export function watchHead(w) {
   if (w.state === 'idle') return t('desk.watch.idle');

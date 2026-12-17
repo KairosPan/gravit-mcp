@@ -1,11 +1,9 @@
-// host/desk-view.js: the desk status' poll, its New York times and its words, and a level's mark on its market row and page
+// host/desk-view.js: the desk status' poll, its New York times, and a level's mark on its market row and page
 // (plan 2026-11-01-desk-p3-watch Task 11). The Desk tab it once drew left Markets for the Desk screen (desk-page plan 1 Task 5).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DESK_POLL_MS, markOf, firingWord, deskTime, etWhen } from '../../client/js/host/desk-view.js';
+import { DESK_POLL_MS, markOf, deskTime, etWhen } from '../../client/js/host/desk-view.js';
 import { deskStatus, DESK_NOW } from './helpers/desk-status.js';
-import { withTable } from '../../client/js/i18n/words.js';
-import { EN } from '../../client/js/i18n/en.js';
 
 const STATUS = deskStatus();
 
@@ -32,10 +30,4 @@ test("a time is New York's, dated only on another New York date", () => {
   assert.equal(deskTime('2026-11-02T14:59:00.000Z', DESK_NOW), '09:59 ET');
   assert.equal(deskTime('2026-11-03T14:20:00.000Z', DESK_NOW), '2026-11-03 09:20 ET');
   assert.equal(deskTime('soon', DESK_NOW), 'soon', 'a time that is no time as written');
-});
-
-test("a firing's codes are the table's words, an unknown one as it came", () => {
-  withTable({ ...EN, 'desk.firing.finished': 'F-finished' }, () => assert.equal(firingWord('finished'), 'F-finished'));
-  assert.equal(firingWord('timed-out'), 'timed-out');
-  assert.equal(firingWord('bounced'), 'bounced');
 });

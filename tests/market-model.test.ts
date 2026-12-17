@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  LEGACY_STORAGE_KEY, STORAGE_KEY, filterWatchlist, normalizeAsset, number, percent, price, quoteTime,
-  readWatchlist, saveWatchlist, signed, sortWatchlist,
+  LEGACY_STORAGE_KEY, STORAGE_KEY, normalizeAsset, number, price,
+  readWatchlist, saveWatchlist,
 } from "../client/js/wire/market-model.js";
 
 const us = normalizeAsset({ market: "us", symbol: "BTC", name: "Bitcoin ETF", exchange: "NYSE" })!;
@@ -87,38 +87,10 @@ test("unavailable storage and failed or invalid saves do not claim success", () 
   }
 });
 
-test("search combines market filters, native names, codes, aliases and multiple terms", () => {
-  const items = [us, cn, crypto];
-  assert.deepEqual(filterWatchlist(items), items);
-  assert.deepEqual(filterWatchlist(items, "cn", "平安"), [cn]);
-  assert.deepEqual(filterWatchlist(items, "all", "000001"), [cn]);
-  assert.deepEqual(filterWatchlist(items, "all", "ping an"), [cn]);
-  assert.deepEqual(filterWatchlist(items, "all", "bitcoin"), [us, crypto]);
-  assert.deepEqual(filterWatchlist(items, "crypto", " btc "), [crypto]);
-  assert.deepEqual(filterWatchlist(items, "all", "BTC NYSE"), [us]);
-  assert.deepEqual(filterWatchlist(items, "cn", "bitcoin"), []);
-});
-
-test("numeric sorting keeps missing quotes last, handles zero, and does not mutate user order", () => {
-  const items = [crypto, cn, us];
-  const quotes = { [us.id]: { price: "12", change_pct: "-0.5" }, [crypto.id]: { price: 0, change_pct: 2.3 }, [cn.id]: { price: "", change_pct: null } };
-  assert.deepEqual(sortWatchlist(items, quotes, { key: "price", direction: "asc" }), [crypto, us, cn]);
-  assert.deepEqual(sortWatchlist(items, quotes, { key: "price", direction: "desc" }), [us, crypto, cn]);
-  assert.deepEqual(sortWatchlist(items, quotes, { key: "change_pct", direction: "desc" }), [crypto, us, cn]);
-  assert.deepEqual(sortWatchlist(items, quotes, { key: "change_pct", direction: "asc" }), [us, crypto, cn]);
-  assert.deepEqual(sortWatchlist(items, quotes, { key: "symbol", direction: "asc" }), [cn, us, crypto]);
-  assert.deepEqual(sortWatchlist(items, quotes, { key: "default", direction: "desc" }), [crypto, cn, us]);
-  assert.deepEqual(items, [crypto, cn, us]);
-  assert.notEqual(sortWatchlist(items, quotes), items);
-  assert.deepEqual(sortWatchlist(items, {}, { key: "price", direction: "desc" }), items);
-});
-
-test("financial formatters reject coercions and preserve percentage-point and small-token precision", () => {
+test("financial formatters reject coercions and preserve small-token precision", () => {
   for (const value of [undefined, null, "", " ", true, false, [], [2], {}, NaN, Infinity, "Infinity", "NaN", "0x10", "1,200", "2USD", "--1"]) {
     assert.equal(number(value), null);
     assert.equal(price(value), "—");
-    assert.equal(signed(value), "—");
-    assert.equal(percent(value), "—");
   }
   assert.equal(number(" -1.25e2 "), -125);
   assert.equal(number(".5"), 0.5);
@@ -129,21 +101,6 @@ test("financial formatters reject coercions and preserve percentage-point and sm
   assert.equal(price(0.00001234), "$0.00001234");
   assert.equal(price(1e-10), "$1e-10");
   assert.equal(price(0), "$0.00");
-  assert.equal(percent(2.3), "+2.30%");
-  assert.equal(percent(-0.5), "-0.50%");
-  assert.equal(percent(-0), "0.00%");
-  assert.equal(signed(12.5), "+12.50");
-});
-
-test("quote timestamps distinguish instants, dates and unspecified timezone without invented times", () => {
-  for (const value of [null, "", "bad", "1700000000", "2026-99-99", "2026-02-30"]) assert.equal(quoteTime(value), "—");
-  assert.equal(quoteTime("2026-07-09"), "2026/07/09");
-  assert.equal(quoteTime("2026-09-15T10:30:00"), "2026-09-15 10:30:00（时区未注明）");
-  const local = quoteTime("2026-09-15T14:30:00Z");
-  assert.match(local, /2026/);
-  assert.match(local, /GMT/);
-  assert.match(local, /（本地）$/);
-  assert.equal(quoteTime("2026-09-15T10:30:00-04:00"), local);
 });
 
 test("a list saved under the pre-rename key is read until the first save, which writes only the new key", () => {

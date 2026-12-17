@@ -188,37 +188,6 @@ export function saveAccountWatch(storage, keys) {
   }
 }
 
-/** @param {Asset[]} items @param {string} [market] @param {string} [query] */
-export function filterWatchlist(items, market = "all", query = "") {
-  const terms = clean(query).toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  return items.filter((asset) => {
-    if (market !== "all" && asset.market !== market) return false;
-    const searchable = [asset.symbol, asset.name, asset.exchange, asset.id, ...(asset.aliases || [])]
-      .join(" ").toLocaleLowerCase();
-    return terms.every((term) => searchable.includes(term));
-  });
-}
-
-/** Missing quote fields stay last in either direction; default preserves user order.
- * @param {Asset[]} items
- * @param {Record<string, {price?: unknown, change_pct?: unknown}>} quotes
- * @param {{key?: string, direction?: string}} [sort]
- */
-export function sortWatchlist(items, quotes, sort = {}) {
-  const { key = "default", direction = "asc" } = sort;
-  if (!["symbol", "price", "change_pct"].includes(key)) return items.slice();
-  const factor = direction === "desc" ? -1 : 1;
-  return items.slice().sort((a, b) => {
-    if (key === "symbol") return a.symbol.localeCompare(b.symbol, "en", { numeric: true }) * factor;
-    const left = number(quotes?.[a.id]?.[key]);
-    const right = number(quotes?.[b.id]?.[key]);
-    if (left === null && right === null) return 0;
-    if (left === null) return 1;
-    if (right === null) return -1;
-    return (left < right ? -1 : left > right ? 1 : 0) * factor;
-  });
-}
-
 /** Only finite decimal numbers count; blanks, booleans, hex and partial parses do not.
  * @param {unknown} value
  * @returns {number | null}
@@ -242,40 +211,4 @@ export function price(value, currency = "USD") {
     ? Number(absolute.toPrecision(4)).toString()
     : absolute.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: absolute < 1 ? 8 : 2 });
   return `${parsed < 0 ? "-" : ""}${marker}${formatted}`;
-}
-
-/** @param {unknown} value */
-export function signed(value) {
-  const parsed = number(value);
-  if (parsed === null) return EM;
-  return `${parsed > 0 ? "+" : ""}${parsed.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
-/** Quote changes already use percentage points, never fractions.
- * @param {unknown} value
- */
-export function percent(value) {
-  const parsed = number(value);
-  return parsed === null ? EM : `${signed(parsed)}%`;
-}
-
-/** Show instants in the viewer's local timezone, with an explicit local label.
- * Date-only observations remain dates. Naive timestamps keep their unknown zone.
- * @param {unknown} value
- */
-export function quoteTime(value) {
-  const stamp = clean(value);
-  if (!stamp) return EM;
-  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(stamp);
-  const validTimestamp = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/i.test(stamp);
-  if (!dateOnly && !validTimestamp) return EM;
-  const parsed = Date.parse(stamp);
-  if (!Number.isFinite(parsed)) return EM;
-  if (dateOnly) return new Date(parsed).toISOString().slice(0, 10) === stamp ? stamp.replaceAll("-", "/") : EM;
-  if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(stamp)) return `${stamp.replace("T", " ")}（时区未注明）`;
-  const formatted = new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
-    hourCycle: "h23", timeZoneName: "shortOffset",
-  }).format(new Date(parsed));
-  return `${formatted}（本地）`;
 }

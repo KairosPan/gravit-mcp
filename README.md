@@ -5805,7 +5805,7 @@ and opens its page) copies `bots/_template`, writes `preset.yml` and `SOUL.md`, 
 default model (`Default`, or a route `session/modelCatalog` offers — one it does not offer but
 the bot names is still listed) and SOUL together, through `POST /data/bots/settings`. (The old
 settings page's role guide, which drafted a soul from six answers, is not on the gravit-ui
-client; `client/js/wire/botSettings.js` `draftBotSoul` remains.) Creating without a SOUL
+client.) Creating without a SOUL
 replaces the template's `<bot name>` with the chosen name.
 Saving updates the persona inside the existing composition, preserving other plugin rows,
 paths, allow patterns, and skill configuration. The legacy soul endpoint remains supported.
