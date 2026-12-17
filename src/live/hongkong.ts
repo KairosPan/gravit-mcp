@@ -47,7 +47,6 @@ const unavailable = (): Refusal => no("E_VENUE_UNREACHABLE", { venue: HK_ID, mes
 const badAction = (message: string): Refusal => no("E_ACCOUNT_BAD_ACTION", { venue: HK_ID, message });
 const round = (v: number, places: number): number => Math.round(v * 10 ** places) / 10 ** places;
 
-type Kept<T> = { at: number; answer: T };
 type RankAnswer = { items: ExploreItem[]; read: LocalRead };
 type Rows = { total: number; rows: HkRankRow[]; from: string; note: string; said: string; lastTrade?: string };
 

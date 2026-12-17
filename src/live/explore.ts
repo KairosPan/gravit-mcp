@@ -39,7 +39,7 @@
  *     outcomes) folded into the one row as `outcomes`;
  *   · each venue appears once in a row, by its most traded market for it (its symbol is the one the account's order there names), and a
  *     price more than 10% from the middle of the others' (three venues or more) may be another token under the same name: it is left out of
- *     the row and said in `missing`, as compareAcross leaves it out of the best.
+ *     the row and said in `missing`, as the account's comparison leaves it out of the best.
  * A row's price and 24-hour change are its most traded venue's (`changeFrom` says which venue the change is from; `quoteFrom`, on the row
  * and on each line, which source a price came from and how far behind it is, where a line reads more than one: a US stock's real-time quote,
  * or Nasdaq's last regular close where none answered; `quoteAt`, beside it, the price's own time as that source stamps it — a real-time source's last trade is

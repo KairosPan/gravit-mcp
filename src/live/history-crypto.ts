@@ -65,7 +65,6 @@ import { HISTORY_MOST, INTERVAL_MS, type Candle, type CandleInterval, type Candl
 import { unreachable, type Http, type HttpReply } from "./types.ts";
 
 export const COINBASE_EXCHANGE = "https://api.exchange.coinbase.com";
-export const COINBASE_EXCHANGE_HOST = "api.exchange.coinbase.com";
 export const COINBASE_EXCHANGE_NAME = "Coinbase Exchange";
 const OKX_API = "https://www.okx.com/api/v5";
 /** a page of each venue, in bars, and how many pages are asked at once */

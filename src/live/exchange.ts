@@ -232,11 +232,6 @@ export function exchangeSaidNo(venue: string, name: string, err: unknown, key: K
   return no("E_VENUE_REJECTED", { venue, message: `${name} refused the request`, native });
 }
 
-const said = (can: string[], ip: string) => {
-  const more = can.filter((c) => c !== "read");
-  return `${ip}${more.length ? ` · it can do more than read (${more.join(", ")})` : can.length ? " · a read-only key" : " · the exchange did not say what the key may do"}`;
-};
-
 /** the status and the body in what the library threw ("gate GET https://… 403 Forbidden <html>…"), when it says. The body is what follows
  * the status's reason phrase — a page, JSON, or a few plain words ("error code: 1009") */
 export function thrownHttp(text: string): { status: number; body: string } | undefined {

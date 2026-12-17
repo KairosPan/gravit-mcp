@@ -72,12 +72,6 @@ export function sessionsSince(range: CandleRange, now: number): number {
   return rangeSince(range, now);
 }
 
-/** the next coarser bar size, where there is one */
-export function coarserThan(interval: CandleInterval): CandleInterval | undefined {
-  const order: CandleInterval[] = ["1m", "5m", "15m", "1h", "4h", "1d", "1w"];
-  return order[order.indexOf(interval) + 1];
-}
-
 // ---- folding: a size the source does not publish, from its own finer bars ----------------------------------------------------------
 
 /** how a source's bars are counted: crypto's in UTC, a US stock's in New York (see the top of this file) */

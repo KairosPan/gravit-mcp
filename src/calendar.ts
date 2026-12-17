@@ -1,18 +1,16 @@
-/** The clocks of the rails.
+/** The US calendar the market's reads keep: New York's clock, the days the
+ * stock market trades and its sessions.
  *
- * Money has business hours. An ACH moves on bank days and is cut off in the
- * evening; an RWA redemption is cut off at 4pm; a stock settles the next
- * settlement day; a chain, an exchange and a card authorisation never close.
- * These rails keep New York time, so everything here is computed in ET from a
- * UTC instant — never from the machine's own time zone.
+ * Everything here is computed in ET from a UTC instant — never from the
+ * machine's own time zone. The clocks of the money rails (when an ACH, a
+ * fund's redemption or a sale's cash lands) are the account's, in its own
+ * calendar.ts: the market moves no money.
  *
  * Holidays are computed by rule, not listed: the Federal Reserve's (a holiday
  * on a Sunday is observed on Monday; one on a Saturday is NOT observed on
  * Friday) and the stock market's (which closes the Friday before a Saturday
  * holiday, closes on Good Friday, and stays open on Columbus Day and Veterans
- * Day). The cut-off and settlement times are the ones the rails publish
- * (same-day ACH 3:00pm, standard ACH 8:30pm, NAV 4:00pm); they are quotes of
- * the rule, not measurements.
+ * Day).
  *
  * A HOLIDAY IS KEPT FROM THE YEAR IT WAS FIRST KEPT, because a price history
  * is held to these days: a stock's daily bars on a first view
@@ -153,70 +151,6 @@ export function isMarketDay(ms: number): boolean {
   return t.dow >= 1 && t.dow <= 5 && !holidaySet(t.y, true).has(key(t.m, t.d));
 }
 
-/** the UTC instant of `hour:minute` New York time, `n` bank days after the New York date of `ms` (n = 0: that date itself, which must then be a bank day) */
-function bankDayAt(ms: number, n: number, hour: number, minute = 0): number {
-  const t = et(ms);
-  let at = fromEt(t.y, t.m, t.d, hour, minute);
-  let left = n;
-  while (left > 0) {
-    at += DAY;
-    const x = et(at);
-    at = fromEt(x.y, x.m, x.d, hour, minute);
-    if (isBankDay(at)) left--;
-  }
-  return at;
-}
-
-/** the first bank day that is not before `ms` (its New York date), at `hour:minute` */
-function firstBankDay(ms: number, hour: number, minute = 0): number {
-  const t = et(ms);
-  let at = fromEt(t.y, t.m, t.d, hour, minute);
-  while (!isBankDay(at)) {
-    at += DAY;
-    const x = et(at);
-    at = fromEt(x.y, x.m, x.d, hour, minute);
-  }
-  return at;
-}
-
-const ACH_CUTOFF = 20 * 60 + 30;
-const SAME_DAY_CUTOFF = 15 * 60;
-const NAV_CUTOFF = 16 * 60;
-
-/** A standard ACH: handed to the network on the first bank day whose 8:30pm cut-off has not passed, settled at 9:00am the bank day after. */
-export function achArrival(nowMs: number): number {
-  const t = et(nowMs);
-  const today = isBankDay(nowMs) && t.minutes < ACH_CUTOFF;
-  const processed = today ? nowMs : firstBankDay(nowMs + (isBankDay(nowMs) ? DAY : 0), 0);
-  return bankDayAt(processed, 1, 9);
-}
-
-/** A same-day ACH: before 3:00pm on a bank day it settles that evening; after that it goes out as a standard one. */
-export function sameDayAchArrival(nowMs: number): number {
-  const t = et(nowMs);
-  return isBankDay(nowMs) && t.minutes < SAME_DAY_CUTOFF ? fromEt(t.y, t.m, t.d, 17) : achArrival(nowMs);
-}
-
-/** An instruction that needs the fund's daily price (a non-instant redemption): in before 4:00pm on a business day, paid the next business day; otherwise the one after. */
-export function navArrival(nowMs: number): number {
-  const t = et(nowMs);
-  const today = isBankDay(nowMs) && t.minutes < NAV_CUTOFF;
-  const accepted = today ? nowMs : firstBankDay(nowMs + (isBankDay(nowMs) ? DAY : 0), 0);
-  return bankDayAt(accepted, 1, 17);
-}
-
-/** Cash from a sale is withdrawable when the trade settles: the settlement day after its TRADE DATE. A fill in the overnight session (from
- * 8pm) carries the next trading day's date, so Monday 9pm is a Tuesday trade and settles Wednesday. */
-export function settlementArrival(nowMs: number): number {
-  const t = et(nowMs);
-  let trade = fromEt(t.y, t.m, t.d, 12);
-  if (t.minutes >= 20 * 60 || !isMarketDay(trade)) {
-    do trade += DAY;
-    while (!isMarketDay(trade));
-  }
-  return bankDayAt(trade, 1, 9);
-}
-
 export type Session = "overnight" | "pre-market" | "regular" | "after-hours" | "closed";
 
 // the stock market's day, in minutes after midnight New York: pre-market from 04:00, the regular session 09:30 to 16:00 (13:00 on an early
@@ -253,13 +187,6 @@ function dateAfter(t: EtTime, i: number): { y: number; m: number; d: number } {
   return { y: day.getUTCFullYear(), m: day.getUTCMonth() + 1, d: day.getUTCDate() };
 }
 
-/** a day the stock market closes early (13:00 New York, after-hours to 17:00): a market day that is one of NYSE's early closes (see
- * earlyCloseDate) */
-export function isEarlyClose(ms: number): boolean {
-  const t = et(ms);
-  return isMarketDay(ms) && earlyCloseDate(t.y, t.m, t.d);
-}
-
 /** Alpaca's sessions: overnight 8pm–4am from Sunday evening to Friday morning, pre-market 4:00–9:30, regular 9:30–4:00, after-hours 4:00–8:00.
  * On an early close the regular session ends at 1:00pm and after-hours at 5:00pm (NYSE's late trading sessions "will close at 5:00 p.m."),
  * and from then until 8pm the market is closed */
@@ -278,7 +205,7 @@ export function marketSession(ms: number): Session {
 
 /** The REGULAR SESSION (9:30 to 16:00 New York — to 13:00 on an early close — on a market day) under way at `ms`, or else the next one:
  * whether it is under way, and the instants it opens and closes. A market day is isMarketDay's, so the market's holidays are closed days;
- * an early close is isEarlyClose's */
+ * an early close is earlyCloseDate's */
 export function nextRegularSession(ms: number): { open: boolean; opensAt: number; closesAt: number } {
   const t = et(ms);
   // the New York dates from this one on; a market day is never more than four days away (a weekend beside a holiday)
@@ -358,14 +285,4 @@ export function usSessionFull(ms: number, overnight: boolean): MarketSession {
 export function etDate(ms: number): string {
   const t = et(ms);
   return `${DOW[t.dow]} ${t.d} ${MONTH[t.m - 1]}`;
-}
-
-/** how long until money lands, in the page's words: `now` · `~2 min` · `~3 h` · `Tue 6 Oct` */
-export function whenLabel(nowMs: number, arrivalMs: number): string {
-  const wait = arrivalMs - nowMs;
-  if (wait <= 60_000) return "now";
-  if (wait < HOUR) return `~${Math.round(wait / 60_000)} min`;
-  const a = et(nowMs), b = et(arrivalMs);
-  if (a.y === b.y && a.m === b.m && a.d === b.d) return `~${Math.round(wait / HOUR)} h`;
-  return etDate(arrivalMs);
 }
