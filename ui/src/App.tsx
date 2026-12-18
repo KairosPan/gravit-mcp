@@ -3,20 +3,20 @@ import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react
 import { GravitBox, type Draft } from "@/components/composer";
 import { Navigation } from "@/components/navigation";
 import { Desk } from "./desk";
-import { Markets } from "./markets";
 import { Messages } from "./messages";
 import type { Decision } from "./order-preview";
 import { Theme } from "./theme";
 
 // Keep the charting library out of the workspace routes.
+const Markets = lazy(() => import("./markets"));
 const KitchenSink = lazy(() => import("./kitchen-sink"));
 
-function ResearchPage({ page, onSend }: { page: "Desk" | "Markets"; onSend: (message: Draft) => void }) {
+function DeskPage({ onSend }: { onSend: (message: Draft) => void }) {
   const [quote, setQuote] = useState<string>();
   return (
     <>
-      {page === "Desk" ? <Desk onAsk={setQuote} /> : <Markets />}
-      <GravitBox context={quote} setContext={setQuote} page={page} onSend={onSend} />
+      <Desk onAsk={setQuote} />
+      <GravitBox context={quote} setContext={setQuote} page="Desk" onSend={onSend} />
     </>
   );
 }
@@ -38,7 +38,7 @@ export default function App() {
         <Route path="/kitchen-sink" element={
           <Suspense fallback={<p className="p-6">Loading kitchen sink…</p>}><KitchenSink /></Suspense>
         } />
-        <Route path="/" element={<Navigate to={{ pathname: "/kitchen-sink", search }} replace />} />
+        <Route path="/" element={<Navigate to={{ pathname: "/messages", search }} replace />} />
         <Route element={
           <div className="flex h-dvh min-w-0 flex-col overflow-hidden md:flex-row">
             <Navigation pending={decision === "pending"} />
@@ -46,8 +46,10 @@ export default function App() {
           </div>
         }>
           <Route path="/messages" element={<Messages decision={decision} decide={decide} messages={messages} onSend={send} />} />
-          <Route path="/desk" element={<ResearchPage key="desk" page="Desk" onSend={send} />} />
-          <Route path="/markets" element={<ResearchPage key="markets" page="Markets" onSend={send} />} />
+          <Route path="/desk" element={<DeskPage onSend={send} />} />
+          <Route path="/markets/:id?" element={
+            <Suspense fallback={<p className="p-6">Loading markets…</p>}><Markets onSend={send} /></Suspense>
+          } />
           <Route path="*" element={<Navigate to={{ pathname: "/messages", search }} replace />} />
         </Route>
       </Routes>

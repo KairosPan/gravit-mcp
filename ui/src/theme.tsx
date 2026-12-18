@@ -59,3 +59,14 @@ export function ThemePicker() {
     </div>
   );
 }
+
+export function ThemeSwitch() {
+  const { select } = useTheme();
+  return (
+    <button type="button" aria-label="Switch theme" title="Switch theme"
+      className="grid size-8 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-accent"
+      onClick={() => select(document.documentElement.classList.contains("dark") ? "light" : "dark")}>
+      <Moon size={16} className="dark:hidden" /><Sun size={16} className="hidden dark:block" />
+    </button>
+  );
+}

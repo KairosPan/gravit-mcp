@@ -1,214 +1,188 @@
-import { Search } from "lucide-react";
-import { useState } from "react";
+import { ChevronDown, Search, Star } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
+import type { Draft } from "@/components/composer";
+import { ThemeSwitch } from "@/theme";
+import { categories, quotes, type Quote, type Category } from "./markets/fixtures";
+import { defaults, isEvent, marketView, type Filters, type Sort } from "./markets/model";
+import { QuoteTable } from "./markets/QuoteTable";
+import { Detail } from "./markets/Detail";
+import "./markets/markets.css";
 
-type Quote = {
-  symbol: string;
-  name: string;
-  price: string;
-  percent: number;
-  change: string;
-  source: string;
-  region: string;
-  form: string;
-};
-
-// The fixture order is the “Most traded” order. Preserve the board's reported rounding.
-function stock(symbol: string, name: string, price: string, percent: number, change: string, source = "Nasdaq", region = "US"): Quote {
-  return { symbol, name: `${name} · ${region} stocks`, price, percent, change, source, region, form: "Spot & shares" };
+const initialStars = ["BTC", "NVDA", "BTC-PERP", "perp:xyz:EUR", "perp:xyz:GOLD", "kalshi:KXFED-DEMO"];
+const watchKey = "gravit-preview.watchlist";
+function readWatchlist() {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(watchKey) ?? "null");
+    if (Array.isArray(saved)) return new Set<string>(saved);
+  } catch { /* Use the sample watchlist if storage isn't available. */ }
+  return new Set(initialStars);
 }
 
-const stocks = [
-  stock("NVDA", "Nvidia", "$127.53", 1.56, "1.96"),
-  stock("AAPL", "Apple", "$338.65", -0.81, "2.78"),
-  stock("MSFT", "Microsoft", "$439.91", -0.38, "1.69"),
-  stock("AMZN", "Amazon", "$252.39", 1, "2.50"),
-  stock("GOOGL", "Alphabet", "$268.85", -1.15, "3.13"),
-  stock("META", "Meta", "$687.34", 5.85, "38.00"),
-  stock("TSLA", "Tesla", "$349.17", 0.37, "1.30"),
-  stock("AVGO", "Broadcom", "$350.80", 8.72, "28.14"),
-  stock("DIS", "Disney", "$115.20", 1.05, "1.20", "NYSE"),
-  stock("SHOP", "Shopify", "C$150.50", -1.15, "1.75", "Toronto", "Canada"),
-  { ...stock("NVDA-PERP", "Nvidia", "$128.00", 1.41, "1.78", "trade.xyz"), form: "Perpetuals" },
-];
-
-const crypto = [
-  { symbol: "BTC", name: "Bitcoin", price: "$88,120.00", percent: 1.29, change: "1,120.00", source: "Coinbase", region: "Global", form: "Spot & shares" },
-  { symbol: "ETH", name: "Ether", price: "$2,870.50", percent: -2.03, change: "59.50", source: "Coinbase", region: "Global", form: "Spot & shares" },
-];
-
-const categories: Record<string, Quote[]> = {
-  Watchlist: [stocks[0], stocks[5], crypto[0]],
-  Crypto: crypto,
-  Stocks: stocks,
-  Indices: [
-    { symbol: "SPX", name: "S&P 500", price: "$6,492.31", percent: 0.5, change: "32.30", source: "Cboe", region: "US", form: "Index" },
-  ],
-  Commodities: [
-    { symbol: "GC", name: "Gold · troy ounce", price: "$3,865.90", percent: -0.27, change: "10.50", source: "COMEX", region: "Global", form: "Futures" },
-  ],
-  Compute: [
-    { symbol: "H100", name: "GPU · hourly rate", price: "$2.80", percent: 3.7, change: "0.10", source: "Cloud", region: "US", form: "Hourly" },
-  ],
-  FX: [
-    { symbol: "EUR/USD", name: "Euro / US dollar", price: "$1.1025", percent: -0.23, change: "0.0025", source: "OTC", region: "Global", form: "Spot" },
-  ],
-  "Pre-IPO": [
-    { symbol: "ORBIT", name: "Orbit Aerospace", price: "$215.00", percent: 2.38, change: "5.00", source: "Secondary", region: "US", form: "Shares" },
-  ],
-  "Macro & events": [
-    { symbol: "FED", name: "Rate cut · next meeting", price: "$0.58", percent: -3.33, change: "0.02", source: "Kalshi", region: "US", form: "Event" },
-  ],
-};
-
-const filterLabels = { region: "Region", form: "Form", source: "Source" };
-type Filter = keyof typeof filterLabels;
-const defaultFilters = { region: "US", form: "Spot & shares", source: "Nasdaq" };
-const all = { region: "", form: "", source: "" };
-
-function MarketRow({ quote }: { quote: Quote }) {
-  const up = quote.percent > 0;
+function Filter({ name, value, options, select, main }: {
+  name: string; value: string; options?: string[]; select?: (value: string) => void; main?: string;
+}) {
+  const label = (v: string) => v === "Main" && main ? "Main · " + main : v;
   return (
-    <tr className="hover:bg-muted">
-      <th scope="row" className="text-left">
-        <div className="flex items-center gap-3">
-          <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-full bg-secondary text-caption">
-            {quote.symbol[0]}
-          </span>
-          <span className="flex flex-col">
-            <span className="text-[1.0625rem] leading-[1.375rem]">{quote.symbol}</span>
-            <span className="text-caption text-muted-foreground">{quote.name}</span>
-          </span>
-        </div>
-      </th>
-      <td data-num className="text-[13px]">{quote.price}</td>
-      <td>
-        <span data-num className={`inline-flex items-center rounded-full px-2 py-0.5 text-[13px] leading-4 ${up ? "bg-up-soft text-up-text" : "bg-down-soft text-down-text"}`}>
-          <span className="sr-only">{up ? "Up" : "Down"}</span>
-          <span aria-hidden="true">{up ? "▲" : "▼"}&nbsp;</span>{Math.abs(quote.percent).toFixed(2)}%
-        </span>
-      </td>
-      <td data-num className={`text-[13px] ${up ? "text-up-text" : "text-down-text"}`}>
-        {up ? "+" : "−"}{quote.change}
-      </td>
-      <td><span className="text-caption text-muted-foreground">{quote.source} · close</span></td>
-    </tr>
+    <label className="market-filter">
+      <span>{name}</span>{label(value)}
+      {options && <><ChevronDown size={12} />
+        <select aria-label={name} value={value} onChange={e => select?.(e.target.value)}>
+          {options.map(s => <option key={s} value={s}>{label(s)}</option>)}
+        </select>
+      </>}
+    </label>
   );
 }
 
-export function Markets() {
-  const [category, setCategory] = useState("Stocks");
-  const [filters, setFilters] = useState(defaultFilters);
-  const [sort, setSort] = useState("Most traded");
+function List({ stars, toggle, open, initial }: {
+  stars: Set<string>; toggle: (id: string) => void; open: (q: Quote) => void; initial?: Quote;
+}) {
+  const [tab, setTab] = useState<Category>(initial?.tab ?? "watchlist");
   const [query, setQuery] = useState("");
-  const quotes = categories[category];
-  const filterKeys = Object.keys(filterLabels) as Filter[];
-  const search = query.trim().toLowerCase();
-  const rows = quotes.filter((quote) =>
-    filterKeys.every((key) => !filters[key] || quote[key] === filters[key]) &&
-    `${quote.symbol} ${quote.name}`.toLowerCase().includes(search),
-  );
-  if (sort === "Biggest moves") rows.sort((a, b) => Math.abs(b.percent) - Math.abs(a.percent));
+  const [filters, setFilters] = useState<Filters>(() => ({
+    ...defaults, region: initial?.region ?? "US", source: initial && !initial.primary ? "All" : "Main",
+  }));
+  const [searchSort, setSearchSort] = useState<Sort>("volume");
+  const active = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const search = query.trim();
+  const { region, form, source } = filters;
+  const sort = search ? searchSort : filters.sort;
+  const { rows, regions, forms, sources, main } = marketView(tab, { ...filters, sort }, search, stars);
+  const showFilters = !search && tab !== "watchlist";
+  const split = showFilters && (tab === "compute" || tab === "preipo");
+  const prices = split ? rows.filter(q => !isEvent(q)) : rows;
+  const events = split ? rows.filter(isEvent) : [];
+  const grouped = split && tab === "compute";
+  const canClose = showFilters && rows.length > 1 && rows.every(isEvent);
+  const sorts: [Sort, string][] = [
+    ["volume", showFilters && (tab === "indices" || (grouped && prices.length > 0)) ? "Default" : "Most traded"],
+    ["movers", "Biggest moves"],
+  ];
+  if (canClose) sorts.push(["closing", "Closing soonest"]);
 
-  function selectCategory(next: string) {
-    setCategory(next);
-    setFilters(next === "Stocks" ? defaultFilters : all);
+  useLayoutEffect(() => {
+    const selected = active.current!;
+    const strip = selected.parentElement!;
+    function reveal() {
+      const left = selected.offsetLeft - strip.scrollLeft;
+      if (left < 0 || left + selected.offsetWidth > strip.clientWidth) {
+        strip.scrollLeft = selected.offsetLeft - (strip.clientWidth - selected.offsetWidth) / 2;
+      }
+    }
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    reveal();
+    return () => observer.disconnect();
+  }, [tab]);
+
+  function choose(next: Category) {
+    if (next !== tab) setFilters(defaults);
     setQuery("");
+    setTab(next);
   }
-
-  function selectFilter(key: Filter, value: string) {
-    // Changing a broader filter releases the narrower filters, e.g. Canada clears Nasdaq.
-    if (key === "region") setFilters({ ...all, region: value });
-    if (key === "form") setFilters({ ...filters, form: value, source: "" });
-    if (key === "source") setFilters({ ...filters, source: value });
+  function clear() {
+    setQuery("");
+    input.current?.focus();
   }
+  const table = { stars, toggle, open, tab: search ? "watchlist" as const : tab };
+  const note = grouped ? "Ornn indices · Daily settles · — Change unavailable" :
+    search ? "" : tab === "macro" ? "Prices in cents · Closing dates in ET" :
+    tab === "indices" ? "vs. previous close" : tab === "fx" ? "24h volume in USD" :
+    tab === "preipo" && prices.length ? "Expand a company to compare contract prices." : "";
 
   return (
-    <main className="relative min-w-0 flex-1 overflow-y-auto px-4 pt-5 pb-24 md:px-8">
-      <div className="flex flex-col gap-4">
-        <header className="flex flex-wrap items-center gap-4">
-          <h1 className="flex-1 text-title">Markets</h1>
-          <label className="flex h-10 w-full max-w-full items-center gap-2 rounded-md border border-input bg-secondary px-3 text-muted-foreground focus-within:ring-2 focus-within:ring-ring sm:w-80">
-            <Search className="size-4 shrink-0" aria-hidden="true" />
-            <input
-              type="search" aria-label="Search markets" placeholder="Search markets"
-              className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
-              value={query} onChange={(event) => setQuery(event.target.value)}
-            />
-          </label>
-        </header>
-        <div role="group" aria-label="Market categories" className="flex gap-6 overflow-x-auto border-b border-border">
-          {Object.keys(categories).map((name) => (
-            <button
-              key={name} type="button" aria-label={name} aria-pressed={name === category}
-              className="border-b-2 border-transparent py-2.5 whitespace-nowrap text-muted-foreground hover:text-foreground focus-visible:-outline-offset-2 aria-pressed:border-brand-ink aria-pressed:text-foreground"
-              onClick={() => selectCategory(name)}
-            >
-              {name === "Watchlist" ? "★" : name}
-            </button>
-          ))}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {filterKeys.map((key, index) => {
-            const options = quotes.filter((quote) =>
-              filterKeys.slice(0, index).every((parent) => !filters[parent] || filters[parent] === quote[parent]),
-            );
-            const label = (value: string) => key === "source" && value === "Nasdaq" ? "Main · Nasdaq" : value || "All";
-            return (
-              <label key={key} className="relative inline-flex min-h-9 items-center gap-1.5 rounded-full border border-input bg-background px-3 text-sm shadow-xs hover:bg-muted focus-within:ring-2 focus-within:ring-ring">
-                <span className="text-muted-foreground">{filterLabels[key]}</span>
-                <span aria-hidden="true">{label(filters[key])}</span>
-                <select
-                  aria-label={filterLabels[key]} value={filters[key]}
-                  className="absolute inset-0 size-full cursor-pointer rounded-full opacity-0"
-                  onChange={(event) => selectFilter(key, event.target.value)}
-                >
-                  <option value="">All</option>
-                  {[...new Set(options.map((quote) => quote[key]))].map((value) => (
-                    <option key={value} value={value}>{label(value)}</option>
-                  ))}
-                </select>
-              </label>
-            );
-          })}
-          <div role="group" aria-label="Sort markets" className="flex gap-1 rounded-full bg-secondary p-1 sm:ml-auto">
-            {["Most traded", "Biggest moves"].map((name) => (
-              <button
-                key={name} type="button" aria-pressed={name === sort} onClick={() => setSort(name)}
-                className="min-h-8 rounded-full px-3.5 text-muted-foreground hover:text-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-xs"
-              >
-                {name}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="overflow-x-auto rounded-lg border border-border bg-card shadow-xs">
-          <table aria-label={category} className="w-full min-w-[640px] border-separate border-spacing-0 text-right whitespace-nowrap [&_td]:px-5 [&_td]:py-3 [&_th]:px-5 [&_th]:py-3 [&_tr:not(:last-child)>*]:border-b [&_tr>*]:border-border">
-            <thead>
-              <tr className="text-muted-foreground [&>th]:border-b">
-                <th scope="col" className="w-[40%] text-left"><span className="text-caption">Market</span></th>
-                <th scope="col" className="w-[17%]"><span className="text-caption">Price</span></th>
-                <th scope="col" className="w-[15%]"><span className="text-caption">Change</span></th>
-                <th scope="col" className="w-[12%]"><span className="text-caption">Change, $</span></th>
-                <th scope="col" className="w-[16%]"><span className="text-caption">Source</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((quote) => <MarketRow key={quote.symbol} quote={quote} />)}
-              {rows.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="text-left text-muted-foreground">
-                    No matching markets.{" "}
-                    <button type="button" className="text-brand-ink underline" onClick={() => { setFilters(all); setQuery(""); }}>
-                      Clear filters and search
-                    </button>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        <p className="text-caption text-muted-foreground">Closing prices of Fri Dec <span data-num>11</span> · Sample data</p>
+    <>
+      <header className="market-heading">
+        <h1>Markets</h1>
+        <label><Search size={16} />
+          <input ref={input} type="search" aria-label="Search markets" placeholder="Search markets"
+            value={query} onKeyDown={e => { if (e.key === "Escape") clear(); }}
+            onChange={e => { if (!search) setSearchSort("volume"); setQuery(e.target.value); }} />
+        </label>
+        <ThemeSwitch />
+      </header>
+      <div className="market-tabs" role="group" aria-label="Market categories">
+        {(Object.keys(categories) as Category[]).map(id => (
+          <button key={id} ref={tab === id ? active : undefined} aria-pressed={tab === id} onClick={() => choose(id)}>
+            {id === "watchlist" && <Star size={14} />}{categories[id]}
+          </button>
+        ))}
       </div>
-    </main>
+      <div className="market-bar">
+        {search && <div className="market-result" role="status">
+          <span>{rows.length} {rows.length === 1 ? "result" : "results"} for “{search}”</span>
+          <button onClick={clear}>Back to {categories[tab]}</button>
+        </div>}
+        {showFilters && <div className="market-filters">
+          {regions.length > 1 && <Filter name="Region" value={region} options={regions}
+            select={region => setFilters({ ...defaults, region })} />}
+          {tab === "indices" ? <>
+            <Filter name="Form" value="Spot" /><Filter name="Source" value="Indices" />
+          </> : <>
+            <Filter name="Form" value={form} options={["All", ...forms]}
+              select={form => setFilters({ region, form, sort: "volume", source: form === "All" ? "Main" : "All" })} />
+            {grouped && form !== "Event" ? <Filter name="Source" value={form === "All" ? "Ornn + event contracts" : "Ornn"} /> :
+              <Filter name="Source" main={main} value={source}
+                options={[...(form === "All" ? ["Main"] : []), "All", ...sources]}
+                select={source => setFilters({ ...filters, source, sort: sort === "closing" ? "volume" : sort })} />}
+          </>}
+        </div>}
+        {rows.length > 1 && <div className="market-segment" role="group" aria-label="Sort markets">
+          {sorts.map(([id, label]) => <button key={id} aria-pressed={id === sort}
+            onClick={() => search ? setSearchSort(id) : setFilters({ ...filters, sort: id })}>{label}</button>)}
+        </div>}
+      </div>
+      {!rows.length && <p role="status" className="py-10 text-center text-muted-foreground">
+        {search ? "No matching markets." : tab === "watchlist" ? "No starred markets yet." : "No sample quotes for these filters."}
+      </p>}
+      {grouped && sort !== "movers" ? <>
+        <QuoteTable {...table} group="GPU rental" rows={prices.filter(q => q.gpu)} />
+        <QuoteTable {...table} group="Token prices" rows={prices.filter(q => !q.gpu)} />
+      </> : <QuoteTable {...table} group={grouped ? "Compute indices" : undefined} rows={prices} />}
+      <QuoteTable {...table} group="Event contracts" rows={events} />
+      <footer className="market-note">Sample data{!grouped && "   ·   Dec 11, 2026"}{note && "   ·   " + note}</footer>
+    </>
+  );
+}
+
+export default function Markets({ onSend }: { onSend: (message: Draft) => void }) {
+  const { id } = useParams();
+  const { search, state } = useLocation();
+  const navigate = useNavigate();
+  const [stars, setStars] = useState(readWatchlist);
+  const list = useRef<HTMLElement>(null);
+  const origin = useRef<{ top: number; focus: HTMLElement | null } | null>(null);
+  const quote = quotes.find(q => q.id === id && q.form !== "Event");
+  function toggle(id: string) {
+    const next = new Set(stars);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setStars(next);
+    try { localStorage.setItem(watchKey, JSON.stringify([...next])); } catch { /* Session only. */ }
+  }
+  function open(q: Quote) {
+    const row = list.current!.querySelector<HTMLElement>(`[data-row="${q.id}"] .quote-link`);
+    origin.current = { top: list.current!.scrollTop, focus: row };
+    navigate({ pathname: "/markets/" + q.id, search }, { state: { venues: q.legs?.map(l => l.venue) } });
+  }
+  useLayoutEffect(() => {
+    if (!quote && origin.current) {
+      list.current!.scrollTop = origin.current.top;
+      origin.current.focus?.focus({ preventScroll: true });
+      origin.current = null;
+    }
+  }, [quote]);
+  return (
+    <>
+      <main className="markets" ref={list} hidden={!!quote}>
+        <div className="market-list">
+          <List initial={quote} {...{ stars, toggle, open }} />
+        </div>
+      </main>
+      {quote && <Detail key={quote.id} {...{ quote, stars, toggle, onSend }} venues={state?.venues}
+        back={() => navigate({ pathname: "/markets", search }, { replace: true })} />}
+    </>
   );
 }

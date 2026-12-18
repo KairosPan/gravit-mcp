@@ -9,7 +9,7 @@
     "preview": "vite preview --host 127.0.0.1 --port 5190 --strictPort",
     "typecheck": "tsc -b --pretty false",
     "lint": "oxlint && node scripts/lint-hex.mjs",
-    "test": "node --test scripts/lint-hex.test.mjs",
+    "test": "node --test scripts/*.test.mjs",
     "check": "npm run lint && npm run test && npm run build"
   },
   "dependencies": {
