@@ -5,7 +5,6 @@ import { chmod, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveDshHome } from "@deepseek-ai/dsh-home-paths";
 import { initHome } from "gravit-memory";
 import {
   DEFAULT_MEMORY_DIR,
@@ -20,7 +19,6 @@ import {
   namedMemoryHome,
   openFaceMemory,
 } from "../src/memory.ts";
-import { memoryRowPatches } from "../src/memory-row.ts";
 
 const FACE = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(FACE, "package.json"), "utf8"));
@@ -148,76 +146,38 @@ test("the opener follows the row as composed: disabled or absent is the disabled
     /a test never opens a real memory/);
 });
 
-/** The standing of a face on a scratch harness home that names no memory home. */
+/** The standing of a face whose memory home nobody named. */
 const NO_HOME = {
   connected: false,
   why: "no home named",
-  say: "the memory is not connected: this face runs on a scratch harness home and no memory home is named",
+  say: "the memory is not connected: no memory home is named",
 };
 
-test("the home a face may open: the harness's default home opens the memory's; a scratch one none unless named", async (t) => {
-  const tmp = await scratch(t);
-  const dshDefault = resolveDshHome(undefined, {});
-  const dshScratch = join(tmp, "dsh");
-  // the harness's own default home (the installed service, the daily start): the memory's default, as before
-  assert.equal(namedMemoryHome(dshDefault, {}), join(homedir(), ".gravit-memory"));
-  assert.equal(namedMemoryHome(join(dshDefault, "x", ".."), {}), join(homedir(), ".gravit-memory"), "the same home, written otherwise");
-  // a scratch harness home names none
-  assert.equal(namedMemoryHome(dshScratch, {}), undefined);
-  assert.equal(namedMemoryHome(dshScratch, { DSH_HOME: dshScratch }), undefined);
-  // unless a home is named, by either variable
-  assert.equal(namedMemoryHome(dshScratch, { FACE_MEMORY_HOME: join(tmp, "a") }), join(tmp, "a"));
-  assert.equal(namedMemoryHome(dshScratch, { GRAVIT_MEMORY_HOME: join(tmp, "b") }), join(tmp, "b"));
-  assert.equal(namedMemoryHome(dshScratch, { FACE_MEMORY_HOME: join(tmp, "a"), GRAVIT_MEMORY_HOME: join(tmp, "b") }), join(tmp, "a"));
-  // the docker box's pair (compose.yml's agent box): its harness home is not the default, and it names the memory's
-  assert.equal(namedMemoryHome("/dsh-home", { DSH_HOME: "/dsh-home", GRAVIT_MEMORY_HOME: "/memory-home" }), "/memory-home");
+test("a memory home is opened only when one is named, by either variable", () => {
+  assert.equal(namedMemoryHome({}), undefined);
+  assert.equal(namedMemoryHome({ FACE_MEMORY_HOME: "/a" }), "/a");
+  assert.equal(namedMemoryHome({ GRAVIT_MEMORY_HOME: "/b" }), "/b");
+  assert.equal(namedMemoryHome({ FACE_MEMORY_HOME: "/a", GRAVIT_MEMORY_HOME: "/b" }), "/a");
 });
 
-test("on a scratch harness home with no home named nothing is opened, and the standing says so", async (t) => {
+test("with no home named nothing is opened, and the standing says so", async (t) => {
   const tmp = await scratch(t);
   // not a test process's environment, so the guard stands aside and the rule is what keeps the default home shut
-  const env = { DSH_HOME: join(tmp, "dsh") };
+  const env = {};
   // an install that is not there would be "no install" had the library been looked for: it was not
   assert.deepEqual(await openFaceMemory({ env, dir: join(tmp, "no-such-install") }), NO_HOME);
-  assert.deepEqual(await openFaceMemory({ env, dshHome: join(tmp, "dsh"), dir: join(tmp, "no-such-install") }), NO_HOME);
-  assert.deepEqual(await openFaceMemory({ env, disabled: true }), NO_HOME, "the rule is said before the row's switch");
-  assert.deepEqual(await memoryOpener(undefined, env)(), NO_HOME, "no row composed");
+  assert.deepEqual(await openFaceMemory({ env, disabled: true }), NO_HOME, "the rule is said before the switch");
+  assert.deepEqual(await memoryOpener(undefined, env)(), NO_HOME, "nothing configured");
   assert.deepEqual(await memoryOpener({ disabled: true }, env)(), NO_HOME);
-  // a home named: the rule stands aside, and the row's switch is said again
-  assert.deepEqual(await memoryOpener({ disabled: true }, { ...env, FACE_MEMORY_HOME: join(tmp, "home") })(), {
+  // a home named: the rule stands aside, and the switch is said again
+  assert.deepEqual(await memoryOpener({ disabled: true }, { FACE_MEMORY_HOME: join(tmp, "home") })(), {
     connected: false, why: "disabled", say: "the memory is not connected: the mcp-memory row is disabled",
   });
   // in a test process the guard still refuses first
-  await assert.rejects(openFaceMemory({ env: { ...IN_TEST, DSH_HOME: join(tmp, "dsh") } }), /a test never opens a real memory/);
-  await assert.rejects(memoryOpener(undefined, { ...IN_TEST, DSH_HOME: join(tmp, "dsh") })(), /a test never opens a real memory/);
-  // the boot's one line names the variable to set
+  await assert.rejects(openFaceMemory({ env: { ...IN_TEST } }), /a test never opens a real memory/);
+  await assert.rejects(memoryOpener(undefined, { ...IN_TEST })(), /a test never opens a real memory/);
+  // the line names the variable to set
   assert.equal(MEMORY_NO_HOME_NOTICE, `${NO_HOME.say}; set FACE_MEMORY_HOME to name one`);
-});
-
-test("a default harness home that cannot be resolved is not the default: the rule, the row and the opener say no home named, never throw", {
-  skip: process.platform === "win32" || process.getuid?.() === 0 ? "needs a POSIX user a mode-000 directory stops" : false,
-}, async (t) => {
-  const tmp = await mkdtemp(join(tmpdir(), "face-memory-"));
-  // the user's home inside a directory nobody may enter: realpath of the harness's default home fails EACCES
-  const locked = join(tmp, "locked");
-  await mkdir(join(locked, "user"), { recursive: true });
-  await chmod(locked, 0o000);
-  /* one hook, so the directory is opened again before it is removed */
-  t.after(async () => { await chmod(locked, 0o700); await rm(tmp, { recursive: true, force: true }); });
-  const was = process.env.HOME;
-  process.env.HOME = join(locked, "user");
-  t.after(() => { if (was === undefined) delete process.env.HOME; else process.env.HOME = was; });
-  const dshDefault = resolveDshHome(undefined, {});
-  assert.equal(dshDefault, join(locked, "user", ".dsh"), "the harness resolves its default under the stubbed user home");
-  // the rule: neither the default nor a scratch harness home throws, and neither names a home
-  assert.equal(namedMemoryHome(dshDefault, {}), undefined);
-  assert.equal(namedMemoryHome(join(tmp, "dsh"), {}), undefined);
-  // a home named still wins
-  assert.equal(namedMemoryHome(dshDefault, { FACE_MEMORY_HOME: join(tmp, "home") }), join(tmp, "home"));
-  // the row's builder composes no row; the opener stands at no home named (not a test process's env: the rule decides)
-  assert.deepEqual(memoryRowPatches(dshDefault, { env: {} }), []);
-  assert.deepEqual(await openFaceMemory({ env: {}, dshHome: dshDefault }), NO_HOME);
-  assert.deepEqual(await memoryOpener(undefined, {})(), NO_HOME);
 });
 
 test("a fault is one short line, and no home is said as the door says it", () => {

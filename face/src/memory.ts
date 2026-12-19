@@ -12,15 +12,14 @@
  *
  * {@link assertHomeAllowed} keeps a test off a real memory: in a test process a home whose real
  * path is not under the system's temporary directory is refused, before anything is read.
- * {@link namedMemoryHome} keeps a second face off it: a face on a scratch harness home opens no
- * memory unless a home is named.
+ * {@link namedMemoryHome} keeps it opt-in: no memory is opened unless a home is named (gravit-mcp passes one only
+ * when the owner mounts the memory).
  * @module
  */
 import { realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { resolveDshHome } from "@deepseek-ai/dsh-home-paths";
 import type { Memory } from "gravit-memory";
 
 /** The commit of gravit-memory 0.3.0 (branch feat/strategies, untagged), the one `package.json` pins. */
@@ -36,8 +35,8 @@ export const NO_MEMORY_HERE = "no memory here: run gravit-memory init";
 
 const SAY_DISABLED = "the memory is not connected: the mcp-memory row is disabled";
 const SAY_NO_INSTALL = "the memory is not connected: gravit-memory is not installed";
-const SAY_NO_HOME = "the memory is not connected: this face runs on a scratch harness home and no memory home is named";
-/** The one line a face on a scratch harness home that names no memory home logs at boot (src/boot.ts). */
+const SAY_NO_HOME = "the memory is not connected: no memory home is named";
+/** The one line said when no memory home is named. */
 export const MEMORY_NO_HOME_NOTICE = `${SAY_NO_HOME}; set FACE_MEMORY_HOME to name one`;
 /** What the memory screen says when the install is missing (src/memory-screen.ts): the standing's words and the fix. */
 export const MEMORY_NO_INSTALL_NOTICE = `${SAY_NO_INSTALL}; run npm ci in face/`;
@@ -55,25 +54,10 @@ export function memoryHome(env: NodeJS.ProcessEnv = process.env): string {
   return env.FACE_MEMORY_HOME || env.GRAVIT_MEMORY_HOME || join(homedir(), ".gravit-memory");
 }
 
-/**
- * The home a face on harness home `dshHome` may open, or `undefined` when it may open none. A home named by
- * `FACE_MEMORY_HOME` or `GRAVIT_MEMORY_HOME` is {@link memoryHome}'s, whatever the harness home. With neither named,
- * the memory's default home belongs to the harness's default one: the face on the home the harness itself resolves
- * with no `DSH_HOME` (asked of its own resolver, with an empty environment; the two compared by real path) - the
- * installed service, the daily start - gets it, and a face on any other harness home, a second face on a scratch one,
- * gets none, so it never opens, writes or reconciles the operator's real memory. The one rule the row's builder
- * (src/memory-row.ts `memoryRowPatches`) and the opener ({@link openFaceMemory}) both follow. It never throws: a
- * real path that cannot be resolved (a user home that cannot be entered, say) is read as "not the default", so the
- * face connects to nothing and says so, and nothing fails a boot over the memory.
- */
-export function namedMemoryHome(dshHome: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  if (env.FACE_MEMORY_HOME || env.GRAVIT_MEMORY_HOME) return memoryHome(env);
-  try {
-    const harnessDefault = realPathOrAncestor(resolveDshHome(undefined, {}));
-    return realPathOrAncestor(resolve(dshHome)) === harnessDefault ? memoryHome(env) : undefined;
-  } catch {
-    return undefined;
-  }
+/** The memory home to open, or `undefined` when none is named: `FACE_MEMORY_HOME`, else `GRAVIT_MEMORY_HOME`. No home is
+ *  ever assumed, so nothing opens the owner's real memory unless it was named. */
+export function namedMemoryHome(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env.FACE_MEMORY_HOME || env.GRAVIT_MEMORY_HOME ? memoryHome(env) : undefined;
 }
 
 /** Whether this process is a test's: node's test runner sets `NODE_TEST_CONTEXT` in the process
@@ -157,17 +141,16 @@ function loadLibrary(dir: string): Promise<MemoryLibrary | null> {
 }
 
 /** Opens the memory for the face's own code. The home is guarded first
- *  ({@link assertHomeAllowed}); then, when no home is given, {@link namedMemoryHome}'s rule on the
- *  harness home (`dshHome`, else the one `env` resolves): a face on a scratch harness home that
- *  names no memory home is the standing "no home named", and nothing is loaded or opened. A
+ *  ({@link assertHomeAllowed}); then, when no home is given, {@link namedMemoryHome}'s rule: with no
+ *  memory home named the standing is "no home named", and nothing is loaded or opened. A
  *  disabled row or a missing install is a standing too, never a throw. Opening reads nothing: a
  *  home nobody made answers {@link NO_MEMORY_HERE} on its first read. */
 export async function openFaceMemory(
-  opts: { dir?: string; home?: string; dshHome?: string; disabled?: boolean; env?: NodeJS.ProcessEnv } = {},
+  opts: { dir?: string; home?: string; disabled?: boolean; env?: NodeJS.ProcessEnv } = {},
 ): Promise<MemoryStanding> {
   const env = opts.env ?? process.env;
   assertHomeAllowed(opts.home ?? memoryHome(env), env);
-  const home = opts.home ?? namedMemoryHome(opts.dshHome ?? resolveDshHome(undefined, env), env);
+  const home = opts.home ?? namedMemoryHome(env);
   if (home === undefined) return { connected: false, why: "no home named", say: SAY_NO_HOME };
   if (opts.disabled) return { connected: false, why: "disabled", say: SAY_DISABLED };
   const library = await loadLibrary(opts.dir ?? memoryDir(env));
@@ -175,13 +158,9 @@ export async function openFaceMemory(
   return { connected: true, memory: library.openMemory(home), home };
 }
 
-/** The opener of the memory as the tree composed its row - what `composedMemoryRow` gives
- *  (src/memory-row.ts), typed here by its shape alone: a disabled row, or no such row, is the
- *  disabled standing - or, on a scratch harness home naming no memory home, where the builder
- *  composed no row, "no home named" ({@link namedMemoryHome}); otherwise the row's install and home
- *  are opened. Built once by main.ts and handed to the owner-name fence (bound through
- *  `BootedFace.bindMemoryFence`, src/memory-guard.ts), the reconcile clock and the brief, so all
- *  three follow the row an operator patch may have re-pointed or disabled, not the environment. */
+/** The opener of the memory as configured: `undefined` or disabled is the disabled standing - or, with no memory home
+ *  named, "no home named" ({@link namedMemoryHome}); otherwise its install and home are opened. Built once by the MCP
+ *  server and the desk (src/mcp.ts, src/desk-main.ts) from `FACE_MEMORY_DIR` and `FACE_MEMORY_HOME`. */
 export function memoryOpener(
   row: { disabled: true } | { disabled: false; dir: string; home: string } | undefined,
   env: NodeJS.ProcessEnv = process.env,

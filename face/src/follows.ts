@@ -25,7 +25,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
+import { withFileLock, writeFileAtomic } from "./atomic-write.ts";
 import { appendRecord, deskDir } from "./desk.ts";
 import {
   checkFollowVersion, FOLLOW_PROPOSALS_MAX, FollowError, FOLLOWS_FILE, FOLLOWS_LEDGER, FOLLOWS_MAX, followSha, isFollowId, isFollowProposalId,

@@ -37,7 +37,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { constants as fsConstants, mkdir, open, readFile, type FileHandle } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveDshHome } from "@deepseek-ai/dsh-home-paths";
+import { resolveHome } from "../src/home.ts";
 import { MUTE_FILE, OFF_FILE, clearMute, clearOff, deskDir, deskTime, parseDuration, writeOff, type OffState } from "../src/desk.ts";
 import { bjDate, dateOf } from "../src/et.ts";
 import type { MarketClock } from "../src/market-clock.ts";
@@ -588,7 +588,7 @@ async function rearm(args: string[], deps: DeskDeps, now: () => number): Promise
 const invokedAs = process.argv[1];
 if (invokedAs !== undefined && existsSync(invokedAs) && realpathSync(invokedAs) === realpathSync(fileURLToPath(import.meta.url))) {
   const [cmd = "", ...args] = process.argv.slice(2);
-  const code = await runDesk(cmd, args, { home: resolveDshHome(undefined), out: (line) => console.log(line) }).catch((err: unknown) => {
+  const code = await runDesk(cmd, args, { home: resolveHome(), out: (line) => console.log(line) }).catch((err: unknown) => {
     console.error(err);
     return 1;
   });

@@ -40,7 +40,7 @@
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
+import { writeFileAtomic } from "./atomic-write.ts";
 import type { DeliverResult } from "./desk-conversation.ts";
 import { deskDir, readRecords } from "./desk.ts";
 import type { NewsMatch } from "./news-match.ts";

@@ -63,7 +63,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
+import { withFileLock, writeFileAtomic } from "./atomic-write.ts";
 import { CORE_SCHEMA, load } from "js-yaml";
 import { NAME_RE } from "./channel-name.ts";
 import { cut, escaped } from "./echo.ts";

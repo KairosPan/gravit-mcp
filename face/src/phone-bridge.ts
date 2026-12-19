@@ -51,7 +51,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
+import { writeFileAtomic } from "./atomic-write.ts";
 import {
   MUTE_USAGE, deskDir, deskStatusLines, deskTime, muteReplyLine, parseDuration, writeMute, writeOff, type DeskStatus, type PhoneStatus,
 } from "./desk.ts";

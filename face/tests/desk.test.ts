@@ -6,7 +6,7 @@ import { lstat, lutimes, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, u
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { withFileLock } from "@deepseek-ai/dsh-atomic-write";
+import { withFileLock } from "../src/atomic-write.ts";
 import {
   ALERTS_FILE, ASLEEP_THRESHOLD_MS, ASLEEP_TICK_MS, EVENTS_FILE, FILINGS_FILE, FIRINGS_FILE, LEDGER_ROTATE_BYTES, MUTE_FILE, MUTE_USAGE, OFF_FILE,
   ALERT_DEADLINE_MS, WATCH_LEASE_FILE, deskLines, RAIL_TEXT_MAX, appendChain, appendEvent, appendRecord, appendRecordOnce, budgetLine,

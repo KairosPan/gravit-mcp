@@ -14,7 +14,7 @@ import { mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { withFileLock } from "@deepseek-ai/dsh-atomic-write";
+import { withFileLock } from "../src/atomic-write.ts";
 import { deskDir, readRecords } from "../src/desk.ts";
 import { followsStatus, registerFollowRoutes, type FollowProposalView, type FollowView } from "../src/follow-routes.ts";
 import {

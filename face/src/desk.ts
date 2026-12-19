@@ -81,7 +81,7 @@
 import { appendFile, lstat, mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { basename, extname, join } from "node:path";
-import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
+import { withFileLock, writeFileAtomic } from "./atomic-write.ts";
 import { createAnnotator, type Annotator } from "./annotator.ts";
 import { createDeskConversation, type ClaimsOn, type DeliverOpts, type DeskConversation, type DeskConversationCtxLike } from "./desk-conversation.ts";
 import { registerDeskFeedRoute } from "./desk-feed.ts";

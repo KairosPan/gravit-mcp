@@ -16,7 +16,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { readFile, unlink } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
-import { writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
+import { writeFileAtomic } from "./atomic-write.ts";
 import { appendRecord, deskDir } from "./desk.ts";
 import { HttpError, fencedBytes, isTrustedDataRequest } from "./http.ts";
 import type { RouteRegistrar } from "./static.ts";

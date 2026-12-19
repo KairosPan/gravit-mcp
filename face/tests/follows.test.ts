@@ -18,7 +18,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { withFileLock } from "@deepseek-ai/dsh-atomic-write";
+import { withFileLock } from "../src/atomic-write.ts";
 import { deskDir, readRecords } from "../src/desk.ts";
 import * as shape from "../src/follow-shape.ts";
 import {

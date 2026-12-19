@@ -149,7 +149,7 @@
  */
 import { lstat, mkdir, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
+import { withFileLock, writeFileAtomic } from "./atomic-write.ts";
 import {
   alertText, annotationPost, batchText, cutReasonLine, lateAlertText, lostAlertsLine, priceStamp, stateBody, WATCH_LINES, whyPost, type DeskStateView, type LateCause,
   type NearView, type WhyContext,

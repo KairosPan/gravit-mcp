@@ -23,7 +23,7 @@
  */
 import { access, appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
+import { withFileLock, writeFileAtomic } from "./atomic-write.ts";
 import { isBotId } from "./bots.ts";
 import { HttpError } from "./http.ts";
 

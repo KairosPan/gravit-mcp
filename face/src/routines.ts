@@ -12,7 +12,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
+import { withFileLock, writeFileAtomic } from "./atomic-write.ts";
 import { appendRecord, deskDir } from "./desk.ts";
 import { parseSchedule, type RoutineSchedule, type Weekday } from "./routine-schedule.ts";
 

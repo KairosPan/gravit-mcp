@@ -65,7 +65,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "nod
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
+import { writeFileAtomic } from "../src/atomic-write.ts";
 import { seatUrl } from "../src/account-seat.ts";
 import { deskDir, deskTime, readOffState } from "../src/desk.ts";
 import { marketUrl } from "../src/market-row.ts";

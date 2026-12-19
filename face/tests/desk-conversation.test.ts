@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { withFileLock } from "@deepseek-ai/dsh-atomic-write";
+import { withFileLock } from "../src/atomic-write.ts";
 import { installConversation } from "../src/conversation.ts";
 import { DESK_PATH, readDesk } from "../src/cycle.ts";
 import { OFF_FILE, appendEvent, clearOff, deskDir, readEvents, readOffState, writeOff, type BudgetState, type DeskEvent } from "../src/desk.ts";
