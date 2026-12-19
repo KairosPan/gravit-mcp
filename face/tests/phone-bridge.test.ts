@@ -16,6 +16,7 @@ import type { DeskClock } from "../src/desk-session.ts";
 import { CURSOR_FILE, ONE_CONVERSATION, deliveryKey, installPhoneBridge, parseCommand, type PhoneBridgeHandle, type PhoneConversation } from "../src/phone-bridge.ts";
 import { WIRE_ID, createPhoneClient, type InboxMessage } from "../src/phone.ts";
 import { fakePhoneAccount, type FakePhoneAccount } from "./fake-phone-account.ts";
+import { createDeskOutlet, NO_AGENT } from "../src/desk-outlet.ts";
 
 /* ---------- fixtures, inside the repository ---------- */
 
@@ -169,6 +170,9 @@ async function rig(
     status?: () => Promise<DeskStatus>;
     contextFor?: (messageId: string) => string | undefined;
     router?: () => PhoneConversation | undefined;
+    startAt?: "cursor" | "latest";
+    agentless?: true;
+    desk?: Pick<DeskConversation, "post" | "renew" | "stop" | "setOutlet">;
   } = {},
 ): Promise<Rig> {
   const home = o.home ?? await freshHome(label);
@@ -181,6 +185,9 @@ async function rig(
     home, conversation, clock, status: o.status ?? (async () => STATUS), log: (line) => { lines.push(line); },
     ...(o.contextFor === undefined ? {} : { contextFor: o.contextFor }),
     ...(o.router === undefined ? {} : { router: o.router }),
+    ...(o.startAt === undefined ? {} : { startAt: o.startAt }),
+    ...(o.agentless === undefined ? {} : { agentless: o.agentless }),
+    ...(o.desk === undefined ? {} : { conversation: o.desk }),
   });
   return { home, account: acc, clock, conversation, lines, bridge };
 }
@@ -205,6 +212,48 @@ const fileText = (home: string, name: string): Promise<string> => readFile(join(
 const chats = (r: Rig): unknown[] => r.account.sends.map((s) => [s.kind, s.network, s.text]);
 
 /* ---------- what the inbox brings ---------- */
+
+test("starting at the latest: what was already in the inbox, a /pause among it, is neither handled nor answered", async () => {
+  const acc = await account();
+  acc.push({ network: "telegram", messageId: "telegram:1", text: "/pause", at: AT });
+  acc.push({ network: "telegram", messageId: "telegram:2", text: "NVDA?", at: AT });
+  acc.push({ network: "telegram", messageId: "telegram:3", text: "/mute 1h", at: AT });
+  const r = await rig("start-latest", { account: acc, startAt: "latest" });
+  try {
+    await polled(r, 2);
+    assert.deepEqual(r.account.sends, [], "nothing old is answered");
+    assert.equal(r.conversation.posts.length, 0, "nothing old is posted");
+    assert.equal(existsSync(join(deskDir(r.home), "OFF")), false, "the old /pause is not done again");
+    assert.equal(existsSync(join(deskDir(r.home), "MUTE")), false, "nor the old /mute");
+    assert.equal(await cursorText(r.home), "3\n");
+    text(r, "/status", 4);
+    await polled(r, 3);
+    assert.equal(r.account.sends.length, 1, "what comes after the start is answered");
+  } finally {
+    await r.bridge.dispose();
+  }
+});
+
+test("agentless: a text and /new get the desk's own refusal; /status names no session", async () => {
+  const home = await freshHome("agentless");
+  const clock = new Clock(NOW);
+  const r = await rig("agentless", { home, clock, agentless: true, desk: createDeskOutlet({ home, clock }) });
+  try {
+    await polled(r, 1);
+    text(r, "NVDA?", 1);
+    await polled(r, 2);
+    text(r, "/new", 2);
+    await polled(r, 3);
+    text(r, "/status", 3);
+    await polled(r, 4);
+    assert.deepEqual(r.account.sends.slice(0, 2).map((s) => s.text), [NO_AGENT, NO_AGENT]);
+    const status = String(r.account.sends[2]!.text);
+    assert.doesNotMatch(status, /desk session|turns today/);
+    assert.match(status, /^up 1h 30m/);
+  } finally {
+    await r.bridge.dispose();
+  }
+});
 
 test("an inbox text is posted with its key and its reply's context", async () => {
   let contextAsked: string | undefined;

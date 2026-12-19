@@ -163,6 +163,13 @@ export interface PhoneBridgeDeps {
   router?: () => PhoneConversation | undefined;
   /** When given, the inbox is not read until it settles (src/desk.ts: the router's bind): the outlet is set at once. */
   hold?: Promise<void>;
+  /** Where the bridge starts reading: `cursor` (the default), the stored cursor - a text sent while the face was down
+   * is answered once it is up; `latest`, the account's last message at each start - nothing older is handled or
+   * answered (gravit-mcp's desk: no agent would answer it, and an old `/pause` must not be done again). */
+  startAt?: "cursor" | "latest";
+  /** No agent answers on this desk (gravit-mcp's): `/new` is answered with the desk's refusal as it is, and `/status`
+   * names no desk session and no turns. */
+  agentless?: true;
 }
 
 /** The running bridge: `status`, what the desk's status reports of it; `stop`, the inbox no longer read - the read under
@@ -273,6 +280,26 @@ export function installPhoneBridge(deps: PhoneBridgeDeps): PhoneBridgeHandle {
     }
   };
 
+  /** The cursor set to the account's last message, and stored: nothing already in the inbox is handled. Until the
+   * account answers, it is asked again on the read loop's backoff, so an old text is never handled for want of an
+   * answer. */
+  const skipToLatest = async (): Promise<void> => {
+    let wait = BACKOFF_FIRST_MS;
+    while (!disposed) {
+      try {
+        const answer = await inbox(0, 0, stopping.signal);
+        cursor = answer.last;
+        await persistCursor();
+        return;
+      } catch (err) {
+        if (disposed) return;
+        log(`${BIN}: phone: the account's inbox did not answer (${reasonOf(err)}); asking where it ends again in ${wait / 1000} s`);
+        await sleep(wait);
+        wait = Math.min(wait * 2, BACKOFF_MAX_MS);
+      }
+    }
+  };
+
   /* ---------- the commands ---------- */
 
   const statusReply = async (routed: PhoneConversation | undefined): Promise<string> => {
@@ -280,7 +307,9 @@ export function installPhoneBridge(deps: PhoneBridgeDeps): PhoneBridgeHandle {
       const status = await deps.status();
       const lines = deskStatusLines(status, new Date(clock.now()));
       if (status.ledgerError !== undefined) lines.push(`ledger: unreadable (${status.ledgerError})`);
-      if (routed === undefined) {
+      if (deps.agentless === true) {
+        /* no agent: there is no desk session and no turn to count */
+      } else if (routed === undefined) {
         lines.push(`desk session ${status.deskSession ?? "none yet"}`, `turns today ${status.turnsToday.count}`);
       } else {
         try {
@@ -367,7 +396,10 @@ export function installPhoneBridge(deps: PhoneBridgeDeps): PhoneBridgeHandle {
       return;
     }
     if (command?.cmd === "new") {
-      await answerWithin(conversation.renew().then(() => RENEWED, (err: unknown) => `a new desk conversation could not be opened: ${reasonOf(err)}`), m.network);
+      await answerWithin(conversation.renew().then(
+        () => RENEWED,
+        (err: unknown) => (deps.agentless === true ? reasonOf(err) : `a new desk conversation could not be opened: ${reasonOf(err)}`),
+      ), m.network);
       return;
     }
     if (command !== undefined) {
@@ -430,7 +462,8 @@ export function installPhoneBridge(deps: PhoneBridgeDeps): PhoneBridgeHandle {
   const run = async (): Promise<void> => {
     if (deps.hold !== undefined) await deps.hold;
     if (disposed) return;
-    await load();
+    if (deps.startAt === "latest") await skipToLatest();
+    else await load();
     let backoff = 0;
     let failureSaidAt = Number.NEGATIVE_INFINITY;
     while (!disposed) {
