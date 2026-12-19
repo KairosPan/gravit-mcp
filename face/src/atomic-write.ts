@@ -40,15 +40,17 @@ function alive(pid: number): boolean {
   }
 }
 
-/** Whether the lock at `lock` may be taken over: its pid is dead, unreadable, or it is older than `staleMs`. */
-async function stale(lock: string, staleMs: number): Promise<boolean> {
+/** The lock at `lock`: `held` by a live process, `stale` - its pid dead or unreadable, or older than `staleMs` - and may
+ * be taken over, or `gone`: released since the take that failed, so the take is simply tried again. Reading a vanished
+ * lock as stale would delete the next holder's fresh one. */
+export async function lockState(lock: string, staleMs: number): Promise<"held" | "stale" | "gone"> {
   try {
     const [text, st] = await Promise.all([readFile(lock, "utf8"), stat(lock)]);
-    if (Date.now() - st.mtimeMs > staleMs) return true;
+    if (Date.now() - st.mtimeMs > staleMs) return "stale";
     const pid = Number(text.trim());
-    return !Number.isSafeInteger(pid) || pid <= 0 || !alive(pid);
+    return !Number.isSafeInteger(pid) || pid <= 0 || !alive(pid) ? "stale" : "held";
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "ENOENT";
+    return (err as NodeJS.ErrnoException).code === "ENOENT" ? "gone" : "held";
   }
 }
 
@@ -72,7 +74,9 @@ export async function withFileLock<T>(path: string, fn: () => Promise<T>, opts: 
         await unlink(temp).catch(() => {});
         throw err;
       }
-      if (await stale(lock, staleMs)) {
+      const state = await lockState(lock, staleMs);
+      if (state === "gone") continue;
+      if (state === "stale") {
         await unlink(lock).catch(() => {});
         continue;
       }

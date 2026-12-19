@@ -495,10 +495,10 @@ test("desk/STANDING.md is the pre-close order", () => {
   assert.ok(bytes.length <= STANDING_TEXT_MAX_BYTES);
   const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   for (const phrase of ["before the close", "broker app", "desk_quotes", "1,500 characters", "no stop on file", "nothing else happened",
-    "IEX 15:21:03 ET", "desk/holdings.yml", "Never recommend a trade", "briefs/<date>-preclose.md",
+    "IEX 15:21:03 ET", "desk/holdings.yml", "Never recommend a trade", "desk/journal/briefs/<date>-preclose.md", "Call desk_brief once",
     "suppressed", "each filing", "When 2 to 5 have nothing to say"]) assert.ok(text.includes(phrase), phrase);
   assert.ok(text.startsWith("# The pre-close brief\n\n"), "it opens with its title");
-  assert.ok(text.endsWith("under your directory.\n"), "it ends with the save, and one newline");
+  assert.ok(text.endsWith("before you answer.\n"), "it ends with the save, and one newline");
 });
 
 test("an unwired source: the brief asks nothing, every price is null, and quotesError says why", async () => {

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { withFileLock, writeFileAtomic } from "../src/atomic-write.ts";
+import { lockState, withFileLock, writeFileAtomic } from "../src/atomic-write.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "face-atomic-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -25,7 +25,7 @@ describe("writeFileAtomic", () => {
 });
 
 describe("withFileLock", () => {
-  it("two processes appending under one lock lose no line", async () => {
+  it("four processes appending under one lock lose no line", async () => {
     const counter = join(dir, "counter");
     writeFileSync(counter, "0");
     const script = `
@@ -42,9 +42,17 @@ describe("withFileLock", () => {
       const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], { cwd: FACE, stdio: "inherit" });
       child.on("exit", (code) => done(code));
     });
-    const codes = await Promise.all([run(), run()]);
-    assert.deepEqual(codes, [0, 0]);
-    assert.equal(readFileSync(counter, "utf8"), "400");
+    const codes = await Promise.all([run(), run(), run(), run()]);
+    assert.deepEqual(codes, [0, 0, 0, 0]);
+    assert.equal(readFileSync(counter, "utf8"), "800");
+  });
+
+  it("a lock released between a failed take and its check reads gone, never stale - so no one deletes the next holder's", async () => {
+    assert.equal(await lockState(join(dir, "never-made.lock"), 30_000), "gone");
+    writeFileSync(join(dir, "mine.lock"), `${process.pid}\n`);
+    assert.equal(await lockState(join(dir, "mine.lock"), 30_000), "held");
+    writeFileSync(join(dir, "dead.lock"), "999999999\n");
+    assert.equal(await lockState(join(dir, "dead.lock"), 30_000), "stale");
   });
 
   it("a lock held by a dead pid is taken over", async () => {
