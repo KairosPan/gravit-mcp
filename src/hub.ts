@@ -14,15 +14,21 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, type Tool } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CallToolRequestSchema, GetPromptRequestSchema, ListPromptsRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema,
+  type CallToolResult, type GetPromptResult, type Prompt, type ReadResourceResult, type Resource, type Tool,
+} from "@modelcontextprotocol/sdk/types.js";
 import type { ServiceSpec } from "./services.ts";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 
 interface Mounted {
   spec: ServiceSpec;
   client?: Client;
   tools: Tool[];
+  /** The prompts and resources the service serves, when it declares them. */
+  prompts: Prompt[];
+  resources: Resource[];
   error?: string;
 }
 
@@ -49,6 +55,8 @@ export class Hub {
   readonly writes: boolean;
   private mounted: Mounted[] = [];
   private owner = new Map<string, Mounted>();
+  private promptOwner = new Map<string, Mounted>();
+  private resourceOwner = new Map<string, Mounted>();
   private readonly startMs: number;
 
   constructor(private readonly opts: HubOptions) {
@@ -66,6 +74,8 @@ export class Hub {
         }
         this.owner.set(t.name, m);
       }
+      for (const p of m.prompts) if (!this.promptOwner.has(p.name)) this.promptOwner.set(p.name, m);
+      for (const r of m.resources) if (!this.resourceOwner.has(r.uri)) this.resourceOwner.set(r.uri, m);
     }
   }
 
@@ -92,12 +102,31 @@ export class Hub {
         tools.push(...page.tools);
         cursor = page.nextCursor;
       } while (cursor);
-      return { spec, client, tools: tools.filter((t) => this.writes || !isWrite(t)) };
+      const caps = client.getServerCapabilities();
+      const prompts: Prompt[] = [];
+      if (caps?.prompts !== undefined) {
+        let pc: string | undefined;
+        do {
+          const page = await withTimeout(client.listPrompts({ cursor: pc }), this.startMs, `${spec.name} did not list its prompts`);
+          prompts.push(...page.prompts);
+          pc = page.nextCursor;
+        } while (pc);
+      }
+      const resources: Resource[] = [];
+      if (caps?.resources !== undefined) {
+        let rc: string | undefined;
+        do {
+          const page = await withTimeout(client.listResources({ cursor: rc }), this.startMs, `${spec.name} did not list its resources`);
+          resources.push(...page.resources);
+          rc = page.nextCursor;
+        } while (rc);
+      }
+      return { spec, client, tools: tools.filter((t) => this.writes || !isWrite(t)), prompts, resources };
     } catch (e) {
       await client.close().catch(() => {});
       const why = e instanceof Error ? e.message : String(e);
       const tail = stderr.trim().split("\n").slice(-3).join(" | ");
-      return { spec, tools: [], error: tail ? `${why} (${tail})` : why };
+      return { spec, tools: [], prompts: [], resources: [], error: tail ? `${why} (${tail})` : why };
     }
   }
 
@@ -105,6 +134,28 @@ export class Hub {
     return [STATUS_TOOL, ...this.owner.keys()].map((n) =>
       typeof n === "string" ? this.owner.get(n)!.tools.find((t) => t.name === n)! : n,
     );
+  }
+
+  listPrompts(): Prompt[] {
+    return [...this.promptOwner.entries()].map(([name, m]) => m.prompts.find((p) => p.name === name)!);
+  }
+
+  listResources(): Resource[] {
+    return [...this.resourceOwner.entries()].map(([uri, m]) => m.resources.find((r) => r.uri === uri)!);
+  }
+
+  /** A prompt from the service that serves it; rejects for one none serves. */
+  async getPrompt(name: string, args: Record<string, string> | undefined): Promise<GetPromptResult> {
+    const m = this.promptOwner.get(name);
+    if (m?.client === undefined) throw new Error(`no prompt ${name} here`);
+    return m.client.getPrompt({ name, ...(args === undefined ? {} : { arguments: args }) }, { timeout: m.spec.timeoutMs });
+  }
+
+  /** A resource from the service that serves it; rejects for one none serves. */
+  async readResource(uri: string): Promise<ReadResourceResult> {
+    const m = this.resourceOwner.get(uri);
+    if (m?.client === undefined) throw new Error(`no resource ${uri} here`);
+    return m.client.readResource({ uri }, { timeout: m.spec.timeoutMs });
   }
 
   status(): Record<string, unknown> {
@@ -117,6 +168,8 @@ export class Hub {
         about: m.spec.about,
         up: !m.error,
         tools: m.tools.map((t) => t.name).filter((n) => this.owner.get(n) === m),
+        ...(m.prompts.length === 0 ? {} : { prompts: m.prompts.length }),
+        ...(m.resources.length === 0 ? {} : { resources: m.resources.length }),
         ...(m.error ? { error: m.error, hint: m.spec.hint } : {}),
       })),
     };
@@ -147,13 +200,17 @@ export class Hub {
     const server = new Server(
       { name: "gravit", version: VERSION },
       {
-        capabilities: { tools: {} },
+        capabilities: { tools: {}, prompts: {}, resources: {} },
         instructions:
-          "gravit's services. market_* are public market reads (US shares, A shares, HK/KR/TW, indices, crypto, options, prediction markets; AKShare and 问财 for China). portfolio_* are the Account's seat: the owner's holdings and history, and, only when writes are on, paper orders within the limits the owner granted this seat. memory_* is the owner's record of decisions and lessons. Call gravit_status if a family of tools is missing.",
+          "gravit's services. market_* are public market reads (US shares, A shares, HK/KR/TW, indices, crypto, options, prediction markets; AKShare and 问财 for China). portfolio_* are the Account's seat: the owner's holdings and history, and, only when writes are on, paper orders within the limits the owner granted this seat. memory_* is the owner's record of decisions and lessons. gravit's own tools - analog_events, read_through, desk_quotes, desk_headlines, desk_state, desk_brief, desk_report, news_stories, follow_list - and its texts (the gravit prompt, gravit_guide) come from the face. Call gravit_status if a family of tools is missing.",
       },
     );
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: this.listTools() }));
     server.setRequestHandler(CallToolRequestSchema, async (req) => this.call(req.params.name, req.params.arguments));
+    server.setRequestHandler(ListPromptsRequestSchema, async () => ({ prompts: this.listPrompts() }));
+    server.setRequestHandler(GetPromptRequestSchema, async (req) => this.getPrompt(req.params.name, req.params.arguments));
+    server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: this.listResources() }));
+    server.setRequestHandler(ReadResourceRequestSchema, async (req) => this.readResource(req.params.uri));
     return server;
   }
 

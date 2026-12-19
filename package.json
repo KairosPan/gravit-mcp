@@ -1,8 +1,8 @@
 {
   "name": "gravit-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "gravit's services as one MCP server: the Market's public reads and the Account's seat, for any agent (Claude Code, Codex, dsh...).",
+  "description": "gravit's services and gravit itself as one MCP server: the Market's public reads, the Account's seat, gravit's own tools and texts, and an always-on desk - for any agent (Claude Code, Codex, ...).",
   "type": "module",
   "license": "Apache-2.0",
   "engines": {
@@ -13,11 +13,13 @@
   },
   "scripts": {
     "mcp": "tsx src/main.ts",
-    "setup": "npm ci && npm ci --prefix market && npm ci --prefix account",
+    "setup": "npm ci && npm ci --prefix market && npm ci --prefix account && npm ci --prefix face",
     "market": "npm run market --prefix market",
     "account": "npm run account --prefix account",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "desk": "npm run desk --prefix face",
+    "desk:ctl": "npm run desk:ctl --prefix face --"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
