@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createIfind, type CnIfind } from "../../src/live/cn-ifind.ts";
 import type { CnHttp, CnReply } from "../../src/live/cn-http.ts";
-import type { CnRelay } from "../../src/live/cn-relay.ts";
 import { createWencai, type CnWencai, type WencaiAnswer, type WencaiOk, type WencaiWord } from "../../src/live/cn-wencai.ts";
 import { createMarketCore } from "../../src/core.ts";
 import { mountCn } from "../../src/routes-cn.ts";
@@ -15,10 +14,9 @@ function wencaiStub(answer: WencaiAnswer) {
   const wencai: CnWencai = { async ask(req) { seen.push(req); return answer; }, budget: () => OK.budget, enabled: () => true };
   return { wencai, seen };
 }
-function startWith(o: { wencai?: CnWencai; cn?: boolean; ifind?: CnIfind } = {}) {
-  const ifind: CnIfind = o.ifind ?? { configured: () => true, ask: async () => ({ kind: "refused", word: "unconfigured" }) };
-  const relay: CnRelay = async () => ({ kind: "refused", word: "unreachable" });
-  const cn = o.cn === false ? undefined : { relay, ifind, ...(o.wencai ? { wencai: o.wencai } : {}) };
+function startWith(o: { wencai?: CnWencai; cn?: boolean } = {}) {
+  const ifind: CnIfind = { configured: () => true, pick: async () => ({ answer: { kind: "refused", word: "unconfigured" }, asked: 0 }) };
+  const cn = o.cn === false ? undefined : { ifind, ...(o.wencai ? { wencai: o.wencai } : {}) };
   const core = createMarketCore({ cn });
   return startMarketServer({ port: 0, mount: (app) => { mountCn(app, core); }, close: () => core.close() });
 }
@@ -96,20 +94,6 @@ describe("POST /api/cn/wencai", () => {
       expect(s.seen).toEqual([{ question }]);
     } finally { await srv.close(); }
   });
-
-  it("leaves /api/cn/ifind asking ifind alone, never counted by wencai", async () => {
-    const s = wencaiStub({ kind: "ok", body: OK });
-    const asked: string[] = [];
-    const ifind: CnIfind = { configured: () => true, async ask(q) { asked.push(q); return { kind: "upstream", status: 200, contentType: "application/json", bytes: new TextEncoder().encode("{}") }; } };
-    const srv = await startWith({ wencai: s.wencai, ifind });
-    try {
-      const query = "A股 2026年10月30日涨跌幅 成交额 主力资金流向 所属概念";
-      const r = await fetch(`${srv.url}/api/cn/ifind`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query }) });
-      expect(r.status).toBe(200);
-      expect(asked).toEqual([query]);
-      expect(s.seen).toEqual([]);
-    } finally { await srv.close(); }
-  });
 });
 
 // The real iFinD client and the real 问财 client behind the real route, over a scripted iFinD: the synthetic tokens reach iFinD's door and
@@ -130,8 +114,7 @@ describe("POST /api/cn/wencai end to end: the token stays inside", () => {
     };
     const ifind = createIfind({ env: () => env, http });
     const wencai = createWencai({ picker: ifind, configured: () => ifind.configured(), perDay: 5 });
-    const relay: CnRelay = async () => ({ kind: "refused", word: "unreachable" });
-    const core = createMarketCore({ cn: { relay, ifind, wencai } });
+    const core = createMarketCore({ cn: { ifind, wencai } });
     const logged = [vi.spyOn(console, "error"), vi.spyOn(console, "log"), vi.spyOn(console, "warn")];
     const srv = await startMarketServer({ port: 0, mount: (app) => { mountCn(app, core); }, close: () => core.close() });
     try {

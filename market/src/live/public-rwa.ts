@@ -26,7 +26,7 @@ import type { ChainName } from "./chain.ts";
 import { chainIdOf, ISSUER_TERMS, knownIssued } from "./dex.ts";
 import { fin, fixedHosts, has, keeper, LIST_MS, nonNeg, pos, PUBLIC_HOSTS, publicNo, readAtOf, readLike, rec, str, type Listing, type PublicDeps, type PublicSource } from "./public-markets.ts";
 import type { MarketSession } from "./trade.ts";
-import { realHttp, unreachable, type Http, type HttpReply } from "./types.ts";
+import { realHttp, unreachable, type HttpReply } from "./types.ts";
 
 const GATE = "https://api.gateio.ws/api/v4";
 const XSTOCKS = "https://api.xstocks.fi/api/v2";

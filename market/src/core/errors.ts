@@ -152,36 +152,3 @@ export function isRefusal(value: unknown): value is Refusal {
     (value as { code: string }).code in CODES
   );
 }
-
-/** A refusal travelling as an exception inside the host; `execute()` turns it
- * back into a value before the driver sees it. */
-export class RefusalError extends Error {
-  constructor(public readonly refusal: Refusal) {
-    super(`${refusal.code}: ${refusal.message}`);
-    this.name = "RefusalError";
-  }
-}
-
-/** `✗ E_VENUE_INVALID_TIF · 加密订单不支持 day，仅 gtc/ioc (alpaca: 422 code 42210000)` */
-export function formatRefusal(r: Refusal): string {
-  const where = r.venue ? ` [${r.venue}]` : "";
-  const native = r.native === undefined ? "" : ` (${renderNative(r.native)})`;
-  return `✗ ${r.code}${where} · ${r.message}${native}`;
-}
-
-function renderNative(native: unknown): string {
-  if (typeof native === "string") return native;
-  if (native && typeof native === "object") {
-    const n = native as Record<string, unknown>;
-    const parts: string[] = [];
-    if (n.status !== undefined) parts.push(String(n.status));
-    if (n.code !== undefined) parts.push(`code ${String(n.code)}`);
-    if (n.message !== undefined) parts.push(String(n.message));
-    if (n.msg !== undefined) parts.push(String(n.msg));
-    if (typeof n.response === "string") parts.push(n.response);
-    if (typeof n.error === "string") parts.push(n.error);
-    if (parts.length) return parts.join(" ");
-    return JSON.stringify(native);
-  }
-  return String(native);
-}

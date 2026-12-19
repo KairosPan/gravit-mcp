@@ -1,23 +1,14 @@
-/** LUNHUI'S REACH AND THE AKSHARE SIDECAR on the market: the four route bodies of account/src/portfolio/server.ts at cb4930c4 —
- * `/api/cn/relay`, `/api/cn/ifind`, `/api/akshare/tools` and `/api/akshare/call` — with their status tables, moved verbatim (account split,
- * plan A1). Where they read `opts.cn` and `opts.akshare` they read the core's. Each answers the upstream's status, content type and bytes
- * unchanged, marked by a header; a refusal is its own word and status. The account's relays to these are gone (plan A2 task 7): Lunhui asks the market itself.
+/** 问财 AND THE AKSHARE SIDECAR on the market. The AKShare route bodies are account/src/portfolio/server.ts's at cb4930c4, moved verbatim
+ * (account split, plan A1), reading the core's `akshare`; 问财 reads the core's `cn.wencai`. Each answers its own refusal word and status.
  *
- *   GET  /api/cn/relay?url=        the relay (live/cn-relay.ts): Tencent's and Eastmoney's listed hosts, bytes unchanged · x-cn-relay
- *   POST /api/cn/ifind {query}     iFinD's one query (live/cn-ifind.ts) · x-cn-ifind
  *   POST /api/cn/wencai {question, type?, limit?}   one 问财 question through iFinD (live/cn-wencai.ts): a table, or a refusal word · x-cn-wencai
  *   GET  /api/akshare/tools        the sidecar's tools (live/akshare.ts)
  *   POST /api/akshare/call {tool, arguments?}   one tool's answer, unchanged; a caller that goes away aborts the ask */
 import type express from "express";
 import { isRefusal } from "./core/errors.ts";
 import type { AkshareWord } from "./live/akshare.ts";
-import { IFIND_QUERY } from "./live/cn-ifind.ts";
 import type { WencaiWord } from "./live/cn-wencai.ts";
-import { RELAY_URL_MAX, relayTarget } from "./live/cn-relay.ts";
 import type { MarketCore } from "./core.ts";
-
-const RELAY_STATUS = { "not-listed": 403, timeout: 504, "too-large": 502, unreachable: 502, off: 503 } as const;
-const IFIND_STATUS = { unconfigured: 503, credential: 502, timeout: 504, "too-large": 502, unreachable: 502, "not-the-query": 400, off: 503 } as const;
 
 const WENCAI_STATUS = { "bad-question": 400, "bad-type": 400, off: 503, unconfigured: 503, budget: 429, credential: 502, timeout: 504, "too-large": 502, unreachable: 502, upstream: 502 } as const satisfies Record<WencaiWord, number>;
 
@@ -34,40 +25,7 @@ export const wrap = (fn: (req: express.Request, res: express.Response) => Promis
   });
 };
 
-/** `cnQueueMs`: how long past a relay target's own limit a request may wait for a slot in the relay's queue (milliseconds): 3000 unless said */
-export function mountCn(app: express.Express, core: MarketCore, o: { cnQueueMs?: number } = {}): void {
-  // Lunhui's reach: two reads, behind the fence. Each answers the upstream's status, content type and bytes unchanged, marked by a header;
-  // a refusal is its own word and status
-  app.get("/api/cn/relay", wrap(async (req, res) => {
-    const refuse = (word: keyof typeof RELAY_STATUS) => void res.status(RELAY_STATUS[word]).set("x-cn-relay", "refused").json({ ok: false, relay: word });
-    const raw = req.query.url;
-    if (typeof raw !== "string" || raw.length > RELAY_URL_MAX) return refuse("not-listed");
-    if (!core.cn) return refuse("off");
-    const target = relayTarget(raw);
-    if (!target) return refuse("not-listed");
-    const headers: Record<string, string> = {};
-    for (const k of ["accept", "referer", "user-agent"]) { const v = req.headers[k]; if (typeof v === "string") headers[k] = v; }
-    // a request queued for a slot has no deadline of its own until it holds one: its whole wait is bounded here
-    let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), target.timeoutMs + (o.cnQueueMs ?? 3_000)); });
-    const gone = new AbortController();
-    res.on("close", () => gone.abort());
-    const a = await Promise.race([core.cn.relay(raw, headers, gone.signal), late]).finally(() => clearTimeout(timer));
-    if (a === "late") { gone.abort(); return refuse("timeout"); }
-    if (a.kind === "refused") return refuse(a.word);
-    res.status(a.status).set("x-cn-relay", "upstream").set("x-content-type-options", "nosniff").set("content-type", a.contentType ?? "application/octet-stream");
-    if (a.status >= 300 && a.status < 400 && a.location) res.set("location", a.location);
-    res.send(Buffer.from(a.bytes));
-  }));
-  app.post("/api/cn/ifind", wrap(async (req, res) => {
-    const refuse = (word: keyof typeof IFIND_STATUS) => void res.status(IFIND_STATUS[word]).set("x-cn-ifind", "refused").json({ ok: false, ifind: word });
-    const q = (req.body as { query?: unknown } | undefined)?.query;
-    if (typeof q !== "string" || !IFIND_QUERY.test(q)) return refuse("not-the-query");
-    if (!core.cn) return refuse("off");
-    const a = await core.cn.ifind.ask(q);
-    if (a.kind === "refused") return refuse(a.word);
-    res.status(a.status).set("x-cn-ifind", "upstream").set("x-content-type-options", "nosniff").set("content-type", a.contentType ?? "application/octet-stream").send(Buffer.from(a.bytes));
-  }));
+export function mountCn(app: express.Express, core: MarketCore): void {
   // 问财: one question, answered as a table. The client validates; the route hands it the body when that is a JSON object, else {}
   app.post("/api/cn/wencai", wrap(async (req, res) => {
     const refuse = (word: WencaiWord, message: string, detail?: unknown) => void res.status(WENCAI_STATUS[word]).set("x-cn-wencai", "refused").json({ ok: false, wencai: word, message, ...(detail ? { detail } : {}) });

@@ -28,8 +28,17 @@ describe("the market holds no wallet", () => {
   it("market/src names no wallet home", () => {
     expect(files.filter((f) => /BUYER_HOME|\.buyer-agent-demo/.test(text(f)))).toEqual([]);
   });
+  it("market/src never reads the trading keys", () => {
+    // the Market's Alpaca keys are .env.news's NEWS_ names (live/news-keys.ts), read for news only: the trading account's key file, its
+    // APCA_ variables and its trading hosts are named nowhere in market/src, comments included. Alpaca's market-data host and its key
+    // headers (APCA-API-KEY-ID, with dashes) are not the trading keys
+    const TRADING = /\.env\.alpaca|APCA_|(?:paper-)?api\.alpaca\.markets/;
+    for (const s of [".env.alpaca", "APCA_API_KEY_ID", "api.alpaca.markets", "paper-api.alpaca.markets"]) expect(TRADING.test(s), s).toBe(true);
+    for (const s of ["data.alpaca.markets", "stream.data.alpaca.markets", "APCA-API-KEY-ID", ".env.news"]) expect(TRADING.test(s), s).toBe(false);
+    expect(files.filter((f) => TRADING.test(text(f)))).toEqual([]);
+  });
   it("the market carries the keyless modules", () => {
-    for (const f of ["public-markets","stream-hub","china","akshare","cn-relay","cn-ifind","prices","us-quotes","public-stocks","public-rwa","history-stocks"])
+    for (const f of ["public-markets","stream-hub","china","akshare","cn-ifind","prices","us-quotes","public-stocks","public-rwa","history-stocks"])
       expect(existsSync(join(SRC, "live", `${f}.ts`))).toBe(true);
   });
   it("the market's reads say nothing of an account", () => {
@@ -38,8 +47,8 @@ describe("the market holds no wallet", () => {
     // anywhere in market/src: no sentence that says the account refuses for the market, and no route of the account's named as its own
     for (const f of files) expect(text(f), f).not.toMatch(/the account does not look for a way around it|this Account runs no|\/api\/account\/(explore|quotes|candles|book|trades|stream)\b/);
   });
-  it("the README names the port, the scripts and the AKShare command", () => {
+  it("the README names the port, the scripts, the AKShare command and the news keys", () => {
     const r = readFileSync(join(ROOT, "README.md"), "utf8");
-    for (const s of ["127.0.0.1:4821", "npm run market", "npm run market:service", "MARKET_AKSHARE_BIN", "MARKET_BIND", "MARKET_HOSTS", "NOTICE", "npm run market:mcp", "FACE_MARKET_URL"]) expect(r).toContain(s);
+    for (const s of ["127.0.0.1:4821", "npm run market", "npm run market:service", "MARKET_AKSHARE_BIN", "MARKET_BIND", "MARKET_HOSTS", "NOTICE", "npm run market:mcp", "FACE_MARKET_URL", ".env.news", "NEWS_ALPACA_KEY_ID", "NEWS_ALPACA_SECRET_KEY", "NEWS_FINNHUB_KEY"]) expect(r).toContain(s);
   });
 });

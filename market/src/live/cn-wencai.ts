@@ -25,8 +25,7 @@ export interface CnWencai {
   enabled(): boolean;
 }
 
-/** QuantAPI errorcodes that mean the access token, not the question, was refused: Lunhui's set (face/plugins/lunhui/lib/wencai.mjs),
- * copied, since the market imports nothing from face/ */
+/** QuantAPI errorcodes that mean the access token, not the question, was refused */
 const CREDENTIAL_CODES = new Set([-1010, -1011, -1300, -1301, -1302, -1303]);
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const MESSAGES = {

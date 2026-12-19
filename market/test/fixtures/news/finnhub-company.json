@@ -1,0 +1,35 @@
+[
+  {
+    "category": "company",
+    "datetime": 1796478362,
+    "headline": "Nvidia supplier outlook lifts AI hardware names",
+    "id": 7468952,
+    "image": "https://image.example/finnhub/7468952.jpg",
+    "related": "NVDA",
+    "source": "Yahoo",
+    "summary": "An upbeat outlook from a key Nvidia supplier pushed AI hardware shares higher before the open.",
+    "url": "https://news.example/yahoo/nvidia-supplier-outlook"
+  },
+  {
+    "category": "company",
+    "datetime": 1796436930,
+    "headline": "Nvidia, AMD extend gains in overnight trading",
+    "id": 7468710,
+    "image": "",
+    "related": "NVDA,AMD",
+    "source": "SeekingAlpha",
+    "summary": "Shares of Nvidia and AMD rose in overnight trading on a busy session for chipmakers.",
+    "url": "https://news.example/seekingalpha/nvidia-amd-extend-gains"
+  },
+  {
+    "category": "company",
+    "datetime": 1796420409,
+    "headline": "What analysts are watching in Nvidia's next quarter",
+    "id": 7468533,
+    "image": "https://image.example/finnhub/7468533.jpg",
+    "related": "",
+    "source": "MarketWatch",
+    "summary": "Analysts point to data-center demand and supply as the figures to watch.",
+    "url": "https://news.example/marketwatch/nvidia-next-quarter"
+  }
+]

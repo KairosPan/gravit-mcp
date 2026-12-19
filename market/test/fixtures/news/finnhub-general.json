@@ -1,0 +1,57 @@
+[
+  {
+    "category": "top news",
+    "datetime": 1796482692,
+    "headline": "Treasury yields edge higher ahead of next week's inflation report",
+    "id": 7469105,
+    "image": "https://image.example/finnhub/7469105.jpg",
+    "related": "",
+    "source": "Reuters",
+    "summary": "U.S. Treasury yields rose on Friday as investors positioned for next week's consumer price data.",
+    "url": "https://news.example/reuters/treasury-yields-edge-higher"
+  },
+  {
+    "category": "business",
+    "datetime": 1796482300,
+    "headline": "Chip stocks slip as Nvidia trims gains in afternoon trade",
+    "id": 7469101,
+    "image": "",
+    "related": "NVDA",
+    "source": "CNBC",
+    "summary": "Semiconductor shares pared earlier gains, with Nvidia down more than 1% in afternoon trading.",
+    "url": "https://news.example/cnbc/chip-stocks-slip"
+  },
+  {
+    "category": "top news",
+    "datetime": 1796481425,
+    "headline": "Oil steadies after two days of losses on supply worries",
+    "id": 7469094,
+    "image": "https://image.example/finnhub/7469094.jpg",
+    "related": "",
+    "source": "MarketWatch",
+    "summary": "Crude prices held near their lows of the week as traders weighed supply forecasts.",
+    "url": "https://news.example/marketwatch/oil-steadies"
+  },
+  {
+    "category": "business",
+    "datetime": 1796480568,
+    "headline": "Dollar firms against the yen as Fed speakers stay cautious",
+    "id": 7469087,
+    "image": "",
+    "related": "",
+    "source": "",
+    "summary": "",
+    "url": "https://news.example/finnhub/dollar-firms"
+  },
+  {
+    "category": "top news",
+    "datetime": 1796479831,
+    "headline": "Wall Street opens mixed as investors weigh jobs data",
+    "id": 7469080,
+    "image": "https://image.example/finnhub/7469080.jpg",
+    "related": "",
+    "source": "Bloomberg",
+    "summary": "Stocks opened mixed on Friday after the monthly jobs report came in close to expectations.",
+    "url": "https://news.example/bloomberg/wall-street-opens-mixed"
+  }
+]

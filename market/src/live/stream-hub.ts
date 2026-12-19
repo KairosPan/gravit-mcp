@@ -104,9 +104,9 @@ export const BOOK_TOP = 20;
 export const BACKOFF_MIN_MS = 500;
 export const BACKOFF_MAX_MS = 30_000;
 /** the hub's own look: idle markets let go, keepalives, silent connections, the gate, live flips — and the clock it watches for a sleep */
-const LOOK_MS = 500;
+export const LOOK_MS = 500;
 /** a look this much later than it was due: the machine slept */
-const SLEEP_MS = 5_000;
+export const SLEEP_MS = 5_000;
 /** a connection open and silent this long is dead (a ping went every QUIET_PING_MS meanwhile) */
 const DEAD_MS = 10_000;
 /** a connection not open within this is given up and tried again */

@@ -7,7 +7,7 @@
  * us-quotes.ts are all it needs.
  */
 import { isRefusal, type Refusal } from "../core/errors.ts";
-import { et, fromEt, nextRegularSession } from "../calendar.ts";
+import { et, nextRegularSession } from "../calendar.ts";
 import type { Candle } from "./trade.ts";
 import { unreachable } from "./types.ts";
 import type { Nasdaq } from "./us-quotes.ts";

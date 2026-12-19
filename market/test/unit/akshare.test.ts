@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { AKSHARE_TOOLS, akshareCommand, createAkshare, sidecarEnv, type Akshare, type AkshareAnswer, type AkshareCall } from "../../src/live/akshare.ts";
 
 const FIXTURE = fileURLToPath(new URL("../fixtures/fake-akshare-mcp.mjs", import.meta.url));
-const SECRETS = { IFIND_ACCESS_TOKEN: "a", IFIND_REFRESH_TOKEN: "r", SOME_API_KEY: "k", DB_PASSWORD: "p", X_SECRET: "s" };
+const SECRETS = { IFIND_ACCESS_TOKEN: "a", IFIND_REFRESH_TOKEN: "r", SOME_API_KEY: "k", DB_PASSWORD: "p", X_SECRET: "s", NEWS_ALPACA_KEY_ID: "i", NEWS_ALPACA_SECRET_KEY: "n", NEWS_FINNHUB_KEY: "f" };
 
 const open: Akshare[] = [];
 const dirs: string[] = [];
