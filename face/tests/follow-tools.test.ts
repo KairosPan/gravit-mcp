@@ -13,14 +13,12 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertSupportedJsonSchema, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
 import type { TaskOrigin } from "../src/conversation.ts";
 import { deskDir } from "../src/desk.ts";
 import type { DeskToolDefinition } from "../src/desk-tools.ts";
 import type { ListingReads } from "../src/follow-listing.ts";
-import { FOLLOW_CARRIES_SECRET, FOLLOW_NO_MARKET, followToolDefinitions } from "../src/follow-tools.ts";
+import { FOLLOW_CARRIES_SECRET, FOLLOW_NO_MARKET, OPERATOR_ONLY, followToolDefinitions } from "../src/follow-tools.ts";
 import { followOps, loadFollows } from "../src/follows.ts";
-import { OPERATOR_ONLY } from "../src/task-tools.ts";
 import type { UpstreamAnswer } from "../src/upstream-proxy.ts";
 
 const FACE = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -115,11 +113,6 @@ const ALTMAN = { name: "Sam Altman", kind: "person", names: ["Sam Altman", "奥�
 
 type Answer = Record<string, unknown> & { proposal: string; sha256: string; names: string[]; symbol?: string };
 
-/** `out` against the tool's output schema, as dsh-tools checks each result: no violation. */
-function fitsSchema(tool: DeskToolDefinition, out: unknown): void {
-  assert.deepEqual(validateJsonSchemaValue(tool.output.schema as never, out), [], JSON.stringify(out));
-}
-
 /** The pending proposals in the store. */
 async function pending(home: string) {
   const load = await loadFollows(home);
@@ -133,29 +126,6 @@ async function nothingStored(home: string): Promise<void> {
 }
 
 /* ---------- the cases ---------- */
-
-const PROPOSE_DESCRIPTION =
-  "Propose following a name's news: a company listed anywhere or nowhere, a share, an index or a person. Use it when the operator asks to follow something's news, to watch it, or to stop following it (then replaces with remove: true). Only in a turn the operator's message opened. It adds nothing: the operator sees a card in the browser and confirms it there. Until they do, nothing changes: never say it is done. kind is company, share, index or person. listing is US, HK, KR, TW, CN or index with symbol as the Market writes it (NVDA, 00700, 005930, 2330, 600519, jp:n225), or unlisted; a person has none and needs a note naming the companies it bears on. names are 1 to 10 names it is matched by in Chinese and English news, people and products included (OpenAI, 奥特曼, Sam Altman, ChatGPT). replaces is the id of the follow this changes. A price threshold is not a follow: the operator writes it in desk/rules.yml.";
-
-test("the two tools, in order, with their descriptions", () => {
-  const { defs, propose, list } = setup();
-  assert.deepEqual(defs.map((d) => d.name), ["follow_propose", "follow_list"]);
-  assert.equal(propose.description, PROPOSE_DESCRIPTION);
-  for (const needle of ["desk/rules.yml", "remove: true", "confirms it there", "nothing changes: never say it is done"]) assert.ok(propose.description.includes(needle), needle);
-  assert.equal(list.description, "The names the operator follows and the cards still waiting: ids, names, kinds, listings, what each is matched by.");
-  /* none required: the code says what each case needs */
-  assert.equal("required" in propose.parameters, false);
-  assert.equal(propose.parameters.additionalProperties, false);
-  assert.deepEqual(Object.keys(propose.parameters.properties as object), ["name", "kind", "listing", "symbol", "names", "note", "replaces", "remove"]);
-  for (const tool of defs) {
-    /* dsh-tools' ToolRuntime.register runs this on every output schema */
-    assert.doesNotThrow(() => assertSupportedJsonSchema(tool.output.schema as never), tool.name);
-    assert.equal(tool.timeoutMs, 15_000);
-  }
-  assert.deepEqual(propose.presentCall({ name: "OpenAI" }), { card: "generic", title: "Propose follow: OpenAI", kind: "read" });
-  /* a stop is titled by the follow it stops */
-  assert.deepEqual(propose.presentCall({ replaces: "f_0123abcd", remove: true }), { card: "generic", title: "Propose stop: f_0123abcd", kind: "read" });
-});
 
 test("outside an operator's turn it is refused with OPERATOR_ONLY and nothing is stored", async () => {
   const { home, propose, asked } = setup({ operator: () => false });
@@ -191,7 +161,6 @@ test("an unlisted company proposes without asking the Market", async () => {
   assert.match(out.proposal, /^fp_[0-9a-f]{8}$/);
   assert.match(out.sha256, /^[0-9a-f]{64}$/);
   assert.deepEqual(out, { ok: true, proposal: out.proposal, sha256: out.sha256, name: "OpenAI", kind: "company", listing: "unlisted", names: OPENAI.names });
-  fitsSchema(propose, out);
   assert.deepEqual(asked, [], "no read asked");
   const [stored, ...rest] = await pending(home);
   assert.deepEqual(rest, []);
@@ -202,7 +171,6 @@ test("an unlisted company proposes without asking the Market", async () => {
   /* a person: no listing, its note, no read */
   const person = await propose.execute(ALTMAN, exec) as Answer;
   assert.deepEqual(person, { ok: true, proposal: person.proposal, sha256: person.sha256, name: "Sam Altman", kind: "person", listing: null, names: ALTMAN.names, note: ALTMAN.note });
-  fitsSchema(propose, person);
   assert.deepEqual(asked, []);
 
   /* the store's own check, its refusal as it is, before any read */
@@ -265,7 +233,6 @@ test("a Hong Kong follow takes the Market's symbol and name; a change keeps the 
   assert.equal(out.symbol, "00700");
   assert.deepEqual(out.names, ["腾讯控股", "腾讯", "TENCENT"]);
   assert.deepEqual(out, { ok: true, proposal: out.proposal, sha256: out.sha256, name: "腾讯", kind: "share", listing: "HK", symbol: "00700", names: ["腾讯控股", "腾讯", "TENCENT"] });
-  fitsSchema(propose, out);
   assert.deepEqual(asked, ["quotes pairs=hk%7C00700"], "asked in the Market's form");
   const [stored] = await pending(home);
   assert.equal(stored!.symbol, "00700");
@@ -320,7 +287,6 @@ test("replaces and remove", async () => {
   assert.equal(change.replaces, openai.id);
   assert.equal("remove" in change, false);
   assert.deepEqual(change.names, [...OPENAI.names, "Sora"]);
-  fitsSchema(propose, change);
 
   /* a stop answers remove and the follow's own version, whatever else it was handed */
   const stop = await propose.execute({ replaces: openai.id, remove: true, name: "Other" }, exec) as Answer;
@@ -328,7 +294,6 @@ test("replaces and remove", async () => {
     ok: true, proposal: stop.proposal, sha256: openai.sha256, name: "OpenAI", kind: "company", listing: "unlisted", names: OPENAI.names,
     replaces: openai.id, remove: true,
   });
-  fitsSchema(propose, stop);
 
   /* a listed follow's stop goes to the store with the Market down: nothing to check */
   const tencent = (await ops.confirm((await ops.propose({ ...TENCENT, symbol: "00700", origin: WEB })).id)).follow;
@@ -361,13 +326,11 @@ test("follow_list: the follows and the waiting cards; an unreadable store answer
       { proposal: stop.id, name: "腾讯", replaces: tencent.id, remove: true },
     ],
   });
-  fitsSchema(list, out);
 
   await writeFile(join(deskDir(home), "follows.json"), "{ cut short");
   const broken = await list.execute({}, exec) as { error: string };
   assert.deepEqual(Object.keys(broken), ["error"]);
   assert.match(broken.error, /^follows\.json is not JSON/);
-  fitsSchema(list, broken);
 });
 
 test("follow_list leaves out a card past the store's 7-day proposal lifetime, and sweeps nothing", async () => {

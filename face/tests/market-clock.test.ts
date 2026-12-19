@@ -13,11 +13,7 @@ import { fileURLToPath } from "node:url";
 import { bjDate, etDate } from "../src/et.ts";
 import { XSHG_CLOCK } from "../src/xshg-clock.ts";
 import { fakeCalendar } from "./desk-fakes.ts";
-import {
-  CALENDAR_DAYS, CALENDAR_RETRY_MS, MAX_WINDOW_DAYS, XNYS_AD_HOC_CLOSURES, XNYS_CLOCK, builtinMarketClock, createMarketCalendar, deskCalendars, easterSunday,
-  sessionBefore, sessionFor, windowCovers, xnysEarlyCloses, xnysHolidays, xnysPrevious, xnysWindow,
-  type DayAnswer, type MarketClock, type MarketSession, type MarketWindow,
-} from "../src/market-clock.ts";
+import { CALENDAR_RETRY_MS, MAX_WINDOW_DAYS, XNYS_AD_HOC_CLOSURES, XNYS_CLOCK, builtinMarketClock, createMarketCalendar, deskCalendars, easterSunday, sessionBefore, sessionFor, windowCovers, xnysEarlyCloses, xnysHolidays, xnysPrevious, xnysWindow, type DayAnswer, type MarketClock, type MarketSession, type MarketWindow } from "../src/market-clock.ts";
 
 const S = (date: string, open: string, close: string, early = false): MarketSession => ({ date, open, close, early });
 const FULL = (date: string): MarketSession => S(date, `${date}T14:30:00Z`, `${date}T21:00:00Z`);

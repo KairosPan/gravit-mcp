@@ -1,28 +1,11 @@
-/** `/data/market/<read>`: the market's public reads and its push channel, proxied (plan A2). The market (the service
- * in the repo's `market/`, on 127.0.0.1:4821, `FACE_MARKET_URL`) holds no key and no wallet; like the account it
- * answers only bare loopback requests, so the page asks the face and the face asks the market, on the same proxy core
- * as the account's half (src/upstream-proxy.ts: the fence, 405, the rebuilt query, the kept-answer cache, stale
- * re-serve, the unreachable codes, the piped stream and the POST rules).
- *
- * Nine exact routes, mapped one to one onto the market's own paths:
- * - seven reads ({@link MARKET_READS}): `explore`, `quotes`, `candles`, `book`, `trades`, `sources` and `options`, each
- *   `/data/market/<read>` → `/api/<read>`, their query names, TTLs and aborts the market's own
- *   ({@link MARKET_QUERY}, {@link MARKET_TTL_MS}, {@link MARKET_ABORT_MS}; the account's public reads they came from
- *   are gone since plan A2's Task 7), `pairs` with its own 2 000 characters;
- * - the stream, `/data/market/stream` → `/api/stream`, piped per browser connection, and its follows,
- *   `POST /data/market/stream/markets` → `/api/stream/markets`, under the account stream's query names, limits and
- *   aborts.
- *
- * The half follows the `mcp-market` row as composed (src/market-row.ts `composedMarketRow`): its URL, or, with the
- * row disabled, 503 `disabled` on every valid request and nothing asked — the account's half is not touched.
- * {@link registerMarketProxy} returns the `explore` and `quotes` reads in-process, which the desk's quotes are taken
- * from (src/market-quotes.ts), and the `candles` read, which the memory's price facts are taken from
- * (src/memory-facts.ts). Nothing of a body, a query or a frame is logged here.
+// face/src/market-proxy.ts
+/** The face's in-process reads of the Market (the service in the repo's `market/`, 127.0.0.1:4821, `FACE_MARKET_URL`):
+ * each read's query names, TTL and abort, and a cached reader over each (src/upstream-proxy.ts). In gravit-agent this
+ * module also proxied the page's `/data/market/*` routes and its stream; gravit-mcp has no page.
  * @module
  */
 import { marketUrl } from "./market-row.ts";
-import type { RouteRegistrar } from "./static.ts";
-import { mountReads, mountStream, type UpstreamRead, type UpstreamRouteRead, type UpstreamSettings } from "./upstream-proxy.ts";
+import { upstreamReads, type UpstreamRead, type UpstreamRouteRead } from "./upstream-proxy.ts";
 
 /** The market's public reads and source directory, in the order they are mounted. */
 const READ_NAMES = ["explore", "quotes", "candles", "book", "trades", "sources", "options"] as const;
@@ -61,35 +44,13 @@ export const MARKET_READS: readonly UpstreamRead[] = READ_NAMES.map((name) => ({
   abortMs: MARKET_ABORT_MS[name],
 }));
 
-/** A malformed request's answer, in the market's words. */
-const INVALID = '{"ok":false,"error":"invalid market request"}';
-
-/** Mount the market's nine routes on the host webserver. `url` defaults to `FACE_MARKET_URL` or
- * `http://127.0.0.1:4821`; `disabled` is the composed `mcp-market` row's. `explore`, `quotes` and `candles` are those reads
- * in-process, through the same caches their routes are served from; `dispose` forgets every kept answer and aborts
- * every open stream's upstream. */
-export function registerMarketProxy(
-  webServer: RouteRegistrar,
-  deps: { url?: string; fetch?: typeof fetch; now?: () => number; disabled?: boolean } = {},
-): { explore: UpstreamRouteRead; quotes: UpstreamRouteRead; candles: UpstreamRouteRead; dispose(): void } {
-  const s: UpstreamSettings = {
-    url: (deps.url ?? marketUrl()).replace(/\/+$/, ""),
-    doFetch: deps.fetch ?? fetch,
-    now: deps.now ?? Date.now,
-    disabled: deps.disabled === true,
-    invalid: INVALID,
+/** The Market's reads in process at `url` (default `FACE_MARKET_URL` or 127.0.0.1:4821), each through its own cache:
+ * `explore`, `quotes` and `candles`, as the desk's quotes, the analog's bars and the memory's price facts read them. */
+export function marketReads(deps: { url?: string; fetch?: typeof fetch; now?: () => number } = {}): Record<"explore" | "quotes" | "candles", UpstreamRouteRead> {
+  const s = { url: (deps.url ?? marketUrl()).replace(/\/+$/, ""), doFetch: deps.fetch ?? fetch, now: deps.now ?? Date.now, disabled: false };
+  const of = (name: MarketReadName): UpstreamRouteRead => {
+    const reads = upstreamReads(MARKET_READS[READ_NAMES.indexOf(name)]!, s);
+    return (query, fresh = false) => reads.read(query, fresh);
   };
-  const reads = mountReads(webServer, s, MARKET_READS);
-  const stream = mountStream(webServer, s, {
-    face: "/data/market/stream", upstream: "/api/stream", followFace: "/data/market/stream/markets", followUpstream: "/api/stream/markets",
-  });
-  return {
-    explore: reads.read.get("/data/market/explore")!,
-    quotes: reads.read.get("/data/market/quotes")!,
-    candles: reads.read.get("/data/market/candles")!,
-    dispose: () => {
-      reads.clear();
-      stream.abortAll();
-    },
-  };
+  return { explore: of("explore"), quotes: of("quotes"), candles: of("candles") };
 }

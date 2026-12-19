@@ -1,45 +1,9 @@
-/** `/data/seat.json`: the Account seat's standing for the screen (spec
- * 2026-10-20 §5.4). The face reads the Account's own `GET /api/account` — a
- * plain loopback fetch, no Origin, which the Account's fence answers to any
- * local process — and reduces it to what the seat box draws: the service
- * reachable or not, the seat absent / knocking / admitted / expired / revoked
- * with its limits, the venues with the paper ones marked, the cards waiting
- * for the owner under the face's Account › Cards. The seat is found by the NAME the owner typed when
- * admitting it (`face/src/account-seat.ts` ACCOUNT_SEAT_NAME): the face never
- * reads the seat's key file, and this route touches no key and no home.
- *
- * The read is the proxy's (spec 2026-10-22 §5.2): the route reads through an
- * {@link AccountReader} — the one `registerAccountProxy` returns, which
- * `main.ts` hands it, so this route and `/data/account` share one upstream
- * read — and keeps no cache and no flight of its own. A 2xx answer is served
- * for {@link SEAT_TTL_MS}, the proxy's `account` route's TTL; `?fresh=1` — the
- * flag `/data/account` takes too — skips it and never joins a plain read
- * already in flight: it asks again once that one settles, so the read after a
- * receipt sees the card the receipt announced; plain reads share one fetch,
- * fresh reads share one fetch.
- *
- * Failure is a state, not an error: an unreachable, refusing, hanging or
- * unreadable service answers `reachable: false` with the failure's CODE
- * (`ECONNREFUSED`, `timeout` — the headers or the body past the abort —,
- * `http 403`, `unreadable`), never its text, and nothing is served stale — the
- * service's absence is the fact to show; a failure is never kept, so the next
- * read asks again. A seat row the operator disabled answers `disabled` and
- * asks nothing. The seat it describes carries 34 real-account tools: the
- * wallet's reads, waits, words and writes, and a connected venue's own bars
- * and book; the market's public reads are the `mcp-market` row's
- * (src/market-row.ts), not the seat's. */
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { ACCOUNT_TTL_MS, codeOf, createAccountReader, type AccountAnswer, type AccountReader } from "./account-proxy.ts";
-import { ACCOUNT_SEAT_NAME, seatUrl } from "./account-seat.ts";
-import { FORBIDDEN, isTrustedDataRequest } from "./http.ts";
-import type { RouteRegistrar } from "./static.ts";
-
-/** How long one answer is served without asking the Account again: the proxy's `account` route's, whose
- * cache this route reads through. */
-export const SEAT_TTL_MS = ACCOUNT_TTL_MS.account;
-/** How long the Account may take to answer the reader this route makes when it is handed none: its
- * `/api/account` settles venue polls for up to 3 s. */
-export const SEAT_TIMEOUT_MS = 7_000;
+// face/src/seat.ts
+/** A seat's standing at the Account, read from the Account's `GET /api/account` body: its paper venues, its limits,
+ * its cards ({@link seatView}). The news rule leaves the seat's paper venues out of the owner's holdings
+ * (src/news-holdings.ts). In gravit-agent this module also served the page's `/data/seat.json`; gravit-mcp has no page.
+ * @module
+ */
 
 export interface SeatLimit {
   scope: string;
@@ -94,23 +58,6 @@ export interface SeatView {
   venues?: SeatVenue[];
   cards?: SeatCard[];
   others?: number;
-}
-
-export interface SeatDeps {
-  /** The Account service; default `FACE_ACCOUNT_URL` or `http://127.0.0.1:4820`. */
-  url?: string;
-  /** The seat's name at the Account (the face's Account › Agents); default `gravit`. */
-  seatName?: string;
-  /** The Account's `GET /api/account` through the proxy's cache: `main.ts` hands the one
-   * `registerAccountProxy` returns. None: the route makes its own from `url`, `fetch`, `now` and `timeoutMs`. */
-  reader?: AccountReader;
-  /** The fetch of the reader the route makes when it is handed none. */
-  fetch?: typeof fetch;
-  now?: () => number;
-  /** The abort of the reader the route makes when it is handed none; default {@link SEAT_TIMEOUT_MS}. */
-  timeoutMs?: number;
-  /** The composed `mcp-account` row is disabled: the route answers `disabled` and never asks the Account. */
-  disabled?: boolean;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -224,49 +171,4 @@ export function seatView(account: unknown, seatName: string, url: string, nowMs:
   if (address !== undefined) view.seat!.address = address;
   if (validUntil !== undefined) view.seat!.validUntil = validUntil;
   return view;
-}
-
-/** Mount `GET /data/seat.json` on the host webserver. */
-export function registerSeatRoute(webServer: RouteRegistrar, deps: SeatDeps = {}): void {
-  const url = (deps.url ?? seatUrl()).replace(/\/+$/, "");
-  const seatName = deps.seatName ?? ACCOUNT_SEAT_NAME;
-  const now = deps.now ?? Date.now;
-  const reader = deps.reader ?? createAccountReader({ url, fetch: deps.fetch, now, abortMs: { account: deps.timeoutMs ?? SEAT_TIMEOUT_MS } });
-
-  const unreachable = (error: string): string => JSON.stringify({ ok: true, url, reachable: false, error } satisfies SeatView);
-
-  /** The reader's answer reduced to the box's view. Never rejects: a reader that does is its failure's code. */
-  const read = async (fresh: boolean): Promise<string> => {
-    let answer: AccountAnswer;
-    try {
-      answer = await reader.read(fresh);
-    } catch (err) {
-      return unreachable(codeOf(err));
-    }
-    if ("unreachable" in answer) return unreachable(answer.unreachable);
-    if (answer.status !== 200) return unreachable(`http ${answer.status}`);
-    let account: unknown;
-    try {
-      account = JSON.parse(answer.body);
-    } catch {
-      return unreachable("unreadable");
-    }
-    return JSON.stringify(seatView(account, seatName, url, now()));
-  };
-
-  const send = (res: ServerResponse, status: number, body: string): void => {
-    res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
-    res.end(body);
-  };
-
-  webServer.register({
-    kind: "exact",
-    path: "/data/seat.json",
-    handler: async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-      if (!isTrustedDataRequest(req)) return send(res, 403, FORBIDDEN);
-      if (deps.disabled === true) return send(res, 200, unreachable("disabled"));
-      const fresh = /[?&]fresh=1(?:&|$)/.test(req.url ?? "");
-      return send(res, 200, await read(fresh));
-    },
-  });
 }

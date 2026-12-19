@@ -1,6 +1,6 @@
 // face/plugins/analog/views-row.mjs
 /**
- * `analog-views` - the analog backbone row. It provides the `analogViews` service the tool row injects: one keep of
+ * The analog service ({@link createAnalogViews}; a dsh row in gravit-agent, a plain factory here): one keep of
  * daily histories read through the market (`createBarsKeep`) and one view store under the harness home
  * (`createViewStore`), both for the row's life, so two scans at once share each company's read and a later scan of
  * the same trading day reads again only SPY, the present case's stock and any history that was read short.
@@ -14,7 +14,7 @@
  * at `FACE_MARKET_URL` (default `http://127.0.0.1:4821`) and nowhere else.
  *
  * Config: `viewsDir`, the absolute views directory (`$DSH_HOME/face/analog/views`). `market`, `ask` and `now` are
- * test-only. The service is provided inside `ctx.effect`, so a reload of the row disposes it.
+ * test-only.
  */
 import { isAbsolute } from "node:path";
 import { DEFAULT_MARKET_URL, marketOrigin } from "../lib/market-origin.mjs";
@@ -23,16 +23,12 @@ import { scanEvents } from "./lib/event-scan.mjs";
 import { createPageRecord } from "./lib/pages.mjs";
 import { createViewStore } from "./lib/views.mjs";
 
-export const name = "analog-views";
-export const inject = [];
-
 /**
- * @param {any} ctx the row's context
  * @param {{ viewsDir?: unknown, market?: string, ask?: import("./lib/bars.mjs").Ask, now?: () => Date }} config
  */
-export function apply(ctx, config) {
+export function createAnalogViews(config) {
   const viewsDir = config?.viewsDir;
-  if (typeof viewsDir !== "string" || !isAbsolute(viewsDir)) throw new Error(`${name}: viewsDir must be an absolute path`);
+  if (typeof viewsDir !== "string" || !isAbsolute(viewsDir)) throw new Error("analog: viewsDir must be an absolute path");
   const ask = config.ask ?? marketAsk(marketOrigin(config.market ?? (process.env.FACE_MARKET_URL || DEFAULT_MARKET_URL)));
   const now = config.now ?? (() => new Date());
   const keep = createBarsKeep({ ask });
@@ -51,5 +47,5 @@ export function apply(ctx, config) {
     /** @param {string} id */
     readView: (id) => store.read(id),
   };
-  ctx.effect(() => ctx.provide("analogViews", service));
+  return service;
 }

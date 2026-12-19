@@ -122,12 +122,12 @@ test("runDesk names a switch it cannot write or remove, and exits 1", async () =
   assert.match(line, /: E[A-Z]+$/);
 });
 
-test("the CLI acts on the home DSH_HOME names and exits with the command's code once its line is out", async () => {
+test("the CLI acts on the home GRAVIT_HOME names and exits with the command's code once its line is out", async () => {
   const h = await home();
   const script = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "desk.ts");
   const run = (args: string[]): Promise<{ code: number | string | null; stdout: string }> => new Promise((resolve) => execFile(process.execPath,
     [join(dirname(script), "..", "node_modules", "tsx", "dist", "cli.mjs"), script, ...args],
-    { env: { ...process.env, DSH_HOME: h }, encoding: "utf8" }, (err, stdout) => resolve({ code: err === null ? 0 : (err.code ?? null), stdout })));
+    { env: { ...process.env, GRAVIT_HOME: h }, encoding: "utf8" }, (err, stdout) => resolve({ code: err === null ? 0 : (err.code ?? null), stdout })));
   const paused = await run(["pause", "30m"]);
   assert.equal(paused.code, 0);
   assert.match(paused.stdout, /^paused until (\d{4}-\d{2}-\d{2} )?\d{2}:\d{2} ET\n$/, "dated when run in the half hour before midnight ET");

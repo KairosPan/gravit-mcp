@@ -1,8 +1,8 @@
 // face/plugins/readthrough/service-row.mjs
 /**
- * `read-through-service` - the read-through backbone row. It provides the `readThrough` service the tool row injects:
- * one record under the harness home (`createRecord`) held for the row's life, the annotation runs open now, and the
- * face's half once the face wires it.
+ * The read-through service ({@link createReadThrough}): one record under the face's home (`createRecord`), the
+ * annotation runs open now, and the face's half once the face wires it. In gravit-agent this file was a dsh row that
+ * provided the service to the tool row; gravit-mcp's MCP server (src/mcp.ts) makes it with this factory.
  *
  * The service: `wire({ prices, deskSymbols, usSessionOn, now })`, the face's half - `now` the clock the service
  * stamps its lines and measures its prints on - which may be wired again; `ready()`,
@@ -20,8 +20,7 @@
  * calls for one company in a run - arriving together or not - is `ALREADY_GIVEN` before any line says it was sent.
  *
  * Config: `recordDir`, the absolute record directory. `universe` and `now` are test-only; a `now` given here is used
- * in place of the face's clock. The service is provided
- * inside `ctx.effect`, so a reload of the row disposes it.
+ * in place of the face's clock.
  */
 import { isAbsolute } from "node:path";
 import { UNIVERSE, UNIVERSE_AS_OF } from "../analog/lib/universe.mjs";
@@ -30,9 +29,6 @@ import { renderBlock, renderLater } from "./lib/block.mjs";
 import { refuse } from "./lib/errors.mjs";
 import { NEVER, fenceOf } from "./lib/fence.mjs";
 import { createRecord, newId } from "./lib/record.mjs";
-
-export const name = "read-through-service";
-export const inject = [];
 
 /**
  * @typedef {{ symbol: string, price: number | null, changePct: number | null, feed: string, asOf: string | null }} Quote
@@ -43,12 +39,11 @@ export const inject = [];
  */
 
 /**
- * @param {any} ctx the row's context
  * @param {{ recordDir?: unknown, universe?: string[], now?: () => Date }} config
  */
-export function apply(ctx, config) {
+export function createReadThrough(config) {
   const recordDir = config?.recordDir;
-  if (typeof recordDir !== "string" || !isAbsolute(recordDir)) throw new Error(`${name}: recordDir must be an absolute path`);
+  if (typeof recordDir !== "string" || !isAbsolute(recordDir)) throw new Error("read-through: recordDir must be an absolute path");
   const universe = config.universe ?? UNIVERSE;
   const record = createRecord(recordDir);
   /** @type {Wiring | undefined} */
@@ -230,5 +225,5 @@ export function apply(ctx, config) {
       return run;
     },
   };
-  ctx.effect(() => ctx.provide("readThrough", service));
+  return service;
 }

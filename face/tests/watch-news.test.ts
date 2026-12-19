@@ -25,7 +25,6 @@ import type { DeskClock } from "../src/desk-session.ts";
 import { etDate } from "../src/et.ts";
 import type { MarketQuoteSource } from "../src/market-quotes.ts";
 import { NEWS_BRIEF_INVITE } from "../src/news-brief.ts";
-import { createNewsBriefs, type NewsBriefs } from "../src/news-brief-lane.ts";
 import type { AccountHoldings } from "../src/news-holdings.ts";
 import { CATCH_UP_MAX_AGE_MS } from "../src/news-gate.ts";
 import type { NewsJudgeCall } from "../src/news-judge.ts";
@@ -442,49 +441,6 @@ test("the step's rebuild hands newsHooks.rebuilt the first read's news records o
   await r.watch.dispose();
 });
 
-test("after a restart an orphan the watch finds lost counts nothing in the day's twelve: the runner loaded at the rebuild promises the twelfth brief", async () => {
-  /* eleven of today's pushes promised a brief and went, more than an hour ago; a twelfth raised 30 minutes before the
-   * start was never delivered: an orphan, lost at this first read, though the raw file still reads it as a promise */
-  const promised = (id: string, t: string, story: string): Record<string, unknown> => {
-    const a = newsAlert(id, t, story);
-    return { ...a, trigger: { ...(a.trigger as Record<string, unknown>), text: `${NEWS_TEXT}\n简报随后` } };
-  };
-  const ledger = [
-    ...Array.from({ length: 11 }, (_, i) => {
-      const t = new Date(Date.parse("2026-11-30T06:00:00.000Z") + i * 1_800_000).toISOString();
-      return [promised(`a-${i}`, t, `s-0000000001${String(i).padStart(2, "0")}`), deliveredLine(`a-${i}`, t, `telegram:${50 + i}`)];
-    }).flat(),
-    promised("a-orphan", "2026-11-30T14:50:45.000Z", "s-000000000199"),
-  ];
-  const news = new FakeNews();
-  const home = join(TMP, "orphan-home");
-  /* the runner as src/desk.ts makes it, bound late to the watch: a lane that opens each brief, no Account */
-  let r: Rig | undefined;
-  const posts: string[] = [];
-  const briefs: NewsBriefs = createNewsBriefs({
-    home, lane: { post: async (input) => { posts.push(String(input.replyTo)); return { opened: true, sessionId: `brief-${posts.length}` }; } },
-    deliver: async () => ({ sent: ["telegram:999"] }),
-    record: { annotation: (x) => { r?.watch.noteAnnotation(x); }, annotated: (x) => { r?.watch.noteAnnotated(x); } },
-    briefOn: () => r?.watch.newsStatus()?.brief === true,
-    names: () => r?.watch.newsStatus()?.names ?? [],
-    holdings: async () => ({ ok: false, reason: "no Account here" }),
-    now: () => r?.wall.now() ?? Date.parse(START), log: () => {},
-  });
-  r = await rig({
-    files: { "desk/rules.yml": NEWS_RULE }, ledger, cursor: true, news: news.read, home,
-    more: { judge: pushJudge, newsHooks: { briefWord: briefs.briefWord, onPushed: briefs.onPushed, rebuilt: (records) => { void briefs.load(records); } } },
-  });
-  news.add("cls:1", "英伟达遭SEC调查", "2026-11-30T15:20:00Z");
-  news.add("cls:2", "英伟达CFO辞职", "2026-11-30T15:20:10Z");
-  await r.wall.advance(0);
-  const pushed = (): string[] => r!.sent.filter((s) => s.text.startsWith("NVDA · ")).map((s) => s.text.split("\n").at(-1)!);
-  await until("the two pushes", () => pushed().length === 2);
-  assert.deepEqual(pushed(), ["简报随后", "今日简报已满"], "eleven counted, not twelve: the first is the twelfth promised");
-  await until("the twelfth's brief", () => posts.length === 1);
-  await r.watch.dispose();
-  await briefs.dispose();
-  assert.equal(posts.length, 1, "one brief, under the twelfth");
-});
 
 test("a phone reply under the catch-up gets its text and its stories' ids; a reply under a price alert is as before; a catch-up the outlet refused gives none", async () => {
   /* a push held by the 09:00-10:00 ET window, caught up at the first check after it; NVDA under its stop as well */

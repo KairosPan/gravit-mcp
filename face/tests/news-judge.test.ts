@@ -7,17 +7,12 @@
  * reaches a model or the network. NOW = 2026-11-20T19:13:30Z, 14:13:30 ET (EST), a Friday. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getEventListeners } from "node:events";
-import type { GenerateOptions, StreamChunk } from "@deepseek-ai/dsh-llm";
 import { NEWS_CATEGORIES as LEDGER_CATEGORIES, NEWS_CERTAINTIES as LEDGER_CERTAINTIES, type NewsStory } from "../src/news-ledger.ts";
 import type { FollowName, NewsName } from "../src/news-match.ts";
 import { buildNewsNames } from "../src/news-names.ts";
 import type { BusItem } from "../src/news-wire.ts";
 import type { AlertHit } from "../src/watch-eval.ts";
-import {
-  CLEAN_RAW_MAX, JUDGE_BATCH_MAX, JUDGE_DEADLINE_MS, JUDGE_LINE_MAX, JUDGE_MAX_TOKENS, JUDGE_SUMMARY_CHARS, NEWS_CATEGORIES, NEWS_CERTAINTIES, NEWS_JUDGE_SYSTEM,
-  checkVerdicts, cleanText, hasStream, judgeInput, localId, newsJudgeCall, type JudgeCandidate, type JudgeVerdict, type NewsLlmLike,
-} from "../src/news-judge.ts";
+import { CLEAN_RAW_MAX, JUDGE_BATCH_MAX, JUDGE_DEADLINE_MS, JUDGE_LINE_MAX, JUDGE_MAX_TOKENS, JUDGE_SUMMARY_CHARS, NEWS_CATEGORIES, NEWS_CERTAINTIES, NEWS_JUDGE_SYSTEM, checkVerdicts, cleanText, judgeInput, localId, type JudgeCandidate, type JudgeVerdict } from "../src/news-judge.ts";
 
 const NOW = Date.parse("2026-11-20T19:13:30Z");
 /** A price change's minus: U+2212 MINUS SIGN. */
@@ -570,121 +565,3 @@ test("cleanText is idempotent", () => {
 
 /* ---------- the call ---------- */
 
-/** A fake dsh-llm runtime: records each request, then yields `chunks`. */
-function fakeLlm(chunks: readonly StreamChunk[], seen: GenerateOptions[] = []): NewsLlmLike {
-  return {
-    async *stream(options: GenerateOptions): AsyncGenerator<StreamChunk> {
-      seen.push(options);
-      for (const chunk of chunks) yield chunk;
-    },
-  };
-}
-
-const ROUTE = { provider: "stub", model: "echo" };
-const req = (signal = new AbortController().signal): { system: string; user: string; signal: AbortSignal } => ({ system: NEWS_JUDGE_SYSTEM, user: "the batch", signal });
-
-test("newsJudgeCall makes one tool-less call on the route", async () => {
-  const seen: GenerateOptions[] = [];
-  const llm = fakeLlm([
-    { type: "block-start", index: 0, blockType: "reasoning" },
-    { type: "reasoning-delta", index: 0, text: "thinking aloud" },
-    { type: "block-start", index: 1, blockType: "text" },
-    { type: "text-delta", index: 1, text: "[" },
-    { type: "text-delta", index: 1, text: "]" },
-    { type: "usage", usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 3 } },
-    { type: "finish", reason: { kind: "stop" } },
-  ], seen);
-  assert.equal(hasStream(llm), true);
-  const caller = new AbortController();
-  assert.deepEqual(await newsJudgeCall(llm, ROUTE)(req(caller.signal)), { outcome: "answered", text: "[]", tokens: 18, model: "stub/echo" });
-
-  assert.equal(seen.length, 1, "one call");
-  const options = seen[0]!;
-  assert.deepEqual(Object.keys(options).sort(), ["maxTokens", "messages", "model", "provider", "signal", "system"], "no tools, sessionId or purpose");
-  assert.equal(options.provider, "stub");
-  assert.equal(options.model, "echo");
-  assert.equal(options.system, NEWS_JUDGE_SYSTEM);
-  assert.equal(options.maxTokens, 4000);
-  assert.deepEqual(options.messages, [{ role: "user", content: [{ type: "text", text: "the batch" }] }]);
-  assert.ok(options.signal instanceof AbortSignal);
-  assert.equal(options.signal.aborted, false);
-  caller.abort();
-  assert.equal(options.signal.aborted, true, "the call's signal is joined with the caller's");
-
-  /* a cut answer is an answer; the options' own cap */
-  const cut = fakeLlm([{ type: "text-delta", index: 0, text: "[{" }, { type: "usage", usage: { inputTokens: 1, outputTokens: 2, cacheWriteTokens: 4 } }, { type: "finish", reason: { kind: "max-tokens" } }], seen);
-  assert.deepEqual(await newsJudgeCall(cut, ROUTE, { maxTokens: 500 })(req()), { outcome: "answered", text: "[{", tokens: 7, model: "stub/echo" });
-  assert.equal(seen[1]!.maxTokens, 500);
-
-  assert.equal(hasStream({ stream: () => [] }), true);
-  for (const x of [null, undefined, {}, { stream: "x" }, "stream", () => undefined]) assert.equal(hasStream(x), false, String(x));
-});
-
-test("a failed call says why; one past its deadline is timed out", async () => {
-  const failure = (message: string): { message: string; code: string } => ({ message, code: "TEST" });
-  assert.deepEqual(await newsJudgeCall(fakeLlm([{ type: "finish", reason: { kind: "error", failure: failure("503") } }]), ROUTE)(req()),
-    { outcome: "failed", text: "", tokens: 0, model: "stub/echo", error: "503" });
-  assert.deepEqual(await newsJudgeCall(fakeLlm([{ type: "finish", reason: { kind: "aborted", failure: failure("cancelled upstream") } }]), ROUTE)(req()),
-    { outcome: "failed", text: "", tokens: 0, model: "stub/echo", error: "cancelled upstream" }, "aborted before the deadline");
-  assert.deepEqual(await newsJudgeCall(fakeLlm([{ type: "finish", reason: { kind: "tool-calls" } }]), ROUTE)(req()),
-    { outcome: "failed", text: "", tokens: 0, model: "stub/echo", error: "the call finished with tool-calls" });
-  assert.deepEqual(await newsJudgeCall(fakeLlm([{ type: "text-delta", index: 0, text: "[" }]), ROUTE)(req()),
-    { outcome: "failed", text: "[", tokens: 0, model: "stub/echo", error: "the stream ended without a finish" });
-
-  const throwing: NewsLlmLike = {
-    async *stream(): AsyncGenerator<StreamChunk> {
-      yield { type: "text-delta", index: 0, text: "[" };
-      throw new Error("socket hang up");
-    },
-  };
-  assert.deepEqual(await newsJudgeCall(throwing, ROUTE)(req()), { outcome: "failed", text: "[", tokens: 0, model: "stub/echo", error: "socket hang up" });
-  const refusing: NewsLlmLike = {
-    stream(): AsyncIterable<StreamChunk> {
-      throw new Error("no adapter for stub");
-    },
-  };
-  assert.deepEqual(await newsJudgeCall(refusing, ROUTE)(req()), { outcome: "failed", text: "", tokens: 0, model: "stub/echo", error: "no adapter for stub" });
-
-  /* a stream that never ends, and never reads its signal */
-  const silent: NewsLlmLike = {
-    async *stream(): AsyncGenerator<StreamChunk> {
-      await new Promise<never>(() => {});
-    },
-  };
-  const started = Date.now();
-  assert.deepEqual(await newsJudgeCall(silent, ROUTE, { deadlineMs: 20 })(req()), { outcome: "timed-out", text: "", tokens: 0, model: "stub/echo" });
-  assert.ok(Date.now() - started >= 15, "it waited for its deadline");
-
-  /* a stream that honours its signal ends `aborted` at the deadline: timed out too */
-  const honouring: NewsLlmLike = {
-    async *stream(options: GenerateOptions): AsyncGenerator<StreamChunk> {
-      yield { type: "text-delta", index: 0, text: "[" };
-      await new Promise((resolve) => options.signal?.addEventListener("abort", resolve, { once: true }));
-      yield { type: "finish", reason: { kind: "aborted", failure: failure("aborted") } };
-    },
-  };
-  assert.deepEqual(await newsJudgeCall(honouring, ROUTE, { deadlineMs: 20 })(req()), { outcome: "timed-out", text: "[", tokens: 0, model: "stub/echo" });
-
-  /* the caller's own abort is no time-out: a failure, said by its reason */
-  const caller = new AbortController();
-  setTimeout(() => caller.abort(new Error("the step stopped")), 10);
-  assert.deepEqual(await newsJudgeCall(silent, ROUTE, { deadlineMs: 60_000 })(req(caller.signal)),
-    { outcome: "failed", text: "", tokens: 0, model: "stub/echo", error: "the step stopped" });
-});
-
-test("a call leaves no listener on its signal", async () => {
-  /* a listener left on an AbortSignal.any signal keeps it, and its bookkeeping on the caller's, alive until it aborts:
-   * one a batch, every 30 s, for the life of the face */
-  const seen: GenerateOptions[] = [];
-  const caller = new AbortController();
-  const answered = fakeLlm([{ type: "text-delta", index: 0, text: "[]" }, { type: "finish", reason: { kind: "stop" } }], seen);
-  assert.equal((await newsJudgeCall(answered, ROUTE)(req(caller.signal))).outcome, "answered");
-  assert.deepEqual(getEventListeners(seen[0]!.signal!, "abort"), [], "after an answered call");
-  const failed = fakeLlm([{ type: "finish", reason: { kind: "error", failure: { message: "503", code: "TEST" } } }], seen);
-  assert.equal((await newsJudgeCall(failed, ROUTE)(req(caller.signal))).outcome, "failed");
-  assert.deepEqual(getEventListeners(seen[1]!.signal!, "abort"), [], "after a failed call");
-  const ended = fakeLlm([{ type: "text-delta", index: 0, text: "[" }], seen);
-  assert.equal((await newsJudgeCall(ended, ROUTE)(req(caller.signal))).outcome, "failed");
-  assert.deepEqual(getEventListeners(seen[2]!.signal!, "abort"), [], "after a stream that ended with no finish");
-  assert.deepEqual(getEventListeners(caller.signal, "abort"), [], "and none on the caller's");
-});

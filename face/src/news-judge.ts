@@ -23,15 +23,13 @@
  * `skip` (`judge-missing`). An answer cut short (at its output cap) keeps the whole objects of its start, `partial`,
  * naming the candidates no kept object reached.
  *
- * THE CALL ({@link newsJudgeCall}) is dsh-llm's `LlmRuntime.stream` on the desk's route: no tools, no session, no
- * purpose, the caller's signal joined with the deadline's, and the stream raced against both, so a stream that never
- * ends and never reads its signal still times out.
+ * THE CALL itself was dsh-llm's `LlmRuntime.stream` in gravit-agent; gravit-mcp has no model and makes none. The prompt,
+ * the input and the answer's reading stay, with their tests, for the next merge and for a judge wired in later.
  *
  * MODULE WEIGHT. Heavy for the desk (tests/desk-weight.test.ts): only src/watch.ts's news step loads it. Values from
  * src/data-fence.ts, src/news-ledger.ts and src/news-text.ts; types from the rest.
  * @module
  */
-import type { FinishReason, GenerateOptions, StreamChunk, TokenUsage } from "@deepseek-ai/dsh-llm";
 import { fenceData } from "./data-fence.ts";
 import { NEWS_CATEGORIES, NEWS_CERTAINTIES, type NewsCategory, type NewsCertainty, type NewsStory } from "./news-ledger.ts";
 import type { FollowName, NewsMatch, NewsName } from "./news-match.ts";
@@ -476,20 +474,11 @@ export function cleanText(text: string, max: number): string {
   return cut(hides ? cleaned(nfkcOf(raw)) : plain, max).trimEnd();
 }
 
-/* ---------- the call ---------- */
+/* ---------- the call's shape ---------- */
 
-/** The one method of dsh-llm's LlmRuntime the judge calls: `stream`, which its types document for one-shot callers. */
-export interface NewsLlmLike {
-  stream(options: GenerateOptions): AsyncIterable<StreamChunk>;
-}
-
-/** Whether `x` offers {@link NewsLlmLike}'s `stream`. */
-export function hasStream(x: unknown): x is NewsLlmLike {
-  return typeof x === "object" && x !== null && typeof (x as { stream?: unknown }).stream === "function";
-}
-
-/** What one call came to: its outcome, the answer's text, its tokens (input, output and cache, read and written), the
- * route as `provider/model`, and, for a failure, why. */
+/** What one call came to: its outcome, the answer's text, its tokens, the route as `provider/model`, and, for a failure,
+ * why. gravit-mcp makes no call (it has no model): the watch's news step runs with no judge, and pushes only matched
+ * headlines that carry a hard word, marked unjudged. */
 export interface JudgeCallResult {
   outcome: "answered" | "failed" | "timed-out";
   text: string;
@@ -500,79 +489,3 @@ export interface JudgeCallResult {
 /** One judgment: the system prompt and the user message, under the caller's signal. */
 export type NewsJudgeCall = (req: { system: string; user: string; signal: AbortSignal }) => Promise<JudgeCallResult>;
 
-/** A usage's tokens: input, output, and cache read and written. */
-const tokensOf = (u: TokenUsage): number => u.inputTokens + u.outputTokens + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
-/** What a thrown value or an abort's reason says. */
-const messageOf = (x: unknown): string => (x instanceof Error ? x.message : String(x));
-
-/**
- * The judge's call on a route: `llm.stream({ provider, model, system, messages: [one user message of one text part],
- * maxTokens, signal })` - no tools, no session, no purpose - its `signal` the caller's joined with the deadline's.
- * @param llm - dsh-llm's runtime, or anything with its `stream`.
- * @param route - the desk's provider and model.
- * @param opts - `deadlineMs` ({@link JUDGE_DEADLINE_MS} by default) and `maxTokens` ({@link JUDGE_MAX_TOKENS}).
- * @returns the call. It never rejects: `text` joins the `text-delta` chunks (reasoning is not the answer); `tokens` is
- * the last `usage` chunk's input, output and cache tokens; `model` is `provider/model`. A `finish` of `stop` or
- * `max-tokens` is `answered`; `error` is `failed` with its failure's message; `aborted` is `timed-out` past the deadline,
- * else `failed` with its failure's message; another finish, a stream that ends with none, or a throw is `failed`. The
- * stream is raced against the joined signal, so one that never ends is `timed-out` at the deadline, and `failed` with
- * the abort's reason when the caller aborts first.
- */
-export function newsJudgeCall(llm: NewsLlmLike, route: { provider: string; model: string }, opts: { deadlineMs?: number; maxTokens?: number } = {}): NewsJudgeCall {
-  const deadlineMs = opts.deadlineMs ?? JUDGE_DEADLINE_MS;
-  const maxTokens = opts.maxTokens ?? JUDGE_MAX_TOKENS;
-  const model = `${route.provider}/${route.model}`;
-  return async ({ system, user, signal }) => {
-    const deadline = new AbortController();
-    const timer = setTimeout(() => deadline.abort(), deadlineMs);
-    const joined = AbortSignal.any([signal, deadline.signal]);
-    let text = "";
-    let tokens = 0;
-    const result = (outcome: JudgeCallResult["outcome"], error?: string): JudgeCallResult => ({ outcome, text, tokens, model, ...(error === undefined ? {} : { error }) });
-    /* stopped by a signal: past the deadline it timed out; the caller's own abort is a failure, said by its reason */
-    const stopped = (): JudgeCallResult => (deadline.signal.aborted ? result("timed-out") : result("failed", messageOf(signal.reason)));
-    const finished = (reason: FinishReason): JudgeCallResult => {
-      switch (reason.kind) {
-        case "stop":
-        case "max-tokens":
-          return result("answered");
-        case "error":
-          return result("failed", reason.failure.message);
-        case "aborted":
-          return deadline.signal.aborted ? result("timed-out") : result("failed", reason.failure.message);
-        default:
-          return result("failed", `the call finished with ${reason.kind}`);
-      }
-    };
-    /* never rejects, so the race below leaves nothing unhandled when the signal wins it */
-    const read = async (): Promise<JudgeCallResult> => {
-      try {
-        const chunks = llm.stream({
-          provider: route.provider, model: route.model, system, messages: [{ role: "user", content: [{ type: "text", text: user }] }], maxTokens, signal: joined,
-        });
-        for await (const chunk of chunks) {
-          if (chunk.type === "text-delta") text += chunk.text;
-          else if (chunk.type === "usage") tokens = tokensOf(chunk.usage);
-          else if (chunk.type === "finish") return finished(chunk.reason);
-        }
-        return joined.aborted ? stopped() : result("failed", "the stream ended without a finish");
-      } catch (err) {
-        return joined.aborted ? stopped() : result("failed", messageOf(err));
-      }
-    };
-    /* the listener goes in the `finally`: one left on an AbortSignal.any signal keeps that signal, and its bookkeeping
-     * on the caller's, alive until it aborts - one a batch, for the life of the face */
-    let onAbort = (): void => {};
-    const aborted = new Promise<undefined>((resolve) => {
-      onAbort = () => resolve(undefined);
-      if (joined.aborted) resolve(undefined);
-      else joined.addEventListener("abort", onAbort, { once: true });
-    });
-    try {
-      return (await Promise.race([read(), aborted])) ?? stopped();
-    } finally {
-      clearTimeout(timer);
-      joined.removeEventListener("abort", onAbort);
-    }
-  };
-}

@@ -7,17 +7,15 @@ import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { UpstreamAnswer } from "../src/upstream-proxy.ts";
-import { registerMarketProxy } from "../src/market-proxy.ts";
+import { marketReads } from "../src/market-proxy.ts";
 import { HttpError } from "../src/http.ts";
 import { CN_QUOTES_BATCH, feedOf, marketQuotes, type MarketQuoteIdentity } from "../src/market-quotes.ts";
 import { buildBrief } from "../src/brief.ts";
 import { deskToolDefinitions } from "../src/desk-tools.ts";
-import type { RouteRegistrar } from "../src/static.ts";
 
 const NOW = Date.parse("2026-11-02T20:30:00Z");
 const us = (symbol: string): MarketQuoteIdentity => ({ id: `us:${symbol}`, market: "us", symbol });
 const cn = (symbol: string): MarketQuoteIdentity => ({ id: `cn:${symbol}`, market: "cn", symbol });
-const noRoutes: RouteRegistrar = { register() {} } as unknown as RouteRegistrar;
 /** A read that is never asked: the test's other market's. */
 const unasked = async (): Promise<UpstreamAnswer> => { throw new Error("not asked in this test"); };
 
@@ -75,8 +73,7 @@ const quotesAnswer = (query: string): UpstreamAnswer => ({
 test("the Market's explore row becomes a timed quote; unknown and untimed symbols have no price", async (t) => {
   const stub = await stubMarket(explore);
   t.after(() => stub.server.close());
-  const proxy = registerMarketProxy(noRoutes, { url: stub.url });
-  t.after(() => proxy.dispose());
+  const proxy = marketReads({ url: stub.url });
   const source = marketQuotes({ explore: proxy.explore, quotes: proxy.quotes, now: () => NOW });
   assert.equal(source.unavailable, undefined);
   const payload = await source.snapshot([us("NVDA"), us("SPY"), us("ZZZZ"), us("UNTIMED")]);
@@ -110,10 +107,10 @@ test("the Market's explore row becomes a timed quote; unknown and untimed symbol
 });
 
 test("a market not running, a disabled row, a refusal and a busy market are said, never priced", async (t) => {
-  const downProxy = registerMarketProxy(noRoutes, { url: "http://127.0.0.1:9" });
+  const downProxy = marketReads({ url: "http://127.0.0.1:9" });
   const down = marketQuotes({ explore: downProxy.explore, quotes: downProxy.quotes });
   await assert.rejects(down.snapshot([us("NVDA")]), /the market is not reachable/);
-  const offProxy = registerMarketProxy(noRoutes, { disabled: true });
+  const offProxy = { explore: async () => ({ unreachable: "disabled" }), quotes: async () => ({ unreachable: "disabled" }) };
   const off = marketQuotes({ explore: offProxy.explore, quotes: offProxy.quotes });
   await assert.rejects(off.snapshot([us("NVDA")]), /the mcp-market row is disabled/);
   await assert.rejects(off.snapshot([cn("600519")]), /the mcp-market row is disabled/);
@@ -126,7 +123,7 @@ test("a market not running, a disabled row, a refusal and a busy market are said
 
   const refusing = await stubMarket(() => ({ status: 409, body: { ok: false, refusal: { message: "the account layer is not mounted" } } }));
   t.after(() => refusing.server.close());
-  const refusingProxy = registerMarketProxy(noRoutes, { url: refusing.url });
+  const refusingProxy = marketReads({ url: refusing.url });
   const refused = await marketQuotes({ explore: refusingProxy.explore, quotes: refusingProxy.quotes }).snapshot([us("NVDA")]);
   assert.equal(refused.quotes[0]?.price, null);
   assert.equal(refused.quotes[0]?.message, "the Market read refused: the account layer is not mounted");
@@ -162,8 +159,7 @@ test("the US explore read and the A-share quotes read reach the market stub's /a
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
-  const proxy = registerMarketProxy(noRoutes, { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` });
-  t.after(() => proxy.dispose());
+  const proxy = marketReads({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` });
   const payload = await marketQuotes({ explore: proxy.explore, quotes: proxy.quotes, now: () => NOW }).snapshot([us("NVDA"), cn("600519")]);
   assert.deepEqual(payload.quotes.map((q) => [q.id, q.price]), [["us:NVDA", 182.31], ["cn:600519", 1452.3]]);
   assert.deepEqual([...new Set(paths)].sort(), ["/api/explore", "/api/quotes"], "the market's own paths, nothing under /api/account");
@@ -172,8 +168,7 @@ test("the US explore read and the A-share quotes read reach the market stub's /a
 test("a close line (Nasdaq's last regular close) is the feed `nasdaq close` and a delayed quote; an older Cboe row still reads `cboe delayed`", async (t) => {
   const stub = await stubMarket(explore);
   t.after(() => stub.server.close());
-  const proxy = registerMarketProxy(noRoutes, { url: stub.url });
-  t.after(() => proxy.dispose());
+  const proxy = marketReads({ url: stub.url });
   const source = marketQuotes({ explore: proxy.explore, quotes: proxy.quotes, now: () => NOW });
   const { quotes: [aapl, spy] } = await source.snapshot([us("AAPL"), us("SPY")]);
   assert.equal(aapl?.feed, "nasdaq close");
@@ -296,7 +291,7 @@ test("one snapshot over both markets keeps the order asked and rejects only when
 test("the brief and desk_quotes over the Market: prices with their feed and time, a market down said", async (t) => {
   const stub = await stubMarket(explore);
   t.after(() => stub.server.close());
-  const proxy = registerMarketProxy(noRoutes, { url: stub.url });
+  const proxy = marketReads({ url: stub.url });
   const source = marketQuotes({ explore: proxy.explore, quotes: proxy.quotes, now: () => NOW });
   const quotes = deskToolDefinitions({ quotes: source, readState: async () => ({}) as never, now: () => NOW }).find((d) => d.name === "desk_quotes")!;
   const exec = { signal: new AbortController().signal } as never;
@@ -305,7 +300,7 @@ test("the brief and desk_quotes over the Market: prices with their feed and time
   const text = quotes.output.render({ symbols: ["NVDA"] }, answer) as Array<{ text: string }>;
   assert.match(text[0]?.text ?? "", /^NVDA 182\.31, \+1\.20% vs prev close 180\.15 \| NASDAQ 15:21:03 ET \| poll \| live$/);
 
-  const downProxy = registerMarketProxy(noRoutes, { url: "http://127.0.0.1:9" });
+  const downProxy = marketReads({ url: "http://127.0.0.1:9" });
   const down = marketQuotes({ explore: downProxy.explore, quotes: downProxy.quotes });
   const downTool = deskToolDefinitions({ quotes: down, readState: async () => ({}) as never }).find((d) => d.name === "desk_quotes")!;
   assert.match((await downTool.execute({ symbols: ["NVDA"] }, exec) as { error: string }).error, /^unavailable: the market is not reachable/);

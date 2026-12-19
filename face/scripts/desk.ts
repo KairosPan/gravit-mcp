@@ -34,7 +34,7 @@
  * @module
  */
 import { existsSync, realpathSync } from "node:fs";
-import { constants as fsConstants, mkdir, open, readFile, type FileHandle } from "node:fs/promises";
+import { constants as fsConstants, open, readFile, type FileHandle } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveHome } from "../src/home.ts";

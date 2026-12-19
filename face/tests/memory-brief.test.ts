@@ -104,7 +104,7 @@ test("not connected, no home, a fault, a limit passed: said, never thrown", asyn
   // a face on a scratch harness home naming no memory home: the opener's own standing, nothing opened
   const scratchFace = memoryOpener(undefined, { DSH_HOME: join(tmpdir(), "face-brief-scratch-dsh") });
   assert.deepEqual(await readBriefMemory(scratchFace), {
-    connected: false, say: "the memory is not connected: this face runs on a scratch harness home and no memory home is named",
+    connected: false, say: "the memory is not connected: no memory home is named",
   });
 
   const noHome = Object.assign(new Error("no home at /memory/home"), { code: "E_NO_HOME" });

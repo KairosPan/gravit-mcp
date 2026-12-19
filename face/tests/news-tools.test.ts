@@ -13,7 +13,6 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { assertSupportedJsonSchema, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
 import { ALERTS_FILE, deskDir } from "../src/desk.ts";
 import type { DeskToolDefinition } from "../src/desk-tools.ts";
 import { NO_CHECK } from "../src/annotator.ts";
@@ -644,62 +643,6 @@ test("the description and the answer's analysis carry the four parts, and say ho
   assert.deepEqual(await def.execute({}, exec), { stories: [], analysis: NEWS_ANALYSIS }, "an empty home: no story, the analysis all the same");
 });
 
-test("dsh-tools takes both schemas, as ToolRuntime.register checks a tool's, and every form of the answer fits the output schema", async () => {
-  const def = tool(freshHome());
-  /* src/task-tools.ts equipConversation registers through dsh-tools' ToolRuntime.register, which runs this check on the
-   * output schema and throws on any violation: a throw keeps news_stories off the conversation */
-  assert.doesNotThrow(() => assertSupportedJsonSchema(def.output.schema as never));
-  assert.doesNotThrow(() => assertSupportedJsonSchema(def.parameters as never));
-  const fits = (answer: unknown): void => assert.deepEqual(validateJsonSchemaValue(def.output.schema as never, answer), [], JSON.stringify(answer));
-
-  /* the list: entries with and without a brief, one quiet, one on the Desk alone with its held word, and the count left
-   * out */
-  const quietStory = "s-0000000000q1", cappedStory = "s-0000000000k1";
-  const many = Array.from({ length: 41 }, (_, n) => `s-${String(n).padStart(12, "0")}`);
-  const listHome = await homeWith(
-    [...many.flatMap((id, n) => storyLines(id, ago(50 - n), "NVDA", id)), ...storyLines(quietStory, ago(2), "NVDA", "quiet"), ...storyLines(cappedStory, ago(1.5), "NVDA", "capped")],
-    [
-      ...many.flatMap((id, n) => sentPush(`a-${n}`, ago(50 - n), id)), annotatedLine("p-a-40", "a brief", ago(9.5)),
-      newsAlert("a-q", ago(2), quietStory, { gate: { decision: "suppressed", suppressed: "quiet" } }),
-      newsAlert("a-k", ago(1.5), cappedStory, { gate: { decision: "suppressed", suppressed: "cap" } }),
-    ],
-  );
-  const list = (await ask(listHome)).answer;
-  assert.equal((list as { omitted?: number }).omitted, 3, "the sample carries omitted");
-  assert.ok(entriesOf(list).some((e) => e.reach === "quiet") && entriesOf(list).some((e) => e.brief === "completed"));
-  assert.ok(entriesOf(list).some((e) => e.reach === "desk" && e.held === "cap") && entriesOf(list).some((e) => e.reach === "phone"));
-  fits(list);
-  fits((await ask(freshHome())).answer);
-
-  /* one story: a judged-false story with a cut brief, sources with and without a link, an update, held quiet */
-  const S = "s-0000000000w1";
-  const storyHome = await homeWith(
-    [
-      { t: ago(3), kind: "story", id: S, about: "NVDA", label: "NVDA", category: "监管与诉讼", certainty: "传闻", line: "L", firstItem: "cls:w", judged: false },
-      itemLine("cls:w", "cls", "财联社", ago(3), "t", "https://www.cls.cn/w", S, { decision: "push" }),
-      itemLine("em:w", "em", "东方财富", ago(2.5), "u", null, S, { decision: "update", fact: "f" }),
-    ],
-    [
-      newsAlert("a-w", ago(3), S, { gate: { decision: "suppressed", suppressed: "quiet" } }),
-      annotatedLine("p-a-w", "cut", ago(2.9), { more: { cut: true } }),
-    ],
-  );
-  const whole = (await ask(storyHome, { story: S })).answer;
-  assert.ok("story" in whole && whole.story.judged === false && whole.story.reach === "quiet" && "cut" in whole.story.brief, JSON.stringify(whole));
-  fits(whole);
-  fits((await ask(await windowHome(), { story: MID })).answer);
-  const desk = (await ask(listHome, { story: cappedStory })).answer;
-  assert.ok("story" in desk && desk.story.reach === "desk" && desk.story.held === "cap", JSON.stringify(desk));
-  fits(desk);
-  /* the story object is open: a field the ledger's story gains later still fits, where the envelope stays closed */
-  assert.ok("story" in whole);
-  fits({ ...whole, story: { ...whole.story, aNewField: "x" } });
-  assert.notDeepEqual(validateJsonSchemaValue(def.output.schema as never, { ...whole, extra: 1 }), [], "the envelope refuses a field of its own");
-
-  /* a refusal and an error */
-  fits((await ask(storyHome, { story: "s-none" })).answer);
-  fits({ error: "news.jsonl cannot be read: EISDIR" });
-});
 
 test("an unreadable news.jsonl or alerts.jsonl answers its error: no story is listed unchecked", async () => {
   const brokenNews = await windowHome();
@@ -717,10 +660,6 @@ test("an unreadable news.jsonl or alerts.jsonl answers its error: no story is li
   assert.deepEqual(await newsStoriesAnswer(freshHome(), NOW), { stories: [], analysis: NEWS_ANALYSIS });
 });
 
-test("router.md names no news tool", async () => {
-  const text = await readFile(join(FACE, "..", "dsh", "profile", "router.md"), "utf8");
-  assert.equal(text.includes("news_stories"), false);
-});
 
 /* ---------- the weight ---------- */
 

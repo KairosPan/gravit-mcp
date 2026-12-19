@@ -4,13 +4,14 @@
  * {@link writeFileAtomic} writes a temporary file beside the target and renames it over, so a reader sees the old
  * bytes or the new, never half. {@link withFileLock} serialises read-modify-write across PROCESSES as well as within
  * one: the desk, the MCP server and `npm run desk:ctl` write the same home. The lock is the file `<path>.lock`, made
- * with O_CREAT|O_EXCL and holding the holder's pid; a lock whose pid is dead, or that is older than `staleMs`, is taken
- * over. This lock is not dsh's: on a home that gravit-agent's face also writes (`GRAVIT_HOME=~/.dsh`), the two do not
+ * by hard-linking a file that already holds the holder's pid (so no process ever reads an empty lock); a lock whose pid
+ * is dead, or that is older than `staleMs`, is taken over - two processes that both judge the same lock stale can still
+ * race there, which only follows a holder's crash. This lock is not dsh's: on a home that gravit-agent's face also writes (`GRAVIT_HOME=~/.dsh`), the two do not
  * exclude each other, which is why such a home is supported for reads only (README).
  * @module
  */
 import { randomBytes } from "node:crypto";
-import { mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 /** Write `data` to `path` atomically; `dirMode` makes the directory first when given. */
@@ -57,22 +58,28 @@ export async function withFileLock<T>(path: string, fn: () => Promise<T>, opts: 
   const staleMs = opts.staleMs ?? 30_000;
   const deadline = Date.now() + (opts.timeoutMs ?? 10_000);
   await mkdir(dirname(lock), { recursive: true });
+  /* the lock appears with its pid already in it: a temp file written first, then hard-linked into place, which fails
+   * EEXIST while another holds it - never an empty lock another process could read as stale */
+  const temp = `${lock}.${process.pid}.${randomBytes(6).toString("hex")}`;
+  await writeFile(temp, `${process.pid}\n`, { mode: 0o600 });
   for (;;) {
     try {
-      const handle = await open(lock, "wx", 0o600);
-      try {
-        await handle.writeFile(`${process.pid}\n`);
-      } finally {
-        await handle.close();
-      }
+      await link(temp, lock);
+      await unlink(temp).catch(() => {});
       break;
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") {
+        await unlink(temp).catch(() => {});
+        throw err;
+      }
       if (await stale(lock, staleMs)) {
         await unlink(lock).catch(() => {});
         continue;
       }
-      if (Date.now() > deadline) throw new Error(`could not take the lock ${lock}: another process holds it`);
+      if (Date.now() > deadline) {
+        await unlink(temp).catch(() => {});
+        throw new Error(`could not take the lock ${lock}: another process holds it`);
+      }
       await new Promise((done) => setTimeout(done, POLL_MS));
     }
   }

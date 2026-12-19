@@ -37,7 +37,6 @@ import {
   FollowError, loadFollows, type FollowOps, type FollowProposal, type FollowVersion, type Listing,
 } from "./follows.ts";
 import { PROPOSAL_TTL_MS } from "./routines.ts";
-import { OPERATOR_ONLY } from "./task-tools.ts";
 
 /** What `follow_propose` throws when the name, the symbol, a name or the note carries a secret. */
 export const FOLLOW_CARRIES_SECRET = "the follow carries a secret; say it without the key";
@@ -56,6 +55,10 @@ export interface FollowToolDeps {
   listing?: ListingReads;
   now?: () => number;
 }
+
+/** A propose call refused outside the operator's turn (gravit-agent's src/task-tools.ts, word for word). gravit-mcp's
+ * MCP server has no turns: it hands `operatorTurn: () => true`, and the client's own approval stands in its place. */
+export const OPERATOR_ONLY = "this runs only in a turn the operator's message opened; tell the operator instead";
 
 /** The longest symbol a call hands in, in characters: a share's code, or an index's `<region>:<id>` (the world list's
  * longest, `kr:kospi200`, is 11). */

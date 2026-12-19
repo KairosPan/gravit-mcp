@@ -9,9 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StrategyRecord } from "gravit-memory";
 import { MEMORY_NO_HOME_NOTICE, type MemoryStanding } from "../src/memory.ts";
-import {
-  STRATEGY_NAME, StrategyFolderError, callStrategy, lookupStrategy, reportStatusReader, strategyFolder, strategyOfCwd, workerStrategy,
-} from "../src/strategy-memory.ts";
+import { STRATEGY_NAME, StrategyFolderError, callStrategy, lookupStrategy, reportStatusReader, strategyFolder, strategyOfCwd } from "../src/strategy-memory.ts";
 
 /** A temporary directory, removed after the test. */
 async function tempDir(t: { after: (fn: () => Promise<void>) => void }, prefix: string): Promise<string> {
@@ -232,36 +230,8 @@ function knowing(known: Record<string, string>) {
     ? ({ ...RECORD, view: { name, status: known[name] } } as unknown as StrategyRecord) : null));
 }
 
-test("workerStrategy: a strategy the memory knows, retired too, is its folder, made on demand", async (t) => {
-  const root = await repoRoot(t);
-  const strategy = workerStrategy(knowing({ alpha: "active", old: "retired" }).open, root);
-  assert.deepEqual(await strategy("alpha"), { dir: join(root, "strategies", "alpha") });
-  assert.ok((await stat(join(root, "strategies", "alpha"))).isDirectory());
-  assert.deepEqual(await strategy("old"), { dir: join(root, "strategies", "old") });
-  assert.deepEqual(await strategy("alpha"), { dir: join(root, "strategies", "alpha") }, "an existing folder is kept");
-});
 
-test("workerStrategy: an unknown strategy, a bad name and a memory not connected are refused in their words, creating nothing", async (t) => {
-  const root = await repoRoot(t);
-  const strategy = workerStrategy(knowing({ alpha: "active" }).open, root);
-  assert.deepEqual(await strategy("zz"), { refused: "the memory has no strategy named zz" });
-  assert.deepEqual(await strategy("../x"), { refused: "a strategy's name is 2 to 40 lower-case letters, digits and -, a letter or digit first" });
-  const notConnected = async (): Promise<MemoryStanding> => ({ connected: false, why: "no home named", say: "x" });
-  assert.deepEqual(await workerStrategy(notConnected, root)("alpha"), { refused: MEMORY_NO_HOME_NOTICE });
-  assert.deepEqual(await readdir(join(root, "strategies")), []);
-});
 
-test("workerStrategy refuses a linked folder of a known strategy, creating nothing", async (t) => {
-  const root = await repoRoot(t);
-  const elsewhere = await tempDir(t, "strategy-worker-elsewhere-");
-  await symlink(elsewhere, join(root, "strategies", "alpha"));
-  const strategy = workerStrategy(knowing({ alpha: "active" }).open, root);
-  assert.deepEqual(await strategy("alpha"), { refused: "strategies/alpha is a link" });
-  const linkedRoot = await tempDir(t, "strategy-worker-linked-root-");
-  await symlink(elsewhere, join(linkedRoot, "strategies"));
-  assert.deepEqual(await workerStrategy(knowing({ alpha: "active" }).open, linkedRoot)("alpha"), { refused: "strategies/ is a link" });
-  assert.deepEqual(await readdir(elsewhere), []);
-});
 
 test("callStrategy names only a strategy the memory knows", async () => {
   const root = join(tmpdir(), "repo");

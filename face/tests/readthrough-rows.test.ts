@@ -7,7 +7,6 @@ import * as serviceRow from "../plugins/readthrough/service-row.mjs";
 import * as toolRow from "../plugins/readthrough/tool-row.mjs";
 import { ReadThroughError } from "../plugins/readthrough/lib/errors.mjs";
 import { ID_RE, createRecord } from "../plugins/readthrough/lib/record.mjs";
-import { READ_THROUGH_ROW_IDS, READ_THROUGH_TOOL_NAMES, readThroughPatches } from "../src/readthrough.ts";
 
 const AT = "2026-11-09T09:03:10.000Z";          // 04:03 ET, Monday
 /** Monday's session began at 04:00 ET: a print before it is not the reaction to a pre-market alert's event. */
@@ -21,28 +20,14 @@ const RUN = { pass: "p-1", asks: [{ symbol: "NVDA", ref: "2026-11-06", since: MO
 /** A print a minute after the direction was given (`AT`): the "now" a later line measures to. */
 const LATER = "2026-11-09T09:04:10.000Z";
 
-type ToolDef = { name: string; description: string; parameters: unknown; execute(args: unknown, exec: unknown): Promise<string> };
-function fakeScope() {
-  const provided = new Map<string, unknown>();
-  const tools: ToolDef[] = [];
-  const ctx: any = {
-    effect(fn: () => unknown) { return fn(); },
-    provide(key: string, value: unknown) { provided.set(key, value); ctx[key] = value; return () => {}; },
-    tools: { register(def: ToolDef) { tools.push(def); return () => { tools.splice(tools.indexOf(def), 1); }; } },
-  };
-  return { ctx, provided, tools };
-}
 /** A mounted, wired service over a scratch record - or over `dir`, an earlier one's, as after a restart; `rows` are
  * the prices by symbol, `state.now` the service's clock and `state.desk` the desk's symbols, each changeable between
  * calls. */
 async function mounted(t: { after(fn: () => Promise<unknown>): unknown }, wire = true, dir?: string) {
   const recordDir = dir ?? join(await mkdtemp(join(tmpdir(), "readthrough-rows-")), "readthrough");
   if (dir === undefined) t.after(() => rm(join(recordDir, ".."), { recursive: true, force: true }));
-  const scope = fakeScope();
   const state = { on: true, fail: undefined as string | undefined, now: AT, desk: ["CRWV", "SPY"] };
-  serviceRow.apply(scope.ctx, { recordDir, universe: ["NVDA", "AMD", "AVGO", "INTC"], now: () => new Date(state.now) });
-  const service = scope.provided.get("readThrough") as any;
-  const tools = scope.tools;
+  const service = serviceRow.createReadThrough({ recordDir, universe: ["NVDA", "AMD", "AVGO", "INTC"], now: () => new Date(state.now) }) as any;
   const rows: Record<string, { price: number | null; changePct: number | null; feed?: string; asOf?: string | null }> = {
     NVDA: { price: 173.07, changePct: -7.27 }, AMD: { price: 473.39, changePct: 5.42 }, SPY: { price: 740, changePct: -0.4 }, CRWV: { price: 90, changePct: 1 },
   };
@@ -55,18 +40,10 @@ async function mounted(t: { after(fn: () => Promise<unknown>): unknown }, wire =
     },
     deskSymbols: async () => state.desk, usSessionOn: () => state.on,
   });
-  return { service, rows, asked, state, recordDir, scope, tools };
+  return { service, rows, asked, state, recordDir };
 }
-/** `mounted(t)`, then the tool row applied on the same scope. */
-async function mountedWithTool(t: { after(fn: () => Promise<unknown>): unknown }) {
-  const m = await mounted(t);
-  toolRow.apply(m.scope.ctx);
-  return m;
-}
-
-test("the row is named, needs an absolute record directory, and provides readThrough", async (t) => {
-  assert.deepEqual([serviceRow.name, serviceRow.inject], ["read-through-service", []]);
-  assert.throws(() => serviceRow.apply(fakeScope().ctx, { recordDir: "relative" }), /read-through-service: recordDir must be an absolute path/);
+test("the service needs an absolute record directory, and refuses until wired", async (t) => {
+  assert.throws(() => serviceRow.createReadThrough({ recordDir: "relative" }), /read-through: recordDir must be an absolute path/);
   const { service } = await mounted(t, false);
   assert.equal(service.ready(), false);
   await assert.rejects(service.propose(ARGS, { sessionId: "s-task", desk: false }), code("NOT_READY"));   // Review Focus 5
@@ -299,9 +276,7 @@ test("sent writes one line an id", async (t) => {
 test("mounted as the face mounts it, with no now of its own, the service runs on the clock it is wired with", async (t) => {
   const recordDir = join(await mkdtemp(join(tmpdir(), "readthrough-rows-")), "readthrough");
   t.after(() => rm(join(recordDir, ".."), { recursive: true, force: true }));
-  const scope = fakeScope();
-  serviceRow.apply(scope.ctx, { recordDir, universe: ["NVDA", "AMD"] });   // src/readthrough.ts `readThroughPatches`: no now
-  const service = scope.provided.get("readThrough") as any;
+  const service = serviceRow.createReadThrough({ recordDir, universe: ["NVDA", "AMD"] }) as any;   // no now of its own
   const clock = { now: AT };
   const rows: Record<string, { price: number; changePct: number; asOf: string }> = {
     NVDA: { price: 173.07, changePct: -7.27, asOf: AT }, AMD: { price: 473.39, changePct: 5.42, asOf: AT }, SPY: { price: 740, changePct: -0.4, asOf: AT },
@@ -355,30 +330,13 @@ test("a run closed while its prices are read: ALERT_ONLY, nothing kept, nothing 
   assert.deepEqual((await createRecord(recordDir).all()).filter((e: any) => e.kind === "direction"), [], "no direction line at all");
 });
 
-const ROOT = (id: string, agentPreset?: string) => ({ agent: { session: { header: { id, ...(agentPreset === undefined ? {} : { agentPreset }) } } } });
-const CHILD = { agent: { session: { header: { id: "s-child", origin: "subagent" } } } };
-
-test("the rows are named as the face composes them", () => {
-  assert.deepEqual([serviceRow.name, toolRow.name], [...READ_THROUGH_ROW_IDS]);
-  assert.deepEqual(toolRow.inject, ["tools", "readThrough"]);
-  const [patch] = readThroughPatches("/home/dsh") as Array<{ insert: Array<{ id: string; name: string; config: object }> }>;
-  assert.deepEqual(patch!.insert.map((row) => row.id), ["read-through-service", "read-through-tool"]);
-  assert.deepEqual(patch!.insert.map((row) => row.config), [{ recordDir: "/home/dsh/face/readthrough" }, {}]);
-  assert.ok(patch!.insert[0]!.name.endsWith("/face/plugins/readthrough/service-row.mjs") && patch!.insert[1]!.name.endsWith("/face/plugins/readthrough/tool-row.mjs"));
-  assert.throws(() => toolRow.apply(fakeScope().ctx), /read-through-tool: readThrough is missing; mount the read-through-service row first/);
-});
-
-test("read_through: its schema, a task's answer, a desk agent's refusal outside the lane, a child's refusal", async (t) => {
-  const { service, tools } = await mountedWithTool(t);
-  assert.deepEqual(tools.map((tool) => tool.name), [...READ_THROUGH_TOOL_NAMES]);
-  const schema = tools[0]!.parameters as { properties: object; required: string[] };
-  assert.deepEqual(Object.keys(schema.properties), ["symbol", "basis", "event", "sources", "logic", "peers", "no_direction", "counter", "certainty"]);
-  assert.deepEqual(schema.required, ["symbol", "basis", "event", "sources", "logic", "peers", "certainty"]);
+test("read_through: its parameters, a task's answer, a desk caller's refusal outside a run, a run's answer", async (t) => {
+  const { service } = await mounted(t);
+  assert.deepEqual(Object.keys(toolRow.READ_THROUGH_PARAMETERS), ["symbol", "basis", "event", "sources", "logic", "peers", "no_direction", "counter", "certainty"]);
   assert.ok(toolRow.READ_THROUGH_DESCRIPTION.startsWith("Which rivals a company's own bad news points to: your inference, not an order."));
-  const answer = JSON.parse(await tools[0]!.execute(ARGS, ROOT("s-task")));
+  const answer = JSON.parse(await toolRow.runReadThrough(service, ARGS, { sessionId: "s-task", desk: false }));
   assert.equal(answer.ok, true); assert.match(answer.id, ID_RE); assert.ok(answer.block.startsWith("推演 · gravit 的推断，不是下单 · 确定度 中\n· 事件："));
-  await assert.rejects(tools[0]!.execute(ARGS, ROOT("s-desk", "gravit-desk")), code("ALERT_ONLY"));
-  await assert.rejects(tools[0]!.execute(ARGS, CHILD), code("NOT_GRAVIT"));
+  await assert.rejects(toolRow.runReadThrough(service, ARGS, { sessionId: "s-desk", desk: true }), code("ALERT_ONLY"));
   service.open("s-run", RUN);
-  assert.equal(JSON.parse(await tools[0]!.execute(ARGS, ROOT("s-run", "gravit-desk"))).block.includes("· 事件："), false);
+  assert.equal(JSON.parse(await toolRow.runReadThrough(service, ARGS, { sessionId: "s-run", desk: true })).block.includes("· 事件："), false);
 });

@@ -4,18 +4,13 @@
  * - {@link WallClock}, a `DeskClock` on real UTC instants that moves only when told: `advance` fires the timers that
  *   fall due on the way, in order, each one's own work awaited when it returns its promise, as a running face would;
  *   `jump` and `set` move time and fire nothing, as a Mac that slept through the timers does;
- * - {@link fakeBus}, the root bus every session's events go through;
- * - {@link fakeAgents}, a desk agent factory shaped as src/desk-session.ts `createDeskAgent`'s result;
- * - {@link fakeSupervise}, a supervisor that hands its deps to the test, which plays the turn's end itself;
  * - {@link recordingDeliver}, a `deliver` that records each text;
  * - {@link fakeCalendar}, a market calendar over fixed days.
  * Nothing here touches the disk, the network or a real timer. */
 import type { DeliverOpts, DeliverResult } from "../src/desk-conversation.ts";
-import type { DeskClock, SessionEventsOn, superviseDeskTurns, SuperviseDeskTurnsDeps } from "../src/desk-session.ts";
+import type { DeskClock } from "../src/desk-session.ts";
 import { etDate } from "../src/et.ts";
 import type { DayAnswer, MarketCalendar, MarketSession, MarketWindow } from "../src/market-clock.ts";
-import type { AgentLike, SessionLike } from "../src/room.ts";
-import type { EventLike, MessageLike } from "../src/room-rules.ts";
 
 /* ---------- the clock ---------- */
 
@@ -124,137 +119,6 @@ export class WallClock implements DeskClock {
   set(iso: string): void {
     this.t = WallClock.instant(iso);
   }
-}
-
-/* ---------- the bus ---------- */
-
-/** The root bus as a test drives it: `on` for the code under test, `emit` for the test. */
-export interface FakeBus {
-  on: SessionEventsOn;
-  /** One event of session `sessionId`, to every listener, as dsh's `session/event` delivers it. */
-  emit(sessionId: string, type: string, data?: unknown): void;
-  readonly listeners: ReadonlySet<unknown>;
-}
-
-/** The root bus: every listener sees every session's events, each with a fresh `seq`. */
-export function fakeBus(): FakeBus {
-  const listeners = new Set<(session: { id: string }, event: EventLike) => void>();
-  let seq = 0;
-  return {
-    listeners,
-    on: (_name, listener) => {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    emit(sessionId, type, data) {
-      const event: EventLike = { type, seq: seq++, data };
-      for (const listener of [...listeners]) listener({ id: sessionId }, event);
-    },
-  };
-}
-
-/* ---------- desk agents ---------- */
-
-/** A desk agent as a firing drives it: what it was sent, how it was cancelled, and how often its handle was disposed. */
-export class FakeDeskAgent implements AgentLike {
-  status: "idle" | "running" = "idle";
-  readonly followups: MessageLike[] = [];
-  readonly cancels: unknown[][] = [];
-  /** When set, `followup` throws it. */
-  failFollowup: string | undefined;
-  /** How many times its handle's `dispose` ran. */
-  disposed = 0;
-  /** When set, `cancel` runs it after recording the call: a test plays the cut turn's end there. */
-  onCancel: (() => void) | undefined;
-  readonly session: SessionLike;
-
-  constructor(readonly id: string, cwd: string) {
-    this.session = { id, header: { cwd, agentPreset: "gravit-desk" }, seq: 0, snapshotEvents: () => [], append: () => undefined };
-  }
-
-  followup(message: MessageLike): void {
-    if (this.failFollowup !== undefined) throw new Error(this.failFollowup);
-    this.followups.push(message);
-  }
-
-  cancel(...args: unknown[]): void {
-    this.cancels.push(args);
-    this.onCancel?.();
-  }
-
-  /** The text of the `n`th message it was sent. */
-  text(n = 0): string | undefined {
-    return this.followups[n]?.content[0]?.text;
-  }
-}
-
-/** A desk agent factory: `createAgent` is shaped as src/desk-session.ts `createDeskAgent`'s result. */
-export interface FakeAgents {
-  createAgent(opts: { cwd: string; route: { provider: string; model: string } }): Promise<{ agent: AgentLike; sessionId: string; dispose(): Promise<void> }>;
-  /** What each `createAgent` call asked for, in order, failed ones included. */
-  readonly created: { cwd: string; route: { provider: string; model: string } }[];
-  /** Every agent made, in order; session ids `session-fake-1`, `session-fake-2`, … */
-  readonly agents: FakeDeskAgent[];
-  /** When set, `createAgent` rejects with it. */
-  failCreate: string | undefined;
-  /** When set, every agent made from now on throws it from `followup`. */
-  failFollowup: string | undefined;
-  /** When set, a handle's `dispose` runs it and settles with it - after counting the call: a test drains a turn's end
-   * during the dispose, or holds the dispose open with a promise that never settles. */
-  onDispose: ((agent: FakeDeskAgent) => void | Promise<void>) | undefined;
-}
-
-export function fakeAgents(): FakeAgents {
-  let made = 0;
-  const fakes: FakeAgents = {
-    created: [],
-    agents: [],
-    failCreate: undefined,
-    failFollowup: undefined,
-    onDispose: undefined,
-    async createAgent(opts) {
-      fakes.created.push({ cwd: opts.cwd, route: { provider: opts.route.provider, model: opts.route.model } });
-      if (fakes.failCreate !== undefined) throw new Error(fakes.failCreate);
-      const agent = new FakeDeskAgent(`session-fake-${++made}`, opts.cwd);
-      agent.failFollowup = fakes.failFollowup;
-      fakes.agents.push(agent);
-      return {
-        agent,
-        sessionId: agent.id,
-        dispose: async () => {
-          agent.disposed += 1;
-          await fakes.onDispose?.(agent);
-        },
-      };
-    },
-  };
-  return fakes;
-}
-
-/* ---------- supervision ---------- */
-
-/** A supervisor that keeps what it was given: the test reads a call's `deadlineMs` and `fence`, and plays its turn's
- * end by calling its `onTurnEnd`. */
-export interface FakeSupervise {
-  supervise: typeof superviseDeskTurns;
-  /** Each call's deps, in order. */
-  readonly calls: SuperviseDeskTurnsDeps[];
-  /** How many times each call's disposer ran, by call. */
-  readonly disposed: number[];
-}
-
-export function fakeSupervise(): FakeSupervise {
-  const calls: SuperviseDeskTurnsDeps[] = [];
-  const disposed: number[] = [];
-  return {
-    calls,
-    disposed,
-    supervise: (deps) => {
-      const i = calls.push(deps) - 1;
-      disposed.push(0);
-      return Object.assign(() => { disposed[i] += 1; }, { openTurn: () => undefined });
-    },
-  };
 }
 
 /* ---------- delivery ---------- */

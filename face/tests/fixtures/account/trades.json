@@ -1,9 +1,0 @@
-{
-  "ok": true,
-  "venue": "standin-stocks-public",
-  "venueName": "Stand-in Delayed Quotes",
-  "symbol": "NVDA",
-  "trades": [],
-  "none": "Stand-in Delayed Quotes publishes no trades the market can read",
-  "public": true
-}

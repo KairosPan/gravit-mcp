@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { NOTE_TEXT_MAX, noteMessage, type DeskLine } from "../src/conversation.ts";
+import { type DeskLine } from "../src/conversation.ts";
 import { deskDir, readEvents, readRecords, type NewsBudgetState } from "../src/desk.ts";
 import type { NewsRule } from "../src/desk-book.ts";
 import type { DeliverResult } from "../src/desk-conversation.ts";
@@ -30,10 +30,7 @@ import { NEWS_LINES, type PriceRead } from "../src/news-text.ts";
 import type { BusItem, NamesAnswer, NewsSourceId, SourceState } from "../src/news-wire.ts";
 import type { QuietRead } from "../src/quiet-hours.ts";
 import { rebuildDay, type AlertDelivered, type AlertHit, type NewsTrigger } from "../src/watch-eval.ts";
-import {
-  CATCH_UP_CHECK_MS, createNewsStep, JUDGE_FAILS_LINE, NEWS_AGE_NOTE_MS, NEWS_BUS_DOWN_MS, NEWS_MARKET_BATCH_MS, NEWS_NAMES_RETRY_MS, NEWS_NOTE_MAX, NEWS_POLL_MS,
-  NEWS_QUOTE_WAIT_MS, NEWS_SECOND_SIGNAL_MS, NEWS_SEED_WAIT_MS, NEWS_STALE_MS, NEWS_UNJUDGED_TITLE_MAX, newsStatusOf, newsStepMemory, type NewsPush, type NewsStep, type NewsStepDeps,
-} from "../src/news-step.ts";
+import { CATCH_UP_CHECK_MS, createNewsStep, JUDGE_FAILS_LINE, NEWS_AGE_NOTE_MS, NEWS_BUS_DOWN_MS, NEWS_MARKET_BATCH_MS, NEWS_NAMES_RETRY_MS, NEWS_POLL_MS, NEWS_QUOTE_WAIT_MS, NEWS_SECOND_SIGNAL_MS, NEWS_SEED_WAIT_MS, NEWS_STALE_MS, NEWS_UNJUDGED_TITLE_MAX, newsStatusOf, newsStepMemory, type NewsPush, type NewsStep, type NewsStepDeps } from "../src/news-step.ts";
 import { fakeCalendar, recordingDeliver, WallClock } from "./desk-fakes.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -1111,47 +1108,6 @@ test("caughtUp: never for a catch-up answered queued (no id to reply under), nor
   }
 });
 
-test("the catch-up's note keeps every story's id under the conversation's cut: the links that do not fit are left out, and one line says so", async () => {
-  assert.equal(NEWS_NOTE_MAX, NOTE_TEXT_MAX, "the step's mirror of the conversation's note cut");
-  /* thirty stories held overnight, each with one source whose link is long; the oldest's story is no longer held */
-  const home = join(TEST_DIR, "thirty-held");
-  await mkdir(deskDir(home), { recursive: true });
-  const at = (i: number): string => new Date(Date.parse("2026-11-21T04:00:00.000Z") + i * 600_000).toISOString();
-  const story = (i: number): string => `s-${String(i).padStart(12, "0")}`;
-  const held = Array.from({ length: 30 }, (_, i) => {
-    const a = newsAlertOf(`a-${i}`, at(i), story(i), { gate: QUIET_HELD });
-    return i === 0 ? { ...a, trigger: { ...triggerOf(a), items: [] } } : a;
-  });
-  const lines = held.slice(1).flatMap((a, n) => {
-    const i = n + 1;
-    const title = `英伟达第${i}条`;
-    return [
-      { t: at(i), kind: "story", id: story(i), about: "NVDA", label: "NVDA", category: "监管与诉讼", certainty: "媒体报道", line: `line a-${i}`, firstItem: `cls:a-${i}` },
-      {
-        t: at(i), kind: "item", id: `cls:a-${i}`, source: "cls", outlet: "财联社", time: at(i), seenAt: at(i), title, url: `https://www.example.com/news/${"x".repeat(180)}/${i}`,
-        titleKey: title, matches: [{ key: "NVDA", how: "name", via: "英伟达" }], decision: "held", reason: "quiet", story: story(i),
-      },
-    ];
-  });
-  await writeFile(join(deskDir(home), NEWS_FILE), lines.map((l) => `${JSON.stringify(l)}\n`).join(""));
-  const r = await makeRig({ home, start: "2026-11-21T11:59:30Z", quiet: QUIET, ledger: held });
-  await r.pollAt("2026-11-21T11:59:30Z");
-  await r.pollAt("2026-11-21T12:00:30Z");
-  assert.equal(r.out.texts.length, 1);
-  const [note] = r.notes;
-  assert.ok(note !== undefined && note.kind === "alert");
-  /* as gravit's conversation keeps it: every story's id is there, and nothing was cut */
-  const kept = noteMessage(note)!.text;
-  for (let i = 0; i < 30; i++) assert.ok(kept.includes(`news story: ${story(i)}\n`), story(i));
-  assert.ok(note.text.length <= NOTE_TEXT_MAX, `${note.text.length} characters`);
-  const parts = note.text.split("\n\n");
-  assert.deepEqual([parts[0], parts[1]!.split("\n")], [r.out.texts[0], held.map((a) => `news story: ${triggerOf(a).story}`)], "the text, then every id, oldest first");
-  const sources = parts[2]!.split("\n");
-  const shown = sources.filter((s) => s.startsWith("sources: ") || s === "story no longer held");
-  assert.equal(sources[0], "story no longer held", "the oldest story is no longer held");
-  assert.ok(shown.length > 1 && shown.length < 30, `${shown.length} stories' sources fit`);
-  assert.deepEqual(sources.slice(shown.length), [`the sources of the last ${30 - shown.length} stories above are left out: news_stories with story returns them`]);
-});
 
 test("a window that cannot be read: the push goes; the Account's quiet hours make a catch-up tried every 15 minutes", async () => {
   const r = await makeRig({

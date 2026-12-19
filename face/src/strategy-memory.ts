@@ -13,7 +13,6 @@ import { NO_MEMORY_HERE, type MemoryStanding } from "./memory.ts";
 import { briefFaultWords } from "./memory-brief.ts";
 import { SCREEN_READ_MS, commandOf, notConnectedSay } from "./memory-screen.ts";
 import type { StrategyStatusRead } from "./report.ts";
-import type { WorkerDeps } from "./task-worker.ts";
 
 /** A strategy's name: 2 to 40 lower-case letters, digits and -, a letter or digit first. */
 export const STRATEGY_NAME = /^[a-z0-9][a-z0-9-]{1,39}$/;
@@ -227,13 +226,4 @@ export async function openStrategy(open: () => Promise<MemoryStanding>, root: st
     if (error instanceof StrategyFolderError) return { refused: error.message, why: "folder" };
     throw error;
   }
-}
-
-/** The workers' strategy (src/task-worker.ts `WorkerDeps.strategy`): {@link openStrategy}'s folder or its refusal's
- *  words, neither naming an absolute path. */
-export function workerStrategy(open: () => Promise<MemoryStanding>, root: string): NonNullable<WorkerDeps["strategy"]> {
-  return async (name) => {
-    const opened = await openStrategy(open, root, name);
-    return "dir" in opened ? { dir: opened.dir } : { refused: opened.refused };
-  };
 }

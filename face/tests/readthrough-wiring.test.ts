@@ -62,14 +62,11 @@ test("the lane reads the service at each call and is inert without one", async (
   assert.deepEqual([lane.ready(), lane.close("s"), await lane.given("NVDA", "2026-11-06"), await lane.later([])], [true, [{ id: "i", text: "t" }], true, ["l"]]);
 });
 
-test("wireReadThrough wires the service through inject, each time it is provided", async () => {
+test("wireReadThrough wires the service it is handed", async () => {
   const wired: any[] = [];
-  let provide: ((layer: unknown) => void) | undefined;
-  wireReadThrough({ inject: (deps, callback) => { assert.deepEqual(deps, ["readThrough"]); provide = callback; } },
+  wireReadThrough({ wire: (deps: unknown) => { wired.push(deps); } },
     { quotes: { snapshot: async () => ({ ok: true, generated_at: "", quotes: [quote("NVDA")], providers: [] }) as never }, root: "/nowhere", now: () => at("2026-11-09T09:03:00Z") });
-  provide!({ readThrough: { wire: (deps: unknown) => { wired.push(deps); } } });
-  provide!({ readThrough: { wire: (deps: unknown) => { wired.push(deps); } } });   // the row reloaded
-  assert.equal(wired.length, 2);
+  assert.equal(wired.length, 1);
   assert.deepEqual(Object.keys(wired[0]).sort(), ["deskSymbols", "now", "prices", "usSessionOn"]);
   assert.deepEqual([wired[0].usSessionOn(), await wired[0].deskSymbols(), wired[0].now()], [true, [], at("2026-11-09T09:03:00Z")],
     "the service's clock is the one the face's half runs on");

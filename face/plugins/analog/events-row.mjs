@@ -1,19 +1,15 @@
 // face/plugins/analog/events-row.mjs
 /**
- * `analog-events`: `analog_events`, past events like a stock's present news, measured. `execute`, in order:
- * `NOT_GRAVIT` for a delegated child; the scan (`analogViews.scanEvents`) at the call's base, horizons and benchmark,
- * which marks a source opened only when the service's page record holds it; the view stored (`analogViews.writeView`);
- * then the reply `{ ok, view, digest }`, the digest built from the scan's own view under the stored id, so the numbers it
- * quotes are the scan's whatever the store trimmed. Every refusal throws through `asToolError`.
+ * `analog_events`, past events like a stock's present news, measured: its description, its parameters (dsh's DSL, read
+ * by src/schema.ts) and {@link runAnalogEvents} - the scan (`scanEvents`) at the call's base, horizons and benchmark,
+ * which marks a source opened only when the service's page record holds it; the view stored (`writeView`); then the
+ * reply `{ ok, view, digest }`, the digest built from the scan's own view under the stored id. Every refusal throws
+ * through `asToolError`. In gravit-agent this file was the dsh row that registered the tool.
  */
-import { defineTool } from "@deepseek-ai/dsh-tools";
 import { eventsDigest } from "./lib/event-digest.mjs";
 import { ANCHORS_MAX, EVENTS_MAX, GROUPS_MAX, LIMITS } from "./lib/event-scan.mjs";
 import { BASES, TIMINGS } from "./lib/events.mjs";
-import { asToolError, callerIsChild, refuse } from "./lib/errors.mjs";
-
-export const name = "analog-events";
-export const inject = ["tools", "analogViews"];
+import { asToolError } from "./lib/errors.mjs";
 
 export const EVENTS_DESCRIPTION =
   "Past events like this one, measured. Give the precedents you researched: for each, the company's current US ticker, a short label, a group, the date the news first became public (a listing: its first trading day) and its timing (pre, open, post or closed, New York), the source URL and whether the source reader verified it; optionally the present case, with up to three anchors. Choose the measurement before you call: `base` (prior_close, the default: the close before the first session that could react; price: each event's own price, such as an IPO's offer price, given with the first day's open its source states and, after a split, the company's split record, so the face can tie it to the split-adjusted bars; day0_open or day0_close: that session's own open or close; a listing has no close before it), `horizons` (up to six, 0 to 250 sessions; default 0, 1, 5, 20, 60) and `benchmark` (a US ticker, default SPY, or none). Answers what each stock did from that base against the benchmark, as a digest and the id of a view; the page draws the table from the view, so quote its numbers from the digest. Research first: load the analog-guide skill and hand the finding and dating to role_source_reader. A date or a price typed from memory is never verified, and the face shows as unverified any source the reader did not open. What this tool cannot measure, measure from daily bars as the skill says, labelled as your own. A reading of the past with no lookahead guard: never evidence for a trade, never a forecast, never a recommendation.";
@@ -43,7 +39,7 @@ const PRICE_FIELDS = {
 };
 
 /** The parameters, in the dsh DSL. Their checks are the scan's. */
-const PARAMETERS = {
+export const EVENTS_PARAMETERS = {
   title: { type: "string", description: `what the events have in common, at most ${LIMITS.title} characters`, required: true },
   events: {
     type: "array",
@@ -101,30 +97,19 @@ const PARAMETERS = {
 };
 
 /**
- * @param {any} ctx the row's context, injecting `tools` and `analogViews`
+ * One `analog_events` call over the analog service (views-row.mjs `createAnalogViews`).
+ * @param {any} service
+ * @param {any} args
+ * @returns {Promise<string>}
  */
-export function apply(ctx) {
-  const service = ctx?.analogViews;
-  if (service === undefined || service === null) throw new Error(`${name}: analogViews is missing; mount the analog-views row first`);
-  ctx.effect(() => ctx.tools.register(defineTool({
-    name: "analog_events",
-    description: EVENTS_DESCRIPTION,
-    parameters: PARAMETERS,
-    output: {
-      schema: { type: "string" },
-      render: (_args, result) => [{ type: "text", text: result }],
-    },
-    async execute(args, exec) {
-      try {
-        if (callerIsChild(exec)) throw refuse.notGravit();
-        const view = await service.scanEvents({
-          title: args.title, events: args.events, query: args.query, base: args.base, horizons: args.horizons, benchmark: args.benchmark,
-        });
-        const { id } = await service.writeView(view);
-        return JSON.stringify({ ok: true, view: id, digest: eventsDigest({ ...view, id }) });
-      } catch (error) {
-        throw asToolError(error);
-      }
-    },
-  })));
+export async function runAnalogEvents(service, args) {
+  try {
+    const view = await service.scanEvents({
+      title: args?.title, events: args?.events, query: args?.query, base: args?.base, horizons: args?.horizons, benchmark: args?.benchmark,
+    });
+    const { id } = await service.writeView(view);
+    return JSON.stringify({ ok: true, view: id, digest: eventsDigest({ ...view, id }) });
+  } catch (error) {
+    throw asToolError(error);
+  }
 }

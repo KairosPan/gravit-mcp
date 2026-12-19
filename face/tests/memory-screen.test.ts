@@ -209,7 +209,7 @@ test("not connected: the three standings answer from every read in the face's ow
   const standings = [
     ["disabled", "the memory is not connected: the mcp-memory row is disabled", "the memory is not connected: the mcp-memory row is disabled"],
     ["no install", "the memory is not connected: gravit-memory is not installed", MEMORY_NO_INSTALL_NOTICE],
-    ["no home named", "the memory is not connected: this face runs on a scratch harness home and no memory home is named", MEMORY_NO_HOME_NOTICE],
+    ["no home named", "the memory is not connected: no memory home is named", MEMORY_NO_HOME_NOTICE],
   ] as const;
   assert.equal(MEMORY_NO_INSTALL_NOTICE, "the memory is not connected: gravit-memory is not installed; run npm ci in face/");
   for (const [why, standingSay, say] of standings) {

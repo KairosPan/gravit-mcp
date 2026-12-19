@@ -9,53 +9,30 @@ import * as eventsRow from "../plugins/analog/events-row.mjs";
 import { AnalogError } from "../plugins/analog/lib/errors.mjs";
 import { VIEW_ID_RE } from "../plugins/analog/lib/views.mjs";
 import { BASES } from "../plugins/analog/lib/events.mjs";
-import { ANALOG_ROW_IDS, ANALOG_TOOL_NAMES, analogPatches } from "../src/analog.ts";
+import { dshParamsToJsonSchema } from "../src/schema.ts";
 import { EVENT, EVENT_MARKET, fakeMarket } from "./analog-fixtures.ts";
 
-type ToolDef = { name: string; description: string; parameters: unknown; execute(args: unknown, exec: unknown): Promise<string> };
-function fakeScope() {
-  const provided = new Map<string, unknown>();
-  const tools: ToolDef[] = [];
-  const ctx: any = {
-    effect(fn: () => unknown) { return fn(); },
-    provide(key: string, value: unknown) { provided.set(key, value); ctx[key] = value; return () => { provided.delete(key); }; },
-    tools: { register(def: ToolDef) { tools.push(def); return () => { tools.splice(tools.indexOf(def), 1); }; } },
-  };
-  return { ctx, provided, tools };
-}
-const ROOT = { agent: { session: { header: {} } } };
-const CHILD = { agent: { session: { header: { origin: "subagent" } } } };
 const code = (c: string) => (e: unknown) => e instanceof AnalogError && e.code === c && e.message.startsWith(`${c} `);
 
-test("the rows are named as the face composes them", () => {
-  assert.deepEqual([viewsRow.name, eventsRow.name], [...ANALOG_ROW_IDS]);
-  assert.deepEqual(eventsRow.inject, ["tools", "analogViews"]);
-  const [patch] = analogPatches("/home/dsh") as Array<{ insert: Array<{ id: string; name: string; config: object }> }>;
-  assert.deepEqual(patch!.insert.map((row) => row.id), ["analog-views", "analog-events"]);
-  assert.deepEqual(patch!.insert.map((row) => row.config), [{ viewsDir: "/home/dsh/face/analog/views" }, {}]);
-  assert.ok(patch!.insert[0]!.name.endsWith("/face/plugins/analog/views-row.mjs"));
-  assert.ok(patch!.insert[1]!.name.endsWith("/face/plugins/analog/events-row.mjs"));
-});
-
-test("the backbone needs an absolute views directory; the tool row needs the backbone", () => {
-  assert.throws(() => viewsRow.apply(fakeScope().ctx, {}), /analog-views: viewsDir must be an absolute path/);
-  assert.throws(() => viewsRow.apply(fakeScope().ctx, { viewsDir: "relative/views" }), /absolute path/);
-  assert.throws(() => eventsRow.apply(fakeScope().ctx), /analog-events: analogViews is missing; mount the analog-views row first/);
+test("the service needs an absolute views directory", () => {
+  assert.throws(() => viewsRow.createAnalogViews({}), /analog: viewsDir must be an absolute path/);
+  assert.throws(() => viewsRow.createAnalogViews({ viewsDir: "relative/views" }), /absolute path/);
 });
 
 type EventsService = {
   notePage(url: unknown): void;
   pageOpened(url: unknown): boolean;
   readView(id: string): Promise<{ kind: string }>;
+  [key: string]: unknown;
 };
 async function mountedEvents(t: { after(fn: () => Promise<unknown>): unknown }) {
   const viewsDir = join(await mkdtemp(join(tmpdir(), "analog-events-rows-")), "views");
   t.after(() => rm(join(viewsDir, ".."), { recursive: true, force: true }));
-  const scope = fakeScope();
   const market = fakeMarket({ EVT: { bars: EVENT }, SPY: { bars: EVENT_MARKET } });
-  viewsRow.apply(scope.ctx, { viewsDir, ask: market.ask, now: () => new Date("2020-06-22T20:00:00Z") });
-  eventsRow.apply(scope.ctx);
-  return { ...scope, viewsDir, service: scope.provided.get("analogViews") as EventsService };
+  const service = viewsRow.createAnalogViews({ viewsDir, ask: market.ask, now: () => new Date("2020-06-22T20:00:00Z") }) as EventsService;
+  const run = (args: unknown) => eventsRow.runAnalogEvents(service, args);
+  const schema = dshParamsToJsonSchema(eventsRow.EVENTS_PARAMETERS) as any;
+  return { viewsDir, service, run, schema };
 }
 const EVENT_IN = { symbol: "EVT", label: "CEO out", group: "hired", date: "2020-04-10", timing: "pre", source: "https://example.com/a", verified: true };
 
@@ -65,31 +42,25 @@ test("the service holds the event scan, the page record and the store, and no ch
 });
 
 test("analog_events answers a digest and the id of a stored view", async (t) => {
-  const { tools, viewsDir, service } = await mountedEvents(t);
-  assert.deepEqual(tools.map((tool) => tool.name), [...ANALOG_TOOL_NAMES]);
-  assert.deepEqual([...ANALOG_TOOL_NAMES], ["analog_events"]);
-  const events = tools.find((tool) => tool.name === "analog_events")!;
-  const schema = events.parameters as { properties: object; required: string[] };
+  const { viewsDir, service, run, schema } = await mountedEvents(t);
   assert.deepEqual(Object.keys(schema.properties), ["title", "events", "query", "base", "horizons", "benchmark"]); assert.deepEqual(schema.required, ["title", "events"]);
   service.notePage("https://example.com/a");
-  const answer = JSON.parse(await events.execute({ title: "CEO scandals", events: [EVENT_IN] }, ROOT));
+  const answer = JSON.parse(await run({ title: "CEO scandals", events: [EVENT_IN] }));
   assert.equal(answer.ok, true); assert.match(answer.view, VIEW_ID_RE);
   assert.ok(answer.digest.includes(`view ${answer.view}`), answer.digest);
   assert.ok(answer.digest.includes("1 verified, 0 unverified"), answer.digest);
   assert.deepEqual(await readdir(viewsDir), [`${answer.view}.json`]);
   assert.equal((await service.readView(answer.view)).kind, "events");
   assert.ok(!answer.digest.includes("from day 0's close"), answer.digest);
-  const closed = JSON.parse(await events.execute({ title: "CEO scandals", events: [EVENT_IN], base: "day0_close" }, ROOT));
+  const closed = JSON.parse(await run({ title: "CEO scandals", events: [EVENT_IN], base: "day0_close" }));
   assert.ok(closed.digest.includes("from day 0's close"), closed.digest);
-  await assert.rejects(events.execute({ title: "CEO scandals", events: [EVENT_IN] }, CHILD), code("NOT_GRAVIT"));
-  await assert.rejects(events.execute({ title: "CEO scandals", events: [] }, ROOT), code("INVALID_EVENTS"));
+  await assert.rejects(run({ title: "CEO scandals", events: [] }), code("INVALID_EVENTS"));
   assert.equal(service.pageOpened("http://www.example.com/a/"), true);
   assert.equal(service.pageOpened("https://example.com/b"), false);
 });
 
 test("the events schema says what each timing means and requires a query's anchors", async (t) => {
-  const { tools } = await mountedEvents(t);
-  const schema = tools.find((tool) => tool.name === "analog_events")!.parameters as any;
+  const { schema } = await mountedEvents(t);
   assert.deepEqual(schema.properties.query.required, ["symbol", "anchors"]);
   for (const timing of [schema.properties.events.items.properties.timing, schema.properties.query.properties.anchors.items.properties.timing]) {
     for (const word of ["09:30", "16:00", "weekend or a market holiday", "New York"]) assert.ok(timing.description.includes(word), `${word}: ${timing.description}`);
@@ -97,8 +68,7 @@ test("the events schema says what each timing means and requires a query's ancho
 });
 
 test("the events schema names the base, the horizons, the benchmark and each case's price fields", async (t) => {
-  const { tools } = await mountedEvents(t);
-  const schema = tools.find((tool) => tool.name === "analog_events")!.parameters as any;
+  const { schema } = await mountedEvents(t);
   assert.equal(schema.properties.base.type, "string"); assert.deepEqual(schema.properties.base.enum, BASES);
   assert.equal(schema.properties.horizons.type, "array"); assert.equal(schema.properties.horizons.items.type, "integer");
   assert.equal(schema.properties.benchmark.type, "string");

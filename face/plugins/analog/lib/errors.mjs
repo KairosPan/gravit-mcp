@@ -1,12 +1,10 @@
 // face/plugins/analog/lib/errors.mjs
 /**
- * The refusals the analog rows share, the caller gate, and the last catch a tool's `execute` throws through. A
+ * The refusals the analog rows share, and the last catch a tool's `execute` throws through. A
  * refusal is a thrown `AnalogError` whose message opens with its code word and a space, which the model sees as
  * `Error: <CODE> …`; none names a path. What an unexpected error says goes to the face's stderr, the operator's log,
  * and never into a result.
  */
-export { callerIsChild } from "../../lib/caller.mjs";
-
 export class AnalogError extends Error {
   /**
    * @param {string} code the stable code word the message opens with
