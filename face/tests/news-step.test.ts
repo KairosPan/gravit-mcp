@@ -820,6 +820,22 @@ test("an unjudged item holds its id, not its title: another source's copy ten mi
   assert.equal((await r.items()).length, 4);
 });
 
+test("no judge wired: three batches and more push the hard-word title unjudged and say no judge line", async () => {
+  const r = await makeRig({ judge: false });
+  await r.pollAt("2026-11-20T19:00:00Z");
+  const TITLE = "Nvidia faces SEC probe over accounting, Reuters says";
+  r.bus.add(item({ id: "benzinga:90", title: TITLE, time: "2026-11-20T19:02:00Z", symbols: ["NVDA"], lang: "en" }));
+  await r.pollAt("2026-11-20T19:05:00Z");
+  r.bus.add(item({ id: "cls:91", title: "英伟达发布新款游戏显卡", time: "2026-11-20T19:05:10Z" }));
+  await r.pollAt("2026-11-20T19:06:00Z");
+  r.bus.add(item({ id: "cls:92", title: "英伟达新品发布会将于下周举行", time: "2026-11-20T19:06:10Z" }));
+  await r.pollAt("2026-11-20T19:07:00Z");
+  r.bus.add(item({ id: "cls:93", title: "美联储主席鲍威尔发表讲话", time: "2026-11-20T19:07:10Z", importance: "high" }));
+  await r.pollAt("2026-11-20T19:08:00Z");
+  assert.deepEqual(r.out.texts, [["NVDA · 未经 gravit 判断", TITLE, "来源：Benzinga 14:02 (ET)", PRICE].join("\n")]);
+  assert.deepEqual(r.says, [], "no judge is not a judge failing: nothing is said about it");
+});
+
 test("the judge down: a name's hard-word title goes without a judgment; the rest are unjudged; three in a row is one line", async () => {
   const r = await makeRig();
   await r.pollAt("2026-11-20T19:00:00Z");

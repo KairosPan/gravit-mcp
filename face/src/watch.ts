@@ -281,8 +281,11 @@ export interface WatchDeps {
    * `note`, through src/desk.ts); none when absent - and never a late send (a replay, or a send tried again) or a lost
    * line. */
   note?: (line: DeskLine) => void;
-  post: Annotator["post"];
-  budget: () => Promise<BudgetState>;
+  /** The annotation lane's post; none in gravit-mcp's desk (it has no model): an alert then carries no note and nothing
+   * is posted. */
+  post?: Annotator["post"];
+  /** The day's budget the lane spends; read only with `post`. */
+  budget?: () => Promise<BudgetState>;
   edgar?: { fetch: EdgarFetch; userAgent: string };
   news?: (symbols: readonly string[], since: string) => Promise<Map<string, NewsAnswer>>;
   idle?: () => Promise<void>;
@@ -1233,9 +1236,10 @@ export function installWatch(deps: WatchDeps): WatchHandle {
       const sends = decided.filter((r) => r.decision === "send");
       if (sends.length === 0) return;
       let spent = false;
-      if (sends.some((r) => r.annotate)) {
+      const budget = deps.budget;
+      if (deps.post !== undefined && budget !== undefined && sends.some((r) => r.annotate)) {
         try {
-          spent = (await deps.budget()).spent;
+          spent = (await budget()).spent;
         } catch (err) {
           fail("budget", err);
         }
@@ -1247,7 +1251,7 @@ export function installWatch(deps: WatchDeps): WatchHandle {
         /* a why turn for a US price move; a plan check for another annotated hit with a plan; an A-share move with
          * no plan is posted nothing (why-it-moved task 10), so nothing is said to follow, the budget or not */
         const why = whyOf(rec);
-        const note = !rec.annotate || (!why && rec.plan === null) ? "none" : spent ? "budget" : why ? "why" : "follows";
+        const note = deps.post === undefined || !rec.annotate || (!why && rec.plan === null) ? "none" : spent ? "budget" : why ? "why" : "follows";
         let result: DeliverResult;
         /* whether the text was built: a throw before it is final, as no try again mends it */
         let built = false;
@@ -1290,7 +1294,7 @@ export function installWatch(deps: WatchDeps): WatchHandle {
       if (stopped) return;
       /* posted: an annotated alert that gets a why turn or has a plan to check - the hits whose note was not "none" */
       const posted = delivered.filter((d) => d.rec.annotate && (whyOf(d.rec) || d.rec.plan !== null));
-      if (spent || posted.length === 0) return;
+      if (deps.post === undefined || spent || posted.length === 0) return;
       /* the post replies to the first posted alert delivered - none when the outlet queued it (ruling 16) */
       const first = posted[0];
       const replyTo = "sent" in first.result ? first.result.sent[0] : undefined;
@@ -1417,7 +1421,9 @@ export function installWatch(deps: WatchDeps): WatchHandle {
       }
       const at = clock.now();
       body ??= ctx === undefined ? annotationPost(hits, pass, at) : whyPost(hits, pass, at, ctx);
-      r = await deps.post({
+      const post = deps.post;
+      if (post === undefined) return;
+      r = await post({
         ...body,
         ...(replyTo === undefined ? {} : { replyTo }),
         ...(urgent ? { urgent: true } : {}),

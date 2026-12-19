@@ -1126,7 +1126,8 @@ export function createNewsStep(deps: NewsStepDeps): NewsStep {
     }
     judgeFails += 1;
     const sends = withoutJudgment(batch, got.reason, at);
-    if (judgeFails >= JUDGE_FAILS_LINE) await sayOutsideQuiet(`news-judge:${date}`, NEWS_LINES.judgeFailing(got.reason), at, ctx.quietOnce);
+    /* no judge wired (gravit-mcp's desk has no model) is not a judge failing: the phone is told nothing about it */
+    if (judgeFails >= JUDGE_FAILS_LINE && deps.judge !== undefined) await sayOutsideQuiet(`news-judge:${date}`, NEWS_LINES.judgeFailing(got.reason), at, ctx.quietOnce);
     return sends;
   }
 

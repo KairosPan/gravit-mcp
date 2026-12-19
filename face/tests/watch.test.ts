@@ -120,6 +120,8 @@ interface HarnessOpts {
   calendars?: Partial<DeskCalendars>;
   pid?: number;
   alive?: (pid: number) => boolean;
+  /** gravit-mcp's desk: no annotation lane - no `post`, `idle` or `budget` given to the watch. */
+  noLane?: true;
 }
 
 async function harness(o: HarnessOpts): Promise<Harness> {
@@ -151,14 +153,16 @@ async function harness(o: HarnessOpts): Promise<Harness> {
       return o.deliver === undefined ? { sent: [`telegram:${100 + k}`] } : o.deliver(text, k);
     },
     note: (line) => { notes.push(line); },
-    post: async (input) => {
-      posts.push(input);
-      return o.post === undefined ? { opened: true, sessionId: "s" } : o.post(input);
-    },
-    budget: async () => {
-      budgetCalls += 1;
-      return o.budget ?? { used: { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, total: 0 }, spent: false };
-    },
+    ...(o.noLane === true ? {} : {
+      post: async (input: Parameters<NonNullable<HarnessOpts["post"]>>[0]) => {
+        posts.push(input);
+        return o.post === undefined ? { opened: true, sessionId: "s" } : o.post(input);
+      },
+      budget: async () => {
+        budgetCalls += 1;
+        return o.budget ?? { used: { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, total: 0 }, spent: false };
+      },
+    }),
     ...(o.edgar === undefined ? {} : { edgar: o.edgar }),
     ...(o.news === undefined ? {} : { news: o.news }),
     ...(o.idle === undefined ? {} : { idle: o.idle }),
@@ -1776,6 +1780,21 @@ test("OFF and MUTE record suppressed and send nothing; a tick lifts an expired m
   await assert.rejects(readFile(join(deskDir(h.home), "MUTE")), "the expired mute is lifted");
   assert.ok((await readEvents(h.home)).events.some((e) => e.kind === "mute-cleared" && e.by === "expiry"));
   assert.equal(h.watch.status().muted, undefined);
+  await h.watch.dispose();
+});
+
+test("with no annotation lane, an annotated alert with a plan is sent with no note, and nothing is posted or budgeted", async () => {
+  const h = await harness({ start: "2026-11-30T15:20:45Z", files: { "desk/levels.yml": level("NVDA", "stop", 170, "cross_down") }, noLane: true });
+  h.source.tables.us.set("NVDA", us(171, "2026-11-30T15:20:44Z"));
+  await h.wall.advance(0);
+  await h.wall.advance(20_000);
+  h.source.tables.us.set("NVDA", us(169, "2026-11-30T15:21:20Z"));
+  await h.wall.advance(20_000);
+  await until("the alert", () => h.sent.length === 1);
+  for (const note of ["annotation follows", "reason follows", "no annotation"]) assert.ok(!h.sent[0]!.text.includes(note), h.sent[0]!.text);
+  await h.wall.advance(5_000);
+  assert.equal(h.posts.length, 0);
+  assert.equal(h.budgetCalls(), 0);
   await h.watch.dispose();
 });
 
