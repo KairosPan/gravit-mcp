@@ -62,6 +62,12 @@ describe("faceTools", () => {
     assert.equal(bad.isError, true);
   });
 
+  it("no tool's description names a tool gravit-mcp does not serve", async () => {
+    const { tools: list } = await tools();
+    const gone = ["role_source_reader", "role_pdf_page_reader", "web_fetch", "task_start", "dispatch", "create_goal", "subagent"];
+    for (const t of list) for (const g of gone) assert.equal(new RegExp(`\\b${g}\\b`).test(t.description), false, `${t.name} names ${g}`);
+  });
+
   it("desk_report refuses a strategy name that is not one", async () => {
     const { tools: list } = await tools();
     const r = await byName(list, "desk_report").call({ strategy: "../etc" }, new AbortController().signal);

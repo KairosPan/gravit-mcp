@@ -62,6 +62,20 @@ describe("the face's MCP server", () => {
     assert.match(textOf(headlines), /unavailable|not read|no headlines/);
   });
 
+  it("serves gravit's texts as prompts, resources and gravit_guide, and says what it is", async () => {
+    const { prompts } = await client.listPrompts();
+    assert.ok(prompts.some((p) => p.name === "gravit") && prompts.some((p) => p.name === "pre-market-report"));
+    const got = await client.getPrompt({ name: "pre-market-report", arguments: { strategy: "demo" } });
+    assert.match(String((got.messages[0]!.content as { text?: string }).text), /desk_report with it/);
+    const { resources } = await client.listResources();
+    assert.ok(resources.some((r) => r.uri === "gravit://skills/analog-guide"));
+    const read = await client.readResource({ uri: "gravit://profile/cycle" });
+    assert.match(String((read.contents[0] as { text?: string }).text), /The research cycle/);
+    const guide = await client.callTool({ name: "gravit_guide", arguments: {} });
+    assert.match(textOf(guide), /workspace/);
+    assert.match(client.getInstructions() ?? "", /Three layers/);
+  });
+
   it("an unknown tool is an error, not a crash", async () => {
     const r = await client.callTool({ name: "no_such_tool", arguments: {} });
     assert.equal(r.isError, true);

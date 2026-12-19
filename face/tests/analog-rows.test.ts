@@ -84,6 +84,6 @@ test("the events schema names the base, the horizons, the benchmark and each cas
 });
 
 test("the events description says what the tool is and is not", () => {
-  for (const word of ["Past events like this one, measured.", "role_source_reader", "analog-guide", "never verified", "a listing has no close before it", "default SPY", "quote its numbers from the digest", "labelled as your own", "never evidence for a trade"]) assert.ok(eventsRow.EVENTS_DESCRIPTION.includes(word), word);
+  for (const word of ["Past events like this one, measured.", "source-reader", "analog-guide", "never verified", "a listing has no close before it", "default SPY", "quote its numbers from the digest", "labelled as your own", "never evidence for a trade"]) assert.ok(eventsRow.EVENTS_DESCRIPTION.includes(word), word);
   assert.ok(!eventsRow.EVENTS_DESCRIPTION.includes("quote numbers from the digest only"));
 });
