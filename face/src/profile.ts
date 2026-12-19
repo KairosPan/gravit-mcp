@@ -70,8 +70,9 @@ export function readProfile(root: string): Profile {
   add("gravit://profile/cycle", "cycle", "the research cycle: one idea run to its verdict", cycle);
   add("gravit://profile/memory", "memory", "what gravit adds to the memory's own instructions", memory);
   add("gravit://profile/workspace", "workspace", "the workbench's layers, reads, strategies, seat and desk", workspace);
-  for (const group of readdirSync(join(dir, "skills")).sort()) {
-    for (const name of readdirSync(join(dir, "skills", group)).sort()) {
+  const dirsIn = (path: string): string[] => readdirSync(path, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  for (const group of dirsIn(join(dir, "skills"))) {
+    for (const name of dirsIn(join(dir, "skills", group))) {
       const file = join(dir, "skills", group, name, "SKILL.md");
       if (!existsSync(file)) continue;
       const text = read(file);
@@ -80,7 +81,7 @@ export function readProfile(root: string): Profile {
     }
   }
   const roles = new Map<string, string>();
-  for (const name of readdirSync(join(dir, "roles")).sort()) {
+  for (const name of dirsIn(join(dir, "roles"))) {
     const file = join(dir, "roles", name, "ROLE.md");
     if (!existsSync(file)) continue;
     const text = read(file);

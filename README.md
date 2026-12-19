@@ -129,12 +129,15 @@ of its own under `GRAVIT_HOME`: they touch nothing else.
 | `GRAVIT_MARKET=0` / `GRAVIT_ACCOUNT=0` / `GRAVIT_FACE=0` | on | leave a service out |
 | `GRAVIT_MARKET_DIR` / `GRAVIT_ACCOUNT_DIR` / `GRAVIT_FACE_DIR` | this repo's | another install of a service |
 
-`npm run desk` reads the same variables, with the face's own names for the services: `FACE_MARKET_URL`,
-`FACE_ACCOUNT_URL`, `FACE_MEMORY_DIR` and `FACE_MEMORY_HOME`.
+`npm run desk` reads the same variables (the face's own `FACE_MARKET_URL`, `FACE_ACCOUNT_URL`, `FACE_MEMORY_DIR` and
+`FACE_MEMORY_HOME` win when set) and prints the Market and Account it uses on its first line. It takes no argument:
+the switch is `npm run desk:ctl`.
 
 To read gravit-agent's desk records (its alerts and news), point `GRAVIT_HOME` at its harness home (`~/.dsh`):
 the layout is the same. That is for reading only while gravit-agent's face runs: the two lock their files
-differently, so do not propose follows, run `npm run desk` or use the switch there at the same time.
+differently, so do not propose follows, run `npm run desk` or use the switch there at the same time. The reads
+`analog_events`, `read_through` and `desk_brief` keep records of their own under the home (views, directions,
+`briefs.jsonl`); none touches a file gravit-agent's clock reads.
 
 A service's child gets an allowlisted environment (PATH, HOME, locale, temp dirs, TLS roots, proxies) plus
 its own variables: no key from the agent's shell reaches a service. iFinD's token stays the Market's own

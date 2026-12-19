@@ -99,7 +99,7 @@ export function defaultServices(env: NodeJS.ProcessEnv = process.env): ServiceSp
       env: {
         ...base,
         GRAVIT_HOME: resolve(env.GRAVIT_HOME || join(homedir(), ".gravit-mcp")),
-        GRAVIT_ROOT: ROOT,
+        GRAVIT_ROOT: resolve(env.GRAVIT_ROOT || ROOT),
         FACE_MARKET_URL: env.GRAVIT_MARKET_URL || "http://127.0.0.1:4821",
         FACE_ACCOUNT_URL: env.GRAVIT_ACCOUNT_URL || "http://127.0.0.1:4820",
         GRAVIT_SEAT: env.GRAVIT_SEAT || "gravit-mcp",

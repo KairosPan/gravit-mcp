@@ -139,6 +139,9 @@ const PROVIDER_STATES: ReadonlySet<string> = new Set<ProviderState["status"]>(["
  * against, for tests. */
 export interface BriefDeps {
   quotes: Pick<MarketQuoteSource, "snapshot" | "unavailable">;
+  /** The desk file whose `started` records mark the last brief: the firing ledger by default; gravit-mcp's
+   * `desk_brief` keeps its own (`briefs.jsonl`), so gravit-agent's clock never reads its marks as firings. */
+  ledger?: string;
   root: string;
   /** The harness home whose desk ledgers (`firings.jsonl`, `alerts.jsonl`, `filings.jsonl`) the watch blocks read;
    * without one, both blocks carry `error: "no ledger"`. */
@@ -457,8 +460,8 @@ function sinceFallback(now: number): number {
  * @param now - the time the brief is taken, in ms since the epoch.
  * @returns an ISO-8601 UTC time.
  */
-export async function briefSince(home: string, order: string, date: string, now: number): Promise<string> {
-  const { records } = await readRecords(home, FIRINGS_FILE, isFiringRecord);
+export async function briefSince(home: string, order: string, date: string, now: number, ledger: string = FIRINGS_FILE): Promise<string> {
+  const { records } = await readRecords(home, ledger, isFiringRecord);
   let last = Number.NEGATIVE_INFINITY;
   for (const r of records) {
     if (r.kind !== "started" || r.order !== order || typeof r.date !== "string" || r.date >= date) continue;
@@ -561,11 +564,11 @@ function filingsBlock(read: Read<FilingRecord>, alerts: Read<AlertRecord>, since
 
 /** Both watch blocks since the order's last brief; with no home, both `no ledger`. Never rejects: a ledger that cannot
  * be read is its block's `error`, and a firing ledger that cannot be read reaches back as far as having none would. */
-async function watchBlocks(home: string | undefined, input: ProducerInput, now: number): Promise<{ alerts: BriefAlerts; filings: BriefFilings }> {
+async function watchBlocks(home: string | undefined, input: ProducerInput, now: number, ledger?: string): Promise<{ alerts: BriefAlerts; filings: BriefFilings }> {
   let sinceMs = sinceFallback(now);
   if (home !== undefined) {
     try {
-      sinceMs = Date.parse(await briefSince(home, input.order, input.date, now));
+      sinceMs = Date.parse(await briefSince(home, input.order, input.date, now, ledger));
     } catch {
       /* the fallback stands, the last three dates rather than none: a firing whose ledger cannot be read never
        * starts (src/schedule.ts), so this is a ledger lost between the firing's start and its producer */
@@ -649,7 +652,7 @@ export async function buildBrief(deps: BriefDeps, input: ProducerInput): Promise
   if (quotesError === undefined && ![...quotes.values()].some((quote) => quote.last !== null)) {
     quotesError = `quotes unavailable: the source has no price for any symbol (US provider ${usProviderState(payload)})`;
   }
-  const watch = await watchBlocks(deps.home, input, now);
+  const watch = await watchBlocks(deps.home, input, now, deps.ledger);
   const memory = await memoryRead;
   /* Every symbol the brief prices is one the snapshot was asked for, so each has its quote. */
   const quoteFor = (symbol: string): BriefQuote => quotes.get(symbol) as BriefQuote;

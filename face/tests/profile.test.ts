@@ -1,7 +1,8 @@
 /** src/profile.ts and the texts under profile/: gravit's persona, research cycle, memory notes, workspace, skills and
  * roles, as prompts, resources and `gravit_guide` - and the texts themselves, which name no tool gravit-mcp lacks. */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -75,5 +76,20 @@ describe("profile", () => {
     const one = await tool.call({ name: "analog-guide" }, signal);
     assert.equal(one.content[0]!.text, profile.texts.get("gravit://skills/analog-guide"));
     assert.equal((await tool.call({ name: "nothing" }, signal)).isError, true);
+  });
+});
+
+describe("profile on disk", () => {
+  it("a stray file among the skills' groups or the roles (a .DS_Store) is passed over", () => {
+    const copy = mkdtempSync(join(tmpdir(), "profile-copy-"));
+    try {
+      cpSync(join(REPO, "profile"), join(copy, "profile"), { recursive: true });
+      cpSync(join(REPO, "desk"), join(copy, "desk"), { recursive: true });
+      for (const d of ["profile/skills", "profile/skills/mechanics", "profile/roles"]) writeFileSync(join(copy, d, ".DS_Store"), "x");
+      const read = readProfile(copy);
+      assert.equal(read.resources.length, profile.resources.length);
+    } finally {
+      rmSync(copy, { recursive: true, force: true });
+    }
   });
 });

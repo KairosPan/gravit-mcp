@@ -79,6 +79,12 @@ describe("the hub", () => {
     await expect(hub.readResource("fake://nope")).rejects.toThrow(/no resource fake:\/\/nope/);
   });
 
+  it("hands the face GRAVIT_ROOT when it is set, else this repository", () => {
+    const face = (env: Record<string, string>) => defaultServices({ ...env, GRAVIT_MARKET: "0", GRAVIT_ACCOUNT: "0" }).find((s) => s.name === "face")!;
+    expect(face({ GRAVIT_ROOT: "/elsewhere/gravit-agent" }).env.GRAVIT_ROOT).toBe("/elsewhere/gravit-agent");
+    expect(face({}).env.GRAVIT_ROOT).toBe(ROOT);
+  });
+
   it("passes no key from the agent's shell to a service", async () => {
     process.env.SOME_API_KEY = "sk-should-not-pass";
     try {

@@ -31,7 +31,7 @@ import type { DeskClock } from "./desk-session.ts";
 import type { EdgarFetch } from "./edgar.ts";
 import { listingPrice } from "./follow-listing.ts";
 import { followNames } from "./follows.ts";
-import { resolveHome } from "./home.ts";
+import { guardedHome } from "./home.ts";
 import { deskCalendars, type DeskCalendars } from "./market-clock.ts";
 import { marketQuotes, type MarketQuoteSource } from "./market-quotes.ts";
 import { marketUrl } from "./market-row.ts";
@@ -164,16 +164,42 @@ export async function startDesk(o: StartDeskOptions): Promise<DeskRun | { refuse
   };
 }
 
+/** `npm run desk` takes no argument: what it says when given one - the switch's spelling - so a habit from gravit-agent
+ * (`npm run desk -- pause`) never starts a second desk. */
+export function deskArgsRefusal(args: readonly string[]): string | undefined {
+  if (args.length === 0) return undefined;
+  return `npm run desk starts the desk and takes no argument; did you mean: npm run desk:ctl -- ${args.join(" ")}`;
+}
+
+/** Where the desk reads and sends, from the environment: the face's own names first (`FACE_MARKET_URL`,
+ * `FACE_ACCOUNT_URL`, `FACE_MEMORY_DIR`, `FACE_MEMORY_HOME`), then the hub's (`GRAVIT_MARKET_URL`, `GRAVIT_ACCOUNT_URL`,
+ * `GRAVIT_MEMORY_DIR`, `GRAVIT_MEMORY_HOME`), then the defaults; the home guarded in a test (src/home.ts). */
+export function deskEnv(env: NodeJS.ProcessEnv): { home: string; root: string; marketUrl: string; accountUrl: string; memory?: { dir: string; home: string } } {
+  const dir = env.FACE_MEMORY_DIR || env.GRAVIT_MEMORY_DIR;
+  const memoryHome = env.FACE_MEMORY_HOME || env.GRAVIT_MEMORY_HOME;
+  return {
+    home: guardedHome(env),
+    root: resolve(env.GRAVIT_ROOT || REPO_ROOT),
+    marketUrl: env.FACE_MARKET_URL || env.GRAVIT_MARKET_URL || "http://127.0.0.1:4821",
+    accountUrl: env.FACE_ACCOUNT_URL || env.GRAVIT_ACCOUNT_URL || "http://127.0.0.1:4820",
+    ...(dir && memoryHome ? { memory: { dir, home: memoryHome } } : {}),
+  };
+}
+
 async function main(): Promise<void> {
-  const env = process.env;
+  const refusal = deskArgsRefusal(process.argv.slice(2));
+  if (refusal !== undefined) {
+    console.error(refusal);
+    process.exit(2);
+  }
   console.error(ONE_DESK);
-  const memory = env.FACE_MEMORY_DIR && env.FACE_MEMORY_HOME ? { dir: env.FACE_MEMORY_DIR, home: env.FACE_MEMORY_HOME } : undefined;
-  const run = await startDesk({ home: resolveHome(env), root: resolve(env.GRAVIT_ROOT || REPO_ROOT), ...(memory === undefined ? {} : { memory }) });
+  const where = deskEnv(process.env);
+  const run = await startDesk(where);
   if ("refused" in run) {
     console.error(`gravit desk: ${run.refused}`);
     process.exit(1);
   }
-  console.error(`gravit desk: watching from ${deskDir(resolveHome(env))}; stop with Ctrl-C`);
+  console.error(`gravit desk: watching from ${deskDir(where.home)} · market ${where.marketUrl} · account ${where.accountUrl}; stop with Ctrl-C`);
   /* the desk's timers are unref'd: this keeps the process up until a signal */
   const alive = setInterval(() => {}, 1 << 30);
   const stop = (code: number) => async () => {

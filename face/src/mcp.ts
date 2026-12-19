@@ -20,7 +20,7 @@ import {
   type CallToolResult,
 } from "@modelcontextprotocol/sdk/types.js";
 import { seatUrl } from "./account-seat.ts";
-import { resolveHome } from "./home.ts";
+import { guardedHome } from "./home.ts";
 import { marketUrl } from "./market-row.ts";
 import { faceTools, type FaceTool } from "./mcp-tools.ts";
 import { guideTool, readProfile, type Profile } from "./profile.ts";
@@ -77,7 +77,7 @@ async function main(): Promise<void> {
   const env = process.env;
   const memory = env.FACE_MEMORY_DIR && env.FACE_MEMORY_HOME ? { dir: env.FACE_MEMORY_DIR, home: env.FACE_MEMORY_HOME } : undefined;
   const tools = faceTools({
-    home: resolveHome(env),
+    home: guardedHome(env),
     root: resolve(env.GRAVIT_ROOT || REPO_ROOT),
     upstream: createUpstream({ marketUrl: marketUrl(), accountUrl: seatUrl() }),
     marketUrl: marketUrl(),
@@ -85,7 +85,7 @@ async function main(): Promise<void> {
   });
   const profile = readProfile(REPO_ROOT);
   await faceServer([...tools, guideTool(profile)], profile).connect(new StdioServerTransport());
-  process.stderr.write(`[face] up (stdio) · home ${resolveHome(env)} · market ${marketUrl()} · account ${seatUrl()}${memory === undefined ? "" : " · memory"}\n`);
+  process.stderr.write(`[face] up (stdio) · home ${guardedHome(env)} · market ${marketUrl()} · account ${seatUrl()}${memory === undefined ? "" : " · memory"}\n`);
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

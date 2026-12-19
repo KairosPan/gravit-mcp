@@ -68,6 +68,15 @@ describe("faceTools", () => {
     for (const t of list) for (const g of gone) assert.equal(new RegExp(`\\b${g}\\b`).test(t.description), false, `${t.name} names ${g}`);
   });
 
+  it("desk_brief that fails marks no brief and writes no standing-order ledger", async () => {
+    const { tools: list, home } = await tools();
+    const r = await byName(list, "desk_brief").call({}, new AbortController().signal);
+    assert.equal(r.isError, true);
+    assert.equal(existsSync(join(home, "face", "desk", "firings.jsonl")), false, "gravit-agent's ledger is never written");
+    assert.equal(existsSync(join(home, "face", "desk", "briefs.jsonl")), false, "a failed brief is not the last brief");
+    assert.doesNotMatch(byName(list, "desk_brief").description, /next one's alerts start there/);
+  });
+
   it("desk_report refuses a strategy name that is not one", async () => {
     const { tools: list } = await tools();
     const r = await byName(list, "desk_report").call({ strategy: "../etc" }, new AbortController().signal);

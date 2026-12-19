@@ -13,8 +13,8 @@
  *   mute, today's alerts, the last boots.
  * - `desk_brief`, `desk_report`: the data blocks gravit-agent's pre-close brief and pre-market report handed a model
  *   turn (src/brief.ts, src/report.ts). The client writes the text; the `pre-close-brief` and `pre-market-report`
- *   prompts say how. Each `desk_brief` is recorded as a `started` line in the firing ledger, so the next one's "since
- *   the last brief" starts there.
+ *   prompts say how. Each `desk_brief` that succeeds is marked in `briefs.jsonl` (never gravit-agent's firing ledger),
+ *   so a brief on a later day counts the alerts since it.
  *
  * Each tool answers text: a value as JSON, or the tool's own rendering; an `{ error }` value or a throw is `isError`.
  * @module
@@ -28,7 +28,7 @@ import { createReadThrough } from "../plugins/readthrough/service-row.mjs";
 import { READ_THROUGH_DESCRIPTION, READ_THROUGH_PARAMETERS, runReadThrough } from "../plugins/readthrough/tool-row.mjs";
 import { briefProducer } from "./brief.ts";
 import {
-  ALERTS_FILE, appendRecord, deskDir, FIRINGS_FILE, readEvents, readMuteState, readOffState, readRecords, runsOf, WATCH_LEASE_FILE,
+  ALERTS_FILE, appendRecord, deskDir, readEvents, readMuteState, readOffState, readRecords, runsOf, WATCH_LEASE_FILE,
 } from "./desk.ts";
 import { deskToolDefinitions, deskSecrets, type DeskToolDefinition } from "./desk-tools.ts";
 import { etDate } from "./et.ts";
@@ -120,6 +120,9 @@ async function deskRunning(home: string, now: number): Promise<{ running: boolea
     return { running: false };
   }
 }
+
+/** Where `desk_brief` marks each brief it gave, apart from the firing ledger gravit-agent's clock reads. */
+export const BRIEFS_FILE = "briefs.jsonl";
 
 export function faceTools(deps: FaceToolsDeps): FaceTool[] {
   const { home, root, upstream } = deps;
@@ -215,7 +218,8 @@ export function faceTools(deps: FaceToolsDeps): FaceTool[] {
       "in desk/holdings.yml with its last price and its distance to its stop and target, the levels in desk/levels.yml " +
       "within reach, the alerts and filings since the last brief (sent and suppressed), and what is missing or refused - as " +
       "JSON, every price with its feed and time. It writes no text: the pre-close-brief prompt says how to write the brief " +
-      "from it. Each call is recorded as the last brief, so the next one's alerts start there. A read: nothing is ordered.",
+      "from it. A brief that succeeds is recorded, so a brief on a later day counts the alerts since this one. A read: " +
+      "nothing is ordered.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     readOnly: true,
     async call(_args, signal) {
@@ -223,10 +227,11 @@ export function faceTools(deps: FaceToolsDeps): FaceTool[] {
       const date = etDate(new Date(at));
       const session = sessionOf(date);
       if (session === undefined) return text("no market session within ten days", true);
-      const produce = briefProducer({ quotes, root, home, now, ...(deps.memory === undefined ? {} : { memory: () => readBriefMemory(open) }) });
+      const produce = briefProducer({ quotes, root, home, now, ledger: BRIEFS_FILE, ...(deps.memory === undefined ? {} : { memory: () => readBriefMemory(open) }) });
       const out = await produce({ order: "desk_brief", firing: `desk_brief:${date}`, date, dir: "desk", market: "us", session }, signal);
+      if (!out.ok) return fromProducer(out);
       const t = new Date(at).toISOString();
-      await appendRecord(home, FIRINGS_FILE, {
+      await appendRecord(home, BRIEFS_FILE, {
         t, kind: "started", key: `desk_brief:${date}`, order: "desk_brief", date, dir: "desk", cwd: "desk", at: t, anchor: "mcp",
         standingSha: "none", wake: false, deadlineMs: 0,
       }).catch(() => {});

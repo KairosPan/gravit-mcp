@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { deskDir, readEvents, writeOff, WATCH_LEASE_FILE } from "../src/desk.ts";
-import { startDesk, type DeskRun } from "../src/desk-main.ts";
+import { deskArgsRefusal, deskEnv, startDesk, type DeskRun } from "../src/desk-main.ts";
 import type { MarketQuote, MarketQuoteIdentity, MarketQuotePayload, MarketQuoteSource } from "../src/market-quotes.ts";
 import type { MarketSession } from "../src/market-clock.ts";
 import { createPhoneClient } from "../src/phone.ts";
@@ -152,5 +152,23 @@ describe("startDesk", () => {
     } finally {
       await run.dispose(0);
     }
+  });
+});
+
+describe("the desk's command line", () => {
+  it("any argument is refused with the switch's spelling, so a habit never starts a second desk", () => {
+    assert.equal(deskArgsRefusal([]), undefined);
+    assert.match(deskArgsRefusal(["pause", "2h"])!, /npm run desk:ctl -- pause 2h/);
+    assert.match(deskArgsRefusal(["--help"])!, /desk:ctl/);
+  });
+
+  it("reads the hub's GRAVIT_* names when the face's own are unset, and the face's first", () => {
+    const tmp = "/tmp/x";
+    const e = deskEnv({ GRAVIT_HOME: tmp, GRAVIT_MARKET_URL: "http://127.0.0.1:9", GRAVIT_ACCOUNT_URL: "http://127.0.0.1:8", GRAVIT_ROOT: "/r", GRAVIT_MEMORY_DIR: "/m", GRAVIT_MEMORY_HOME: "/mh" });
+    assert.deepEqual(e, { home: tmp, root: "/r", marketUrl: "http://127.0.0.1:9", accountUrl: "http://127.0.0.1:8", memory: { dir: "/m", home: "/mh" } });
+    const f = deskEnv({ GRAVIT_HOME: tmp, FACE_ACCOUNT_URL: "http://127.0.0.1:7", GRAVIT_ACCOUNT_URL: "http://127.0.0.1:8", FACE_MEMORY_DIR: "/m2" });
+    assert.equal(f.accountUrl, "http://127.0.0.1:7");
+    assert.equal(f.marketUrl, "http://127.0.0.1:4821");
+    assert.equal(f.memory, undefined, "a memory needs both its install and its home");
   });
 });
