@@ -6,12 +6,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [hub, market, account]
+        part: [hub, market, account, face]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # face's lock resolves gravit-memory (a public repository) over ssh; the runner has no ssh key
+      - run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
       - run: npm run setup
       - if: matrix.part == 'hub'
         run: npm test && npm run typecheck
