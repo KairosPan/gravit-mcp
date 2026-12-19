@@ -4,7 +4,7 @@
  * helpers it calls:
  *
  *   public-markets.ts   Listing, ListingsQuery, EventsQuery, Settlement, PublicSource, KEEP_MS, publicNo, holdBackMs, readAtOf, readLike
- *   stream-hub.ts       BOOK_TOP, HubQuote, HubBook, HubTick, HubRange, SinceCut, MarketHub, HubRing, joinHubs (and streamOf, for hubCovers)
+ *   stream-hub.ts       BOOK_TOP, HubQuote, HubBook, HubTick, HubRange, SinceCut, MarketHub, HubRing (and streamOf, for hubCovers)
  *   prices.ts           Price
  *   china.ts            CHINA_ID
  *   public-stocks.ts    CBOE_DELAY_MS, US_STOCKS_ID, cboeQuoteInSession, usSession, usLineAt (and usSessionWords, usClosedWords)
@@ -14,7 +14,6 @@
 import type { Refusal } from "../../core/errors.ts";
 import { no } from "../refuse.ts";
 import { et, etDate, nextRegularSession, regularSession, usPhaseAt, usSessionFull } from "../account/calendar.ts";
-import type { ExploreItem } from "../live/explore.ts";
 import type { Candle, CandleInterval, CandlePage, CandleWindow, Market, MarketSession, MarketStats, OrderBook, PublicTrade, SessionClock } from "../live/trade.ts";
 import { bannedNo, bannedUntil, edgeRefused, edgeWords, notTheApi, notTheApiWords, rateLimitedNo, redirectedNo, REGION, type HttpReply } from "../live/types.ts";
 
@@ -333,30 +332,6 @@ export interface MarketHub {
 export interface HubRing {
   trades: Array<{ seq: number; at: number; price: number; snap: boolean }>;
   evictedSeq: number;
-}
-
-/** SEVERAL HUBS AS ONE: the venues' streams, and beside them the US shares' background reader (live/us-quotes.ts UsQuoteFeed) — each market
- * asked of the first hub that covers it, every hub's ticks told, all of them closed together. What the paper account and the service ask of
- * one hub they ask of this */
-export function joinHubs(...hubs: MarketHub[]): MarketHub {
-  const of = (source: string, symbol: string): MarketHub | undefined => hubs.find((h) => h.covers(source, symbol));
-  return {
-    covers: (source, symbol) => !!of(source, symbol),
-    want: (source, symbol) => of(source, symbol)?.want(source, symbol) ?? false,
-    hold: (source, symbol, o) => of(source, symbol)?.hold(source, symbol, o) ?? (() => undefined),
-    quote: (source, symbol) => of(source, symbol)?.quote(source, symbol),
-    book: (source, symbol, depth) => of(source, symbol)?.book(source, symbol, depth),
-    trades: (source, symbol, limit) => of(source, symbol)?.trades(source, symbol, limit) ?? [],
-    since: (source, symbol, seq, cut) => of(source, symbol)?.since(source, symbol, seq, cut) ?? { trades: 0, seq: 0 },
-    confirmed: async (source, symbol, maxAgeMs, waitMs) => of(source, symbol)?.confirmed(source, symbol, maxAgeMs, waitMs),
-    pricesOnly: (source, symbol) => of(source, symbol)?.pricesOnly?.(source, symbol) === true,
-    ring: (source, symbol, after) => of(source, symbol)?.ring?.(source, symbol, after) ?? { trades: [], evictedSeq: 0 },
-    onTick: (fn) => {
-      const offs = hubs.map((h) => h.onTick(fn));
-      return () => offs.forEach((off) => off());
-    },
-    close: () => hubs.forEach((h) => h.close()),
-  };
 }
 
 /** a coin pair as an exchange's listing names it (BTC/USD) — spot only, never a derivative's `:` */

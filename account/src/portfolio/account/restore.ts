@@ -28,7 +28,7 @@
  * is not brought back. A file whose hash chain breaks is read up to the break, and the restore stops there and says so.
  */
 import { existsSync, readdirSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { verifyMessage, type Hex } from "viem";
 import { Ledger, type LedgerRow } from "../../agent/ledger.ts";
 import { isRefusal } from "../../core/errors.ts";
@@ -413,5 +413,3 @@ export async function proofHolds(p: KeptProof | undefined): Promise<boolean> {
     return false;
   }
 }
-
-export const fileName = (path: string): string => basename(path);

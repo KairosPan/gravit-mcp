@@ -137,7 +137,7 @@ export function fakeHub() {
   return { hub, seen, quote, book, trade };
 }
 
-/** a market on `port` (0: any) over `core`, its protocol and its Lunhui and AKShare routes mounted; its close does not close the core, so a
+/** a market on `port` (0: any) over `core`, its protocol and its 问财 and AKShare routes mounted; its close does not close the core, so a
  * test can start it again over the same fakes */
 export function startMarket(core: MarketCore, port = 0, o: ProtocolOptions = {}): Promise<MarketServerHandle> {
   return startMarketServer({

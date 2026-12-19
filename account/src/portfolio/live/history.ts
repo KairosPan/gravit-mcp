@@ -30,7 +30,7 @@
  * stream share the rest). A page waits its turn; it is never sent past the limit and never dropped. */
 import type { Refusal } from "../../core/errors.ts";
 import { isRefusal } from "../../core/errors.ts";
-import { et, fromEt, isMarketDay, usPhaseAt } from "../account/calendar.ts";
+import { et, fromEt, isMarketDay } from "../account/calendar.ts";
 import { HISTORY_MOST, INTERVAL_MS, type Candle, type CandleInterval, type CandlePage, type CandleRange, type CandleWindow } from "./trade.ts";
 
 const DAY = 86_400_000;
@@ -198,35 +198,6 @@ const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "O
 export function utcDay(ms: number): string {
   const d = new Date(ms);
   return `${DOW[d.getUTCDay()]} ${d.getUTCDate()} ${MONTH[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
-}
-/** "Fri 16 Oct 2026", a New York date (a US stock's bar's) */
-export function nyDay(ms: number): string {
-  const e = et(ms);
-  return `${DOW[e.dow]} ${e.d} ${MONTH[e.m - 1]} ${e.y}`;
-}
-/** "04:00", New York's time of day */
-export function nyClock(ms: number): string {
-  const m = et(ms).minutes;
-  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-}
-
-/** THE NIGHTS A US STOCK'S EXTENDED-HOURS BARS SAY NOTHING OF (PAPERLIVE.md "Gaps are said, never filled"): every overnight session — 20:00 to
- * 04:00 New York, Sunday to Thursday night ahead of a market day — that lies between `from` and `to`, each as [its start, its end) and "No
- * overnight data": no keyless source publishes real bars of it (Robinhood's are interpolated filler, history-sources.md). At most 400 */
-export function overnightGaps(from: number, to: number): Array<{ from: number; to: number; why: string }> {
-  const out: Array<{ from: number; to: number; why: string }> = [];
-  if (!(to > from)) return out;
-  const e = et(from - DAY);
-  for (let i = 0; out.length < 400; i++) {
-    const day = new Date(Date.UTC(e.y, e.m - 1, e.d + i));
-    const [y, m, d] = [day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate()];
-    const start = fromEt(y, m, d, 20, 0);
-    if (start >= to) break;
-    const next = new Date(Date.UTC(y, m - 1, d + 1));
-    const end = fromEt(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate(), 4, 0);
-    if (end > from && usPhaseAt(start + 60_000) === "overnight") out.push({ from: start, to: end, why: "No overnight data" });
-  }
-  return out;
 }
 
 // ---- rate limits: one line per host -----------------------------------------------------------------------------------------------

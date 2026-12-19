@@ -128,7 +128,7 @@
  *                                                        Each of the five refuses a venue not connected to this account by name (409
  *                                                        E_WALLET_NOT_CONNECTED): a public market's data is the market service's
  *                                                        (127.0.0.1:4821: /api/explore, /api/quotes, /api/candles, /api/book, /api/trades,
- *                                                        and Lunhui's and AKShare's routes), which the face asks itself
+ *                                                        and the 问财 and AKShare routes), which the face asks itself
  *   GET  /api/account/earn?venue=&asset=                 Earn: the products the connected venues offer (the MetaMask Agent Wallet's
  *                                                        vaults through mm, OKX Simple Earn, Kraken Earn), what is in them, and the venues
  *                                                        that could not be read (money in or out is a signed liveEarn / agentLiveEarn)
@@ -163,20 +163,18 @@ import { BODY_WORDS, BRAIN_KEY_BODY_LIMIT, checkBeforeDoor, fingerprintOf, isBra
 import { MODEL_ID } from "./account/desk.ts";
 import { BRAIN_ID, keyShaped } from "./account/brain-key.ts";
 import { isIdentityTokenPath, registerIdentityRoutes } from "./identity/routes.ts";
-import { agentCode, PRICES, type AgentId, type Intent } from "./accounts.ts";
+import { agentCode, type AgentId } from "./accounts.ts";
 import { AgentSession, PRESETS } from "./agent.ts";
 import { BRIDGE_CHAINS } from "./live/bridge.ts";
 import { STABLECOINS } from "./live/chain.ts";
 import { exchangeList } from "./live/exchange.ts";
 import { positionIcon } from "./live/icons.ts";
 import { STABLES } from "./live/types.ts";
-import { parseEventSymbol } from "./events.ts";
 import { sessionFrom } from "./openness.ts";
 import type { OrderPlan } from "./router.ts";
 import { isPending, loadOpenness, MIXED_NAVIGATION, mixesNavigation, PortfolioService, SOURCE_LIST_CHARS } from "./service.ts";
 import { defaultHome } from "./home.ts";
 import { pairingCode } from "./account/pairing.ts";
-import type { Side } from "./venues.ts";
 import { MARKET_URL_DEFAULT } from "./market/client.ts";
 import { connectMarket, type MarketLink } from "./market/link.ts";
 import { marketDown } from "./market/client.ts";
@@ -225,7 +223,7 @@ export interface PortfolioServerOptions {
    * said; 0 takes none, nor the points a connection or a disconnection adds. Only with the account layer mounted */
   snapshotMs?: number | undefined;
   /** THE MARKET'S LINK (market/link.ts), which the service reads its public sources, hub and prices over: the server's close closes it.
-   * The account answers none of the market's routes — Lunhui's and AKShare's are the market's own, asked by the face itself */
+   * The account answers none of the market's routes — 问财's and AKShare's are the market's own, asked by the face itself */
   market?: MarketLink | undefined;
 }
 

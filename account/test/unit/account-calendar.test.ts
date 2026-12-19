@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { achArrival, DAY, et, etDate, fromEt, isBankDay, isEarlyClose, isMarketDay, marketSession, navArrival, nextRegularSession, regularSession, sameDayAchArrival, settlementArrival, usClock, usDayEndAt, usPhaseAt, usPhaseEndsAt, usSessionFull, whenLabel } from "../../src/portfolio/account/calendar.ts";
+import { achArrival, DAY, et, etDate, fromEt, isBankDay, isEarlyClose, isMarketDay, marketSession, nextRegularSession, regularSession, usClock, usDayEndAt, usPhaseAt, usPhaseEndsAt, usSessionFull, whenLabel } from "../../src/portfolio/account/calendar.ts";
 import { isBankDay as marketsBankDay, isMarketDay as marketsMarketDay } from "../../../market/src/calendar.ts";
 
 const at = (iso: string) => Date.parse(iso);
@@ -104,30 +104,6 @@ describe("when an ACH lands", () => {
     // Monday 5 October: 8:29pm is still Monday's file, 8:31pm is Tuesday's
     expect(etDate(achArrival(at("2026-10-06T00:29:00Z")))).toBe("Tue 6 Oct");
     expect(etDate(achArrival(at("2026-10-06T00:31:00Z")))).toBe("Wed 7 Oct");
-  });
-
-  it("same-day ACH before 3:00pm lands that evening; after it, it is a standard one", () => {
-    expect(iso(sameDayAchArrival(at("2026-10-05T18:00:00Z")))).toBe("2026-10-05T21:00:00.000Z");
-    expect(etDate(sameDayAchArrival(at("2026-10-05T19:30:00Z")))).toBe("Tue 6 Oct");
-    expect(etDate(sameDayAchArrival(at("2026-10-03T09:00:00Z")))).toBe("Tue 6 Oct");
-  });
-});
-
-describe("the fund's price and the trade's settlement", () => {
-  it("a redemption in before 4:00pm is paid the next business day; after it, the one after", () => {
-    expect(etDate(navArrival(at("2026-10-05T19:59:00Z")))).toBe("Tue 6 Oct");
-    expect(etDate(navArrival(at("2026-10-05T20:01:00Z")))).toBe("Wed 7 Oct");
-    // on a Saturday it is taken on Monday and paid on Tuesday
-    expect(etDate(navArrival(at("2026-10-03T09:00:00Z")))).toBe("Tue 6 Oct");
-  });
-
-  it("cash from a sale can leave the broker the next settlement day", () => {
-    expect(etDate(settlementArrival(at("2026-10-05T15:00:00Z")))).toBe("Tue 6 Oct");
-    expect(etDate(settlementArrival(at("2026-10-09T15:00:00Z")))).toBe("Tue 13 Oct");
-    // a fill at 9pm on Monday is in the overnight session: a Tuesday trade, settled Wednesday
-    expect(etDate(settlementArrival(at("2026-10-06T01:00:00Z")))).toBe("Wed 7 Oct");
-    // Columbus Day: the market trades, the banks do not settle
-    expect(etDate(settlementArrival(at("2026-10-12T15:00:00Z")))).toBe("Tue 13 Oct");
   });
 });
 

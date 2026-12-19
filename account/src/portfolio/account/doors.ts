@@ -40,7 +40,6 @@ import { simKey, type Hex } from "./sign.ts";
 
 export type Access = "agent" | "owner" | "venue" | "closed";
 const STRICTNESS: Access[] = ["agent", "owner", "venue", "closed"];
-export const strictest = (a: Access, b: Access): Access => (STRICTNESS.indexOf(a) >= STRICTNESS.indexOf(b) ? a : b);
 
 export type FrontLine = "Stocks" | "Exchange" | "On-chain" | "RWA" | "Prediction";
 export const FRONT_LINE: Record<AccountKind, FrontLine> = { broker: "Stocks", cex: "Exchange", perp: "Exchange", "agent-wallet": "On-chain", rwa: "RWA", prediction: "Prediction" };

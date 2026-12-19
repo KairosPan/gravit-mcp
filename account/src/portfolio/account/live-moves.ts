@@ -15,7 +15,7 @@
  *
  * Nothing here signs a blockchain transaction: a wallet's transaction is handed to the wallet, and the wallet asks the user.
  */
-import { getAddress, isAddress, keccak256, stringToHex, type Hex } from "viem";
+import { keccak256, stringToHex, type Hex } from "viem";
 import { isRefusal, type Refusal } from "../../core/errors.ts";
 import { canonical } from "../../core/hash.ts";
 import { no } from "../refuse.ts";
@@ -585,6 +585,3 @@ export class LiveMoves {
     this.line(p);
   }
 }
-
-export const isEvmAddress = (a: string): a is Hex => isAddress(a, { strict: false });
-export const checksum = (a: string): Hex => getAddress(a);
