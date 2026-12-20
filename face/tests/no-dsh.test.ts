@@ -1,7 +1,7 @@
 /** gravit-mcp's face keeps no dsh: no source, plugin, script or test imports an `@deepseek-ai/` package, the manifest and
  * the lockfile name none, and the version a boot record carries is the face's own. */
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -9,12 +9,15 @@ import { FACE_VERSION } from "../src/version.ts";
 
 const FACE = join(dirname(fileURLToPath(import.meta.url)), "..");
 
+/** Every source file under `dir`. `node_modules` and `tests/tmp` are skipped - the second is scratch that other test
+ * files make and delete while this one runs - and an entry's type comes from the listing itself, so nothing that
+ * vanishes mid-walk is stat'd. */
 function walk(dir: string, out: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
-    if (name === "node_modules") continue;
-    const p = join(dir, name);
-    if (statSync(p).isDirectory()) walk(p, out);
-    else if (/\.(ts|mjs|js)$/.test(name)) out.push(p);
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === "node_modules" || (entry.name === "tmp" && dir.endsWith("tests"))) continue;
+    const p = join(dir, entry.name);
+    if (entry.isDirectory()) walk(p, out);
+    else if (entry.isFile() && /\.(ts|mjs|js)$/.test(entry.name)) out.push(p);
   }
   return out;
 }
