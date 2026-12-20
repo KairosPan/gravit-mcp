@@ -122,10 +122,6 @@ export const PRE_IPO_COMPANIES: readonly PreIpoCompany[] = [
 /** never a pre-IPO contract, whatever a venue's record says: SpaceX is public since 12 June 2026 (Nasdaq SPCX) */
 export const NEVER_PRE_IPO: ReadonlySet<string> = new Set(["SPACEX", "SPCX"]);
 
-/** the names Gate is asked about one by one (its full contract list is 1.3 MB uncompressed): each company's first alias, as Gate spells its
- * contracts (`<NAME>_USDT`, 2026-10-06) */
-export const PRE_IPO_NAMES: readonly string[] = PRE_IPO_COMPANIES.map((c) => c.aliases[0]!);
-
 const BY_ALIAS: ReadonlyMap<string, PreIpoCompany> = new Map(PRE_IPO_COMPANIES.flatMap((c) => c.aliases.map((a) => [a, c] as const)));
 
 /** the company a venue's base names: a known one (`known`), or the venue's own name for one the table does not know. `undefined` for a
@@ -199,6 +195,3 @@ export function preIpoOf(exchangeId: string, info: Rec | undefined, base: string
   const said = PRE_IPO_ISSUERS[company.slug];
   return { slug: company.slug, name: company.name, category: PRE_IPO_CATEGORY, group: { id: `${PRE_IPO_GROUP}${company.slug}`, title: company.name }, implied: unitOf(exchangeId, instrumentId, company.slug), ...(said ? { issuer: said.issuer, eligibility: said.eligibility } : {}) };
 }
-
-/** a market that is a pre-IPO perpetual, by the category every one carries */
-export const isPreIpoMarket = (m: { kind: string; category?: string | undefined }): boolean => m.kind === "perp" && m.category === PRE_IPO_CATEGORY;

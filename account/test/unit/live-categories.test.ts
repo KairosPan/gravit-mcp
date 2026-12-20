@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { categoryOf, classOf, isExcludedCategory, isIpoCategory, KALSHI_SERIES, perpCategoryTab, roleOfCategory, TABS, type TabId } from "../../src/portfolio/live/categories.ts";
+import { categoryOf, classOf, isExcludedCategory, isIpoCategory, perpCategoryTab, roleOfCategory, TABS, type TabId } from "../../src/portfolio/live/categories.ts";
+// the series are the market's, whose public read is made of them: the account keeps no copy
+import { KALSHI_SERIES } from "../../../market/src/live/categories.ts";
 import { CASES } from "../../../market/test/unit/classify-cases.ts";
 
 /** The Markets screen's tabs, the table of venues' category words, and the Kalshi series the public read is made of. */

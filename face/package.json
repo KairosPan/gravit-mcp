@@ -1,0 +1,29 @@
+{
+  "name": "gravit-face",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "mcp": "tsx src/mcp.ts",
+    "desk": "tsx src/desk-main.ts",
+    "desk:ctl": "tsx scripts/desk.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "gravit-memory": "github:KairosPan/gravit-memory#1611f48412936732ba8c72d378f06b8c9d799406",
+    "js-yaml": "4.3.2",
+    "zod": "4.5.4"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  },
+  "description": "gravit-agent's face without dsh and without a model: gravit's tools as an MCP server, its texts, and an always-on desk that needs no model."
+}

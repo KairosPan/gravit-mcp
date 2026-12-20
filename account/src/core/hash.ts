@@ -22,8 +22,3 @@ function sortKeys(value: unknown): unknown {
 export function sha256(input: string | Uint8Array): string {
   return createHash("sha256").update(input).digest("hex");
 }
-
-/** First `n` hex chars of a hash, for cards and log lines. */
-export function short(hash: string, n = 8): string {
-  return hash.slice(0, n);
-}

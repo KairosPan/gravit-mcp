@@ -57,7 +57,6 @@ export const OPENAI_KEY_REF = "credentials/openai/api-key.json";
 /** the file's empty template: the key and the model go between their quotes, the base URL is OpenAI's until changed. It is what the
  * make-the-file command writes, and the readiness check refuses it as the example until a key and a model are there */
 export const OPENAI_KEY_TEMPLATE = '{"apiKey": "", "baseUrl": "https://api.openai.com/v1", "model": ""}';
-export const OPENAI_KEY_SHAPE: KeyShape = { required: ["apiKey"], optional: ["baseUrl", "model"], example: OPENAI_KEY_TEMPLATE };
 export const OPENAI_DEFAULT_BASE = "https://api.openai.com/v1";
 export const OPENAI_LABEL = "OpenAI API";
 /** a reasoning model thinks inside the completion limit: this much room above the answer's own */

@@ -15,15 +15,14 @@
  *                                    Kalshi's own API names for it — events/{ticker}/metadata `image_url`, read 2026-10-13 — by the series every
  *                                    Kalshi market ticker starts with)
  *
- * Trade's rows that are not market rows take theirs by the same rules: a holding (holdingIcon) by what its venue says it is, an open
- * position (positionIcon) by its contract's symbol.
+ * Trade's rows that are not market rows — a holding, an open position — take theirs by the same rules in the account's own icons.ts.
  *
  * Elbstream's logos (elbstream.com/logos, read 2026-10-11) are free to show straight from its host in an <img>, with a link to elbstream.com
  * wherever one is shown — the page says "Logos by Elbstream" at 12pt — and keeping or serving them from elsewhere is not part of that plan, so
  * nothing is kept. Only a symbol that reads as one goes into an address, and a venue's picture only from the venue's own host, over https.
  */
 // Copy of account/src/portfolio/live/icons.ts at 20ead850 (account split, plan A1): the market's own from here.
-import { companyOf, PRE_IPO_COMPANIES, PRE_IPO_GROUP } from "./preipo.ts";
+import { PRE_IPO_COMPANIES, PRE_IPO_GROUP } from "./preipo.ts";
 import { STOCK_TOKEN_ISSUER } from "./robinhood.ts";
 
 export const ELBSTREAM_LOGOS = "https://api.elbstream.com/logos";
@@ -94,54 +93,4 @@ export function iconOf(i: { key: string; kind: string; base?: string | undefined
   }
   if (i.kind === "coin" || i.kind === "perp") return coinLogo(base);
   return undefined;
-}
-
-/** the fund tokens a wallet holds (address.ts reads Ondo's OUSG, rOUSG and USDY; BlackRock's BUIDL): a fund, not a share — its own coin logo */
-const FUND_TOKENS: ReadonlySet<string> = new Set(["OUSG", "ROUSG", "USDY", "BUIDL"]);
-
-/** who issues a token a venue holds, by the words of its holding line: a wallet's says the token's kind (dex.ts: "Ethereum · Ondo Stock",
- * "· xStock"; robinhood.ts: "Robinhood Chain · Stock Token"), a paper account's the listing it came from ("paper · NVDAon/USDC@Ethereum from
- * Ondo Global Markets", "from xStocks at Gate", "from Robinhood Stock Tokens") */
-function issuerOfLine(note: string): string | undefined {
-  if (/\bStock Tokens?\b/.test(note)) return STOCK_TOKEN_ISSUER;
-  if (/\bOndo (Stock|Global Markets)\b/.test(note)) return "Ondo Global Markets";
-  if (/\bxStocks?\b/.test(note)) return "Backed (xStocks)";
-  return undefined;
-}
-
-/** A HOLDING's logo (Trade's "You hold"), by what its venue says it is, from the same sources as a market row's: a coin or a dollar coin by
- * the coin's, a share by its ticker's, a token an issuer stands behind by its share's (the issuer read from the holding's line) or, a fund's
- * token, by its own coin's; a Kalshi contract (`<ticker>:YES`) by its series' picture — held at Kalshi itself, or at a paper account, whose
- * markets in that shape are Kalshi's own listing's (`connector`). Anything else none: an event contract at another venue takes its picture
- * from a market row that lists it (trade.js), and a token whose issuer its line does not say has none */
-export function holdingIcon(h: { asset: string; class?: string | undefined; note?: string | undefined }, connector?: string | undefined): string | undefined {
-  const asset = String(h.asset ?? "").trim();
-  const up = asset.toUpperCase();
-  if (h.class === "crypto" || h.class === "stable") return coinLogo(up);
-  if (h.class === "equity") return tickerLogo(up);
-  if (h.class === "rwa") {
-    if (FUND_TOKENS.has(up)) return coinLogo(up);
-    const share = shareOf(up, issuerOfLine(String(h.note ?? "")));
-    return share ? tickerLogo(share) : undefined;
-  }
-  if (h.class === "event") {
-    if (connector !== "live:kalshi" && connector !== "live:paper") return undefined;
-    const k = /^([A-Z][A-Z0-9]{1,40}-[A-Z0-9.-]{1,60}):(YES|NO)$/.exec(asset);
-    return k ? kalshiIcon(k[1]!) : undefined;
-  }
-  return undefined;
-}
-
-/** An OPEN POSITION's logo (Trade's "You hold" under Perps and Pre-IPO), by its contract's symbol as the venue names it (`BTC-PERP`,
- * `BTC/USDT:USDT`, `io:ANTH-PERP`): a company's own website icon where it names a pre-IPO company the account knows, else the coin's. A
- * Hyperliquid HIP-3 market (`xyz:GOLD`) takes only a company's: its letters may be a share's, an index's or a metal's, never a coin's */
-export function positionIcon(p: { symbol: string; kind?: string | undefined }): string | undefined {
-  if (p.kind !== "perp" && p.kind !== "future") return undefined;
-  const s = String(p.symbol ?? "").trim();
-  const hip3 = /^[a-z][a-z0-9]{0,7}:([A-Za-z0-9]{1,24})/.exec(s);
-  const base = hip3 ? hip3[1]!.toUpperCase() : (s.split("@")[0]!.split(/[/:]/)[0]!.replace(/-(USDT?|USDC|USD)-SWAP$/i, "").replace(/[-_](PERP|SWAP|PERPETUAL)$/i, "").split("-")[0] ?? "").toUpperCase();
-  if (!base) return undefined;
-  const company = companyOf(base);
-  if (company?.known) return companyIcon(company.slug);
-  return hip3 ? undefined : coinLogo(base);
 }

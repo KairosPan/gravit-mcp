@@ -231,32 +231,3 @@ export function categoryOf(words: ReadonlyArray<string | undefined>): string | u
   const plain = given.find((w) => !isPlumbingTag(w));
   return plain === undefined ? undefined : titleCased(plain);
 }
-
-/** THE KALSHI SERIES the public read is made of (public-markets.ts), each read with one small GET /events?series_ticker=&status=open&
- * with_nested_markets=true, and shown as its busiest market: a few of Kalshi's busiest subjects that are finance, not sport. Each was
- * checked keyless on 2026-10-06: open events with their 24-hour contracts summed were Fed decision 235,185 (its "Fed maintains rate" market
- * alone 151,859), CPI 9,816, CPI year on year 20,060, GDP 474 (the Q3 release is weeks away), jobs 53,861, bitcoin at 5pm 1,237,339,
- * S&P 500 14,862, Nasdaq-100 5,533, 2028 Democratic nominee 760,259, Trump approval 16,584. Left out that day: KXUNRATE, KXTNOTE,
- * KXRECESSION and KXPRESAPPROVAL, which Kalshi answers with no open event at all; KXFED (294 contracts); KXBTC, KXETH and KXETHD, the
- * bitcoin range twin and the ether ladders (42,000, 71,000 and 34,000 contracts for bodies of 600–750 KB each). `word` is how the note
- * under the list names the series.
- *
- * The two IPO series (for the Pre-IPO company drawer): KXIPOANTHROPIC — "When will Anthropic officially announce an IPO?", 12 markets,
- * 8,167 contracts a day, 23 KB — and KXIPOOPENAI — "When will OpenAI officially announce an IPO?", 11 markets, 237 contracts, 20.6 KB
- * (both checked keyless on 2026-10-06; `series_ticker=KXIPOANTHROPIC-DATE` answers nothing, the series root answers). `tags` is how Kalshi
- * itself files a series (GET /trade-api/v2/series/<ticker>, 2026-10-06: both "IPOs", "Companies"), carried where it says more than the
- * event's own category (Companies, Economics) so the card reads Kalshi's "IPOs"; the other series carry none and keep the event's word */
-export const KALSHI_SERIES: ReadonlyArray<{ ticker: string; word: string; tags?: readonly string[] | undefined }> = [
-  { ticker: "KXFEDDECISION", word: "Fed decision" },
-  { ticker: "KXCPI", word: "CPI" },
-  { ticker: "KXCPIYOY", word: "CPI YoY" },
-  { ticker: "KXGDP", word: "GDP" },
-  { ticker: "KXPAYROLLS", word: "jobs" },
-  { ticker: "KXBTCD", word: "bitcoin" },
-  { ticker: "KXINX", word: "S&P 500" },
-  { ticker: "KXNASDAQ100", word: "Nasdaq-100" },
-  { ticker: "KXPRESNOMD", word: "2028 Dem nominee" },
-  { ticker: "KXTRUMPAPPROVE", word: "Trump approval" },
-  { ticker: "KXIPOANTHROPIC", word: "Anthropic IPO", tags: ["IPOs", "Companies"] },
-  { ticker: "KXIPOOPENAI", word: "OpenAI IPO", tags: ["IPOs", "Companies"] },
-];

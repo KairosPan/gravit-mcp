@@ -200,6 +200,3 @@ export function preIpoOf(exchangeId: string, info: Rec | undefined, base: string
   const said = PRE_IPO_ISSUERS[company.slug];
   return { slug: company.slug, name: company.name, category: PRE_IPO_CATEGORY, group: { id: `${PRE_IPO_GROUP}${company.slug}`, title: company.name }, implied: unitOf(exchangeId, instrumentId, company.slug), ...(said ? { issuer: said.issuer, eligibility: said.eligibility } : {}) };
 }
-
-/** a market that is a pre-IPO perpetual, by the category every one carries */
-export const isPreIpoMarket = (m: { kind: string; category?: string | undefined }): boolean => m.kind === "perp" && m.category === PRE_IPO_CATEGORY;

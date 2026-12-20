@@ -233,9 +233,6 @@ export const BRAIN_PRESETS: ReadonlyArray<BrainPreset> = [
   },
 ];
 
-/** a preset by its id; undefined for one the account does not know */
-export const presetById = (id: string): BrainPreset | undefined => BRAIN_PRESETS.find((p) => p.id === id);
-
 export interface BrainProvidersOptions {
   /** the environment the brains read their variables from (the service's own by default; the stand-in's is empty) */
   env?: NodeJS.ProcessEnv | undefined;

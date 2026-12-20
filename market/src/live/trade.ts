@@ -25,7 +25,6 @@
  */
 // Copy of account/src/portfolio/live/trade.ts at 20ead850 (account split, plan A1): the market's own from here.
 import type { Refusal } from "../core/errors.ts";
-import { no } from "../refuse.ts";
 import { isStable, type MarginMode } from "./types.ts";
 
 export type Side = "buy" | "sell";
@@ -34,8 +33,6 @@ export type Side = "buy" | "sell";
 export type OrderType = "market" | "limit" | "stop" | "stop_limit" | "trailing_stop";
 /** how long an order stays: until canceled · what fills at once, the rest canceled · all at once or nothing · until the session's end */
 export type TimeInForce = "gtc" | "ioc" | "fok" | "day";
-export const ORDER_TYPES: readonly OrderType[] = ["market", "limit", "stop", "stop_limit", "trailing_stop"];
-export const TIFS: readonly TimeInForce[] = ["gtc", "ioc", "fok", "day"];
 export type MarketKind = "spot" | "perp" | "future" | "stock" | "crypto" | "event" | "token";
 
 export interface Market {
@@ -404,7 +401,6 @@ export interface OrderEstimate {
 
 /** `pending`: taken by the venue, not yet on its book (or, from a wallet, waiting for the wallet to send it) */
 export type OrderStatus = "pending" | "open" | "partial" | "filled" | "canceled" | "rejected" | "expired";
-export const DONE: ReadonlySet<OrderStatus> = new Set(["filled", "canceled", "rejected", "expired"]);
 
 export interface OrderState {
   /** the venue's own id for the order */
@@ -498,55 +494,3 @@ export interface LiveTrader {
 
 /** a market priced in dollars: the only kind the account trades, so that every limit means dollars */
 export const inDollars = (quote: string): boolean => quote.toUpperCase() === "USD" || isStable(quote);
-
-const decimals = (step: number): number => {
-  if (!(step > 0)) return 8;
-  const s = step.toExponential();
-  const [m, e] = s.split("e");
-  const frac = (m!.split(".")[1] ?? "").length;
-  return Math.max(0, frac - Number(e));
-};
-
-/** down to the step (never up: an order is never bigger than asked), with no binary dust */
-export function floorTo(x: number, step: number | undefined): number {
-  if (!(step && step > 0)) return x;
-  const n = Math.floor(x / step + 1e-9);
-  return Number((n * step).toFixed(decimals(step)));
-}
-
-/** up to the step (a sell's worst price is never looser than asked) */
-export function ceilTo(x: number, step: number | undefined): number {
-  if (!(step && step > 0)) return x;
-  const n = Math.ceil(x / step - 1e-9);
-  return Number((n * step).toFixed(decimals(step)));
-}
-
-/** is `x` a whole number of steps */
-export function onStep(x: number, step: number | undefined): boolean {
-  if (!(step && step > 0)) return true;
-  return Math.abs(x / step - Math.round(x / step)) < 1e-6;
-}
-
-/** a number as a venue wants it in JSON: plain decimal, never 1e-7 */
-export function plain(x: number, places = 10): string {
-  if (!Number.isFinite(x)) return "0";
-  const s = x.toFixed(places);
-  return s.includes(".") ? s.replace(/0+$/, "").replace(/\.$/, "") : s;
-}
-
-/** what an order of `qty` is worth at `price`, in dollars */
-export const notionalOf = (m: Pick<Market, "contractSize">, qty: number, price: number): number => qty * price * (m.contractSize ?? 1);
-
-/** the market's own words for an order that it cannot take as written */
-export function badOrder(venue: string, name: string, message: string, detail?: Record<string, unknown>): Refusal {
-  return no("E_VENUE_ORDER_INVALID", { venue, message: `${name}: ${message}`, ...(detail ? { detail } : {}) });
-}
-
-/** a few markets out of many: the ones whose symbol or name starts with the query first, then the ones that contain it */
-export function pick<T extends { symbol: string; name: string }>(all: T[], query: string, max = 20): T[] {
-  const q = query.trim().toUpperCase();
-  if (!q) return all.slice(0, max);
-  const starts = all.filter((m) => m.symbol.toUpperCase().startsWith(q) || m.name.toUpperCase().startsWith(q));
-  const has = all.filter((m) => !starts.includes(m) && (m.symbol.toUpperCase().includes(q) || m.name.toUpperCase().includes(q)));
-  return [...starts, ...has].slice(0, max);
-}

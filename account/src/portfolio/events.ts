@@ -143,12 +143,6 @@ export function eventMark(symbol: string): number | undefined {
   return Number((p.outcome === "YES" ? p.event.markYes : 1 - p.event.markYes).toFixed(4));
 }
 
-/** `Fed hikes 25 bps in December · YES` */
-export function eventLabel(symbol: string): string {
-  const p = parseEventSymbol(symbol);
-  return p ? `${p.event.title} · ${p.outcome}` : symbol;
-}
-
 /** the event a sentence is about, by its id or one of its keywords */
 export function findEvent(text: string): EventMarket | undefined {
   const t = text.toLowerCase();

@@ -5,15 +5,20 @@
  *  - account — the Account's seat (`account/src/portfolio/mcp.ts`, tools `portfolio_*`). It needs the Account
  *              running (`npm run account`, 127.0.0.1:4820). The seat holds its own key under the Account's home;
  *              what it may do is what the owner granted that seat at Account › Agents (paper venues only).
+ *  - face    — gravit-agent's face without dsh and without a model (`face/src/mcp.ts`): gravit's own tools
+ *              (`analog_events`, `read_through`, `desk_*`, `news_stories`, `follow_*`, `gravit_guide`) and gravit's texts
+ *              as prompts and resources. It reads the Market and the Account, and keeps its records under
+ *              `GRAVIT_HOME` (default `~/.gravit-mcp`).
  *  - memory  — gravit-memory's door (`dist/cli.js mcp`, tools `memory_*`), mounted only when `GRAVIT_MEMORY_DIR`
- *              names an install.
+ *              names an install; the face then reads the same memory (a strategy's status, the lessons under an
+ *              alert).
  *
  * The spawn is the face's shape: this process's own node binary and each install's tsx, never npx. A child's
  * environment is an allowlist (PATH, HOME, the locale, the temp dirs, TLS roots and proxies) plus its own
  * variables, so no key from the agent's shell reaches a service. */
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -81,7 +86,31 @@ export function defaultServices(env: NodeJS.ProcessEnv = process.env): ServiceSp
     });
   }
   const memoryDir = env.GRAVIT_MEMORY_DIR;
-  if (memoryDir && existsSync(join(memoryDir, "dist", "cli.js"))) {
+  const memoryOn = memoryDir !== undefined && memoryDir !== "" && existsSync(join(memoryDir, "dist", "cli.js"));
+  const memoryHome = env.GRAVIT_MEMORY_HOME || join(homedir(), ".gravit-memory");
+  if (env.GRAVIT_FACE !== "0") {
+    const faceDir = env.GRAVIT_FACE_DIR || join(ROOT, "face");
+    out.push({
+      name: "face",
+      about: "gravit's own tools - event analogs, read-through, the desk's quotes, headlines, brief and report, follows - and gravit's texts",
+      command: process.execPath,
+      args: [tsx(faceDir), "src/mcp.ts"],
+      cwd: faceDir,
+      env: {
+        ...base,
+        GRAVIT_HOME: resolve(env.GRAVIT_HOME || join(homedir(), ".gravit-mcp")),
+        GRAVIT_ROOT: resolve(env.GRAVIT_ROOT || ROOT),
+        FACE_MARKET_URL: env.GRAVIT_MARKET_URL || "http://127.0.0.1:4821",
+        FACE_ACCOUNT_URL: env.GRAVIT_ACCOUNT_URL || "http://127.0.0.1:4820",
+        GRAVIT_SEAT: env.GRAVIT_SEAT || "gravit-mcp",
+        ...(env.ALPHA_EDGAR_USER_AGENT ? { ALPHA_EDGAR_USER_AGENT: env.ALPHA_EDGAR_USER_AGENT } : {}),
+        ...(memoryOn ? { FACE_MEMORY_DIR: memoryDir, FACE_MEMORY_HOME: memoryHome } : {}),
+      },
+      timeoutMs: 130_000,
+      hint: "install the face: npm ci --prefix face",
+    });
+  }
+  if (memoryOn) {
     out.push({
       name: "memory",
       about: "the owner's record of decisions and lessons (gravit-memory)",
@@ -92,7 +121,7 @@ export function defaultServices(env: NodeJS.ProcessEnv = process.env): ServiceSp
         "--as",
         env.GRAVIT_MEMORY_AS || "gravit",
         "--home",
-        env.GRAVIT_MEMORY_HOME || join(homedir(), ".gravit-memory"),
+        memoryHome,
       ],
       cwd: memoryDir,
       env: base,

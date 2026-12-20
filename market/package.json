@@ -7,7 +7,7 @@
     "node": "^22.19.0 || >=24.0.0"
   },
   "scripts": {
-    "market": "tsx --env-file-if-exists=../.env.ifind src/server.ts",
+    "market": "tsx --env-file-if-exists=../.env.ifind --env-file-if-exists=../.env.news src/server.ts",
     "market:service": "tsx src/market-service.ts",
     "market:mcp": "tsx src/mcp.ts",
     "test": "vitest run",

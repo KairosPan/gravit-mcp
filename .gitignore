@@ -2,3 +2,13 @@ node_modules/
 coverage/
 dist/
 .env*
+.DS_Store
+.superpowers/
+/docs/superpowers/
+# the desk's book stays on this machine; desk/journal/ is tracked by its .gitkeep alone
+/desk/levels.yml
+/desk/holdings.yml
+/desk/journal/*
+!/desk/journal/.gitkeep
+# strategies' working folders
+/strategies/

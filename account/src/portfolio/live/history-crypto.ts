@@ -64,7 +64,6 @@ import { HISTORY_MOST, INTERVAL_MS, type Candle, type CandleInterval, type Candl
 import { unreachable, type Http, type HttpReply } from "./types.ts";
 
 export const COINBASE_EXCHANGE = "https://api.exchange.coinbase.com";
-export const COINBASE_EXCHANGE_HOST = "api.exchange.coinbase.com";
 export const COINBASE_EXCHANGE_NAME = "Coinbase Exchange";
 const OKX_API = "https://www.okx.com/api/v5";
 /** a page of each venue, in bars, and how many pages are asked at once */
@@ -379,21 +378,6 @@ export function coinbaseHistory(d: HistoryHttp, venue: string, product: string, 
     w,
     now,
   );
-}
-
-/** WHETHER COINBASE EXCHANGE TRADES A PRODUCT NOW: GET /products/{id} — {status: "online" | "delisted", trading_disabled, …} (ENJ-USD
- * delisted, trading_disabled true; BTC-USD online, live 2026-10-17); an unknown one 404 ("unlisted"). A delisted product's candles answer
- * 200 [] for its latest page, so a venue that borrows Coinbase's history (Kraken's dollar pairs: live/public-markets.ts) asks this first */
-export async function coinbaseOnline(d: HistoryHttp, venue: string, product: string): Promise<"online" | "offline" | "unlisted" | Refusal> {
-  const name = COINBASE_EXCHANGE_NAME;
-  await d.pace("coinbase");
-  const got = await getJson(d, venue, name, `${COINBASE_EXCHANGE}/products/${encodeURIComponent(product)}`);
-  if (isRefusal(got)) return got;
-  const { r } = got;
-  if (r.status === 404) return "unlisted";
-  if (r.status !== 200 || !r.body || typeof r.body !== "object") return publicNo(venue, name, r);
-  const b = r.body as { status?: unknown; trading_disabled?: unknown };
-  return String(b.status).toLowerCase() === "online" && b.trading_disabled !== true ? "online" : "offline";
 }
 
 // ---- OKX -------------------------------------------------------------------------------------------------------------------------------
